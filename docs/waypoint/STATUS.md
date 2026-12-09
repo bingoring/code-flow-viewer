@@ -1,0 +1,16 @@
+# code-flow-viewer — waypoint 현황
+
+[PRD](prd.md) · [결정 로그](DECISIONS.md)
+
+## 스테이지
+
+| ID | 스테이지 | 상태 | 줄기 | 지금 | 기다림 | 링크 |
+|---|---|---|---|---|---|---|
+| 1-1 | Context Synthesis | PENDING | | | | |
+| 1-2 | Domain Model | PENDING | | | | |
+| 1-3 | Architecture Decision ⚠️ | PENDING | | | | |
+| R-1 | Independent Code Review 🔍 | PENDING | | | | |
+| 3-1 | Deployment | PENDING | | | | |
+| 3-2 | Monitoring | PENDING | | | | |
+
+## 오너 할 일
