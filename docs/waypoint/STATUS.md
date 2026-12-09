@@ -8,7 +8,7 @@
 |---|---|---|---|---|---|---|
 | 1-1 | Context Synthesis | MERGED | | | | [1-1](01-inception/1-1-context-synthesis.md) · [PR #7](https://github.com/bingoring/code-flow-viewer/pull/7) |
 | 1-2 | Domain Model | MERGED | | | | [1-2](01-inception/1-2-domain-model.md) · [PR #8](https://github.com/bingoring/code-flow-viewer/pull/8) |
-| 1-3 | Architecture Decision ⚠️ | AI_PROPOSED | | 계획 검토: 아키텍처 승인, 1-1·1-2 계약 확장 4건 | 오너 판정 | [PR #9](https://github.com/bingoring/code-flow-viewer/pull/9) |
+| 1-3 | Architecture Decision ⚠️ | MERGED | | | | [1-3](01-inception/1-3-architecture-decision.md) · [PR #9](https://github.com/bingoring/code-flow-viewer/pull/9) |
 | R-1 | Independent Code Review 🔍 | PENDING | | | | |
 | 3-1 | Deployment | PENDING | | | | |
 | 3-2 | Monitoring | PENDING | | | | |
