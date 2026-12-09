@@ -9,6 +9,13 @@
 | 1-1 | Context Synthesis | MERGED | | | | [1-1](01-inception/1-1-context-synthesis.md) · [PR #7](https://github.com/bingoring/code-flow-viewer/pull/7) |
 | 1-2 | Domain Model | MERGED | | | | [1-2](01-inception/1-2-domain-model.md) · [PR #8](https://github.com/bingoring/code-flow-viewer/pull/8) |
 | 1-3 | Architecture Decision ⚠️ | MERGED | | | | [1-3](01-inception/1-3-architecture-decision.md) · [PR #9](https://github.com/bingoring/code-flow-viewer/pull/9) |
+| 2-1 | Walking Skeleton | PENDING | | | | |
+| 2-2 | Session Reader | PENDING | | | | |
+| 2-3 | Analysis Run | PENDING | | | | |
+| 2-4 | Verifier and Map | PENDING | | | | |
+| 2-5 | Flow Screen | PENDING | | | | |
+| 2-6 | Session List and Settings | PENDING | | | | |
+| 2-7 | First Real Trial | PENDING | | | | |
 | R-1 | Independent Code Review 🔍 | PENDING | | | | |
 | 3-1 | Deployment | PENDING | | | | |
 | 3-2 | Monitoring | PENDING | | | | |
