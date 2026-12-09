@@ -7,7 +7,7 @@
 | ID | 스테이지 | 상태 | 줄기 | 지금 | 기다림 | 링크 |
 |---|---|---|---|---|---|---|
 | 1-1 | Context Synthesis | MERGED | | | | [1-1](01-inception/1-1-context-synthesis.md) · [PR #7](https://github.com/bingoring/code-flow-viewer/pull/7) |
-| 1-2 | Domain Model | PENDING | | | | |
+| 1-2 | Domain Model | IN_PROGRESS | | 계획: 도메인 모델 독립 점검 중 | | [PR #8](https://github.com/bingoring/code-flow-viewer/pull/8) |
 | 1-3 | Architecture Decision ⚠️ | PENDING | | | | |
 | R-1 | Independent Code Review 🔍 | PENDING | | | | |
 | 3-1 | Deployment | PENDING | | | | |
