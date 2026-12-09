@@ -8,7 +8,7 @@
 |---|---|---|---|---|---|---|
 | 1-1 | Context Synthesis | MERGED | | | | [1-1](01-inception/1-1-context-synthesis.md) · [PR #7](https://github.com/bingoring/code-flow-viewer/pull/7) |
 | 1-2 | Domain Model | MERGED | | | | [1-2](01-inception/1-2-domain-model.md) · [PR #8](https://github.com/bingoring/code-flow-viewer/pull/8) |
-| 1-3 | Architecture Decision ⚠️ | PENDING | | | | |
+| 1-3 | Architecture Decision ⚠️ | IN_PROGRESS | | 계획: 아키텍처 독립 점검 중 | | [PR #9](https://github.com/bingoring/code-flow-viewer/pull/9) |
 | R-1 | Independent Code Review 🔍 | PENDING | | | | |
 | 3-1 | Deployment | PENDING | | | | |
 | 3-2 | Monitoring | PENDING | | | | |
