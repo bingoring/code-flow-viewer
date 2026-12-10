@@ -1,12 +1,14 @@
-import { describe, it, expect } from "vitest";
-import { existsSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, it, expect, afterEach } from "vitest";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { scratch } from "../helpers/scratch";
 import { dataDirPaths, ensureDataDir } from "../../src/server/dataDir";
 import { openDatabase, migrate } from "../../src/server/store/db";
 import { ingestInbox } from "../../src/server/inbox";
 
-const setup = () => { const d = dataDirPaths(mkdtempSync(join(tmpdir(), "cfv-in-"))); ensureDataDir(d); const db = openDatabase(d.db); migrate(db); return { d, db }; };
+const s = scratch();
+afterEach(() => s.cleanup());
+const setup = () => { const d = dataDirPaths(s.dir("cfv-in-")); ensureDataDir(d); const db = s.db(openDatabase(d.db)); migrate(db); return { d, db }; };
 const event = (workspace: string, head = "a".repeat(40)) => JSON.stringify({ v: 1, type: "session-start", at: "2026-12-10T00:00:00Z", workspace, cwd: `${workspace}/api`, hookInput: { session_id: "s1", source: "startup" }, repos: [{ path: `${workspace}/api`, head, branch: "main" }] });
 
 describe("ingestInbox (R35)", () => {

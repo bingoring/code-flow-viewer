@@ -1,11 +1,13 @@
-import { describe, it, expect } from "vitest";
-import { existsSync, mkdtempSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, it, expect, afterEach } from "vitest";
+import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { scratch } from "../helpers/scratch";
 import { readServerInfo, writeServerInfo, removeServerInfoIfOwned, type ServerInfo } from "../../src/server/lifecycle/serverInfo";
 
 const info: ServerInfo = { app: "code-flow-viewer", version: "0.1.0+1", instanceId: "i-1", pid: 123, port: 47310, key: "k".repeat(43), startedAt: "2026-12-10T00:00:00.000Z" };
-const dir = () => mkdtempSync(join(tmpdir(), "cfv-si-"));
+const s = scratch();
+afterEach(() => s.cleanup());
+const dir = () => s.dir("cfv-si-");
 
 describe("serverInfo (R9)", () => {
   it("writes atomically with mode 0600 and reads back", () => {

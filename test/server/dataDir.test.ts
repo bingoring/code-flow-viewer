@@ -1,10 +1,11 @@
-import { describe, it, expect } from "vitest";
-import { chmodSync, mkdtempSync, readFileSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { describe, it, expect, afterEach } from "vitest";
+import { chmodSync, readFileSync, statSync } from "node:fs";
+import { scratch } from "../helpers/scratch";
 import { dataDirPaths, ensureDataDir } from "../../src/server/dataDir";
 
 const mode = (p: string) => statSync(p).mode & 0o777;
+const s = scratch();
+afterEach(() => s.cleanup());
 
 describe("dataDir", () => {
   it("lays out paths under <home>/.code-flow-viewer (R1)", () => {
@@ -16,7 +17,7 @@ describe("dataDir", () => {
   });
 
   it("creates folders 0700 and workspaces 0600, and repairs root mode (R2)", () => {
-    const d = dataDirPaths(mkdtempSync(join(tmpdir(), "cfv-dd-")));
+    const d = dataDirPaths(s.dir("cfv-dd-"));
     ensureDataDir(d);
     for (const p of [d.root, d.inbox, d.inboxRejected, d.runs, d.worktrees, d.logs]) expect(mode(p)).toBe(0o700);
     expect(mode(d.workspaces)).toBe(0o600);

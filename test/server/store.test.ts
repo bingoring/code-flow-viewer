@@ -1,18 +1,20 @@
-import { describe, it, expect } from "vitest";
-import { mkdtempSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { describe, it, expect, afterEach } from "vitest";
+import { statSync } from "node:fs";
 import { join } from "node:path";
+import { scratch } from "../helpers/scratch";
 import { openDatabase, migrate, currentSchemaVersion } from "../../src/server/store/db";
 import { MIGRATIONS } from "../../src/server/store/migrations";
 import { insertSessionStartEvent, countSessionStartEvents } from "../../src/server/store/sessionStartEvents";
 
-const fresh = () => openDatabase(join(mkdtempSync(join(tmpdir(), "cfv-db-")), "cfv.db"));
+const s = scratch();
+afterEach(() => s.cleanup());
+const fresh = () => s.db(openDatabase(join(s.dir("cfv-db-"), "cfv.db")));
 const row = (workspace: string) => ({ sessionId: "s1", workspace, cwd: "/w/a", occurredAt: "2026-12-10T00:00:00Z", receivedAt: "2026-12-10T00:00:01Z", repos: [{ path: "/w/a", head: "a".repeat(40), branch: "main" }] });
 
 describe("store", () => {
   it("opens in WAL mode with file mode 0600", () => {
-    const dir = mkdtempSync(join(tmpdir(), "cfv-db-"));
-    const db = openDatabase(join(dir, "cfv.db"));
+    const dir = s.dir("cfv-db-");
+    const db = s.db(openDatabase(join(dir, "cfv.db")));
     expect((db.prepare("PRAGMA journal_mode").get() as { journal_mode: string }).journal_mode).toBe("wal");
     expect(statSync(join(dir, "cfv.db")).mode & 0o777).toBe(0o600);
   });
