@@ -1,3 +1,5 @@
+import { STATUS_CODES } from "node:http";
+import type { Socket } from "node:net";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import type { HealthResponse, OpenTokenResponse, ProbeResult, StatusResponse, StopResponse } from "../../shared/api";
 import { ProbeBusyError } from "../analyzer/probe";
@@ -43,6 +45,36 @@ function reject(reply: FastifyReply, status: number, error: string): FastifyRepl
   return reply.code(status).send({ error });
 }
 
+// R14, R21, R23: Node's HTTP parser rejected the request before Fastify saw it. Host cannot be trusted
+// yet, so there is no Host check; the log line names only the parser's error code, never request data.
+function clientErrorHandler(log: (line: string) => void) {
+  return (err: Error & { code?: string }, socket: Socket): void => {
+    if (err.code === "ECONNRESET" || socket.destroyed) {
+      socket.destroy();
+      return;
+    }
+    const code = typeof err.code === "string" && /^[A-Z0-9_]+$/.test(err.code) ? err.code : "-";
+    if (!socket.writable) {
+      log(`client error ${code} socket closed`);
+      socket.destroy();
+      return;
+    }
+    const status = code === "HPE_HEADER_OVERFLOW" ? 431 : 400;
+    const body = '{"error":"bad_request"}';
+    const head = [
+      `HTTP/1.1 ${status} ${STATUS_CODES[status]}`,
+      "Content-Type: application/json; charset=utf-8",
+      `Content-Length: ${Buffer.byteLength(body)}`,
+      ...Object.entries(SECURITY_HEADERS).map(([name, value]) => `${name}: ${value}`),
+      "Cache-Control: no-store",
+      "Connection: close",
+    ];
+    socket.write(`${head.join("\r\n")}\r\n\r\n${body}`);
+    log(`client error ${code} ${status}`);
+    socket.destroy();
+  };
+}
+
 type Kind = "cli" | "open" | "api" | "other";
 
 // R15: classify once from the raw path and the route Fastify matched; either one saying CLI makes it CLI.
@@ -62,6 +94,7 @@ export function buildApp(deps: AppDeps): App {
     logger: false,
     // R14: requests during close must still pass the hooks.
     return503OnClosing: false,
+    clientErrorHandler: clientErrorHandler(deps.log),
     // R14, R21, R23: Fastify answers some requests itself (bad URL); that reply skips onSend, so do it here.
     frameworkErrors: (_err, request, reply) => {
       for (const [name, value] of Object.entries(SECURITY_HEADERS)) reply.header(name, value);

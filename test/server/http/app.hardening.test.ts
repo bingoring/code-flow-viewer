@@ -1,3 +1,4 @@
+import { once } from "node:events";
 import { connect } from "node:net";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,20 +28,25 @@ async function start(d: AppDeps) {
   port = (app.server.address() as AddressInfo).port;
 }
 
-// Sends a hand-written request so nothing normalizes the target.
-function raw(lines: string[]): Promise<{ status: number; headers: Record<string, string>; body: string }> {
-  return new Promise((resolve, reject) => {
+type RawResponse = { status: number; headers: Record<string, string>; body: string };
+
+function parseRaw(data: string): RawResponse {
+  const [head = "", ...rest] = data.split("\r\n\r\n");
+  const [statusLine = "", ...hl] = head.split("\r\n");
+  const headers: Record<string, string> = {};
+  for (const h of hl) { const i = h.indexOf(":"); headers[h.slice(0, i).toLowerCase()] = h.slice(i + 1).trim(); }
+  return { status: Number(statusLine.split(" ")[1]), headers, body: rest.join("\r\n\r\n") };
+}
+
+// Sends a hand-written request so nothing normalizes the target. Resolves with whatever arrived before
+// the socket closed: a server that rejects a request may reset the connection right after answering.
+function raw(lines: string[]): Promise<RawResponse> {
+  return new Promise((resolve) => {
     const s = connect(port, "127.0.0.1");
     let data = "";
     s.on("data", (c) => (data += c));
-    s.on("error", reject);
-    s.on("close", () => {
-      const [head = "", ...rest] = data.split("\r\n\r\n");
-      const [statusLine = "", ...hl] = head.split("\r\n");
-      const headers: Record<string, string> = {};
-      for (const h of hl) { const i = h.indexOf(":"); headers[h.slice(0, i).toLowerCase()] = h.slice(i + 1).trim(); }
-      resolve({ status: Number(statusLine.split(" ")[1]), headers, body: rest.join("\r\n\r\n") });
-    });
+    s.on("error", () => {});
+    s.on("close", () => resolve(parseRaw(data)));
     s.write(lines.join("\r\n") + "\r\n\r\n");
   });
 }
@@ -99,13 +105,69 @@ describe("framework-generated responses (R14, R21, R23)", () => {
     for (const l of logs) expect(l).toMatch(/^GET \/\S* \d{3} \d+ms$/);
   });
 
-  it("still runs the hooks while the server is closing", async () => {
+  it("still runs the hooks for a request that finishes arriving while the server is closing", async () => {
+    // A: a request held in its handler keeps the server closing; B: a request whose headers are half sent.
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let entered!: () => void;
+    const inHandler = new Promise<void>((r) => (entered = r));
+    deps.probe = { run: async () => { entered(); await gate; return { startedAt: "", finishedAt: "", claudePath: null, claudeVersion: null, outcome: "ok", detail: null, durationMs: 0, toolCalls: 0 }; } };
     await start(deps);
+    const a = raw([`POST /api/analyzer/probe HTTP/1.1`, good(), origin(), `Cookie: cfv_session=${deps.sessions.create()}`, `Content-Length: 0`, `Connection: close`]);
+    await inHandler;
+    const b = connect(port, "127.0.0.1");
+    let data = "";
+    b.on("data", (c) => (data += c));
+    b.on("error", () => {});
+    const bClosed = new Promise<void>((r) => b.on("close", () => r()));
+    await once(b, "connect");
+    b.write(`GET /cli/health HTTP/1.1\r\nHost: evil.test:${port}\r\n`);
+    await new Promise((r) => setTimeout(r, 50));
     const closing = app.close();
-    const res = await app.inject({ url: "/cli/health", headers: { host: `evil.test:${port}` } });
+    await new Promise((r) => setTimeout(r, 50));
+    b.write(`x-cfv-key: ${KEY}\r\nConnection: close\r\n\r\n`);
+    await bClosed;
+    release();
+    expect((await a).status).toBe(200);
     await closing;
-    expect([res.statusCode, res.json()]).toEqual([403, { error: "host_not_allowed" }]);
+    const res = parseRaw(data);
+    expect([res.status, JSON.parse(res.body)]).toEqual([403, { error: "host_not_allowed" }]);
     expect(res.headers).toMatchObject(SEC);
+  });
+});
+
+describe("requests the HTTP parser rejects (R14, R21, R23)", () => {
+  it("answers a bad request line, a bad header line and oversized headers with a fixed body and the headers", async () => {
+    await start(deps);
+    const cases: [number, string[]][] = [
+      [400, ["GARBAGE-MARKER"]],
+      [400, ["GET /?token=SECRET-MARKER HTTP/1.1", good(), "Bad Header MARKER"]],
+      [400, ["GET / HTTP/1.1", "Host: evil.test", "Bad Header MARKER"]], // Host is not trusted here: no Host check
+      [431, ["GET / HTTP/1.1", good(), `X-A: MARKER${"a".repeat(20000)}`, "Connection: close"]],
+    ];
+    for (const [status, lines] of cases) {
+      const r = await raw(lines);
+      expect(r.status).toBe(status);
+      expect(r.body).toBe('{"error":"bad_request"}');
+      expect(r.headers).toMatchObject({ ...SEC, "cache-control": "no-store", "content-type": "application/json; charset=utf-8" });
+    }
+    expect(logs).toHaveLength(cases.length);
+    for (const l of logs) expect(l).toMatch(/^client error HPE_[A-Z_]+ (400|431)$/);
+    expect(logs.join("\n")).not.toContain("MARKER");
+  });
+
+  it("does not write to a socket that is no longer writable, and ignores resets", async () => {
+    await start(deps);
+    const socket = () => ({ writable: false, destroyed: false, write: vi.fn(), destroy: vi.fn() });
+    const closed = socket();
+    app.server.emit("clientError", Object.assign(new Error("Parse Error"), { code: "HPE_INVALID_METHOD" }), closed);
+    expect(closed.write).not.toHaveBeenCalled();
+    expect(closed.destroy).toHaveBeenCalled();
+    expect(logs).toEqual(["client error HPE_INVALID_METHOD socket closed"]);
+    const reset = { ...socket(), writable: true };
+    app.server.emit("clientError", Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" }), reset);
+    expect(reset.write).not.toHaveBeenCalled();
+    expect(logs).toHaveLength(1);
   });
 });
 
