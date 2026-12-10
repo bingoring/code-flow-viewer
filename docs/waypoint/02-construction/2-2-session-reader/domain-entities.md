@@ -18,6 +18,7 @@ updated: 2026-12-10
 | `Workspace` | 오너가 등록한 작업 폴더 | `workspaces` 표, `workspaces` 파일(사본) | domain-model §3, architecture §3.1 |
 | `Repo` | 작업 폴더 안에서 레포 키로 묶은 레포 | `repos` 표 | domain-model §3 |
 | `RepoCopy` | 레포의 사본 하나(일반 체크아웃, worktree) | `repo_copies` 표 | domain-model §3 |
+| `OutsideCopy` | 한 번이라도 본 작업 폴더 밖의 사본 경로(R56, R63) | `outside_copies` 표 | domain-model §3, 2-2 계약 확장(Build Spec §7) |
 | `ScanResult` | 레포 찾기 한 번의 결과 | HTTP, 메모리 | |
 | `SessionSummary` | 세션 목록의 한 줄 | `session_index` 표(캐시) | domain-model §7.1 |
 | `SessionRead` | 세션 하나를 읽은 결과(지시, 작업, 파일 수정, 읽기 정보) | 메모리 | domain-model §7.1~7.4, architecture §5 |
