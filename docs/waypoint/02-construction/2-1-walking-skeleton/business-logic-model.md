@@ -140,15 +140,16 @@ release (finally 안, 오류는 모두 무시하고 fn의 결과나 오류를 �
 ### 분석기 호출 (R26~R31)
 
 ```
-if call.signal?.aborted: return cancelled (프로세스를 띄우지 않는다)
-child = spawn(claudePath, buildClaudeArgs(call), { cwd, env: allowlistedEnv(env), detached: true, stdio: pipe })
-child.on("error", e → finish("process_exit", e.code))        // ENOENT, EACCES
-child.stdin.on("error", e → finish("process_exit", e.code))  // EPIPE
-if child.pid: call.onSpawn?.(child.pid)                     // spawn이 실패하면 pid가 없다
-child.stdin.end(call.prompt)
+if call.signal?.aborted: return cancelled("시작 전에 취소됨") (프로세스를 띄우지 않는다)
+try child = spawn(claudePath, buildClaudeArgs(call), { cwd, env: allowlistedEnv(env), detached: true, stdio: pipe })
+catch e: return process_exit("실행 오류(<code>)")             // 동기로 던지는 경우(예: cwd가 파일이면 ENOTDIR)
+child.on("error", e → finish("process_exit", "실행 오류(<code>)"))        // ENOENT, EACCES
+child.stdin.on("error", e → finish("process_exit", "표준 입력 쓰기 오류(<code>)"))  // EPIPE
 state = { sawInit: false, result: null, toolCalls: 0, stderrTail: "" (마지막 4KB) }
-timer = setTimeout(timeoutMs → finish("timeout"))
-call.signal?.addEventListener("abort", → finish("cancelled"), { once: true })
+timer = setTimeout(timeoutMs → finish("timeout", "시간 초과(<ms>ms)"))
+call.signal?.addEventListener("abort", → finish("cancelled", "취소됨"), { once: true })
+if child.pid: try call.onSpawn?.(child.pid) catch: finish("process_exit"); return   // 타이머와 리스너를 건 뒤에 부른다
+child.stdin.end(call.prompt)
 for each stdout line:
   msg = parseStreamLine(line); if msg == null: continue
   if msg is system/init and not state.sawInit:
@@ -162,8 +163,10 @@ on child close(code, signal):
   elif state.result:
     ok = result.subtype == "success" and result.is_error != true and "structured_output" in result
     ok ? success : finish("schema_mismatch", subtype + result 앞 200자)
-  else finish("process_exit", code/signal + stderrTail 마지막 500자)
+  else finish("process_exit", "끝 코드 <n>" 또는 "신호 <SIG>" + " " + stderrTail)   // 합쳐 500자 이하가 되게 stderrTail의 앞을 자른다
 finish(failure) = 처음 한 번만: 타이머와 abort 리스너 해제, pid가 있고 그룹이 살아 있으면 killGroup(R31), outcome 확정
+// killGroup의 SIGKILL 타이머는 unref하지 않는다. 서버가 멈출 때도 3초 뒤의 SIGKILL이 나가야 한다(R11, R31)
+// 설명 가운데 스펙이 정하지 않은 부분은 짧은 한국어로 쓴다(시작 전에 취소됨, 취소됨, 시간 초과, 끝 코드, 신호 등)
 ```
 
 `ProbeRunner.run()`은 첫 `await` 전에 `running`을 참으로 바꾸고 AbortController를 만든다. `cancel()`은 그 컨트롤러를 중단한다. `claudeVersion`을 기다린 뒤에도 중단되었는지 먼저 보고, 중단되었으면 `runClaude`를 부르지 않고 `cancelled`를 기록한다.
