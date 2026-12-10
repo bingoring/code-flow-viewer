@@ -127,6 +127,7 @@ loop:
     else:
       missingBefore = false
       stale = seen == bad or !alive(seen.pid) or now - seen.ms > 30s
+    if stale and read startLock/owner != seen: continue    // 판정한 뒤 다시 읽어, 그새 주인이 풀고 끝나 바뀐 잠금은 건드리지 않는다
     if stale:
       moved = startLock + ".stale." + pid + "." + random hex
       try rename(startLock, moved) catch ENOENT: continue   // 다른 쪽이 먼저 치웠다
