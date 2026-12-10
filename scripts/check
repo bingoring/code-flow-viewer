@@ -4,3 +4,5 @@ echo "== typecheck"
 pnpm -s typecheck
 echo "== test"
 pnpm -s test
+echo "== build"
+pnpm -s build

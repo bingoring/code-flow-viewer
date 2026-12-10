@@ -1,0 +1,133 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import type { AddressInfo } from "node:net";
+import { allowlistedEnv } from "./env";
+import { dataDirPaths, ensureDataDir } from "./dataDir";
+import { ProbeRunner } from "./analyzer/probe";
+import { buildApp } from "./http/app";
+import { OpenTokens, WebSessions } from "./http/openTokens";
+import { loadWebAssets } from "./http/webAssets";
+import { ingestInbox } from "./inbox";
+import { recoverOnStart } from "./lifecycle/recovery";
+import { removeServerInfoIfOwned, writeServerInfo, type ServerInfo } from "./lifecycle/serverInfo";
+import { currentSchemaVersion, migrate, openDatabase } from "./store/db";
+import { countSessionStartEvents } from "./store/sessionStartEvents";
+
+export interface ServeOptions {
+  home: string;
+  version: string;
+  webDir: string;
+  preferredPort?: number;
+  inboxIntervalMs?: number;
+  log?: (line: string) => void;
+}
+
+export interface RunningServer {
+  info: ServerInfo;
+  stop(reason: string): Promise<void>;
+  done: Promise<void>;
+}
+
+const DEFAULT_PORT = 47310;
+const DEFAULT_INBOX_INTERVAL_MS = 5000;
+
+const stdoutLog = (line: string): void => {
+  process.stdout.write(`${new Date().toISOString()} ${line}\n`);
+};
+
+/** W2: assembles and starts the server. Never calls process.exit. */
+export async function startServer(opts: ServeOptions): Promise<RunningServer> {
+  const log = opts.log ?? stdoutLog;
+  const d = dataDirPaths(opts.home);
+  ensureDataDir(d);
+  const db = openDatabase(d.db);
+  let app: ReturnType<typeof buildApp> | null = null;
+  let timer: NodeJS.Timeout | null = null;
+  try {
+    migrate(db);
+    recoverOnStart(d, db, log);
+    const assets = loadWebAssets(opts.webDir);
+
+    const key = randomBytes(32).toString("base64url");
+    const instanceId = randomUUID();
+    const startedAt = new Date().toISOString();
+    const probe = new ProbeRunner({ runsDir: d.runs, env: allowlistedEnv(process.env) });
+    let port = 0;
+    let stopping: Promise<void> | null = null;
+    let finish!: () => void;
+    const done = new Promise<void>((resolve) => (finish = resolve));
+
+    // R11: idempotent; every step is isolated so one failure cannot skip the rest.
+    const stop = (reason: string): Promise<void> => {
+      stopping ??= (async () => {
+        log(`stopping: ${reason}`);
+        const step = async (name: string, fn: () => unknown): Promise<void> => {
+          try {
+            await fn();
+          } catch (err) {
+            log(`stop step ${name} failed: ${(err as Error).message}`);
+          }
+        };
+        await step("probe", () => probe.cancel());
+        await step("http", () => app?.close());
+        await step("timer", () => timer && clearInterval(timer));
+        await step("db", () => db.close());
+        await step("server.json", () => removeServerInfoIfOwned(d.serverJson, instanceId));
+        finish();
+      })();
+      return stopping;
+    };
+
+    app = buildApp({
+      key,
+      port: () => port,
+      health: () => ({ app: "code-flow-viewer", version: opts.version, instanceId, pid: process.pid, port, startedAt, busy: probe.running }),
+      status: () => ({
+        app: "code-flow-viewer",
+        version: opts.version,
+        instanceId,
+        startedAt,
+        dataDir: d.root,
+        schemaVersion: currentSchemaVersion(db),
+        sessionStartEvents: countSessionStartEvents(db),
+        probeRunning: probe.running,
+        lastProbe: probe.last,
+      }),
+      tokens: new OpenTokens(),
+      sessions: new WebSessions(),
+      assets,
+      probe,
+      onStopRequested: () => void stop("stop request"),
+      log,
+    });
+
+    // R8: preferred port first, then any free port.
+    const listen = (p: number): Promise<string> => app!.listen({ host: "127.0.0.1", port: p });
+    try {
+      await listen(opts.preferredPort ?? DEFAULT_PORT);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") throw err;
+      await listen(0);
+    }
+    port = (app.server.address() as AddressInfo).port;
+
+    const info: ServerInfo = { app: "code-flow-viewer", version: opts.version, instanceId, pid: process.pid, port, key, startedAt };
+    writeServerInfo(d.serverJson, info);
+
+    // R35: periodic inbox read; a failure must never crash the server.
+    timer = setInterval(() => {
+      try {
+        ingestInbox(d, db, { log });
+      } catch (err) {
+        log(`inbox read failed: ${(err as Error).message}`);
+      }
+    }, opts.inboxIntervalMs ?? DEFAULT_INBOX_INTERVAL_MS);
+    timer.unref();
+
+    log(`listening on 127.0.0.1:${port} version ${opts.version}`);
+    return { info, stop, done };
+  } catch (err) {
+    try { await app?.close(); } catch { /* best effort */ }
+    try { db.close(); } catch { /* best effort */ }
+    throw err;
+  }
+}

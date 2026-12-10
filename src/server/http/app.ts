@@ -60,6 +60,8 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     logger: false,
     // R14: requests during close must still pass the hooks.
     return503OnClosing: false,
+    // R11: close() must not wait for sockets that are idle or half-way through a request (a stuck client would hang the stop).
+    forceCloseConnections: true,
     // R14, R21, R23: Fastify answers some requests itself (bad URL); that reply skips onSend, so do it here.
     frameworkErrors: (_err, request, reply) => {
       for (const [name, value] of Object.entries(SECURITY_HEADERS)) reply.header(name, value);
