@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+// Fake claude for tests. Reads its scenario from $HOME/.fake-claude.json and records what it saw
+// in $HOME/.fake-claude-last.json (a --version run records its pid in $HOME/.fake-claude-version-pid).
+// Never talks to the real claude.
+const fs = process.getBuiltinModule("node:fs");
+const { spawn } = process.getBuiltinModule("node:child_process");
+const home = process.env.HOME;
+const scenarioFile = `${home}/.fake-claude.json`;
+const lastFile = `${home}/.fake-claude-last.json`;
+const scenario = fs.existsSync(scenarioFile) ? JSON.parse(fs.readFileSync(scenarioFile, "utf8")) : { name: "success" };
+
+if (process.argv[2] === "--version") {
+  fs.writeFileSync(`${home}/.fake-claude-version-pid`, String(process.pid));
+  const printVersion = () => process.stdout.write(`${scenario.version ?? "2.1.330"} (Claude Code)\n`);
+  if (scenario.versionDelayMs) setTimeout(printVersion, scenario.versionDelayMs);
+  else printVersion();
+} else {
+  const INIT_OK = '{"type":"system","subtype":"init","tools":["Read","Grep","Glob","StructuredOutput"],"mcp_servers":[]}';
+  const out = (...lines) => process.stdout.write(lines.join("\n") + "\n");
+  const sleep60 = () => setTimeout(() => {}, 60_000);
+  let stdin = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (d) => (stdin += d));
+  process.stdin.on("end", () => {
+    const last = { argv: process.argv.slice(2),
+    envKeys: Object.keys(process.env).sort(), stdin, cwd: process.cwd(), pid: process.pid };
+    fs.writeFileSync(lastFile, JSON.stringify(last));
+    switch (scenario.name) {
+      case "success":
+        process.stderr.write("warning: fake\n");
+        out(
+          INIT_OK,
+          "not json",
+          '{"type":"rate_limit_event"}',
+          '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Glob","input":{}}]}}',
+          '{"type":"user","message":{"content":[]}}',
+          '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"StructuredOutput","input":{"ok":true}}]}}',
+          '{"type":"result","subtype":"success","is_error":false,"num_turns":2,"structured_output":{"ok":true}}',
+        );
+        break;
+      case "bad-init":
+        out('{"type":"system","subtype":"init","tools":["Read","Grep","Glob","StructuredOutput","Bash"],"mcp_servers":[{"name":"x"}]}');
+        sleep60();
+        break;
+      case "no-init":
+        out('{"type":"result","subtype":"success","is_error":false,"num_turns":1,"structured_output":{"ok":true}}');
+        break;
+      case "hang":
+        out(INIT_OK);
+        sleep60();
+        break;
+      case "stubborn": {
+        process.on("SIGTERM", () => {});
+        const child = spawn("sleep", ["60"], { stdio: "ignore" });
+        fs.writeFileSync(lastFile, JSON.stringify({ ...last, childPid: child.pid }));
+        out(INIT_OK);
+        sleep60();
+        break;
+      }
+      case "exit1":
+        process.stderr.write("boom\n");
+        process.exitCode = 1;
+        break;
+      case "no-structured":
+        out(INIT_OK, '{"type":"result","subtype":"success","is_error":false,"num_turns":1}');
+        break;
+      case "error-result":
+        out(INIT_OK, '{"type":"result","subtype":"error_max_turns","is_error":true,"result":"max turns reached"}');
+        process.exitCode = 1;
+        break;
+    }
+  });
+}

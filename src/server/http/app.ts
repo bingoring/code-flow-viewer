@@ -1,0 +1,219 @@
+import { STATUS_CODES } from "node:http";
+import type { Socket } from "node:net";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import type { HealthResponse, OpenTokenResponse, ProbeResult, StatusResponse, StopResponse } from "../../shared/api";
+import { ProbeBusyError } from "../analyzer/probe";
+import type { OpenTokens, WebSessions } from "./openTokens";
+import { isAllowedHost, isAllowedOrigin, keysEqual, readCookie, SECURITY_HEADERS } from "./security";
+import type { WebAsset } from "./webAssets";
+
+export interface AppDeps {
+  key: string;
+  port: () => number;
+  health: () => HealthResponse;
+  status: () => StatusResponse;
+  tokens: OpenTokens;
+  sessions: WebSessions;
+  assets: Map<string, WebAsset>;
+  probe: { run(): Promise<ProbeResult> };
+  onStopRequested: () => void;
+  log: (line: string) => void;
+}
+
+const COOKIE_NAME = "cfv_session";
+const HTML = "text/html; charset=utf-8";
+
+const page = (message: string): string =>
+  `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>code-flow-viewer</title></head><body><p>${message}</p></body></html>`;
+
+const OPEN_EXPIRED = page("열기 링크가 만료되었거나 이미 쓰였습니다. 열기 명령(/code-flow-viewer:open)을 다시 실행하세요.");
+const NO_SESSION = page("화면을 열려면 열기 명령(/code-flow-viewer:open)을 실행하세요.");
+const NO_ASSETS = page("화면 파일이 없습니다. 레포에서 pnpm build를 실행하세요.");
+
+function pathOf(url: string): string {
+  const q = url.indexOf("?");
+  return q < 0 ? url : url.slice(0, q);
+}
+
+// Log-safe path: no query, and never an absolute-form target.
+function logPath(url: string): string {
+  const p = pathOf(url);
+  return p.startsWith("/") ? p : "/-";
+}
+
+function reject(reply: FastifyReply, status: number, error: string): FastifyReply {
+  return reply.code(status).send({ error });
+}
+
+// R14, R21, R23: Node's HTTP parser rejected the request before Fastify saw it. Host cannot be trusted
+// yet, so there is no Host check; the log line names only the parser's error code, never request data.
+function clientErrorHandler(log: (line: string) => void) {
+  return (err: Error & { code?: string }, socket: Socket): void => {
+    if (err.code === "ECONNRESET" || socket.destroyed) {
+      socket.destroy();
+      return;
+    }
+    const code = typeof err.code === "string" && /^[A-Z0-9_]+$/.test(err.code) ? err.code : "-";
+    if (!socket.writable) {
+      log(`client error ${code} socket closed`);
+      socket.destroy();
+      return;
+    }
+    const status = code === "HPE_HEADER_OVERFLOW" ? 431 : 400;
+    const body = '{"error":"bad_request"}';
+    const head = [
+      `HTTP/1.1 ${status} ${STATUS_CODES[status]}`,
+      "Content-Type: application/json; charset=utf-8",
+      `Content-Length: ${Buffer.byteLength(body)}`,
+      ...Object.entries(SECURITY_HEADERS).map(([name, value]) => `${name}: ${value}`),
+      "Cache-Control: no-store",
+      "Connection: close",
+    ];
+    socket.write(`${head.join("\r\n")}\r\n\r\n${body}`);
+    log(`client error ${code} ${status}`);
+    socket.destroy();
+  };
+}
+
+type Kind = "cli" | "open" | "api" | "other";
+
+// R15: classify once from the raw path and the route Fastify matched; either one saying CLI makes it CLI.
+function classify(request: FastifyRequest): Kind {
+  const raw = pathOf(request.url);
+  const route = request.routeOptions?.url ?? "";
+  if (raw.startsWith("/cli/") || route.startsWith("/cli/")) return "cli";
+  if (raw === "/open" || route === "/open") return "open";
+  if (raw.startsWith("/api/") || route.startsWith("/api/")) return "api";
+  return "other";
+}
+
+export type App = FastifyInstance & { /** Requests that reached the handler pipeline and have not finished (R11). */ inFlight(): number };
+
+export function buildApp(deps: AppDeps): App {
+  const app = Fastify({
+    logger: false,
+    // R14: requests during close must still pass the hooks.
+    return503OnClosing: false,
+    clientErrorHandler: clientErrorHandler(deps.log),
+    // R14, R21, R23: Fastify answers some requests itself (bad URL); that reply skips onSend, so do it here.
+    frameworkErrors: (_err, request, reply) => {
+      for (const [name, value] of Object.entries(SECURITY_HEADERS)) reply.header(name, value);
+      reply.header("cache-control", "no-store");
+      const allowed = isAllowedHost(request.headers.host, deps.port());
+      reject(reply, allowed ? 400 : 403, allowed ? "bad_url" : "host_not_allowed");
+      deps.log(`${request.method} ${logPath(request.url)} ${reply.statusCode} ${Math.round(reply.elapsedTime ?? 0)}ms`);
+    },
+  });
+
+  // R11: count requests in the handler pipeline; each one is released exactly once (response or abort).
+  const open = new WeakSet<object>();
+  let inFlight = 0;
+  const release = (request: FastifyRequest): void => {
+    if (open.delete(request)) inFlight--;
+  };
+  app.addHook("onRequest", async (request, reply) => {
+    open.add(request);
+    inFlight++;
+    // A client that aborts after its body was fully read triggers neither onResponse nor onRequestAbort.
+    reply.raw.once("close", () => release(request));
+  });
+  app.addHook("onResponse", async (request) => release(request));
+  app.addHook("onRequestAbort", async (request) => release(request));
+
+  app.addHook("onRequest", async (request, reply) => {
+    const port = deps.port();
+    // R14: every route, before anything else.
+    if (!isAllowedHost(request.headers.host, port)) return reject(reply, 403, "host_not_allowed");
+    if (!request.url.startsWith("/")) return reject(reply, 400, "bad_url");
+
+    const kind = classify(request);
+    const origin = request.headers.origin;
+    if (kind === "cli") {
+      // R15: CLI routes never see browsers and use the access key, not the cookie.
+      if (origin !== undefined) return reject(reply, 403, "origin_not_allowed");
+      const given = request.headers["x-cfv-key"];
+      if (typeof given !== "string" || !keysEqual(given, deps.key)) return reject(reply, 401, "bad_key");
+      return;
+    }
+
+    // R19: everything except /open needs a valid session cookie.
+    if (kind !== "open") {
+      if (!deps.sessions.has(readCookie(request.headers.cookie, COOKIE_NAME))) {
+        if (kind === "api") return reject(reply, 401, "no_session");
+        return reply.code(401).header("content-type", HTML).send(NO_SESSION);
+      }
+    }
+
+    // R20: state-changing requests must come from our own origin.
+    if (request.method !== "GET" && request.method !== "HEAD" && !isAllowedOrigin(origin, port)) {
+      return reject(reply, 403, "origin_not_allowed");
+    }
+  });
+
+  app.addHook("onSend", async (request, reply, payload) => {
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) reply.header(name, value);
+    if (classify(request) !== "other") reply.header("cache-control", "no-store");
+    return payload;
+  });
+
+  // R23: method, path without query, status, elapsed ms; never a secret.
+  app.addHook("onResponse", async (request, reply) => {
+    deps.log(`${request.method} ${logPath(request.url)} ${reply.statusCode} ${Math.round(reply.elapsedTime)}ms`);
+  });
+
+  // R34: fixed bodies; never echo the URL or the error message.
+  app.setErrorHandler((error: Error & { statusCode?: number }, _request, reply) => {
+    const err = error;
+    const status = err.statusCode !== undefined && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    if (status === 500) deps.log(`error ${err.name}: ${err.message}`);
+    return reject(reply, status, status === 500 ? "internal" : "bad_request");
+  });
+  app.setNotFoundHandler((_request, reply) => reject(reply, 404, "not_found"));
+
+  app.get("/cli/health", async () => deps.health());
+
+  app.post("/cli/open-token", async (): Promise<OpenTokenResponse> => ({
+    url: `http://127.0.0.1:${deps.port()}/open?token=${deps.tokens.issue()}`,
+  }));
+
+  app.post("/cli/stop", async (): Promise<StopResponse> => {
+    setImmediate(deps.onStopRequested);
+    return { stopping: true };
+  });
+
+  // R16, R17, R18: GET only, so a HEAD that previews the link cannot use up the token (HEAD is 404).
+  app.get("/open", { exposeHeadRoute: false }, async (request, reply) => {
+    const token = (request.query as { token?: unknown }).token;
+    if (typeof token !== "string" || !deps.tokens.consume(token)) {
+      return reply.code(401).header("content-type", HTML).send(OPEN_EXPIRED);
+    }
+    const id = deps.sessions.create();
+    return reply
+      .code(303)
+      .header("set-cookie", `${COOKIE_NAME}=${id}; HttpOnly; SameSite=Strict; Path=/`)
+      .header("location", "/")
+      .send();
+  });
+
+  app.get("/api/status", async () => deps.status());
+
+  app.post("/api/analyzer/probe", async (_request, reply) => {
+    try {
+      return await deps.probe.run();
+    } catch (err) {
+      if (err instanceof ProbeBusyError) return reject(reply, 409, "probe_running");
+      throw err;
+    }
+  });
+
+  // R33, R34: screen files; unknown paths are 404 (no client-side routing in 2-1).
+  app.get("/*", async (request, reply) => {
+    const path = pathOf(request.url);
+    const asset = deps.assets.get(path === "/" ? "/index.html" : path);
+    if (asset) return reply.header("content-type", asset.contentType).send(asset.body);
+    if (path === "/" && deps.assets.size === 0) return reply.code(503).header("content-type", HTML).send(NO_ASSETS);
+    return reply.code(404).header("content-type", HTML).send(page("찾을 수 없습니다."));
+  });
+
+  return Object.assign(app, { inFlight: () => inFlight });
+}

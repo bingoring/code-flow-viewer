@@ -1,0 +1,12 @@
+set -eu
+cd "$(dirname "$0")/.."
+echo "== typecheck"
+pnpm -s typecheck
+echo "== test"
+pnpm -s test
+echo "== build"
+pnpm -s build
+if command -v claude >/dev/null 2>&1; then
+  echo "== plugin validate"
+  claude plugin validate ./plugin
+fi

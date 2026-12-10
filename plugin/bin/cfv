@@ -1,0 +1,35 @@
+#!/bin/sh
+# Launcher: finds Node 24+ and runs the bundled server CLI (R37).
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+
+node_ok() {
+  [ -x "$1" ] || return 1
+  major=$("$1" -p 'process.versions.node.split(".")[0]' 2>/dev/null) || return 1
+  case "$major" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  [ "$major" -ge 24 ]
+}
+
+find_node() {
+  cand=$(command -v node 2>/dev/null)
+  if [ -n "$cand" ] && node_ok "$cand"; then echo "$cand"; return 0; fi
+  while IFS= read -r cand; do
+    if node_ok "$cand"; then echo "$cand"; return 0; fi
+  done <<LIST
+$(ls -d "$HOME"/.nvm/versions/node/v*/bin/node 2>/dev/null | sort -V -r)
+/opt/homebrew/bin/node
+/usr/local/bin/node
+LIST
+  return 1
+}
+
+NODE=$(find_node) || {
+  echo "Node.js 24 이상이 필요합니다. https://nodejs.org 에서 설치하거나 Homebrew로 설치하세요(brew install node@24)."
+  exit 1
+}
+if [ ! -f "$ROOT/dist/server.mjs" ]; then
+  echo "빌드 산출물이 없습니다. 레포에서 pnpm install && pnpm build를 실행하세요."
+  exit 1
+fi
+exec "$NODE" "$ROOT/dist/server.mjs" "$@"

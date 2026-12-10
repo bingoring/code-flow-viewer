@@ -1,0 +1,48 @@
+import { describe, it, expect, afterEach } from "vitest";
+import { copyFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { makeTestHome, type TestHome } from "../../helpers/testHome";
+import { installFakeClaude, readFakeClaudeVersionPid } from "../../helpers/fakeClaude";
+import { waitFor } from "../../helpers/wait";
+import { isAlive, killAll } from "../../helpers/proc";
+import { findClaude, claudeVersion, isVersionAtLeast, DEFAULT_CLAUDE_FALLBACKS } from "../../../src/server/analyzer/claudeBinary";
+
+let t: TestHome;
+afterEach(async () => {
+  const pid = t ? readFakeClaudeVersionPid(t) : null;
+  if (pid) await killAll({ pids: [pid] });
+  t?.cleanup();
+});
+
+it("ends claude --version at once when its signal aborts (R11)", async () => {
+  t = makeTestHome(); const fake = installFakeClaude(t, { name: "success", versionDelayMs: 30_000 });
+  const ac = new AbortController();
+  const pending = claudeVersion(fake, t.env as Record<string, string>, ac.signal);
+  expect(await waitFor(() => (readFakeClaudeVersionPid(t) ?? 0) > 0, 5000, 20)).toBe(true);
+  const t0 = Date.now();
+  ac.abort();
+  expect(await pending).toBeNull();
+  expect(Date.now() - t0).toBeLessThan(2000);
+  expect(await waitFor(() => !isAlive(readFakeClaudeVersionPid(t)!), 2000, 20)).toBe(true);
+});
+
+describe("claudeBinary", () => {
+  it("finds claude on PATH first, then <HOME>/.local/bin (R24)", () => {
+    t = makeTestHome(); const fake = installFakeClaude(t);
+    expect(findClaude({ PATH: t.env.PATH, HOME: t.home }, [])).toBe(fake);
+    expect(findClaude({ PATH: "/usr/bin:/bin", HOME: t.home }, [])).toBeNull();
+    mkdirSync(join(t.home, ".local/bin"), { recursive: true });
+    copyFileSync(fake, join(t.home, ".local/bin/claude"));
+    expect(findClaude({ PATH: "/usr/bin:/bin", HOME: t.home }, [])).toBe(join(t.home, ".local/bin/claude"));
+    expect(DEFAULT_CLAUDE_FALLBACKS).toEqual(["/opt/homebrew/bin/claude", "/usr/local/bin/claude"]);
+  });
+
+  it("reads the version and compares it (R25)", async () => {
+    t = makeTestHome(); const fake = installFakeClaude(t, { name: "success", version: "2.1.100" });
+    expect(await claudeVersion(fake, t.env as Record<string, string>)).toBe("2.1.100");
+    expect(isVersionAtLeast("2.1.248", "2.1.248")).toBe(true);
+    expect(isVersionAtLeast("2.1.247", "2.1.248")).toBe(false);
+    expect(isVersionAtLeast("2.2.0", "2.1.248")).toBe(true);
+    expect(isVersionAtLeast("10.0.0", "2.1.248")).toBe(true);
+  });
+});
