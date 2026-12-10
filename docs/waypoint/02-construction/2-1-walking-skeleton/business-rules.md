@@ -70,7 +70,7 @@ updated: 2026-12-10
 | ID | 규칙 | 적용 대상 | 위반 시 동작 | 근거 |
 |---|---|---|---|---|
 | R33 | 서버는 시작할 때 `<server.mjs가 있는 폴더>/web` 아래 파일을 모두 메모리에 읽어 둔다. 서버가 도는 동안 다시 빌드해도 돌고 있는 서버는 자기가 읽은 화면 파일을 계속 낸다 | `loadWebAssets` | 폴더가 없으면 빈 묶음으로 시작하고, `/`는 503과 HTML 「화면 파일이 없습니다. 레포에서 pnpm build를 실행하세요.」 | 스테이지 문서 「계획 중에 확인한 것」 3 |
-| R34 | `/`는 `index.html`을 낸다. 확장자별 Content-Type: `.html` `text/html; charset=utf-8`, `.js` `text/javascript; charset=utf-8`, `.css` `text/css; charset=utf-8`, `.svg` `image/svg+xml`, `.json` `application/json`, `.png` `image/png`, `.ico` `image/x-icon`, `.woff2` `font/woff2`, 그 밖 `application/octet-stream`. 묶음에 없는 경로는 404다(2-1에는 화면 안 경로 이동이 없다). 화면 파일은 일반 파일만 읽고 심볼릭 링크는 건너뛴다. 처리되지 않은 오류와 등록되지 않은 경로는 고정 본문을 낸다(요청 URL이나 오류 메시지를 되돌려주지 않는다) | 화면 라우트 | 404, HTML 「찾을 수 없습니다.」(화면 경로) 또는 `{"error":"not_found"}`. 처리되지 않은 오류는 500 `{"error":"internal"}`이고, 로그에는 오류 이름과 메시지만 남긴다 | |
+| R34 | `/`는 `index.html`을 낸다. 확장자별 Content-Type: `.html` `text/html; charset=utf-8`, `.js` `text/javascript; charset=utf-8`, `.css` `text/css; charset=utf-8`, `.svg` `image/svg+xml`, `.json` `application/json`, `.png` `image/png`, `.ico` `image/x-icon`, `.woff2` `font/woff2`, 그 밖 `application/octet-stream`. 묶음에 없는 경로는 404다(2-1에는 화면 안 경로 이동이 없다). 화면 파일은 일반 파일만 읽고 심볼릭 링크는 건너뛴다. 처리되지 않은 오류와 등록되지 않은 경로는 고정 본문을 낸다(요청 URL이나 오류 메시지를 되돌려주지 않는다) | 화면 라우트 | 404, HTML 「찾을 수 없습니다.」(화면 경로) 또는 `{"error":"not_found"}`. 처리되지 않은 오류는 500 `{"error":"internal"}`이고, 로그에는 오류 이름과 메시지만 남긴다. 4xx 상태를 가진 오류(잘못된 JSON, 415, 413 등)는 그 상태와 `{"error":"bad_request"}` | |
 
 ### 1.6 inbox와 훅
 
