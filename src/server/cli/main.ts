@@ -3,7 +3,11 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appVersion } from "../../shared/version";
+import { dataDirPaths, ensureDataDir } from "../dataDir";
 import { startServer } from "../serve";
+import { openCommand } from "./open";
+import { statusCommand } from "./status";
+import { stopCommand } from "./stop";
 
 async function serve(): Promise<number> {
   const server = await startServer({
@@ -17,7 +21,7 @@ async function serve(): Promise<number> {
 }
 
 export async function main(argv: string[]): Promise<number> {
-  const [command] = argv;
+  const [command, ...rest] = argv;
   if (command === "serve") {
     try {
       return await serve();
@@ -25,6 +29,15 @@ export async function main(argv: string[]): Promise<number> {
       process.stdout.write(`${new Date().toISOString()} server failed to start: ${(err as Error).message}\n`);
       return 1;
     }
+  }
+  if (command === "open" || command === "stop" || command === "status") {
+    const serverScript = fileURLToPath(import.meta.url);
+    const d = dataDirPaths(homedir()); // R1
+    ensureDataDir(d);
+    const out = (line: string): void => void process.stdout.write(`${line}\n`);
+    if (command === "open") return openCommand({ d, version: appVersion(), serverScript, env: process.env, out });
+    if (command === "status") return statusCommand({ d, out });
+    return stopCommand({ d, force: rest.includes("--force"), launcherPath: join(dirname(dirname(serverScript)), "bin", "cfv"), out });
   }
   console.error(`code-flow-viewer 오류: 알 수 없는 명령입니다: ${command ?? ""}`);
   return 1;

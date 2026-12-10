@@ -15,7 +15,7 @@ export interface DataDir {
   serverLog: string;
 }
 
-/** The caller passes the home directory; only the CLI entry reads os.homedir() (R1). */
+/** The caller passes the home directory; only the CLI entry reads the OS home directory (R1). */
 export function dataDirPaths(home: string): DataDir {
   const root = join(home, ".code-flow-viewer");
   const inbox = join(root, "inbox");
