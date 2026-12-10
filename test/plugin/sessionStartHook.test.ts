@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { makeTestHome, type TestHome } from "../helpers/testHome";
 import { runProcess } from "../helpers/proc";
@@ -161,6 +162,28 @@ it("writes nothing outside workspaces, for prefix look-alikes, or without a data
   expect(readdirSync(inbox)).toEqual([]);
   rmSync(dataRoot, { recursive: true });
   expect((await hook(`${ws}/api`)).code).toBe(0);
+  expect(existsSync(dataRoot)).toBe(false);
+});
+
+it("reads all of stdin before anything else, even without a data folder (W7)", async () => {
+  rmSync(dataRoot, { recursive: true });
+  const child = spawn("/bin/sh", [`${process.cwd()}/plugin/hooks/session-start.sh`], {
+    env: { ...t.env, CLAUDE_PROJECT_DIR: `${ws}/api` },
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  let stdout = "";
+  child.stdout.on("data", (b: Buffer) => (stdout += b));
+  let stdinError: string | null = null;
+  // The writer must see its whole input taken: no EPIPE from a hook that exited without reading it.
+  const written = new Promise<boolean>((resolve) => {
+    child.stdin.on("finish", () => resolve(true));
+    child.stdin.on("error", (e: NodeJS.ErrnoException) => { stdinError = e.code ?? e.message; resolve(false); });
+  });
+  child.stdin.end(Buffer.alloc(1 << 20, "{")); // 1 MB: far more than a pipe holds
+  const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
+  const allWritten = await written;
+  expect([code, stdout, stdinError]).toEqual([0, "", null]);
+  expect(allWritten).toBe(true);
   expect(existsSync(dataRoot)).toBe(false);
 });
 

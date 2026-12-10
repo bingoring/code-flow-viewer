@@ -4,11 +4,13 @@
 exec >/dev/null 2>&1
 
 main() {
+  # W7: read all of stdin first, so the writer never sees a closed pipe whatever happens next
+  input=$(cat) || return 0
+
   data="$HOME/.code-flow-viewer"
   [ -f "$data/workspaces" ] && [ -d "$data/inbox" ] || return 0
   command -v git >/dev/null || return 0
 
-  input=$(cat) || return 0
   # trim surrounding whitespace; anything else invalid is left to the server (R35)
   while :; do case "$input" in [[:space:]]*) input=${input#?} ;; *) break ;; esac; done
   while :; do case "$input" in *[[:space:]]) input=${input%?} ;; *) break ;; esac; done
