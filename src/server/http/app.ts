@@ -181,8 +181,8 @@ export function buildApp(deps: AppDeps): App {
     return { stopping: true };
   });
 
-  // R16, R18
-  app.get("/open", async (request, reply) => {
+  // R16, R17, R18: GET only, so a HEAD that previews the link cannot use up the token (HEAD is 404).
+  app.get("/open", { exposeHeadRoute: false }, async (request, reply) => {
     const token = (request.query as { token?: unknown }).token;
     if (typeof token !== "string" || !deps.tokens.consume(token)) {
       return reply.code(401).header("content-type", HTML).send(OPEN_EXPIRED);

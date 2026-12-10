@@ -63,6 +63,18 @@ describe("buildApp", () => {
     expect(again.body).toContain("/code-flow-viewer:open");
   });
 
+  it("R17 /open is GET only: HEAD is 404 and leaves the token unused", async () => {
+    const app = buildApp(deps);
+    const token = new URL((await app.inject({ method: "POST", url: "/cli/open-token", headers: { ...HOST, "x-cfv-key": KEY } })).json().url).searchParams.get("token")!;
+    const head = await app.inject({ method: "HEAD", url: `/open?token=${token}`, headers: HOST });
+    expect(head.statusCode).toBe(404);
+    expect(head.headers["set-cookie"]).toBeUndefined();
+    expect(head.headers["content-security-policy"]).toBe("default-src 'self'");
+    const get = await app.inject({ url: `/open?token=${token}`, headers: HOST });
+    expect(get.statusCode).toBe(303);
+    expect((await app.inject({ method: "HEAD", url: "/", headers: { ...HOST, cookie: String(get.headers["set-cookie"]).split(";")[0]! } })).statusCode).toBe(200);
+  });
+
   it("R19 requires the cookie elsewhere", async () => {
     const app = buildApp(deps);
     expect((await app.inject({ url: "/", headers: HOST })).statusCode).toBe(401);
