@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { makeTestHome, type TestHome } from "../helpers/testHome";
 import { runProcess } from "../helpers/proc";
 import { SessionStartEventFileSchema } from "../../src/server/inbox";
@@ -23,13 +23,17 @@ async function mkRepo(dir: string, branch: string, commit = true): Promise<void>
   if (commit) await git(dir, ["commit", "-q", "--allow-empty", "-m", "c1"]);
 }
 
-function hook(projectDir?: string, cwd?: string) {
+const HOOK_INPUT = '{"session_id":"s1","source":"startup"}';
+
+function hook(projectDir?: string, cwd?: string, input: string = HOOK_INPUT, env: NodeJS.ProcessEnv = t.env) {
   return runProcess("/bin/sh", [`${process.cwd()}/plugin/hooks/session-start.sh`], {
-    env: projectDir ? { ...t.env, CLAUDE_PROJECT_DIR: projectDir } : t.env,
+    env: projectDir ? { ...env, CLAUDE_PROJECT_DIR: projectDir } : env,
     cwd,
-    input: '{"session_id":"s1","source":"startup"}',
+    input,
   });
 }
+
+const inboxFiles = () => readdirSync(inbox).filter((f) => f !== "rejected");
 
 function onlyEvent() {
   const files = readdirSync(inbox).filter((f) => f.endsWith(".json"));
@@ -55,7 +59,7 @@ afterEach(() => t.cleanup());
 it("writes one event for the matching workspace, skipping non-git folders and empty repos (R36)", async () => {
   const r = await hook(`${ws}/api`);
   expect([r.code, r.stdout, r.stderr]).toEqual([0, "", ""]);
-  expect(readdirSync(inbox).filter((f) => f !== "rejected")[0]).toMatch(/^session-start-\d+-\d+\.json$/);
+  expect(readdirSync(inbox)[0]).toMatch(/^session-start-\d+-\d+\.json$/);
   const ev = onlyEvent();
   expect(ev).toMatchObject({ workspace: ws, cwd: `${ws}/api`, hookInput: { session_id: "s1" } });
   expect(ev.repos.map((x) => [x.path, x.branch]).sort()).toEqual([[`${ws}/api`, "main"], [`${ws}/web`, "feature/x"]]);
@@ -78,6 +82,71 @@ it("escapes quotes and backslashes, and skips paths with control characters", as
   expect(paths.some((p) => p.includes("\n"))).toBe(false);
 });
 
+it("skips repos whose names contain a tab, CR or DEL", async () => {
+  for (const n of ["t\tb", "c\rr", "d\x7fl"]) await mkRepo(`${ws}/${n}`, "main");
+  expect((await hook(`${ws}/api`)).code).toBe(0);
+  expect(onlyEvent().repos.map((x) => x.path).sort()).toEqual([`${ws}/api`, `${ws}/web`]);
+});
+
+it("still writes a valid event when jq is not on PATH (R36)", async () => {
+  const bin = `${t.home}/tool-bin`;
+  mkdirSync(bin);
+  for (const tool of ["git", "sed", "grep", "cat", "date", "mv", "rm", "mkdir", "dirname", "env"]) {
+    for (const d of ["/usr/bin", "/bin"]) {
+      if (existsSync(`${d}/${tool}`)) {
+        symlinkSync(`${d}/${tool}`, `${bin}/${tool}`);
+        break;
+      }
+    }
+  }
+  const env = { ...t.env, PATH: bin };
+  expect(existsSync(`${bin}/jq`)).toBe(false);
+  const r = await hook(`${ws}/api`, undefined, HOOK_INPUT, env);
+  expect([r.code, r.stdout, r.stderr]).toEqual([0, "", ""]);
+  expect(onlyEvent()).toMatchObject({ workspace: ws, hookInput: { session_id: "s1", source: "startup" } });
+});
+
+it("writes nothing for empty stdin or stdin that is not an object", async () => {
+  for (const input of ["", "  \n", "not json", "[1]", '{"session_id":"s1"', 'x{"session_id":"s1"}']) {
+    expect((await hook(`${ws}/api`, undefined, input)).code).toBe(0);
+  }
+  expect(inboxFiles()).toEqual([]);
+});
+
+it("keeps stdin as-is when it is a padded object", async () => {
+  expect((await hook(`${ws}/api`, undefined, '\n  {"session_id":"s1"}  \n')).code).toBe(0);
+  expect(onlyEvent().hookInput).toEqual({ session_id: "s1" });
+});
+
+it("writes nothing when the data folder exists but workspaces does not", async () => {
+  rmSync(`${dataRoot}/workspaces`);
+  expect((await hook(`${ws}/api`)).code).toBe(0);
+  expect(readdirSync(inbox)).toEqual([]);
+});
+
+it("counts W itself as a repo and reports a detached HEAD with an empty branch", async () => {
+  const w = `${t.home}/solo`;
+  await mkRepo(w, "main");
+  await git(w, ["checkout", "-q", "--detach"]);
+  writeFileSync(`${dataRoot}/workspaces`, `${w}\n`);
+  expect((await hook(w)).code).toBe(0);
+  expect(onlyEvent().repos).toMatchObject([{ path: w, branch: "" }]);
+});
+
+it("matches a workspaces line with a trailing slash and CRLF", async () => {
+  writeFileSync(`${dataRoot}/workspaces`, `${ws}/\r\n`);
+  expect((await hook(`${ws}/api`)).code).toBe(0);
+  expect(onlyEvent().workspace).toBe(ws);
+});
+
+it("does not report an enclosing repo's HEAD for a broken .git subfolder", async () => {
+  await mkRepo(ws, "main");
+  mkdirSync(`${ws}/broken`);
+  mkdirSync(`${ws}/broken/.git`);
+  expect((await hook(`${ws}/api`)).code).toBe(0);
+  expect(onlyEvent().repos.map((x) => x.path)).not.toContain(`${ws}/broken`);
+});
+
 it("handles a workspace path with spaces", async () => {
   const w = `${t.home}/my ws`;
   await mkRepo(`${w}/a`, "main");
@@ -89,7 +158,7 @@ it("handles a workspace path with spaces", async () => {
 it("writes nothing outside workspaces, for prefix look-alikes, or without a data folder", async () => {
   expect((await hook("/tmp/elsewhere")).code).toBe(0);
   expect((await hook(`${ws}2/api`)).code).toBe(0);
-  expect(readdirSync(inbox)).toEqual(["rejected"].filter((n) => existsSync(`${inbox}/${n}`)));
+  expect(readdirSync(inbox)).toEqual([]);
   rmSync(dataRoot, { recursive: true });
   expect((await hook(`${ws}/api`)).code).toBe(0);
   expect(existsSync(dataRoot)).toBe(false);

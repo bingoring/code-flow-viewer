@@ -52,3 +52,16 @@ describe("launcher", () => {
     expect(r.stdout).toContain("Node.js 24 이상이 필요합니다");
   });
 });
+
+describe("launcher paths", () => {
+  it("finds nvm node when HOME has a space, and ignores CDPATH", async () => {
+    const home = `${t.home}/my home`;
+    fakeNode(`${home}/.nvm/versions/node/v24.1.0/bin`, 24, "v24.1.0");
+    writeFileSync(`${root}/dist/server.mjs`, "");
+    const r = await runProcess("/bin/sh", ["bin/cfv", "open"], {
+      env: { ...t.env, HOME: home, PATH: "/usr/bin:/bin", CDPATH: `${t.home}:/` },
+      cwd: root,
+    });
+    expect(r.stdout.trim()).toBe(`v24.1.0 ${root}/dist/server.mjs open`);
+  });
+});

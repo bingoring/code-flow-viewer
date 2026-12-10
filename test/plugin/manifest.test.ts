@@ -7,7 +7,7 @@ it("keeps plugin files consistent (R36, R39)", () => {
   expect(json(".claude-plugin/marketplace.json").plugins[0]).toMatchObject({ name: "code-flow-viewer", source: "./plugin" });
   const hook = json("plugin/hooks/hooks.json").hooks.SessionStart[0];
   expect(hook.matcher).toBe("startup");
-  expect(hook.hooks[0]).toMatchObject({ type: "command", async: true, command: '"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh"' });
+  expect(hook.hooks[0]).toMatchObject({ type: "command", async: true, timeout: 30, command: '"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.sh"' });
   for (const cmd of ["open", "stop"]) {
     const md = readFileSync(`plugin/skills/${cmd}/SKILL.md`, "utf8");
     expect(md).toContain("disable-model-invocation: true");

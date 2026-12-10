@@ -1,6 +1,6 @@
 #!/bin/sh
 # Launcher: finds Node 24+ and runs the bundled server CLI (R37).
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 
 node_ok() {
   [ -x "$1" ] || return 1
@@ -14,9 +14,13 @@ node_ok() {
 find_node() {
   cand=$(command -v node 2>/dev/null)
   if [ -n "$cand" ] && node_ok "$cand"; then echo "$cand"; return 0; fi
-  for cand in $(ls -d "$HOME"/.nvm/versions/node/v*/bin/node 2>/dev/null | sort -V -r) /opt/homebrew/bin/node /usr/local/bin/node; do
+  while IFS= read -r cand; do
     if node_ok "$cand"; then echo "$cand"; return 0; fi
-  done
+  done <<LIST
+$(ls -d "$HOME"/.nvm/versions/node/v*/bin/node 2>/dev/null | sort -V -r)
+/opt/homebrew/bin/node
+/usr/local/bin/node
+LIST
   return 1
 }
 
