@@ -78,9 +78,11 @@ export function buildApp(deps: AppDeps): App {
   const release = (request: FastifyRequest): void => {
     if (open.delete(request)) inFlight--;
   };
-  app.addHook("onRequest", async (request) => {
+  app.addHook("onRequest", async (request, reply) => {
     open.add(request);
     inFlight++;
+    // A client that aborts after its body was fully read triggers neither onResponse nor onRequestAbort.
+    reply.raw.once("close", () => release(request));
   });
   app.addHook("onResponse", async (request) => release(request));
   app.addHook("onRequestAbort", async (request) => release(request));

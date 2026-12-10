@@ -149,3 +149,27 @@ describe("fixed bodies and headers (R21, R34)", () => {
     }
   });
 });
+
+describe("in-flight counter (R11)", () => {
+  it("returns to 0 when a client aborts after sending a full body while the handler runs", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let entered!: () => void;
+    const inHandler = new Promise<void>((r) => (entered = r));
+    deps.probe = { run: async () => { entered(); await gate; return { startedAt: "", finishedAt: "", claudePath: null, claudeVersion: null, outcome: "ok", detail: null, durationMs: 0, toolCalls: 0 }; } };
+    await start(deps);
+    const cookie = `cfv_session=${deps.sessions.create()}`;
+    const ac = new AbortController();
+    const req = fetch(`http://127.0.0.1:${port}/api/analyzer/probe`, {
+      method: "POST", body: "{}", signal: ac.signal,
+      headers: { cookie, origin: `http://127.0.0.1:${port}`, "content-type": "application/json" },
+    }).catch(() => {});
+    await inHandler;
+    expect(app.inFlight()).toBe(1);
+    ac.abort(); await req;
+    await new Promise((r) => setTimeout(r, 50));
+    release();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(app.inFlight()).toBe(0);
+  });
+});

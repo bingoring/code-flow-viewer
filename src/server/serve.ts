@@ -75,6 +75,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
           // (half-sent and idle keep-alive connections never reach the pipeline, so they close at once).
           let closed = false;
           const closing = app.close().finally(() => (closed = true));
+          closing.catch(() => {}); // the await below reports it; this keeps it handled while the loop runs
           const deadline = Date.now() + STOP_WAIT_MS;
           while (!closed && app.inFlight() > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
           app.server.closeAllConnections();
