@@ -291,7 +291,7 @@ git push
 **Interfaces:**
 - Produces:
   - `ServerInfoSchema`(Zod), `type ServerInfo`, `readServerInfo(file: string): ServerInfo | null`, `writeServerInfo(file: string, info: ServerInfo): void`, `removeServerInfoIfOwned(file: string, instanceId: string): boolean`
-  - `withStartLock<T>(lockDir: string, fn: () => Promise<T>, opts?: { waitMs?: number; staleMs?: number; orphanMs?: number; pollMs?: number }): Promise<T>`(기본 15000, 30000, 5000, 100), `class StartLockTimeoutError extends Error`
+  - `withStartLock<T>(lockDir: string, fn: () => Promise<T>, opts?: { waitMs?: number; staleMs?: number; pollMs?: number }): Promise<T>`(기본 15000, 30000, 100), `class StartLockTimeoutError extends Error`
 
 - [ ] **Step 1: 실패하는 테스트를 쓴다**
 
@@ -338,7 +338,7 @@ describe("serverInfo (R9)", () => {
 ```ts
 // test/server/startLock.test.ts
 import { describe, it, expect } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { withStartLock, StartLockTimeoutError } from "../../src/server/lifecycle/startLock";
@@ -358,14 +358,11 @@ describe("startLock (R5)", () => {
     expect(readdirSync(dirname(l))).toEqual([]);   // 임시 폴더와 stale 폴더가 남지 않는다
   });
 
-  it("does not take over a fresh lock folder without owner", async () => {
-    const l = lockDir(); mkdirSync(l);
-    await expect(withStartLock(l, async () => "x", { waitMs: 300 })).rejects.toBeInstanceOf(StartLockTimeoutError);
-  });
-
-  it("takes over a lock folder without owner older than orphanMs", async () => {
-    const l = lockDir(); mkdirSync(l); const old = new Date(Date.now() - 10_000); utimesSync(l, old, old);
-    await expect(withStartLock(l, async () => "ok", { waitMs: 500 })).resolves.toBe("ok");
+  it("takes over an empty lock folder and one whose owner is unreadable", async () => {
+    const empty = lockDir(); mkdirSync(empty);
+    await expect(withStartLock(empty, async () => "ok", { waitMs: 500 })).resolves.toBe("ok");
+    const junk = lockDir(); mkdirSync(junk); writeFileSync(join(junk, "owner"), "garbage");
+    await expect(withStartLock(junk, async () => "ok", { waitMs: 500 })).resolves.toBe("ok");
   });
 
   it("takes over a lock whose owner process is dead", async () => {
@@ -1047,7 +1044,7 @@ import { startServer } from "../../src/server/serve";
 
 let bundle: string; let t: TestHome; let d: DataDir; let child: ChildProcess | undefined; let stdout = "";
 beforeAll(async () => { bundle = await buildServerBundle(mkdtempSync(join(tmpdir(), "cfv-b1-")), "20261210000001", { web: true }); });
-afterEach(async () => { child?.kill("SIGKILL"); await killAll({ pattern: bundle }); t?.cleanup(); });
+afterEach(async () => { child?.kill("SIGKILL"); await killAll({ pattern: bundle }); if (t) await killAll({ pattern: t.home }); t?.cleanup(); });
 const sessionStart = (id: string) => JSON.stringify({ v: 1, type: "session-start", at: "2026-12-10T00:00:00Z", workspace: "/w", cwd: "/w", hookInput: { session_id: id }, repos: [] });
 
 async function start(existing?: TestHome) {
@@ -1170,7 +1167,7 @@ git push
 
 - [ ] **Step 1: 실패하는 테스트를 쓴다**
 
-테스트는 `beforeAll`에서 작업 7의 `buildServerBundle`로 빌드 id가 다른 묶음 두 개(`b1`은 `20261210000001`, `b2`는 `20261210000002`, 둘 다 `{ web: true }`)를 만들고, `runProcess(process.execPath, [bundle, "open"], { env })`로 런처 대신 묶음을 직접 부른다. `beforeEach`는 `t = makeTestHome()`, `installFakeClaude(t)`, `d = dataDirPaths(t.home)`, `ensureDataDir(d)`이다. `afterEach`는 `killAll({ pattern: b1 })`, `killAll({ pattern: b2 })`로 테스트가 띄운 서버와 분석기를 모두 끝낸 뒤 `t.cleanup()`한다.
+테스트는 `beforeAll`에서 작업 7의 `buildServerBundle`로 빌드 id가 다른 묶음 두 개(`b1`은 `20261210000001`, `b2`는 `20261210000002`, 둘 다 `{ web: true }`)를 만들고, `runProcess(process.execPath, [bundle, "open"], { env })`로 런처 대신 묶음을 직접 부른다. `beforeEach`는 `t = makeTestHome()`, `installFakeClaude(t)`, `d = dataDirPaths(t.home)`, `ensureDataDir(d)`이다. `afterEach`는 `killAll({ pattern: b1 })`, `killAll({ pattern: b2 })`로 테스트가 띄운 서버를, `killAll({ pattern: t.home })`으로 가짜 `claude`(경로가 임시 HOME 아래다)를 끝낸 뒤 `t.cleanup()`한다.
 
 ```ts
 // test/integration/openStop.test.ts (요지)

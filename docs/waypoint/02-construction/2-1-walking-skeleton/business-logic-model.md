@@ -114,12 +114,11 @@ me = random hex
 loop:
   tmp = startLock + "." + pid + "." + random hex
   mkdir(tmp); write tmp/owner "<pid> <now ms> <me>"
-  try rename(tmp, startLock) → return release
+  try rename(tmp, startLock) → return release   // 빈 startLock 폴더는 rename이 덮어쓴다
   catch (EEXIST, ENOTEMPTY):
     rm -rf tmp
     seen = read startLock/owner
-    stale = seen ? (!alive(seen.pid) or now - seen.ms > 30s)
-                 : (now - mtime(startLock) > 5s)        // owner를 읽지 못한 잠금
+    stale = seen == null or !alive(seen.pid) or now - seen.ms > 30s   // seen: owner를 읽고 형식을 확인한 값
     if stale:
       moved = startLock + ".stale." + pid + "." + random hex
       try rename(startLock, moved) catch ENOENT: continue   // 다른 쪽이 먼저 치웠다
@@ -138,7 +137,7 @@ if call.signal?.aborted: return cancelled (프로세스를 띄우지 않는다)
 child = spawn(claudePath, buildClaudeArgs(call), { cwd, env: allowlistedEnv(env), detached: true, stdio: pipe })
 child.on("error", e → finish("process_exit", e.code))        // ENOENT, EACCES
 child.stdin.on("error", e → finish("process_exit", e.code))  // EPIPE
-call.onSpawn?.(child.pid)
+if child.pid: call.onSpawn?.(child.pid)                     // spawn이 실패하면 pid가 없다
 child.stdin.end(call.prompt)
 state = { sawInit: false, result: null, toolCalls: 0, stderrTail: "" (마지막 4KB) }
 timer = setTimeout(timeoutMs → finish("timeout"))
@@ -157,7 +156,7 @@ on child close(code, signal):
     ok = result.subtype == "success" and result.is_error != true and "structured_output" in result
     ok ? success : finish("schema_mismatch", subtype + result 앞 200자)
   else finish("process_exit", code/signal + stderrTail 마지막 500자)
-finish(failure) = 처음 한 번만: 타이머와 abort 리스너 해제, 그룹이 살아 있으면 killGroup(R31), outcome 확정
+finish(failure) = 처음 한 번만: 타이머와 abort 리스너 해제, pid가 있고 그룹이 살아 있으면 killGroup(R31), outcome 확정
 ```
 
 `ProbeRunner.run()`은 첫 `await` 전에 `running`을 참으로 바꾸고 AbortController를 만든다. `cancel()`은 그 컨트롤러를 중단한다. `claudeVersion`을 기다린 뒤에도 중단되었는지 먼저 보고, 중단되었으면 `runClaude`를 부르지 않고 `cancelled`를 기록한다.
@@ -196,12 +195,12 @@ for name in sort(readdir(inbox)) where name ends with ".json":
 
 ```
 오너 ─ /code-flow-viewer:open ─▶ Claude Code(스킬 셸 실행) ─▶ bin/cfv(sh) ─▶ node server.mjs open
-  open ─ mkdir start.lock
+  open ─ start.lock 잡기(R5)
   open ─ GET /cli/health (x-cfv-key) ─▶ 옛 서버(있으면)
   open ─ spawn detached: node server.mjs serve (env 허용 목록, stdout/stderr → logs/server.log)
         serve ─ DB·마이그레이션 ─ 복구 ─ 화면 파일 ─ listen ─ server.json
   open ─ server.json의 pid 확인, GET /cli/health
-  open ─ rmdir start.lock
+  open ─ start.lock 풀기
   open ─ POST /cli/open-token ─▶ serve ─ { url }
   open ─ stdout "code-flow-viewer 화면: <url>" ─▶ 스킬 내용 ─▶ Claude가 오너에게 주소를 보인다
 오너 ─ 주소 열기 ─▶ GET /open?token ─▶ 303 + Set-Cookie ─▶ GET / ─▶ GET /api/status
