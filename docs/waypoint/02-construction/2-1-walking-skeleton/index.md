@@ -81,12 +81,12 @@ updated: 2026-12-10
 | HTTP | `src/server/http/security.ts`, `openTokens.ts`, `webAssets.ts`, `app.ts` | 보안 검사, 열기 토큰과 화면 세션, 화면 파일, 라우트 | 분석기, 서버 정보 |
 | 서버 본체 | `src/server/serve.ts` | 조립, 포트 잡기, `server.json`, 주기 작업, 멈춤 | 위 전부 |
 | 런처 명령 | `src/server/cli/main.ts`, `client.ts`, `spawnServer.ts`, `open.ts`, `stop.ts`, `status.ts` | 하위 명령 나누기, 서버에 묻기, 떼어 띄우기, 열기·멈춤·상태 | 서버 정보, 시작 잠금 |
-| 화면 | `src/web/index.html`, `main.tsx`, `App.tsx`, `api.ts`, `app.css` | 자리표시 상태 화면 | API 타입 |
+| 화면 | `src/web/index.html`, `main.tsx`, `App.tsx`, `api.ts`, `format.ts`, `app.css`, `tsconfig.json` | 자리표시 상태 화면 | API 타입 |
 | 빌드 | `scripts/build.mjs`, `vite.config.ts` | `plugin/dist/server.mjs`와 `plugin/dist/web/` | esbuild, vite |
 | 검사 | `scripts/check` | 타입 검사, 테스트, 빌드, 플러그인 검증 | |
 | 플러그인 | `plugin/.claude-plugin/plugin.json`, `plugin/bin/cfv`, `plugin/hooks/hooks.json`, `plugin/hooks/session-start.sh`, `plugin/skills/open/SKILL.md`, `plugin/skills/stop/SKILL.md` | 플러그인 구성 | `plugin/dist/` |
 | 마켓플레이스 | `.claude-plugin/marketplace.json` | 로컬 경로 설치 | |
-| 테스트 | `test/**`, `test/fixtures/fake-claude/claude`, `test/helpers/testHome.ts`, `test/globalSetup.ts` | 단위, 통합, 플러그인 스크립트 시험 | |
+| 테스트 | `test/**`, `test/fixtures/fake-claude/claude`, `test/helpers/testHome.ts`, `proc.ts`, `wait.ts`, `fakeClaude.ts`, `bundle.ts` | 단위, 통합, 플러그인 스크립트 시험. 통합 시험은 파일마다 `bundle.ts`로 빌드 id가 다른 서버 묶음을 만든다 | |
 
 레포 구조는 architecture §11을 이대로 확정한다. `src/web/`은 Vite의 루트이고, `plugin/dist/`는 gitignore한다.
 
