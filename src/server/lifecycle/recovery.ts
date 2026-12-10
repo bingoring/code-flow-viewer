@@ -2,7 +2,7 @@ import { readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { DataDir } from "../dataDir";
-import { ingestInbox, type IngestResult } from "../inbox";
+import { errorCodeOf, ingestInbox, type IngestResult } from "../inbox";
 
 /** Start-time recovery (R13): empty runs/, then ingest the inbox. */
 export function recoverOnStart(
@@ -19,5 +19,12 @@ export function recoverOnStart(
       log(`recovery could not remove runs/${name}: ${(err as Error).message}`);
     }
   }
-  return { clearedRuns, inbox: ingestInbox(d, db, { log }) };
+  // R13: a failure is logged and start-up goes on; ingestInbox already isolates each file (R35).
+  let inbox: IngestResult = { inserted: 0, duplicates: 0, rejected: 0 };
+  try {
+    inbox = ingestInbox(d, db, { log });
+  } catch (err) {
+    log(`recovery could not read the inbox: ${errorCodeOf(err)}`);
+  }
+  return { clearedRuns, inbox };
 }

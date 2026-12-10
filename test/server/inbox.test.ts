@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scratch } from "../helpers/scratch";
 import { dataDirPaths, ensureDataDir } from "../../src/server/dataDir";
@@ -39,6 +39,32 @@ describe("ingestInbox (R35)", () => {
     expect(ingestInbox(d, db, { log: (l) => lines.push(l) }).rejected).toBe(1);
     expect(readdirSync(d.inboxRejected)).toHaveLength(2);
     expect(lines).toEqual(["inbox rejected session-start-1-1.json"]);
+  });
+
+  it("does not treat a file that vanished before it was deleted as an error (two servers overlapping)", () => {
+    const { d, db } = setup();
+    const file = join(d.inbox, "session-start-1-1.json");
+    writeFileSync(file, event("/w"));
+    const lines: string[] = [];
+    // now() runs after the file was parsed and before it is deleted: another server takes it there.
+    const now = () => { rmSync(file, { force: true }); return new Date("2026-01-02T03:04:05.000Z"); };
+    expect(ingestInbox(d, db, { now, log: (l) => lines.push(l) })).toEqual({ inserted: 1, duplicates: 0, rejected: 0 });
+    expect(lines).toEqual([]);
+  });
+
+  it("logs one line for a file it cannot move to an unwritable rejected/ and goes on with later files", () => {
+    const { d, db } = setup();
+    writeFileSync(join(d.inbox, "session-start-1-1.json"), "{broken");
+    writeFileSync(join(d.inbox, "session-start-2-1.json"), event("/w"));
+    chmodSync(d.inboxRejected, 0o500);
+    const lines: string[] = [];
+    try {
+      expect(ingestInbox(d, db, { log: (l) => lines.push(l) })).toEqual({ inserted: 1, duplicates: 0, rejected: 0 });
+    } finally {
+      chmodSync(d.inboxRejected, 0o700);
+    }
+    expect(lines).toEqual(["inbox could not process session-start-1-1.json: EACCES"]);
+    expect(readdirSync(d.inbox).filter((n) => n.endsWith(".json"))).toEqual(["session-start-1-1.json"]);
   });
 
   it("accepts 64-hex heads and uses the injected clock as received_at", () => {
