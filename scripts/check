@@ -1,0 +1,6 @@
+set -eu
+cd "$(dirname "$0")/.."
+echo "== typecheck"
+pnpm -s typecheck
+echo "== test"
+pnpm -s test
