@@ -1,11 +1,20 @@
-import { describe, it, expect } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { afterEach, describe, it, expect } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { withStartLock, StartLockTimeoutError } from "../../src/server/lifecycle/startLock";
 
-const lockDir = () => join(mkdtempSync(join(tmpdir(), "cfv-lock-")), "start.lock");
+const made: string[] = [];
+const lockDir = () => {
+  const d = mkdtempSync(join(tmpdir(), "cfv-lock-"));
+  made.push(d);
+  return join(d, "start.lock");
+};
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+afterEach(() => {
+  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
+});
 
 describe("startLock (R5)", () => {
   it("serializes concurrent holders and releases after fn, even on throw", async () => {
@@ -36,9 +45,19 @@ describe("startLock (R5)", () => {
     await expect(withStartLock(l, async () => "ok", { waitMs: 500 })).resolves.toBe("ok");
   });
 
-  it("takes over a lock folder with junk but no owner file", async () => {
+  it("does not take over a fresh lock folder that has no owner file", async () => {
     const l = lockDir(); mkdirSync(l); writeFileSync(join(l, "junk"), "x");
-    await expect(withStartLock(l, async () => "ok", { waitMs: 500 })).resolves.toBe("ok");
+    await expect(withStartLock(l, async () => "ok", { waitMs: 300 })).rejects.toBeInstanceOf(StartLockTimeoutError);
+    expect(readdirSync(l)).toEqual(["junk"]);       // a lock that may be live is left alone
+    expect(readdirSync(dirname(l))).toEqual(["start.lock"]);
+  });
+
+  it("takes over a lock folder with no owner file once its mtime is older than staleMs", async () => {
+    const l = lockDir(); mkdirSync(l); writeFileSync(join(l, "junk"), "x");
+    const old = (Date.now() - 5000) / 1000;
+    utimesSync(l, old, old);                          // after writing junk, which bumps the mtime
+    await expect(withStartLock(l, async () => "ok", { waitMs: 300, staleMs: 1000 })).resolves.toBe("ok");
+    expect(readdirSync(dirname(l))).toEqual([]);
   });
 
   it("releases only its own lock", async () => {

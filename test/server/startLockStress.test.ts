@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { spawn } from "node:child_process";
 import { readdirSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../helpers/testHome";
 import { killAll } from "../helpers/proc";
 
 const worker = join(__dirname, "../fixtures/startLockWorker.mjs");
+// More workers than cores, so lock handoffs interleave with preemption (5 workers did not expose R5 bugs).
+const WORKERS = Math.min(24, Math.max(8, 2 * availableParallelism()));
 const pids: number[] = [];
 let t: TestHome | undefined;
 
@@ -20,7 +23,7 @@ describe("startLock across processes (R5)", () => {
     t = makeTestHome();
     const lock = join(t.home, "start.lock");
     const holder = join(t.home, "holder");
-    const runs = Array.from({ length: 5 }, () =>
+    const runs = Array.from({ length: WORKERS }, () =>
       new Promise<{ code: number | null; out: string; err: string }>((resolve, reject) => {
         const c = spawn(process.execPath, [worker, lock, holder, "2000"], { env: t!.env, stdio: ["ignore", "pipe", "pipe"] });
         if (c.pid) pids.push(c.pid);

@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { isAlive } from "./processAlive";
 
 export class StartLockTimeoutError extends Error {
   constructor() {
@@ -34,19 +35,26 @@ function readOwner(dir: string): Seen {
 const sameSeen = (a: Seen, b: Seen): boolean =>
   a.kind === b.kind && (a.kind === "missing" || (b.kind !== "missing" && a.raw === b.raw));
 
-function isAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
+/** lstat with bigint inodes; undefined when the path is gone. */
+const statLock = (path: string) => lstatSync(path, { bigint: true, throwIfNoEntry: false });
+
+/**
+ * Is `moved` the lock that was judged stale? Its owner must read the same; an ownerless lock must
+ * also be the same folder (inode recorded at judgment), since any two ownerless reads look alike.
+ */
+function isJudgedLock(moved: string, seen: Seen, ino: bigint | undefined): boolean {
+  if (!sameSeen(readOwner(moved), seen)) return false;
+  return seen.kind !== "missing" || (ino !== undefined && statLock(moved)?.ino === ino);
 }
 
 /**
  * Cross-process start lock (R5). The lock is a directory built under a temp name with its owner
  * file already inside, then renamed to `lockDir`; rename onto a non-empty directory fails, and
  * onto an empty one succeeds, so a half-created lock never blocks anyone.
+ *
+ * Invariant: while every owner is live and fresh, the stale branch is never entered. A missing
+ * owner alone never makes a lock stale, because live holders show one for an instant while they
+ * hand the lock over; only an ownerless folder unchanged for `staleMs` is a broken lock.
  */
 export async function withStartLock<T>(
   lockDir: string,
@@ -84,8 +92,17 @@ export async function withStartLock<T>(
       missingBefore = true; // the holder may be releasing right now: retry the acquire without sleeping
       continue;
     }
-    missingBefore = false;
-    const stale = seen.kind !== "ok" || !isAlive(seen.pid) || Date.now() - seen.ms > staleMs;
+    let stale: boolean;
+    let judgedIno: bigint | undefined;
+    if (seen.kind === "missing") {
+      // Never stale by count of misses: only an ownerless folder older than staleMs is broken.
+      const st = statLock(lockDir); // undefined: it was just released
+      judgedIno = st?.ino;
+      stale = st !== undefined && Date.now() - Number(st.mtimeMs) > staleMs;
+    } else {
+      missingBefore = false;
+      stale = seen.kind === "bad" || !isAlive(seen.pid) || Date.now() - seen.ms > staleMs;
+    }
     if (stale) {
       const moved = `${lockDir}.stale.${process.pid}.${rand()}`;
       try {
@@ -94,7 +111,7 @@ export async function withStartLock<T>(
         if ((e as NodeJS.ErrnoException).code === "ENOENT") continue; // someone else cleared it first
         throw e;
       }
-      if (sameSeen(readOwner(moved), seen)) {
+      if (isJudgedLock(moved, seen, judgedIno)) {
         rmSync(moved, { recursive: true, force: true });
       } else {
         // A fresh lock was taken in between; put it back.

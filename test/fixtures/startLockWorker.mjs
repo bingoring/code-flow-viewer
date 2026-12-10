@@ -1,6 +1,20 @@
 // Worker for the multi-process start lock test: argv = lockDir, holderDir, durationMs.
 import { mkdirSync, rmdirSync } from "node:fs";
-import { withStartLock } from "../../src/server/lifecycle/startLock.ts";
+import { registerHooks } from "node:module";
+
+// src uses extensionless relative imports (bundler resolution); let Node's type stripping find the .ts file.
+registerHooks({
+  resolve(specifier, context, next) {
+    try {
+      return next(specifier, context);
+    } catch (e) {
+      if (e?.code === "ERR_MODULE_NOT_FOUND" && /^\.{1,2}\//.test(specifier)) return next(`${specifier}.ts`, context);
+      throw e;
+    }
+  },
+});
+// Imported after the hook is registered: a static import would resolve before it.
+const { withStartLock } = await import("../../src/server/lifecycle/startLock.ts");
 
 const [lockDir, holderDir, durationMs] = process.argv.slice(2);
 const end = Date.now() + Number(durationMs);
