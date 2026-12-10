@@ -1,0 +1,31 @@
+import { chmodSync, copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { TestHome } from "./testHome";
+
+export type FakeScenario = {
+  name: "success" | "bad-init" | "no-init" | "hang" | "stubborn" | "exit1" | "no-structured" | "error-result";
+  version?: string;
+};
+
+const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "../fixtures/fake-claude/claude");
+
+export function setFakeScenario(t: TestHome, scenario: FakeScenario): void {
+  writeFileSync(join(t.home, ".fake-claude.json"), JSON.stringify(scenario));
+}
+
+/** Copies the fake claude into t.fakeBin and writes its scenario; returns its path. */
+export function installFakeClaude(t: TestHome, scenario: FakeScenario = { name: "success" }): string {
+  const dest = join(t.fakeBin, "claude");
+  copyFileSync(FIXTURE, dest);
+  chmodSync(dest, 0o755);
+  setFakeScenario(t, scenario);
+  return dest;
+}
+
+export function readFakeClaudeLast(
+  t: TestHome,
+): { argv: string[]; envKeys: string[]; stdin: string; cwd: string; pid: number; childPid?: number } | null {
+  const f = join(t.home, ".fake-claude-last.json");
+  return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : null;
+}
