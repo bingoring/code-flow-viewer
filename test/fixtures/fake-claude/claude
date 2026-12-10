@@ -9,7 +9,9 @@ const lastFile = `${home}/.fake-claude-last.json`;
 const scenario = fs.existsSync(scenarioFile) ? JSON.parse(fs.readFileSync(scenarioFile, "utf8")) : { name: "success" };
 
 if (process.argv[2] === "--version") {
-  process.stdout.write(`${scenario.version ?? "2.1.330"} (Claude Code)\n`);
+  const printVersion = () => process.stdout.write(`${scenario.version ?? "2.1.330"} (Claude Code)\n`);
+  if (scenario.versionDelayMs) setTimeout(printVersion, scenario.versionDelayMs);
+  else printVersion();
 } else {
   const INIT_OK = '{"type":"system","subtype":"init","tools":["Read","Grep","Glob","StructuredOutput"],"mcp_servers":[]}';
   const out = (...lines) => process.stdout.write(lines.join("\n") + "\n");

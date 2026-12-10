@@ -3,7 +3,7 @@ import type { AddressInfo } from "node:net";
 import { allowlistedEnv } from "./env";
 import { dataDirPaths, ensureDataDir } from "./dataDir";
 import { ProbeRunner } from "./analyzer/probe";
-import { buildApp } from "./http/app";
+import { buildApp, type App } from "./http/app";
 import { OpenTokens, WebSessions } from "./http/openTokens";
 import { loadWebAssets } from "./http/webAssets";
 import { ingestInbox } from "./inbox";
@@ -29,6 +29,7 @@ export interface RunningServer {
 
 const DEFAULT_PORT = 47310;
 const DEFAULT_INBOX_INTERVAL_MS = 5000;
+const STOP_WAIT_MS = 3000;
 
 const stdoutLog = (line: string): void => {
   process.stdout.write(`${new Date().toISOString()} ${line}\n`);
@@ -40,7 +41,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
   const d = dataDirPaths(opts.home);
   ensureDataDir(d);
   const db = openDatabase(d.db);
-  let app: ReturnType<typeof buildApp> | null = null;
+  let app: App | null = null;
   let timer: NodeJS.Timeout | null = null;
   try {
     migrate(db);
@@ -68,7 +69,17 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
           }
         };
         await step("probe", () => probe.cancel());
-        await step("http", () => app?.close());
+        await step("http", async () => {
+          if (!app) return;
+          // R11: wait up to 3s for requests in the handler pipeline, then drop every remaining socket
+          // (half-sent and idle keep-alive connections never reach the pipeline, so they close at once).
+          let closed = false;
+          const closing = app.close().finally(() => (closed = true));
+          const deadline = Date.now() + STOP_WAIT_MS;
+          while (!closed && app.inFlight() > 0 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+          app.server.closeAllConnections();
+          await closing;
+        });
         await step("timer", () => timer && clearInterval(timer));
         await step("db", () => db.close());
         await step("server.json", () => removeServerInfoIfOwned(d.serverJson, instanceId));

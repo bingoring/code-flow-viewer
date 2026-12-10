@@ -6,6 +6,8 @@ import type { TestHome } from "./testHome";
 export type FakeScenario = {
   name: "success" | "bad-init" | "no-init" | "hang" | "stubborn" | "exit1" | "no-structured" | "error-result";
   version?: string;
+  /** Delays the --version answer, to stop the server while that stage runs. */
+  versionDelayMs?: number;
 };
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "../fixtures/fake-claude/claude");

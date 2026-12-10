@@ -55,13 +55,13 @@ function classify(request: FastifyRequest): Kind {
   return "other";
 }
 
-export function buildApp(deps: AppDeps): FastifyInstance {
+export type App = FastifyInstance & { /** Requests that reached the handler pipeline and have not finished (R11). */ inFlight(): number };
+
+export function buildApp(deps: AppDeps): App {
   const app = Fastify({
     logger: false,
     // R14: requests during close must still pass the hooks.
     return503OnClosing: false,
-    // R11: close() must not wait for sockets that are idle or half-way through a request (a stuck client would hang the stop).
-    forceCloseConnections: true,
     // R14, R21, R23: Fastify answers some requests itself (bad URL); that reply skips onSend, so do it here.
     frameworkErrors: (_err, request, reply) => {
       for (const [name, value] of Object.entries(SECURITY_HEADERS)) reply.header(name, value);
@@ -71,6 +71,19 @@ export function buildApp(deps: AppDeps): FastifyInstance {
       deps.log(`${request.method} ${logPath(request.url)} ${reply.statusCode} ${Math.round(reply.elapsedTime ?? 0)}ms`);
     },
   });
+
+  // R11: count requests in the handler pipeline; each one is released exactly once (response or abort).
+  const open = new WeakSet<object>();
+  let inFlight = 0;
+  const release = (request: FastifyRequest): void => {
+    if (open.delete(request)) inFlight--;
+  };
+  app.addHook("onRequest", async (request) => {
+    open.add(request);
+    inFlight++;
+  });
+  app.addHook("onResponse", async (request) => release(request));
+  app.addHook("onRequestAbort", async (request) => release(request));
 
   app.addHook("onRequest", async (request, reply) => {
     const port = deps.port();
@@ -167,5 +180,5 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return reply.code(404).header("content-type", HTML).send(page("찾을 수 없습니다."));
   });
 
-  return app;
+  return Object.assign(app, { inFlight: () => inFlight });
 }
