@@ -24,3 +24,35 @@ export interface ProbeResult {
   durationMs: number;
   toolCalls: number;
 }
+
+// Responses of the CLI routes (architecture §8).
+export interface HealthResponse {
+  app: "code-flow-viewer";
+  version: string;
+  instanceId: string;
+  pid: number;
+  port: number;
+  startedAt: string;
+  busy: boolean;
+}
+
+export interface OpenTokenResponse {
+  url: string;
+}
+
+export interface StopResponse {
+  stopping: true;
+}
+
+// Response of GET /api/status.
+export interface StatusResponse {
+  app: string;
+  version: string;
+  instanceId: string;
+  startedAt: string;
+  dataDir: string;
+  schemaVersion: number;
+  sessionStartEvents: number;
+  probeRunning: boolean;
+  lastProbe: ProbeResult | null;
+}
