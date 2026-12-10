@@ -9,7 +9,7 @@
 | 1-1 | Context Synthesis | MERGED | | | | [1-1](01-inception/1-1-context-synthesis.md) · [PR #7](https://github.com/bingoring/code-flow-viewer/pull/7) |
 | 1-2 | Domain Model | MERGED | | | | [1-2](01-inception/1-2-domain-model.md) · [PR #8](https://github.com/bingoring/code-flow-viewer/pull/8) |
 | 1-3 | Architecture Decision ⚠️ | MERGED | | | | [1-3](01-inception/1-3-architecture-decision.md) · [PR #9](https://github.com/bingoring/code-flow-viewer/pull/9) |
-| 2-1 | Walking Skeleton | IN_PROGRESS | | 구현: 작업 1~11을 서브에이전트 방식으로 구현 | | [PR #17](https://github.com/bingoring/code-flow-viewer/pull/17) |
+| 2-1 | Walking Skeleton | AI_PROPOSED | | 결과 검토: 오너 단계(설치, 열기, 분석기 점검, 멈춤)와 결과 승인 | 오너 판정 | [PR #17](https://github.com/bingoring/code-flow-viewer/pull/17) |
 | 2-2 | Session Reader | PENDING | | | | |
 | 2-3 | Analysis Run | PENDING | | | | |
 | 2-4 | Verifier and Map | PENDING | | | | |
