@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from "vitest";
 import http from "node:http";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";
-import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../helpers/testHome";
@@ -103,6 +104,8 @@ describe("open and stop", () => {
     const info = readServerInfo(d.serverJson)!;
     void postProbe(cookie).catch(() => {});
     expect(await waitFor(async () => (await health(info))?.busy === true, 5000)).toBe(true);
+    // busy is true from the --version stage on; wait until the analyzer process itself has started.
+    expect(await waitFor(() => readFakeClaudeLast(t) !== null, 5000)).toBe(true);
     const r = await run(b2, "open");
     expect(r.stdout).toContain("분석 중이라 그대로 씁니다");
     expect(readServerInfo(d.serverJson)!.instanceId).toBe(info.instanceId);
@@ -171,5 +174,84 @@ describe("open and stop", () => {
     await run(b1, "stop");
     const log = readFileSync(d.serverLog, "utf8");
     for (const s of [info.key, cookie.split("=")[1]!, lastIssuedToken]) expect(log).not.toContain(s);
+  });
+
+  it("prints a Korean error when the data folder cannot be made (R38)", async () => {
+    rmSync(d.root, { recursive: true, force: true });
+    writeFileSync(d.root, "not a folder");
+    for (const command of ["open", "stop", "status"]) {
+      const r = await run(b1, command);
+      expect([command, r.code, r.stdout, r.stderr]).toEqual([command, 1, "code-flow-viewer 오류: 데이터 폴더를 만들지 못했습니다(EEXIST).\n", ""]);
+    }
+  });
+});
+
+describe("replacing a server of another version (R7)", () => {
+  const OLD = "0.0.1+old";
+  const oldInfo = (port: number, pid: number) => ({ app: "code-flow-viewer" as const, version: OLD, instanceId: "old", pid, port, key: "k".repeat(43), startedAt: "2026-01-01T00:00:00Z" });
+
+  it("starts a new server when the old one ends while its stop request is in flight", async () => {
+    const gonePid = spawnSync(process.execPath, ["-e", ""], { env: t.env }).pid; // a process that has ended
+    const old = http.createServer((q, s) => {
+      if (q.url === "/cli/health") {
+        s.setHeader("content-type", "application/json");
+        s.end(JSON.stringify({ app: "code-flow-viewer", version: OLD, instanceId: "old", pid: gonePid, port: 1, startedAt: "s", busy: false }));
+        return;
+      }
+      // The old server ends right here: the stop request's socket drops and nothing answers any more.
+      q.socket.destroy();
+      old.close();
+      old.closeAllConnections();
+    }).listen(0, "127.0.0.1");
+    await once(old, "listening");
+    try {
+      writeServerInfo(d.serverJson, oldInfo((old.address() as AddressInfo).port, gonePid));
+      const r = await run(b1, "open");
+      expect([r.code, r.stderr]).toEqual([0, ""]);
+      expect(r.stdout).toMatch(URL_LINE);
+      expect(readServerInfo(d.serverJson)!.instanceId).not.toBe("old");
+    } finally {
+      if (old.listening) old.close();
+    }
+  });
+
+  it("starts the new server only after the old server's process has ended", async () => {
+    const ready = join(t.home, "old-ready.json");
+    const exited = join(t.home, "old-exited");
+    const started = join(t.home, "new-started");
+    const oldScript = join(t.home, "old-server.mjs");
+    // Answers stop, stops answering health at once, but its process lingers 1.5 s before it ends.
+    writeFileSync(oldScript, `
+import http from "node:http";
+import { renameSync, writeFileSync } from "node:fs";
+const srv = http.createServer((q, s) => {
+  s.setHeader("content-type", "application/json");
+  if (q.url === "/cli/health") {
+    s.end(JSON.stringify({ app: "code-flow-viewer", version: ${JSON.stringify(OLD)}, instanceId: "old", pid: process.pid, port: srv.address().port, startedAt: "s", busy: false }));
+    return;
+  }
+  s.setHeader("connection", "close");
+  s.end('{"stopping":true}', () => {
+    srv.close();
+    srv.closeAllConnections();
+    setTimeout(() => { writeFileSync(${JSON.stringify(exited)}, String(Date.now())); process.exit(0); }, 1500);
+  });
+}).listen(0, "127.0.0.1", () => {
+  writeFileSync(${JSON.stringify(ready)} + ".tmp", JSON.stringify({ port: srv.address().port, pid: process.pid }));
+  renameSync(${JSON.stringify(ready)} + ".tmp", ${JSON.stringify(ready)});
+});
+`);
+    const newScript = join(t.home, "new-server.mjs");
+    writeFileSync(newScript, `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(started)}, String(Date.now())); process.exit(1);`);
+    spawn(process.execPath, [oldScript], { env: t.env, stdio: "ignore" });
+    expect(await waitFor(() => existsSync(ready), 5000, 20)).toBe(true);
+    const { port, pid } = JSON.parse(readFileSync(ready, "utf8")) as { port: number; pid: number };
+    writeServerInfo(d.serverJson, oldInfo(port, pid));
+    const lines: string[] = [];
+    const code = await openCommand({ d, version: "0.0.1+new", serverScript: newScript, env: t.env, out: (l) => lines.push(l) });
+    expect(code).toBe(1); // the stand-in new server exits at once
+    expect(lines[0]).toContain("서버가 시작하지 않았습니다");
+    expect(await waitFor(() => existsSync(exited), 5000, 20)).toBe(true);
+    expect(Number(readFileSync(started, "utf8"))).toBeGreaterThanOrEqual(Number(readFileSync(exited, "utf8")));
   });
 });

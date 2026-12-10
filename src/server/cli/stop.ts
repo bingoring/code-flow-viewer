@@ -1,6 +1,7 @@
 import type { DataDir } from "../dataDir";
 import { readServerInfo } from "../lifecycle/serverInfo";
 import { health, requestStop, waitUntilDown } from "./client";
+import { describeError } from "./errors";
 
 /** W3 and R38. Returns the exit code. */
 export async function stopCommand(opts: {
@@ -23,7 +24,7 @@ export async function stopCommand(opts: {
   try {
     await requestStop(info);
   } catch (err) {
-    out(`code-flow-viewer 오류: ${(err as Error).message}`);
+    out(`code-flow-viewer 오류: ${describeError(err)}`);
     return 1;
   }
   if (!(await waitUntilDown(info, 10000))) {

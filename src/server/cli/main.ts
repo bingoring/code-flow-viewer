@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { appVersion } from "../../shared/version";
 import { dataDirPaths, ensureDataDir } from "../dataDir";
 import { startServer } from "../serve";
+import { dataDirFailure } from "./errors";
 import { openCommand } from "./open";
 import { statusCommand } from "./status";
 import { stopCommand } from "./stop";
@@ -33,8 +34,14 @@ export async function main(argv: string[]): Promise<number> {
   if (command === "open" || command === "stop" || command === "status") {
     const serverScript = fileURLToPath(import.meta.url);
     const d = dataDirPaths(homedir()); // R1
-    ensureDataDir(d);
     const out = (line: string): void => void process.stdout.write(`${line}\n`);
+    try {
+      ensureDataDir(d);
+    } catch (err) {
+      // R38: e.g. ~/.code-flow-viewer is a file, or HOME cannot be written.
+      out(`code-flow-viewer 오류: ${dataDirFailure(err).message}`);
+      return 1;
+    }
     if (command === "open") return openCommand({ d, version: appVersion(), serverScript, env: process.env, out });
     if (command === "status") return statusCommand({ d, out });
     return stopCommand({ d, force: rest.includes("--force"), launcherPath: join(dirname(dirname(serverScript)), "bin", "cfv"), out });

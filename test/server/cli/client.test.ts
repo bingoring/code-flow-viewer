@@ -1,0 +1,171 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { once } from "node:events";
+import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { chmodSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { makeTestHome, type TestHome } from "../../helpers/testHome";
+import { dataDirPaths, ensureDataDir, type DataDir } from "../../../src/server/dataDir";
+import { writeServerInfo, type ServerInfo } from "../../../src/server/lifecycle/serverInfo";
+import { health, requestOpenToken, requestStop } from "../../../src/server/cli/client";
+import { openCommand } from "../../../src/server/cli/open";
+import { stopCommand } from "../../../src/server/cli/stop";
+import { spawnDetachedServer } from "../../../src/server/cli/spawnServer";
+
+const KEY = "k".repeat(43);
+const INSTANCE = "inst-1";
+
+let t: TestHome;
+let d: DataDir;
+const servers: http.Server[] = [];
+const restoreModes: string[] = [];
+
+beforeEach(() => {
+  t = makeTestHome();
+  d = dataDirPaths(t.home);
+  ensureDataDir(d);
+});
+afterEach(async () => {
+  for (const p of restoreModes.splice(0)) chmodSync(p, 0o700);
+  for (const s of servers.splice(0)) {
+    s.closeAllConnections();
+    await new Promise<void>((r) => s.close(() => r()));
+  }
+  t.cleanup();
+});
+
+type Route = (req: IncomingMessage, res: ServerResponse) => void;
+
+/** A stand-in for a running server: health answers as `version`; other paths go to `routes`. */
+async function fakeServer(opts: { version?: string; healthBody?: object; healthStatus?: number; routes?: Record<string, Route> } = {}): Promise<ServerInfo> {
+  let info!: ServerInfo;
+  const srv = http.createServer((req, res) => {
+    if (req.url === "/cli/health") {
+      res.writeHead(opts.healthStatus ?? 200, { "content-type": "application/json" });
+      res.end(JSON.stringify(opts.healthBody ?? { app: "code-flow-viewer", version: info.version, instanceId: INSTANCE, pid: info.pid, port: info.port, startedAt: info.startedAt, busy: false }));
+      return;
+    }
+    const route = opts.routes?.[req.url ?? ""];
+    if (route) return route(req, res);
+    res.writeHead(404).end();
+  });
+  servers.push(srv);
+  srv.listen(0, "127.0.0.1");
+  await once(srv, "listening");
+  info = { app: "code-flow-viewer", version: opts.version ?? "v1", instanceId: INSTANCE, pid: process.pid, port: (srv.address() as AddressInfo).port, key: KEY, startedAt: "2026-01-01T00:00:00.000Z" };
+  writeServerInfo(d.serverJson, info);
+  return info;
+}
+
+const status = (code: number): Route => (_req, res) => res.writeHead(code, { "content-type": "application/json" }).end("{}");
+const drop: Route = (req) => req.socket.destroy();
+
+/** A port that was just free: connecting to it is refused. */
+async function closedPortInfo(): Promise<ServerInfo> {
+  const srv = http.createServer().listen(0, "127.0.0.1");
+  await once(srv, "listening");
+  const port = (srv.address() as AddressInfo).port;
+  await new Promise<void>((r) => srv.close(() => r()));
+  return { app: "code-flow-viewer", version: "v1", instanceId: INSTANCE, pid: process.pid, port, key: KEY, startedAt: "2026-01-01T00:00:00.000Z" };
+}
+
+async function open(version = "v1", dataDir: DataDir = d): Promise<{ code: number; lines: string[] }> {
+  const lines: string[] = [];
+  const code = await openCommand({ d: dataDir, version, serverScript: join(t.home, "never-run.mjs"), env: t.env, out: (l) => lines.push(l) });
+  return { code, lines };
+}
+
+async function stop(): Promise<{ code: number; lines: string[] }> {
+  const lines: string[] = [];
+  const code = await stopCommand({ d, force: false, launcherPath: "/x/cfv", out: (l) => lines.push(l) });
+  return { code, lines };
+}
+
+describe("health (R6)", () => {
+  it("is a responding server only with status 200, the app name and the instanceId from server.json", async () => {
+    const good = { app: "code-flow-viewer", version: "v1", instanceId: INSTANCE, pid: 1, port: 1, startedAt: "s", busy: false };
+    let body: object = good;
+    let code = 200;
+    const s = http.createServer((_q, r) => r.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body)));
+    servers.push(s);
+    s.listen(0, "127.0.0.1");
+    await once(s, "listening");
+    const info: ServerInfo = { app: "code-flow-viewer", version: "v1", instanceId: INSTANCE, pid: process.pid, port: (s.address() as AddressInfo).port, key: KEY, startedAt: "2026-01-01T00:00:00.000Z" };
+    expect(await health(info)).toMatchObject({ instanceId: INSTANCE });
+    body = { ...good, instanceId: "someone-else" };
+    expect(await health(info)).toBeNull();
+    body = { ...good, app: "another-app" };
+    expect(await health(info)).toBeNull();
+    body = good;
+    code = 401;
+    expect(await health(info)).toBeNull();
+  });
+
+  it("treats a server with another instanceId or app as no server", async () => {
+    for (const healthBody of [
+      { app: "code-flow-viewer", version: "v1", instanceId: "someone-else", pid: 1, port: 1, startedAt: "s", busy: false },
+      { app: "another-app", version: "v1", instanceId: INSTANCE, pid: 1, port: 1, startedAt: "s", busy: false },
+    ]) {
+      let stopRequests = 0;
+      await fakeServer({ healthBody, routes: { "/cli/stop": (_q, r) => { stopRequests++; status(200)(_q, r); } } });
+      expect(await stop()).toEqual({ code: 0, lines: ["서버가 꺼져 있습니다."] });
+      expect(stopRequests).toBe(0);
+    }
+  });
+});
+
+describe("Korean error descriptions (R38)", () => {
+  it("maps request failures to the spec texts", async () => {
+    const closed = await closedPortInfo();
+    await expect(requestOpenToken(closed)).rejects.toThrow(/^서버에 연결하지 못했습니다\.$/);
+    await expect(requestStop(closed)).rejects.toThrow(/^서버에 연결하지 못했습니다\.$/);
+    const info = await fakeServer({ routes: { "/cli/open-token": status(500), "/cli/stop": status(503) } });
+    await expect(requestOpenToken(info)).rejects.toThrow(/^서버에 열기 링크를 요청하지 못했습니다\(상태 500\)\.$/);
+    await expect(requestStop(info)).rejects.toThrow(/^서버에 멈춤을 요청하지 못했습니다\(상태 503\)\.$/);
+  });
+
+  it("open prints the spec text when the open-token request fails", async () => {
+    await fakeServer({ routes: { "/cli/open-token": status(500) } });
+    expect(await open()).toEqual({ code: 1, lines: ["code-flow-viewer 오류: 서버에 열기 링크를 요청하지 못했습니다(상태 500)."] });
+    await fakeServer({ routes: { "/cli/open-token": drop } });
+    expect(await open()).toEqual({ code: 1, lines: ["code-flow-viewer 오류: 서버에 연결하지 못했습니다."] });
+  });
+
+  it("stop prints the spec text when the stop request fails", async () => {
+    await fakeServer({ routes: { "/cli/stop": status(500) } });
+    expect(await stop()).toEqual({ code: 1, lines: ["code-flow-viewer 오류: 서버에 멈춤을 요청하지 못했습니다(상태 500)."] });
+    await fakeServer({ routes: { "/cli/stop": drop } });
+    expect(await stop()).toEqual({ code: 1, lines: ["code-flow-viewer 오류: 서버에 연결하지 못했습니다."] });
+  });
+
+  it("open prints the spec text when the server process cannot be spawned", async () => {
+    // The spawn's working folder is missing: spawn reports ENOENT only through the async 'error' event.
+    const gone = { ...d, root: join(t.home, "gone") };
+    await expect(spawnDetachedServer({ serverScript: join(t.home, "never-run.mjs"), d: gone, env: t.env })).rejects.toThrow(/^서버를 띄우지 못했습니다\(ENOENT\)\.$/);
+    expect(await open("v1", gone)).toEqual({ code: 1, lines: ["code-flow-viewer 오류: 서버를 띄우지 못했습니다(ENOENT)."] });
+  });
+
+  it("open prints the spec text when the server log cannot be opened", async () => {
+    chmodSync(d.logs, 0o500);
+    restoreModes.push(d.logs);
+    expect(await open()).toEqual({ code: 1, lines: ["code-flow-viewer 오류: 서버를 띄우지 못했습니다(EACCES)."] });
+  });
+
+  it("open prints a Korean description when the start lock cannot be made in the data folder", async () => {
+    chmodSync(d.root, 0o500);
+    restoreModes.push(d.root);
+    expect(await open()).toEqual({ code: 1, lines: ["code-flow-viewer 오류: 데이터 폴더를 만들지 못했습니다(EACCES)."] });
+  });
+
+  it("never prints an English message after 'code-flow-viewer 오류:'", async () => {
+    const lines: string[] = [];
+    for (const run of [
+      async () => { await fakeServer({ routes: { "/cli/open-token": drop } }); return open(); },
+      async () => { await fakeServer({ routes: { "/cli/stop": drop } }); return stop(); },
+      async () => { rmSync(d.serverJson); return open("v1", { ...d, root: join(t.home, "gone") }); },
+    ]) lines.push(...(await run()).lines);
+    expect(lines).toHaveLength(3);
+    for (const l of lines) expect(l).toMatch(/^code-flow-viewer 오류: [가-힣]/);
+    expect(lines.join("\n")).not.toMatch(/fetch|failed|could not|status \d/);
+  });
+});
