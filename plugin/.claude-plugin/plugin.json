@@ -1,0 +1,7 @@
+{
+  "name": "code-flow-viewer",
+  "version": "0.1.0",
+  "description": "기능의 실행 흐름과 Claude Code의 디버깅 과정을 함께 보여 주는 로컬 화면",
+  "author": { "name": "bingoring" },
+  "repository": "https://github.com/bingoring/code-flow-viewer"
+}
