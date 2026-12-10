@@ -33,10 +33,10 @@ git 호출 수는 레포 후보마다 5~7번이다(`rev-parse` 두세 번, `conf
 ### W3. 세션 목록 (`GET /api/workspaces/:id/sessions`)
 
 1. 작업 폴더를 읽는다(없으면 404).
-2. 저장된 사본 가운데 작업 폴더 밖에 있는 사본의 경로를 읽는다.
+2. 등록부에서 경로 주인 목록(`owners`, R63)을 만들고, 그 가운데 이 작업 폴더의 경로(`root`와 밖 사본)를 고른다.
 3. `<HOME>/.claude/projects`에서 작업 폴더와 그 사본들의 후보 폴더를 고르고(R57), 그 안의 세션 파일을 모은다.
 4. 파일마다 색인을 새로 고친다(R62, 아래 §2.2). 다른 새로 고침이 돌고 있으면 그것이 끝난 뒤에 한다.
-5. 색인의 요약 가운데 작업 폴더에 속하는 것만 고르고(R63) 정렬해 돌려준다(R64).
+5. 색인의 요약 가운데 시작 폴더(`cwds[0]`)의 주인이 이 작업 폴더인 것만 고르고(R63) 정렬해 돌려준다(R64).
 
 ### W4. 세션 하나 읽기 (`readSession(home, sessionFile)`)
 
@@ -63,7 +63,7 @@ git 호출 수는 레포 후보마다 5~7번이다(`rev-parse` 두세 번, `conf
 
 - 인자: `--workspace <폴더>`(필수), `--limit <N>`(선택, 기본 20: 최근 세션부터 N개).
 - 할 일:
-  1. 실제 HOME으로 W3의 목록 논리를 돌린다. 색인은 앱의 `cfv.db`가 아니라 임시 폴더의 DB에 쓴다(오너의 앱 저장소를 건드리지 않는다).
+  1. 임시 폴더를 데이터 폴더로 하는 등록부(임시 DB)에 `--workspace` 하나를 등록하고(W1, W2), 그 등록부의 경로 주인 목록으로 실제 HOME에서 W3의 목록 논리를 돌린다. 다른 작업 폴더가 등록되어 있지 않으므로, 앱과 달리 오너의 다른 작업 폴더 안에 있는 사본도 밖 사본으로 본다. 색인은 앱의 `cfv.db`가 아니라 임시 폴더의 DB에 쓴다(오너의 앱 저장소를 건드리지 않는다).
   2. 세션마다 `readSession`을 부르고, SDK로 같은 세션을 읽는다: `getSessionInfo(id, { dir })`, `getSessionMessages(id, { dir })`, `listSubagents(id, { dir })`, `getSubagentMessages(id, agentId, { dir })`. `dir`은 세션의 첫 `cwd`다.
   3. 비교:
      - SDK 메시지의 `uuid` 순서가 우리가 읽은 본 세션 `user`·`assistant` 레코드의 `uuid` 순서의 부분열인가(우리 쪽이 버린 갈래와 압축 이전 레코드까지 더 갖는 것은 정상이다).
@@ -79,14 +79,24 @@ git 호출 수는 레포 후보마다 5~7번이다(`rev-parse` 두세 번, `conf
 
 ```ts
 const enc = (p: string) => p.replace(/[^A-Za-z0-9]/g, "-");
-// prefixes = [root, ...작업 폴더 밖에 있는 사본 경로]
+// prefixes = owners 가운데 이 작업 폴더의 경로(root와 밖 사본)
 function isCandidate(dirName: string, prefixes: string[]): boolean {
   if (dirName.length > 200) return true;
   return prefixes.some((p) => dirName === enc(p) || dirName.startsWith(enc(p) + "-"));
 }
 ```
 
-`enc`는 Claude Code의 규칙을 흉내 내는 필요조건일 뿐이다. 후보 폴더의 세션이 정말 작업 폴더의 것인지는 레코드의 `cwd`로 정한다(R63).
+`enc`는 Claude Code의 규칙을 흉내 내는 필요조건일 뿐이다. 후보 폴더의 세션이 정말 작업 폴더의 것인지는 시작 폴더(`cwds[0]`)의 주인으로 정한다(R63).
+
+```ts
+// owners: 등록 작업 폴더마다 root, 그리고 어느 root 안에도 없는 사본(밖 사본). 같은 경로는 id가 작은 작업 폴더의 것만 둔다
+function ownerOf(path: string, owners: { path: string; workspaceId: number }[]): number | null {
+  const hits = owners.filter((o) => isInsideOrEqual(path, o.path));
+  hits.sort((a, b) => b.path.length - a.path.length || a.workspaceId - b.workspaceId);
+  return hits[0]?.workspaceId ?? null;
+}
+// 세션의 주인 = ownerOf(cwds[0]) ?? ownerOf(await realPathOrSelf(cwds[0]))
+```
 
 ### 2.2 색인 새로 고치기 (R62)
 
@@ -94,12 +104,12 @@ function isCandidate(dirName: string, prefixes: string[]): boolean {
 for file in sessionFiles:
   st = stat(file)                                   // 실패하면 skippedFiles++
   row = index.get(file)
-  if row && row.size == st.size && row.mtime_ms == st.mtimeMs: use row.state; continue
+  if row && row.size == st.size && row.mtime_ms == trunc(st.mtimeMs): use row.state; continue
   if row && st.size >= row.offset && sha256(read(file, 0, min(4096, row.offset))) == row.prefix_sha256:
        state, offset = continueSummary(file, row.offset, row.state)
   else state, offset = continueSummary(file, 0, emptyState())
   prefix = sha256(read(file, 0, min(4096, offset)))
-  pending.push(row(file, st.size, st.mtimeMs, offset, prefix, state))
+  pending.push(row(file, st.size, trunc(st.mtimeMs), offset, prefix, state))
   if pending.length == 100: index.writeInOneTransaction(pending); pending = []
 index.writeInOneTransaction(pending)
 index.deleteRowsNotSeen(dirs, seenFiles)            // 행의 폴더 경로를 코드에서 비교한다
@@ -141,7 +151,7 @@ apply(op, content):
 ```
 
 - `unknown`이 된 뒤에도 재생을 멈추지 않는다. 뒤에 백업, `originalFile`, `Write`가 오면 다시 알게 된다.
-- 백업은 그 작업이 파일을 고치기 직전에 찍히므로 백업 시각은 그 작업의 결과 시각보다 이르다. 그래서 기준점 창의 끝을 「이 작업의 결과 시각보다 이른」으로 둔다.
+- 백업은 대개 그 작업이 파일을 고치기 직전, 작업의 호출 시각과 결과 시각 사이에 찍힌다(계획 중 실험 8: 본 세션의 첫 수정 1847건 가운데 1838건). 그래서 기준점 창의 끝을 「이 작업의 결과 시각보다 이른」으로 둔다. 결과 시각 뒤에 찍힌 v1(9건)은 그 작업이 들어간 내용이므로, R70대로 `before`로 쓰지 않고 다음 작업의 기준점으로만 쓴다.
 - v1보다 앞서 끝난 작업(대개 체크포인트에 남지 않는 서브에이전트의 수정)이 있으면 v1은 그 수정이 들어간 내용이다. 이때 v1은 `before`가 아니라, 재생 중 그 시각의 기준점으로만 쓴다. 그래서 앞선 수정을 v1 위에 두 번 적용하지 않는다.
 - `replaceFirst`는 `String.prototype.replace`에 함수를 넘겨 `$` 패턴이 해석되지 않게 한다.
 - 마지막 작업 뒤의 백업은 쓰지 않는다. 그 백업에는 세션의 수정 뒤에 셸 명령, git, 사람이 바꾼 것이 섞이고, worktree를 지운 뒤면 「파일 없음」이기 때문이다(계획 중 실험 2).

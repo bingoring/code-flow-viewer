@@ -108,7 +108,7 @@ CREATE TABLE repo_copies (
 CREATE TABLE session_index (
   file          TEXT PRIMARY KEY,
   size          INTEGER NOT NULL,
-  mtime_ms      INTEGER NOT NULL,
+  mtime_ms      INTEGER NOT NULL,   -- Math.trunc(stat.mtimeMs). STRICT라 소수는 넣을 수 없다
   offset        INTEGER NOT NULL,
   prefix_sha256 TEXT NOT NULL,
   state_json    TEXT NOT NULL,
@@ -224,7 +224,7 @@ type ReadInfo = {
 
 ```
 Workspace 1 ─< Repo 1 ─< RepoCopy
-SessionSummary ─(cwd가 root나 작업 폴더 밖 사본 안에 있음, R63)─ Workspace   (저장된 관계가 아니라 목록을 만들 때 계산한다)
+SessionSummary ─(시작 폴더 cwds[0]의 주인, R63)─ Workspace   (저장된 관계가 아니라 목록을 만들 때 계산한다)
 SessionRead ─ Instruction*, Activity*, FileEdit*
 FileEdit.activitySeqs → Activity.seq
 ```
