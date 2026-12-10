@@ -121,12 +121,16 @@ loop:
     seen = read startLock/owner                  // missing(ENOENT) | bad(읽기 실패, 필드 세 개가 아님) | {pid, ms, token}
     if seen == missing and !missingBefore:       // 막 풀리는 중일 수 있다
       missingBefore = true; continue             // 기다리지 않고 다시 잡아 본다
-    missingBefore = false
-    stale = seen in (missing, bad) or !alive(seen.pid) or now - seen.ms > 30s
+    if seen == missing:                          // 개수로는 낡음을 판정하지 않는다(R5)
+      st = lstat(startLock)                      // 없으면(ENOENT) 막 풀린 것이다
+      stale = st 있음 and now - st.mtime > 30s     // owner 없는 오래된 폴더 = 망가진 잠금
+    else:
+      missingBefore = false
+      stale = seen == bad or !alive(seen.pid) or now - seen.ms > 30s
     if stale:
       moved = startLock + ".stale." + pid + "." + random hex
       try rename(startLock, moved) catch ENOENT: continue   // 다른 쪽이 먼저 치웠다
-      if read moved/owner == seen: rm -rf moved
+      if moved가 판정한 그 잠금이다(owner가 같다. missing이면 lstat의 inode가 같다): rm -rf moved
       else: try rename(moved, startLock); continue          // 그사이 새로 잡힌 잠금이었다
       continue
     if now > deadline: throw StartLockTimeoutError
