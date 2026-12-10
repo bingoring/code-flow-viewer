@@ -1,4 +1,4 @@
-import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import type { HealthResponse, OpenTokenResponse, ProbeResult, StatusResponse, StopResponse } from "../../shared/api";
 import { ProbeBusyError } from "../analyzer/probe";
 import type { OpenTokens, WebSessions } from "./openTokens";
@@ -33,21 +33,52 @@ function pathOf(url: string): string {
   return q < 0 ? url : url.slice(0, q);
 }
 
+// Log-safe path: no query, and never an absolute-form target.
+function logPath(url: string): string {
+  const p = pathOf(url);
+  return p.startsWith("/") ? p : "/-";
+}
+
 function reject(reply: FastifyReply, status: number, error: string): FastifyReply {
   return reply.code(status).send({ error });
 }
 
+type Kind = "cli" | "open" | "api" | "other";
+
+// R15: classify once from the raw path and the route Fastify matched; either one saying CLI makes it CLI.
+function classify(request: FastifyRequest): Kind {
+  const raw = pathOf(request.url);
+  const route = request.routeOptions?.url ?? "";
+  if (raw.startsWith("/cli/") || route.startsWith("/cli/")) return "cli";
+  if (raw === "/open" || route === "/open") return "open";
+  if (raw.startsWith("/api/") || route.startsWith("/api/")) return "api";
+  return "other";
+}
+
 export function buildApp(deps: AppDeps): FastifyInstance {
-  const app = Fastify({ logger: false });
+  const app = Fastify({
+    logger: false,
+    // R14: requests during close must still pass the hooks.
+    return503OnClosing: false,
+    // R14, R21, R23: Fastify answers some requests itself (bad URL); that reply skips onSend, so do it here.
+    frameworkErrors: (_err, request, reply) => {
+      for (const [name, value] of Object.entries(SECURITY_HEADERS)) reply.header(name, value);
+      reply.header("cache-control", "no-store");
+      const allowed = isAllowedHost(request.headers.host, deps.port());
+      reject(reply, allowed ? 400 : 403, allowed ? "bad_url" : "host_not_allowed");
+      deps.log(`${request.method} ${logPath(request.url)} ${reply.statusCode} ${Math.round(reply.elapsedTime ?? 0)}ms`);
+    },
+  });
 
   app.addHook("onRequest", async (request, reply) => {
     const port = deps.port();
     // R14: every route, before anything else.
     if (!isAllowedHost(request.headers.host, port)) return reject(reply, 403, "host_not_allowed");
+    if (!request.url.startsWith("/")) return reject(reply, 400, "bad_url");
 
-    const path = pathOf(request.url);
+    const kind = classify(request);
     const origin = request.headers.origin;
-    if (path.startsWith("/cli/")) {
+    if (kind === "cli") {
       // R15: CLI routes never see browsers and use the access key, not the cookie.
       if (origin !== undefined) return reject(reply, 403, "origin_not_allowed");
       const given = request.headers["x-cfv-key"];
@@ -56,9 +87,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     }
 
     // R19: everything except /open needs a valid session cookie.
-    if (path !== "/open") {
+    if (kind !== "open") {
       if (!deps.sessions.has(readCookie(request.headers.cookie, COOKIE_NAME))) {
-        if (path.startsWith("/api/")) return reject(reply, 401, "no_session");
+        if (kind === "api") return reject(reply, 401, "no_session");
         return reply.code(401).header("content-type", HTML).send(NO_SESSION);
       }
     }
@@ -71,15 +102,23 @@ export function buildApp(deps: AppDeps): FastifyInstance {
 
   app.addHook("onSend", async (request, reply, payload) => {
     for (const [name, value] of Object.entries(SECURITY_HEADERS)) reply.header(name, value);
-    const path = pathOf(request.url);
-    if (path.startsWith("/cli/") || path === "/open" || path.startsWith("/api/")) reply.header("cache-control", "no-store");
+    if (classify(request) !== "other") reply.header("cache-control", "no-store");
     return payload;
   });
 
   // R23: method, path without query, status, elapsed ms; never a secret.
   app.addHook("onResponse", async (request, reply) => {
-    deps.log(`${request.method} ${pathOf(request.url)} ${reply.statusCode} ${Math.round(reply.elapsedTime)}ms`);
+    deps.log(`${request.method} ${logPath(request.url)} ${reply.statusCode} ${Math.round(reply.elapsedTime)}ms`);
   });
+
+  // R34: fixed bodies; never echo the URL or the error message.
+  app.setErrorHandler((error: Error & { statusCode?: number }, _request, reply) => {
+    const err = error;
+    const status = err.statusCode !== undefined && err.statusCode >= 400 && err.statusCode < 500 ? err.statusCode : 500;
+    if (status === 500) deps.log(`error ${err.name}: ${err.message}`);
+    return reject(reply, status, status === 500 ? "internal" : "bad_request");
+  });
+  app.setNotFoundHandler((_request, reply) => reject(reply, 404, "not_found"));
 
   app.get("/cli/health", async () => deps.health());
 

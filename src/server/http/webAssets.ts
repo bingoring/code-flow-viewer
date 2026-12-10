@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 
 export type WebAsset = { body: Buffer; contentType: string };
@@ -27,7 +27,7 @@ export function loadWebAssets(dir: string): Map<string, WebAsset> {
     for (const entry of readdirSync(join(dir, rel), { withFileTypes: true })) {
       const next = rel === "" ? entry.name : `${rel}/${entry.name}`;
       if (entry.isDirectory()) walk(next);
-      else if (entry.isFile() || (entry.isSymbolicLink() && statSync(join(dir, next)).isFile())) {
+      else if (entry.isFile()) {
         assets.set(`/${next}`, { body: readFileSync(join(dir, next)), contentType: contentTypeFor(next) });
       }
     }

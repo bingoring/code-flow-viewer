@@ -1,6 +1,6 @@
 // test/server/http/webAssets.test.ts
 import { it, expect } from "vitest";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadWebAssets, contentTypeFor } from "../../../src/server/http/webAssets";
@@ -19,4 +19,13 @@ it("maps extensions to content types (R34)", () => {
     "text/html; charset=utf-8", "text/javascript; charset=utf-8", "text/css; charset=utf-8", "image/svg+xml",
     "application/json", "image/png", "image/x-icon", "font/woff2", "application/octet-stream",
   ]);
+});
+
+it("skips symbolic links, including broken ones (R34)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cfv-wa-"));
+  const outside = mkdtempSync(join(tmpdir(), "cfv-out-"));
+  writeFileSync(join(outside, "secret.txt"), "s"); writeFileSync(join(dir, "index.html"), "<p>x</p>");
+  symlinkSync(join(outside, "secret.txt"), join(dir, "link.txt")); symlinkSync(join(outside, "gone"), join(dir, "broken.txt"));
+  symlinkSync(outside, join(dir, "linkdir"));
+  expect([...loadWebAssets(dir).keys()]).toEqual(["/index.html"]);
 });
