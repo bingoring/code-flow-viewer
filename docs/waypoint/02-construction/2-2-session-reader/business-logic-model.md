@@ -14,28 +14,29 @@ updated: 2026-12-10
 ### W1. 작업 폴더 등록 (`POST /api/workspaces`)
 
 1. 본문을 Zod로 검사하고(R77) 경로를 R44대로 검사해 실제 경로 `root`를 얻는다.
-2. 기존 작업 폴더와 겹치는지 본다(R45). 겹치면 409.
-3. 트랜잭션 안에서 `workspaces`에 행을 넣고, `workspaces` 파일을 다시 쓴다(R47). 파일 쓰기가 실패하면 트랜잭션을 되돌리고 500.
+2. 여기서부터 4번 전까지는 `await` 없는 한 동기 구간이다(R45). 기존 작업 폴더와 겹치는지 보고, 겹치면 409.
+3. 트랜잭션 안에서 `workspaces`에 행을 넣고, `workspaces` 파일을 다시 쓰고(R47), `COMMIT`한다. 파일 쓰기가 실패하면 트랜잭션을 되돌리고 500.
 4. 트랜잭션을 마친 뒤 레포 찾기(W2)를 돌린다. 찾기는 git 실패를 예외 없이 `skipped`로 처리한다. 찾기 결과를 저장하다 예외가 나면 등록은 남기고 500 `internal_error`를 돌려준다. 오너는 `POST /api/workspaces/:id/scan`으로 다시 찾을 수 있다.
 5. 201 `{ workspace, scan }`.
 
 ### W2. 레포 찾기 (`scanWorkspace`, `scanAndStore`)
 
 1. 같은 작업 폴더의 찾기가 돌고 있으면 그 Promise를 함께 기다린다(R56).
-2. 작업 폴더에서 너비 우선으로 폴더를 걷는다(R52). `.git`이 있는 폴더를 레포 후보로 모은다.
-3. 후보마다 `rev-parse --show-toplevel`로 최상위를 확인하고(R53), 레포 키(R50, R51), 종류, 브랜치를 얻는다. 일반 체크아웃이면 `worktree list --porcelain`으로 다른 worktree를 사본에 더한다.
+2. 작업 폴더에서 너비 우선으로 폴더를 걷는다(R52, `fs.promises.readdir`). `.git`이 있는 폴더를 레포 후보로 모은다.
+3. 후보마다 `rev-parse --show-toplevel`로 최상위를 확인하고(R53), 레포 키(R50, R51), 종류(`--git-dir`와 `--git-common-dir` 비교), 브랜치를 얻는다. 후보마다 `worktree list --porcelain`으로 연결된 worktree를 사본에 더하고, 더한 worktree도 종류와 브랜치를 얻는다.
 4. 사본을 실제 경로로 중복 없이 모으고 키로 묶는다(R54). 레포마다 기본 사본을 고른다(R55). 이때 저장된 `defaultCopyBy: owner` 값을 먼저 읽어 둔다.
 5. 한 트랜잭션으로 그 작업 폴더의 `repo_copies`, `repos`를 지우고 새로 넣고, `workspaces.scanned_at`을 고친다.
 6. `ScanResult`를 돌려준다.
 
-git 호출 수는 레포 후보마다 4~5번이다(`rev-parse`, `config --get`, `rev-list` 또는 생략, `symbolic-ref`, `worktree list`). 후보끼리는 차례로 부른다(오너의 세션과 git 부하를 겹치지 않게 한다).
+git 호출 수는 레포 후보마다 5~7번이다(`rev-parse` 두세 번, `config --get`, `rev-list` 또는 생략, `symbolic-ref`, `worktree list`). 후보끼리는 차례로 부른다(오너의 세션과 git 부하를 겹치지 않게 한다).
 
 ### W3. 세션 목록 (`GET /api/workspaces/:id/sessions`)
 
 1. 작업 폴더를 읽는다(없으면 404).
-2. `<HOME>/.claude/projects`에서 후보 폴더를 고르고(R57), 그 안의 세션 파일을 모은다.
-3. 파일마다 색인을 새로 고친다(R62, 아래 §2.2).
-4. 색인의 요약 가운데 작업 폴더에 속하는 것만 고르고(R63) 정렬해 돌려준다(R64).
+2. 저장된 사본 가운데 작업 폴더 밖에 있는 사본의 경로를 읽는다.
+3. `<HOME>/.claude/projects`에서 작업 폴더와 그 사본들의 후보 폴더를 고르고(R57), 그 안의 세션 파일을 모은다.
+4. 파일마다 색인을 새로 고친다(R62, 아래 §2.2). 다른 새로 고침이 돌고 있으면 그것이 끝난 뒤에 한다.
+5. 색인의 요약 가운데 작업 폴더에 속하는 것만 고르고(R63) 정렬해 돌려준다(R64).
 
 ### W4. 세션 하나 읽기 (`readSession(home, sessionFile)`)
 
@@ -47,18 +48,18 @@ git 호출 수는 레포 후보마다 4~5번이다(`rev-parse`, `config --get`, 
 4. 파일 수정을 만든다(W5).
 5. `SessionRead`를 돌려준다.
 
-메모리에 남기는 것은 작업의 입력과 결과 표시, 지시, 백업 목록(내용은 필요할 때 읽는다)이다. 도구 결과의 글(`tool_result`의 내용)은 `Write`의 생성 판정(R70)에 쓰는 앞 40자만 남긴다.
+메모리에 남기는 것은 작업의 입력과 결과 표시, 지시, 백업 목록(내용은 필요할 때 읽는다)이다. 도구 결과의 글(`tool_result`의 내용)은 `Write`의 생성 판정(R70)에 쓰는 앞 40자만 남긴다. 수정 도구 결과의 `originalFile`은 합쳐 64MiB까지만 남긴다(R68). 작업의 입력(`Write`의 내용 포함)은 2-3이 쓰므로 그대로 남는다. 줄 하나의 상한(64MiB, R58)이 레코드 하나의 크기를 제한한다.
 
 ### W5. 파일 수정 만들기 (`buildFileEdits`)
 
 1. 결과가 `ok`나 `missing`인 `Write`, `Edit`, `MultiEdit` 작업을 파일 경로별로 모은다(R68).
 2. 파일마다 백업 버전 목록을 시각 순서로 둔다(R69).
 3. `before`(R70), `after`(R71, 아래 §2.3), `shellMentionAfterLastEdit`(R72)를 계산한다.
-4. 둘 다 알면 diff(R74)와 수정 뒤 줄 범위(R75)를 만든다. 출처를 정한다(R73).
+4. 둘 다 알면 diff(R74)와 수정 뒤 줄 범위(R75)를 만든다. diff는 파일마다 2초, 세션 하나에 합쳐 5초까지이고, 파일 사이에서 `setImmediate`로 한 번 양보한다. 출처를 정한다(R73).
 
 ### W6. 대조 검사 (`pnpm crosscheck`)
 
-`scripts/crosscheck.mjs`는 esbuild로 `scripts/crosscheck/main.ts`를 임시 폴더에 묶어 실행한다(서버 코드를 TypeScript 그대로 가져다 쓰기 위해서다).
+`scripts/crosscheck.mjs`는 esbuild로 `scripts/crosscheck/main.ts`를 레포 안의 `node_modules/.cache/cfv-crosscheck/main.mjs`에 묶어 실행한다(서버 코드를 TypeScript 그대로 가져다 쓰기 위해서다). SDK는 묶지 않고(`external`), 묶음 파일이 레포의 `node_modules` 아래에 있으므로 SDK를 레포의 `node_modules`에서 찾는다.
 
 - 인자: `--workspace <폴더>`(필수), `--limit <N>`(선택, 기본 20: 최근 세션부터 N개).
 - 할 일:
@@ -78,9 +79,10 @@ git 호출 수는 레포 후보마다 4~5번이다(`rev-parse`, `config --get`, 
 
 ```ts
 const enc = (p: string) => p.replace(/[^A-Za-z0-9]/g, "-");
-function isCandidate(dirName: string, root: string): boolean {
-  const e = enc(root);
-  return dirName === e || dirName.startsWith(e + "-") || dirName.length > 200;
+// prefixes = [root, ...작업 폴더 밖에 있는 사본 경로]
+function isCandidate(dirName: string, prefixes: string[]): boolean {
+  if (dirName.length > 200) return true;
+  return prefixes.some((p) => dirName === enc(p) || dirName.startsWith(enc(p) + "-"));
 }
 ```
 
@@ -93,38 +95,54 @@ for file in sessionFiles:
   st = stat(file)                                   // 실패하면 skippedFiles++
   row = index.get(file)
   if row && row.size == st.size && row.mtime_ms == st.mtimeMs: use row.state; continue
-  prefix = sha256(read(file, 0, min(4096, st.size)))
-  if row && st.size >= row.offset && prefix == row.prefix_sha256:
+  if row && st.size >= row.offset && sha256(read(file, 0, min(4096, row.offset))) == row.prefix_sha256:
        state, offset = continueSummary(file, row.offset, row.state)
   else state, offset = continueSummary(file, 0, emptyState())
-  index.upsert(file, st.size, st.mtimeMs, offset, prefix, state)
-index.deleteMissing(seenFiles)
+  prefix = sha256(read(file, 0, min(4096, offset)))
+  pending.push(row(file, st.size, st.mtimeMs, offset, prefix, state))
+  if pending.length == 100: index.writeInOneTransaction(pending); pending = []
+index.writeInOneTransaction(pending)
+index.deleteRowsNotSeen(dirs, seenFiles)            // 행의 폴더 경로를 코드에서 비교한다
 ```
 
-- 앞 4096바이트로 「같은 파일」을 판단하는 것은 Claude Code가 세션 파일을 뒤에 덧붙이기만 한다는 가정이다. 이 가정이 깨지면 처음부터 다시 읽게 되어 결과는 맞고 느려지기만 한다. 파일이 4096바이트보다 작으면 크기가 바뀔 때마다 앞부분 해시도 바뀌므로 처음부터 다시 읽는다(작은 파일이라 비용이 작다).
+- 앞부분의 해시로 「같은 파일」을 판단하는 것은 Claude Code가 세션 파일을 뒤에 덧붙이기만 한다는 가정이다. 이 가정이 깨지면 처음부터 다시 읽게 되어 결과는 맞고 느려지기만 한다. 해시하는 길이를 `min(4096, offset)`으로 두므로, 4096바이트보다 작은 파일도 이미 읽은 부분이 그대로면 이어 읽는다.
+- `stat`과 읽기 사이에 파일이 더 자라도 괜찮다. 이어 읽기는 끝난 줄까지만 읽고, 저장하는 `size`가 실제보다 작으므로 다음 목록 때 다시 이어 읽는다.
 - `continueSummary`는 R58의 줄 읽기로 `offset`부터 읽어 상태를 이어 가고, 마지막으로 읽은 완전한 줄 뒤의 위치를 돌려준다.
 
-### 2.3 수정 뒤 내용 (R71)
+### 2.3 수정 전·뒤 내용 (R70, R71)
 
 ```
-content = before                                   // Content
+ops = 이 파일의 수정 작업(결과 ok·missing), doneAt 순서     // doneAt = 결과 시각, missing이면 작업 시각
+v1 = 이 파일의 v1 백업(읽을 수 있는 것)
+before =
+  v1                       if v1 && no op has doneAt < v1.backupTime
+  known(ops[0].originalFile) else if ops[0].originalFile is string
+  known(null)              else if ops[0] is a Write that created the file
+  unknown("no_base")       otherwise
+
+content = before
 prevDone = -∞
-for op in opsOfFile (결과 시각 순서, missing은 맨 뒤 시각으로 본다):
-  b = latest backup with version >= 2 and prevDone < backupTime <= op.at   // 읽을 수 있는 것만
+for op in ops:
+  b = latest readable backup (any version) with prevDone < backupTime < op.doneAt
   if b: content = known(b.text)
   if op.originalFile is string: content = known(op.originalFile)
-  if op.result == "missing": content = unknown("no_result"); break
-  switch op.tool:
-    Write: content = known(op.content)
-    Edit, MultiEdit: for each e in edits(op):
-        if content is unknown or content.text == null: content = unknown("no_base"); continue to next op
-        if !content.text.includes(e.old_string): content = unknown("old_string_missing"); continue to next op
-        content = known(e.replace_all ? replaceAll(...) : replaceFirst(...))
-  prevDone = op.doneAt
+  if op.result == "missing": content = unknown("no_result")
+  else: content = apply(op, content)
+  prevDone = op.doneAt                                // 결과와 관계없이 작업마다 갱신한다
 after = content
+
+apply(op, content):
+  Write: return known(op.content)
+  Edit, MultiEdit: for each e in edits(op):
+      if content is unknown or content.text == null: return unknown("no_base")
+      if !content.text.includes(e.old_string): return unknown("old_string_missing")
+      content = known(e.replace_all ? replaceAll(...) : replaceFirst(...))
+    return content
 ```
 
-- `unknown`이 된 뒤에도 재생을 멈추지 않는다. 뒤에 v2 이상 백업, `originalFile`, `Write`가 오면 다시 알게 된다.
+- `unknown`이 된 뒤에도 재생을 멈추지 않는다. 뒤에 백업, `originalFile`, `Write`가 오면 다시 알게 된다.
+- 백업은 그 작업이 파일을 고치기 직전에 찍히므로 백업 시각은 그 작업의 결과 시각보다 이르다. 그래서 기준점 창의 끝을 「이 작업의 결과 시각보다 이른」으로 둔다.
+- v1보다 앞서 끝난 작업(대개 체크포인트에 남지 않는 서브에이전트의 수정)이 있으면 v1은 그 수정이 들어간 내용이다. 이때 v1은 `before`가 아니라, 재생 중 그 시각의 기준점으로만 쓴다. 그래서 앞선 수정을 v1 위에 두 번 적용하지 않는다.
 - `replaceFirst`는 `String.prototype.replace`에 함수를 넘겨 `$` 패턴이 해석되지 않게 한다.
 - 마지막 작업 뒤의 백업은 쓰지 않는다. 그 백업에는 세션의 수정 뒤에 셸 명령, git, 사람이 바꾼 것이 섞이고, worktree를 지운 뒤면 「파일 없음」이기 때문이다(계획 중 실험 2).
 
@@ -137,6 +155,8 @@ user record: !isSidechain && !hasToolResult && !isMeta && !isCompactSummary && (
              && !SYSTEM_TAGS.some(t => text.trimStart().startsWith(t))
 attachment:  attachment.type == "queued_command" && attachment.commandMode == "prompt" && !attachment.isMeta
              && prompt.trim() && !SYSTEM_TAGS.some(...)
+preview:     text에 <command-name>이 어디든 있으면 "<command-name> <command-args>"(앞에 <command-message>가 와도 같다)
+             아니면 공백을 한 칸으로 줄여 80자에서 자른다. 글이 없고 이미지만 있으면 "(이미지)"
 ```
 
 ## 3. 상태 전이

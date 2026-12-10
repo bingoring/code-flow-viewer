@@ -57,7 +57,7 @@ updated: 2026-12-10
 | workspaceId | integer | ✅ | |
 | path | string | ✅ | 사본의 실제 경로. (workspaceId, path)가 기본 키. 작업 폴더 밖일 수 있다(다른 곳에 만든 worktree, R53) |
 | key | string | ✅ | (workspaceId, key)는 `repos`를 가리킨다 |
-| kind | `"checkout"` \| `"worktree"` | ✅ | `.git`이 폴더면 `checkout`, 파일이면 `worktree`. R53 |
+| kind | `"checkout"` \| `"worktree"` | ✅ | `--git-dir`와 `--git-common-dir`이 같으면 `checkout`, 다르면 `worktree`. R53 |
 | branch | string \| null | | 지금 브랜치. HEAD가 브랜치를 가리키지 않으면 null |
 | scannedAt | string | ✅ | |
 
@@ -65,7 +65,13 @@ updated: 2026-12-10
 
 ```ts
 type ScanResult = {
-  repos: { key: string; displayName: string; defaultCopyPath: string; copies: { path: string; kind: "checkout" | "worktree"; branch: string | null }[] }[];
+  repos: {
+    key: string;
+    displayName: string;
+    defaultCopyPath: string;
+    defaultCopyBy: "auto" | "owner";   // R55. 오너가 고른 사본이 남아 있으면 owner
+    copies: { path: string; kind: "checkout" | "worktree"; branch: string | null }[];
+  }[];
   skipped: { path: string; reason: "no_commits" | "not_toplevel" | "git_failed" }[];
   truncated: boolean;          // R52의 폴더 수 상한에 걸렸다
 };
@@ -111,7 +117,8 @@ CREATE TABLE session_index (
 ```
 
 - 마이그레이션 2는 이름 `workspaces_repos_sessions`로 한 번에 적용한다(2-1의 `migrate()`가 트랜잭션으로 감싼다).
-- `session_index.state_json`은 `SummaryState`(§2.6)를 JSON으로 쓴 것이다. 캐시이므로 표를 비워도 다시 만들어진다.
+- `session_index.state_json`은 `SummaryState`(§2.6)를 JSON으로 쓴 것이다. 캐시이므로 표를 비워도 다시 만들어진다. 여기에 든 세션 기록의 내용(제목, 첫 지시, 폴더·브랜치 목록)은 R60의 예외다.
+- `session_index.prefix_sha256`은 파일의 앞 `min(4096, offset)`바이트의 SHA-256이다(R62).
 
 ### 2.6 `SessionSummary`와 `SummaryState`
 
@@ -154,7 +161,7 @@ type SessionRead = {
 };
 type Instruction = {
   index: number;                 // 1부터. domain-model §9의 sessionTaskIndex가 가리키는 값
-  at: string;
+  at: string | null;             // R65. 레코드에 시각이 없으면 파일에서 그 앞의 마지막 시각, 그것도 없으면 null
   source: "user" | "queued";     // user 레코드 / attachment(queued_command). R65
   text: string;                  // 원문 전체
   preview: string;               // 80자. 슬래시 명령은 「/이름 인자」로 줄인다
@@ -195,6 +202,8 @@ type ReadInfo = {
   badLines: number;
   oversizedLines: number;
   subagentFiles: number;
+  unusableBackups: number;        // R69. 이름이 틀렸거나 읽지 못한 백업
+  droppedOriginalFiles: number;   // R68. 64MiB 예산을 넘어 버린 originalFile
 };
 ```
 
@@ -215,7 +224,7 @@ type ReadInfo = {
 
 ```
 Workspace 1 ─< Repo 1 ─< RepoCopy
-SessionSummary ─(cwd가 root 안에 있음, R63)─ Workspace   (저장된 관계가 아니라 목록을 만들 때 계산한다)
+SessionSummary ─(cwd가 root나 작업 폴더 밖 사본 안에 있음, R63)─ Workspace   (저장된 관계가 아니라 목록을 만들 때 계산한다)
 SessionRead ─ Instruction*, Activity*, FileEdit*
 FileEdit.activitySeqs → Activity.seq
 ```
