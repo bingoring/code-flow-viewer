@@ -1,7 +1,7 @@
 ---
 build-spec: 2-1-walking-skeleton
 stage: 02-construction/2-1-walking-skeleton
-status: DRAFT
+status: READY
 depth: standard
 updated: 2026-12-10
 ---
