@@ -29,9 +29,10 @@ export function findClaude(
   return candidates.find(isExecutableFile) ?? null;
 }
 
-export function claudeVersion(path: string, env: Record<string, string>): Promise<string | null> {
+/** `claude --version`; an aborted signal ends the process at once and resolves null (R11). */
+export function claudeVersion(path: string, env: Record<string, string>, signal?: AbortSignal): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile(path, ["--version"], { env, timeout: 10_000 }, (err, stdout) => {
+    execFile(path, ["--version"], { env, timeout: 10_000, signal }, (err, stdout) => {
       if (err) return resolve(null);
       resolve(/^(\d+\.\d+\.\d+)/.exec(String(stdout).trim())?.[1] ?? null);
     });

@@ -68,7 +68,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
             log(`stop step ${name} failed: ${(err as Error).message}`);
           }
         };
-        await step("probe", () => probe.cancel());
+        await step("probe", () => probe.shutdown()); // cancel the running probe and refuse later ones
         await step("http", async () => {
           if (!app) return;
           // R11: wait up to 3s for requests in the handler pipeline, then drop every remaining socket

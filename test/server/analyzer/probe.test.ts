@@ -2,15 +2,15 @@ import { describe, it, expect, afterEach } from "vitest";
 import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
-import { installFakeClaude, readFakeClaudeLast } from "../../helpers/fakeClaude";
+import { installFakeClaude, readFakeClaudeLast, readFakeClaudeVersionPid } from "../../helpers/fakeClaude";
 import { waitFor } from "../../helpers/wait";
 import { isAlive, killAll } from "../../helpers/proc";
 import { ProbeRunner, ProbeBusyError, PROBE_PROMPT, PROBE_SCHEMA } from "../../../src/server/analyzer/probe";
 
 let t: TestHome;
 afterEach(async () => {
-  const last = t ? readFakeClaudeLast(t) : null;
-  if (last) await killAll({ pids: [last.pid] });
+  const pids = t ? [readFakeClaudeLast(t)?.pid, readFakeClaudeVersionPid(t)].filter((p): p is number => !!p) : [];
+  if (pids.length > 0) await killAll({ pids });
   t?.cleanup();
 });
 const runner = (env = t.env) => { const runsDir = join(t.home, "runs"); mkdirSync(runsDir, { recursive: true }); return { runsDir, p: new ProbeRunner({ runsDir, env, claudeFallbacks: [] }) }; };
@@ -51,6 +51,36 @@ describe("ProbeRunner (R32)", () => {
     expect(await waitFor(() => !isAlive(last.pid), 5000)).toBe(true);
     expect(readdirSync(runsDir)).toEqual([]);
     expect(p.running).toBe(false);
+  });
+
+  it("cancelling during the claude --version stage ends that process at once (R11)", async () => {
+    t = makeTestHome(); installFakeClaude(t, { name: "success", versionDelayMs: 30_000 }); const { p } = runner();
+    const first = p.run();
+    expect(await waitFor(() => (readFakeClaudeVersionPid(t) ?? 0) > 0, 5000, 20)).toBe(true);
+    const t0 = Date.now();
+    p.cancel();
+    expect((await first).outcome).toBe("cancelled");
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(await waitFor(() => !isAlive(readFakeClaudeVersionPid(t)!), 2000, 20)).toBe(true);
+    expect(readFakeClaudeLast(t)).toBeNull();
+  });
+
+  it("refuses new probes once the server began to stop, without starting any process (R11)", async () => {
+    t = makeTestHome(); installFakeClaude(t); const { runsDir, p } = runner();
+    p.shutdown();
+    expect(await p.run()).toMatchObject({ outcome: "cancelled", claudePath: null, claudeVersion: null, toolCalls: 0 });
+    expect(p.running).toBe(false);
+    expect(readFakeClaudeVersionPid(t)).toBeNull();
+    expect(readFakeClaudeLast(t)).toBeNull();
+    expect(readdirSync(runsDir)).toEqual([]);
+  });
+
+  it("shutdown cancels a running probe too (R11)", async () => {
+    t = makeTestHome(); installFakeClaude(t, { name: "hang" }); const { p } = runner();
+    const first = p.run();
+    expect(await waitFor(() => readFakeClaudeLast(t) !== null, 5000)).toBe(true);
+    p.shutdown();
+    expect((await first).outcome).toBe("cancelled");
   });
 
   it("reports a missing or too old claude as start_check_failed (R24, R25)", async () => {

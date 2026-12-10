@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Fake claude for tests. Reads its scenario from $HOME/.fake-claude.json and records what it saw
-// in $HOME/.fake-claude-last.json. Never talks to the real claude.
+// in $HOME/.fake-claude-last.json (a --version run records its pid in $HOME/.fake-claude-version-pid).
+// Never talks to the real claude.
 const fs = process.getBuiltinModule("node:fs");
 const { spawn } = process.getBuiltinModule("node:child_process");
 const home = process.env.HOME;
@@ -9,6 +10,7 @@ const lastFile = `${home}/.fake-claude-last.json`;
 const scenario = fs.existsSync(scenarioFile) ? JSON.parse(fs.readFileSync(scenarioFile, "utf8")) : { name: "success" };
 
 if (process.argv[2] === "--version") {
+  fs.writeFileSync(`${home}/.fake-claude-version-pid`, String(process.pid));
   const printVersion = () => process.stdout.write(`${scenario.version ?? "2.1.330"} (Claude Code)\n`);
   if (scenario.versionDelayMs) setTimeout(printVersion, scenario.versionDelayMs);
   else printVersion();

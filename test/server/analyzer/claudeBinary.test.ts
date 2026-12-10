@@ -2,10 +2,29 @@ import { describe, it, expect, afterEach } from "vitest";
 import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
-import { installFakeClaude } from "../../helpers/fakeClaude";
+import { installFakeClaude, readFakeClaudeVersionPid } from "../../helpers/fakeClaude";
+import { waitFor } from "../../helpers/wait";
+import { isAlive, killAll } from "../../helpers/proc";
 import { findClaude, claudeVersion, isVersionAtLeast, DEFAULT_CLAUDE_FALLBACKS } from "../../../src/server/analyzer/claudeBinary";
 
-let t: TestHome; afterEach(() => t?.cleanup());
+let t: TestHome;
+afterEach(async () => {
+  const pid = t ? readFakeClaudeVersionPid(t) : null;
+  if (pid) await killAll({ pids: [pid] });
+  t?.cleanup();
+});
+
+it("ends claude --version at once when its signal aborts (R11)", async () => {
+  t = makeTestHome(); const fake = installFakeClaude(t, { name: "success", versionDelayMs: 30_000 });
+  const ac = new AbortController();
+  const pending = claudeVersion(fake, t.env as Record<string, string>, ac.signal);
+  expect(await waitFor(() => (readFakeClaudeVersionPid(t) ?? 0) > 0, 5000, 20)).toBe(true);
+  const t0 = Date.now();
+  ac.abort();
+  expect(await pending).toBeNull();
+  expect(Date.now() - t0).toBeLessThan(2000);
+  expect(await waitFor(() => !isAlive(readFakeClaudeVersionPid(t)!), 2000, 20)).toBe(true);
+});
 
 describe("claudeBinary", () => {
   it("finds claude on PATH first, then <HOME>/.local/bin (R24)", () => {

@@ -10,7 +10,7 @@ import { makeTestHome, type TestHome } from "../helpers/testHome";
 import { buildServerBundle } from "../helpers/bundle";
 import { waitFor } from "../helpers/wait";
 import { isAlive, killAll } from "../helpers/proc";
-import { installFakeClaude, readFakeClaudeLast, type FakeScenario } from "../helpers/fakeClaude";
+import { installFakeClaude, readFakeClaudeLast, readFakeClaudeVersionPid, setFakeScenario, type FakeScenario } from "../helpers/fakeClaude";
 import { dataDirPaths, type DataDir } from "../../src/server/dataDir";
 import { readServerInfo, writeServerInfo } from "../../src/server/lifecycle/serverInfo";
 import { startServer } from "../../src/server/serve";
@@ -103,6 +103,23 @@ describe("serve", () => {
     expect(existsSync(d.serverJson)).toBe(false);
     expect(stdout).toContain("POST /cli/stop 200");
     expect(stdout.match(/stopping:/g)).toHaveLength(1);
+  });
+
+  it("exits well under 10 s when stopped during the claude --version stage (R11)", async () => {
+    const info = await start();
+    setFakeScenario(t, { name: "success", versionDelayMs: 30_000 });
+    const base = `http://127.0.0.1:${info.port}`;
+    const tok = (await (await fetch(`${base}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": info.key } })).json()) as { url: string };
+    const cookie = (await fetch(tok.url, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
+    const pending = fetch(`${base}/api/analyzer/probe`, { method: "POST", headers: { cookie, origin: base } });
+    expect(await waitFor(() => (readFakeClaudeVersionPid(t) ?? 0) > 0, 5000, 20)).toBe(true);
+    const exited = new Promise<number | null>((r) => child!.on("exit", r));
+    const t0 = Date.now();
+    await fetch(`${base}/cli/stop`, { method: "POST", headers: { "x-cfv-key": info.key } });
+    expect(await exited).toBe(0);
+    expect(Date.now() - t0).toBeLessThan(5000);
+    expect(((await (await pending).json()) as { outcome: string }).outcome).toBe("cancelled");
+    expect(isAlive(readFakeClaudeVersionPid(t)!)).toBe(false);
   });
 
   it("rejects an unknown subcommand with exit code 1", async () => {
@@ -199,11 +216,12 @@ describe("startServer (in process)", () => {
       } finally { await s.stop("cleanup"); }
     }
 
-    // Bound: stop waits at most 3s for in-flight requests; the cancelled answer itself is far quicker.
-    it("answers cancelled when stopped during the claude --version stage", async () => {
-      const r = await probeWhileStopping({ name: "success", versionDelayMs: 1500 }, (busy) => busy());
+    // The --version answer would take 30 s: stop must end that process instead of waiting for it.
+    it("answers cancelled when stopped during the claude --version stage, ending that process", async () => {
+      const r = await probeWhileStopping({ name: "success", versionDelayMs: 30_000 }, () => (readFakeClaudeVersionPid(t) ?? 0) > 0);
       expect(r.body.outcome).toBe("cancelled");
-      expect(r.stopMs).toBeLessThan(3500);
+      expect(r.stopMs).toBeLessThan(2000);
+      expect(await waitFor(() => !isAlive(readFakeClaudeVersionPid(t)!), 2000, 20)).toBe(true);
     });
 
     it("answers cancelled and ends the analyzer process group when stopped during the run", async () => {

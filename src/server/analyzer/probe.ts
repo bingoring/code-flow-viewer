@@ -26,6 +26,7 @@ export interface ProbeDeps {
 export class ProbeRunner {
   private controller: AbortController | null = null;
   private lastResult: ProbeResult | null = null;
+  private stopped = false;
 
   constructor(private readonly deps: ProbeDeps) {}
 
@@ -41,7 +42,22 @@ export class ProbeRunner {
     this.controller?.abort();
   }
 
+  /** R11: the server began to stop. Cancels the running probe and answers every later one with cancelled. */
+  shutdown(): void {
+    this.stopped = true;
+    this.cancel();
+  }
+
   async run(): Promise<ProbeResult> {
+    if (this.stopped) {
+      // R11: no process is started once stop began.
+      const at = new Date().toISOString();
+      const r: ProbeResult = {
+        startedAt: at, finishedAt: at, claudePath: null, claudeVersion: null, outcome: "cancelled", detail: "시작 전에 취소됨", durationMs: 0, toolCalls: 0,
+      };
+      this.lastResult = r;
+      return r;
+    }
     if (this.controller !== null) throw new ProbeBusyError();
     // Set before the first await so a second call and an early cancel() are both seen.
     const controller = new AbortController();
@@ -61,7 +77,7 @@ export class ProbeRunner {
         return finish({ claudePath: null, claudeVersion: null, outcome: "start_check_failed", detail: "claude 실행 파일을 찾지 못했습니다.", toolCalls: 0 });
       }
       const env = allowlistedEnv(this.deps.env);
-      const version = await claudeVersion(claudePath, env);
+      const version = await claudeVersion(claudePath, env, controller.signal);
       if (controller.signal.aborted) {
         return finish({ claudePath, claudeVersion: version, outcome: "cancelled", detail: "취소됨", toolCalls: 0 });
       }

@@ -25,6 +25,12 @@ export function installFakeClaude(t: TestHome, scenario: FakeScenario = { name: 
   return dest;
 }
 
+/** The pid of the last `claude --version` run, or null when none ran. */
+export function readFakeClaudeVersionPid(t: TestHome): number | null {
+  const f = join(t.home, ".fake-claude-version-pid");
+  return existsSync(f) ? Number(readFileSync(f, "utf8")) : null;
+}
+
 export function readFakeClaudeLast(
   t: TestHome,
 ): { argv: string[]; envKeys: string[]; stdin: string; cwd: string; pid: number; childPid?: number } | null {
