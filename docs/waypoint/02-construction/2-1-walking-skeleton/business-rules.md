@@ -26,13 +26,13 @@ updated: 2026-12-10
 
 | ID | 규칙 | 적용 대상 | 위반 시 동작 | 근거 |
 |---|---|---|---|---|
-| R5 | 열기 명령은 `start.lock` 폴더를 `mkdir`로 만들어 잠금을 잡고, 안에 `owner` 파일(`<pid> <epoch ms>`)을 쓴다. 이미 있으면, `owner`의 프로세스가 살아 있지 않거나 잠금이 30초보다 오래되었을 때 낡은 잠금으로 보고 지운 뒤 다시 잡는다. 그 밖에는 100ms마다 다시 시도해 15초까지 기다린다 | `withStartLock` | 15초가 지나면 `StartLockTimeoutError`. 런처는 「다른 열기 명령이 서버를 띄우는 중입니다. 잠시 뒤 다시 실행하세요.」를 출력하고 끝 코드 1 | architecture §3.2 |
+| R5 | 열기 명령은 잠금을 원자적으로 잡는다: 임시 폴더 `start.lock.<pid>.<난수>`에 `owner` 파일(`<pid> <epoch ms> <난수>`)을 쓴 뒤 `rename`으로 `start.lock`이 되게 한다. `start.lock`이 이미 있으면 rename이 실패하므로 임시 폴더를 지우고 기존 잠금을 판정한다. `owner`의 프로세스가 살아 있지 않거나 잠금이 30초보다 오래되었으면 낡은 잠금이다. `owner`를 읽지 못한 잠금은 폴더의 mtime이 5초보다 오래되었을 때만 낡은 잠금으로 본다. 낡은 잠금은 `start.lock.stale.<pid>.<난수>`로 rename한 뒤 그 안의 `owner`가 판정할 때 읽은 것과 같은지 확인하고 지운다. 다르면(그사이 다른 열기가 새 잠금을 잡았으면) 원래 이름으로 되돌린다. 그 밖에는 100ms마다 다시 시도해 15초까지 기다린다. 풀 때는 `owner`의 난수가 자기 것일 때만 지운다 | `withStartLock` | 15초가 지나면 `StartLockTimeoutError`. 런처는 「다른 열기 명령이 서버를 띄우는 중입니다. 잠시 뒤 다시 실행하세요.」를 출력하고 끝 코드 1 | architecture §3.2 |
 | R6 | 서버 확인은 `server.json`의 포트로 `GET http://127.0.0.1:<port>/cli/health`에 헤더 `x-cfv-key: <key>`를 담아 보내고, 1초 안에 응답이 와야 한다. 상태 200이고 `app`이 `code-flow-viewer`이며 `instanceId`가 `server.json`과 같을 때만 「응답하는 서버」다 | `health` | 그 밖(연결 거부, 시간 초과, 401, 다른 프로그램의 응답)은 모두 「서버 없음」 | architecture §3.2 1번 |
-| R7 | 열기 명령의 판단: 응답하는 서버의 `version`이 자기와 같으면 그 서버를 쓴다. 다르고 `busy`가 거짓이면 `/cli/stop`으로 멈추고, 서버 확인이 실패할 때까지(최대 10초) 기다린 뒤 새로 띄운다. 다르고 `busy`가 참이면 옛 서버를 쓰고 「옛 버전 서버(<버전>)가 분석 중이라 그대로 씁니다.」를 덧붙인다. 서버가 없으면 새로 띄운다 | `openCommand` | 옛 서버가 10초 안에 멈추지 않으면 오류 「옛 서버가 멈추지 않습니다.」, 끝 코드 1 | architecture §3.2 2~4번 |
+| R7 | 열기 명령의 판단: 응답하는 서버의 `version`이 자기와 같으면 그 서버를 쓴다. 다르고 `busy`가 거짓이면 `/cli/stop`으로 멈추고, 서버 확인이 실패하고 `server.json`의 pid가 끝날 때까지(최대 10초) 기다린 뒤 새로 띄운다. 옛 서버가 자기 `server.json`을 지우기 전에 새 서버가 그 파일을 쓰면 옛 서버가 새 파일을 지울 수 있기 때문이다. 다르고 `busy`가 참이면 옛 서버를 쓰고 「옛 버전 서버(<버전>)가 분석 중이라 그대로 씁니다.」를 덧붙인다. 서버가 없으면 새로 띄운다 | `openCommand` | 옛 서버가 10초 안에 멈추지 않으면 오류 「옛 서버가 멈추지 않습니다.」, 끝 코드 1 | architecture §3.2 2~4번 |
 | R8 | 서버는 127.0.0.1의 47310번 포트를 먼저 잡고, 쓰이고 있으면(`EADDRINUSE`) 운영체제가 고르는 빈 포트(0번)로 연다. 다른 주소에는 열지 않는다 | `serve` | 47310이 아닌 다른 오류면 서버가 끝 코드 1로 끝나고 로그에 남긴다 | architecture §3.2 4번, §8 |
 | R9 | 서버는 포트를 잡은 뒤에 `server.json`을 쓴다. `server.json.<pid>.tmp`에 0600으로 쓰고 `rename`한다. 접근 키는 서버가 뜰 때마다 `crypto.randomBytes(32)`의 base64url로 새로 만든다 | `writeServerInfo` | 해당 없음 | architecture §3.2 4번, §8 |
 | R10 | 열기 명령은 새 서버를 띄운 뒤 최대 10초 동안 100ms마다 `server.json`을 읽어, `pid`가 띄운 자식과 같고 서버 확인(R6)이 통과하면 준비된 것으로 본다 | `waitForReady` | 10초가 지나면 자식 프로세스에 SIGTERM을 보내고 「서버가 시작하지 않았습니다. 로그: <serverLog 경로>」를 출력, 끝 코드 1 | architecture §3.2 |
-| R11 | 서버의 멈춤(SIGTERM, SIGINT, `/cli/stop`): 새 요청을 받지 않고, 돌고 있는 분석기 호출을 끝내고(R31), 주기 작업을 멈추고, DB를 닫고, `server.json`의 `instanceId`가 자기와 같을 때만 그 파일을 지운 뒤 끝 코드 0으로 끝난다. `/cli/stop`은 응답을 먼저 보낸 뒤 멈춘다 | `serve`의 `stop` | 해당 없음 | architecture §3.2 |
+| R11 | 서버의 멈춤(SIGTERM, SIGINT, `/cli/stop`): 먼저 돌고 있는 분석기 호출을 취소하고(R31), 그다음 새 요청을 받지 않고 진행 중인 요청이 끝나기를 기다린다(Fastify `close`는 진행 중인 요청을 기다리므로, 순서가 바뀌면 점검 호출이 끝날 때까지 멈추지 않는다). 이어서 주기 작업을 멈추고, DB를 닫고, `server.json`의 `instanceId`가 자기와 같을 때만 그 파일을 지운 뒤 끝 코드 0으로 끝난다. `/cli/stop`은 응답을 먼저 보낸 뒤 멈춘다 | `serve`의 `stop` | 해당 없음 | architecture §3.2 |
 | R12 | 버전은 `<package.json의 version>+<빌드 id>`다. 빌드 id는 빌드한 UTC 시각 `YYYYMMDDHHmmss`이고, 빌드할 때 esbuild의 `define`으로 `__CFV_BUILD_ID__`에 넣는다. 빌드하지 않고 돌 때(Vitest)는 `dev`다 | `appVersion` | 해당 없음 | 스테이지 문서 「계획 중에 확인한 것」 3 |
 | R13 | 시작할 때의 복구(2-1 범위): `runs/` 안을 비우고, inbox를 읽어 넣는다(R35). 분석 실행 표, 남은 분석기 프로세스 그룹, `worktrees/` 정리는 2-3에서 더한다 | `recoverOnStart` | 지우지 못한 항목은 로그에 남기고 계속한다 | architecture §3.2 |
 
@@ -48,7 +48,7 @@ updated: 2026-12-10
 | R19 | CLI 경로와 `/open`을 뺀 모든 요청은 유효한 `cfv_session` 쿠키가 있어야 한다 | `/`, `/assets/*`, `/api/*` | `/api/*`는 401 `{"error":"no_session"}`, 그 밖은 401과 HTML 「화면을 열려면 열기 명령(/code-flow-viewer:open)을 실행하세요.」 | architecture §8 |
 | R20 | CLI 경로가 아닌 요청 가운데 메서드가 GET, HEAD가 아닌 요청은 `Origin`이 정확히 `http://127.0.0.1:<port>`이거나 `http://localhost:<port>`여야 한다 | `POST /api/*` | `Origin`이 없거나 다르면 403 `{"error":"origin_not_allowed"}` | architecture §8 |
 | R21 | 모든 응답(오류와 404 포함)에 `Content-Security-Policy: default-src 'self'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`를 붙인다. `/cli/*`, `/open`, `/api/*`의 응답에는 `Cache-Control: no-store`도 붙인다 | `onSend` 훅 | 해당 없음 | architecture §8 |
-| R22 | CORS 헤더를 내지 않고, OPTIONS 요청을 처리하는 라우트를 두지 않는다 | 앱 | OPTIONS는 404 | architecture §8 |
+| R22 | CORS 헤더를 내지 않고, OPTIONS 요청을 처리하는 라우트를 두지 않는다 | 앱 | OPTIONS는 다른 요청과 같은 검사(R14, R19, R20)를 거쳐 거절되고, 검사를 모두 통과하면 404다. 어느 경우에도 CORS 헤더는 없다 | architecture §8 |
 | R23 | 로그에는 접근 키, 열기 토큰, 쿠키 값을 남기지 않는다. 요청 로그는 한 줄에 메서드, 쿼리를 뺀 경로, 상태 코드, 걸린 ms만 쓴다. Fastify의 기본 로거는 끈다 | 서버 로그 | 해당 없음(테스트로 지킨다) | architecture §8의 취지 |
 
 ### 1.4 분석기
@@ -59,9 +59,9 @@ updated: 2026-12-10
 | R25 | `claude --version`의 출력 앞부분 `x.y.z`가 2.1.248 이상이어야 한다 | `claudeVersion`, 점검 호출 | 낮거나 읽지 못하면 `start_check_failed`, 설명 「Claude Code 2.1.248 이상이 필요합니다(지금: <버전>).」 | architecture §2 |
 | R26 | 분석기 인자는 이 순서다: `-p --restricted --safe-mode --strict-mcp-config --tools Read,Grep,Glob --no-session-persistence --output-format stream-json --verbose --json-schema <JSON 문자열>`, 그 뒤에 `addDirs`마다 `--add-dir <폴더>`, `model`이 있으면 `--model <값>`, `maxTurns`가 있으면 `--max-turns <값>`. `--bare`는 쓰지 않는다. 프롬프트는 표준 입력으로 넘기고 닫는다 | `buildClaudeArgs` | 해당 없음(테스트로 지킨다) | architecture §4.1 |
 | R27 | 분석기는 `detached: true`(자기 프로세스 그룹)로 띄우고, 표준 입출력은 모두 파이프로 연결한다 | `runClaude` | 해당 없음 | architecture §4.1 |
-| R28 | 시작 점검: 첫 `system/init` 메시지의 `tools`를 집합으로 비교해 정확히 `{Read, Grep, Glob, StructuredOutput}`이어야 하고, `mcp_servers`는 빈 배열이어야 한다. 플러그인 목록과 스킬 목록은 보지 않는다 | `checkInit` | 다르면 프로세스 그룹을 끝내고(R31) `start_check_failed`. 설명에는 남는 도구와 빠진 도구의 이름, MCP 서버 수만 적는다 | architecture §4.1 |
+| R28 | 시작 점검: 첫 `system/init` 메시지의 `tools`를 집합으로 비교해 정확히 `{Read, Grep, Glob, StructuredOutput}`이어야 하고, `mcp_servers`는 빈 배열이어야 한다. 플러그인 목록과 스킬 목록은 보지 않는다 | `checkInit` | 다르면 프로세스 그룹을 끝내고(R31) `start_check_failed`. 설명에는 남는 도구와 빠진 도구의 이름, MCP 서버 수만 적는다. `system/init` 없이 `result`가 오면 시작 점검을 하지 못한 것이므로 `start_check_failed`(설명: 「시작 메시지(system/init)를 받지 못했습니다.」) | architecture §4.1 |
 | R29 | 표준 출력은 줄마다 JSON으로 읽는다. JSON이 아닌 줄과 모르는 `type`(예: `rate_limit_event`)은 건너뛴다. `assistant` 메시지의 `content`에 있는 `tool_use` 블록 수를 더해 `toolCalls`로 센다. 표준 오류는 마지막 4KB만 남기고, 표준 오류가 있다는 것만으로 실패로 보지 않는다 | `parseStreamLine`, `runClaude` | 해당 없음 | 계획 중 실험(stream-json에 `rate_limit_event` 등이 섞인다) |
-| R30 | 결과 판정: `type: "result"`이고 `subtype: "success"`이며 `is_error`가 참이 아니고 `structured_output`이 있으면 성공이다. `result` 메시지는 있지만 이 조건에 맞지 않으면 `schema_mismatch`(설명: `subtype`과 `result` 글의 앞 200자). `result` 메시지 없이 프로세스가 끝나면 `process_exit`(설명: 끝 코드나 신호, 표준 오류의 마지막 500자). 시간 초과와 취소가 먼저다: 시간이 지나면 `timeout`, `signal`이 중단되면 `cancelled`이고, 둘 다 프로세스 그룹을 끝낸다 | `runClaude` | 해당 없음 | architecture §4.5 |
+| R30 | 결과 판정: `type: "result"`이고 `subtype: "success"`이며 `is_error`가 참이 아니고 `structured_output`이 있으면 성공이다. `result` 메시지는 있지만 이 조건에 맞지 않으면 `schema_mismatch`(설명: `subtype`과 `result` 글의 앞 200자). `result` 메시지 없이 프로세스가 끝나면 `process_exit`(설명: 끝 코드나 신호, 표준 오류의 마지막 500자). 시간 초과와 취소가 먼저다: 시간이 지나면 `timeout`, `signal`이 중단되면 `cancelled`이고, 둘 다 프로세스 그룹을 끝낸다. 호출할 때 `signal`이 이미 중단되어 있으면 프로세스를 띄우지 않고 `cancelled`다. 프로세스를 띄우지 못하거나(spawn의 `error`, 예: ENOENT) 표준 입력에 쓰다 오류가 나면(EPIPE) `process_exit`(설명: 오류 코드)이고, 이 오류로 서버가 죽지 않는다 | `runClaude` | 해당 없음 | architecture §4.5 |
 | R31 | 프로세스 그룹을 끝낼 때는 `process.kill(-pid, "SIGTERM")`을 보내고, 3초 뒤에도 살아 있으면 `SIGKILL`을 보낸다 | `runClaude` | 해당 없음 | architecture §4.1 |
 | R32 | 점검 호출은 한 번에 하나다. cwd는 `runs/probe-<uuid>/`(만들고, 끝나면 지운다), 프롬프트는 「Reply via StructuredOutput with ok=true. Do not use any other tool.」, 스키마는 `{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}`, `maxTurns`는 3, 시간 제한은 120초다. 결과는 메모리의 `lastProbe`에만 둔다 | `ProbeRunner` | 돌고 있을 때 또 부르면 409 `{"error":"probe_running"}` | prd §6.4(설정의 서버 상태), 스테이지 문서 확인 1 |
 
@@ -91,7 +91,7 @@ updated: 2026-12-10
 
 | ID | 규칙 | 적용 대상 | 위반 시 동작 | 근거 |
 |---|---|---|---|---|
-| R40 | 하위 프로세스를 띄우는 테스트(서버, 런처, 훅, 분석기)는 `test/helpers/testHome.ts`의 `makeTestHome()`이 만든 환경만 쓴다: HOME은 `os.tmpdir()` 아래 새 폴더, PATH는 `<가짜 claude 폴더>:<node 폴더>:/usr/bin:/bin`이다. 진짜 HOME과 `~/.local/bin`은 들어가지 않는다. 테스트 픽스처의 stream-json은 손으로 쓰고, 실제 세션에서 받은 출력을 넣지 않는다 | `test/**` | `makeTestHome()`은 HOME이 임시 폴더 아래가 아니거나 PATH에 진짜 HOME이 들어 있으면 예외를 던진다 | 공개 레포 규칙, 독립 점검 대비 |
+| R40 | 하위 프로세스를 띄우는 테스트(서버, 런처, 훅, 분석기)는 `test/helpers/testHome.ts`의 `makeTestHome()`이 만든 환경만 쓴다: HOME은 `os.tmpdir()` 아래 새 폴더, PATH는 `<가짜 claude 폴더>:<HOME>/node-bin:/usr/bin:/bin`이다. `node-bin/node`는 테스트를 돌리는 Node(`process.execPath`)로 가는 심볼릭 링크다. nvm처럼 Node가 진짜 HOME 아래 있어도 진짜 HOME의 폴더는 PATH에 들어가지 않는다. 서버나 분석기를 띄우는 통합 테스트는 가짜 `claude`를 늘 먼저 설치해, `claude` 찾기가 PATH 밖의 대체 경로(R24)까지 가지 않게 한다. 대체 경로를 시험하는 단위 테스트는 대체 경로 목록을 빈 목록으로 넘긴다. 테스트 픽스처의 stream-json은 손으로 쓰고, 실제 세션에서 받은 출력을 넣지 않는다 | `test/**` | `makeTestHome()`은 HOME이 임시 폴더 아래가 아니거나, PATH의 어느 폴더가 진짜 HOME 아래에 있거나, 가짜 폴더 밖의 PATH 폴더에 `claude`가 있으면 예외를 던진다 | 공개 레포 규칙, 독립 점검 대비 |
 
 ## 2. 검증 규칙
 

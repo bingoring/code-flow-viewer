@@ -52,7 +52,7 @@ updated: 2026-12-10
 |---|---|---|---|
 | `app` | `"code-flow-viewer"` | 고정값 | 다른 프로그램의 파일과 구별한다 |
 | `version` | string | `<패키지 버전>+<빌드 id>` (R12) | 서버의 버전 |
-| `instanceId` | string | `crypto.randomUUID()` | 서버가 뜰 때마다 새로 만든다 |
+| `instanceId` | string | `crypto.randomUUID()`로 만든다. 읽을 때는 비어 있지 않은 문자열인지만 본다 | 서버가 뜰 때마다 새로 만든다 |
 | `pid` | integer | | 서버 프로세스 id |
 | `port` | integer | 1~65535 | 실제로 잡은 포트 |
 | `key` | string | 32바이트 난수의 base64url(43자) | 접근 키. CLI 경로의 헤더에 쓴다 |
@@ -122,6 +122,7 @@ architecture §4.5의 이유 코드를 그대로 허용 집합으로 둔다. 2-1
 | `timeoutMs` | integer | 예 | |
 | `signal` | AbortSignal | 아니오 | 취소 |
 | `onProgress` | `(p: { toolCalls: number }) => void` | 아니오 | 도구 호출을 셀 때마다 부른다 |
+| `onSpawn` | `(pid: number) => void` | 아니오 | 프로세스를 띄운 직후 부른다. pid는 프로세스 그룹 id와 같다(R27). 2-3이 분석 실행 표에 저장한다 |
 
 `AnalyzerOutcome`은 둘 중 하나다.
 

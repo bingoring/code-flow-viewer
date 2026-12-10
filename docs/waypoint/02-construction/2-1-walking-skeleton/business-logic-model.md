@@ -48,8 +48,8 @@ updated: 2026-12-10
    1. `server.json`을 읽고 서버를 확인한다(R6). 없으면 「서버가 꺼져 있습니다.」
    2. `busy`가 참이고 `--force`가 없으면 안내를 출력하고 끝 코드 3(R38).
    3. `POST /cli/stop`을 보낸다.
-   4. 서버는 응답한 뒤 멈춘다(R11): 요청 받기를 멈추고, 점검 호출을 취소해 프로세스 그룹을 끝내고(R31), 타이머를 멈추고, DB를 닫고, 자기 `server.json`을 지우고 끝난다.
-   5. 런처는 서버 확인이 실패할 때까지 최대 10초 기다린 뒤 「서버를 멈췄습니다.」
+   4. 서버는 응답한 뒤 멈춘다(R11): 먼저 점검 호출을 취소해 프로세스 그룹을 끝내고(R31), 요청 받기를 멈추고, 타이머를 멈추고, DB를 닫고, 자기 `server.json`을 지우고 끝난다.
+   5. 런처는 서버 확인이 실패하고 서버 pid가 끝날 때까지 최대 10초 기다린 뒤 「서버를 멈췄습니다.」. 10초가 지나면 `code-flow-viewer 오류: 서버가 10초 안에 멈추지 않았습니다.`, 끝 코드 1
 3. **적용 규칙:** R6, R11, R31, R38.
 
 ### W4. 처음 화면 열기
@@ -96,7 +96,7 @@ withStartLock(startLock):
     target = info
     notice = "옛 버전 서버(" + h.version + ")가 분석 중이라 그대로 씁니다."
   else:
-    if h: requestStop(info); waitUntil(health(info) == null, 10s) or fail("옛 서버가 멈추지 않습니다.")
+    if h: requestStop(info); waitUntil(health(info) == null and !alive(info.pid), 10s) or fail("옛 서버가 멈추지 않습니다.")
     child = spawnDetachedServer(serverScript, dataDir, allowlistedEnv(process.env))
     target = waitForReady(dataDir, child.pid, 10s) or (kill child; fail(로그 경로))
 url = requestOpenToken(target)
@@ -110,25 +110,39 @@ if notice: print notice
 
 ```
 deadline = now + 15s
+me = random hex
 loop:
-  try mkdir(startLock) → write owner "<pid> <now ms>" → return release
-  catch EEXIST:
-    (pid, t) = read owner (읽지 못하면 pid = null, t = 디렉터리 mtime)
-    if (pid == null or !alive(pid)) or now - t > 30s:
-      rm -rf startLock; continue
+  tmp = startLock + "." + pid + "." + random hex
+  mkdir(tmp); write tmp/owner "<pid> <now ms> <me>"
+  try rename(tmp, startLock) → return release
+  catch (EEXIST, ENOTEMPTY):
+    rm -rf tmp
+    seen = read startLock/owner
+    stale = seen ? (!alive(seen.pid) or now - seen.ms > 30s)
+                 : (now - mtime(startLock) > 5s)        // owner를 읽지 못한 잠금
+    if stale:
+      moved = startLock + ".stale." + pid + "." + random hex
+      try rename(startLock, moved) catch ENOENT: continue   // 다른 쪽이 먼저 치웠다
+      if read moved/owner == seen: rm -rf moved
+      else: try rename(moved, startLock); continue          // 그사이 새로 잡힌 잠금이었다
+      continue
     if now > deadline: throw StartLockTimeoutError
     sleep 100ms
-release = rm -rf startLock (owner의 pid가 자기일 때만)
+release = owner의 난수가 me일 때만 rm -rf startLock
 ```
 
 ### 분석기 호출 (R26~R31)
 
 ```
+if call.signal?.aborted: return cancelled (프로세스를 띄우지 않는다)
 child = spawn(claudePath, buildClaudeArgs(call), { cwd, env: allowlistedEnv(env), detached: true, stdio: pipe })
+child.on("error", e → finish("process_exit", e.code))        // ENOENT, EACCES
+child.stdin.on("error", e → finish("process_exit", e.code))  // EPIPE
+call.onSpawn?.(child.pid)
 child.stdin.end(call.prompt)
-state = { sawInit: false, result: null, toolCalls: 0, stderrTail: "" }
+state = { sawInit: false, result: null, toolCalls: 0, stderrTail: "" (마지막 4KB) }
 timer = setTimeout(timeoutMs → finish("timeout"))
-call.signal.onabort → finish("cancelled")
+call.signal?.addEventListener("abort", → finish("cancelled"), { once: true })
 for each stdout line:
   msg = parseStreamLine(line); if msg == null: continue
   if msg is system/init and not state.sawInit:
@@ -138,12 +152,15 @@ for each stdout line:
   elif msg is result: state.result = msg
 on child close(code, signal):
   if finished: return
-  if state.result:
+  if state.result and !state.sawInit: finish("start_check_failed", "시작 메시지(system/init)를 받지 못했습니다.")
+  elif state.result:
     ok = result.subtype == "success" and result.is_error != true and "structured_output" in result
     ok ? success : finish("schema_mismatch", subtype + result 앞 200자)
-  else finish("process_exit", code/signal + stderrTail 앞 500자)
-finish(failure) = 처음 한 번만: 타이머 해제, 그룹이 살아 있으면 killGroup(R31), outcome 확정
+  else finish("process_exit", code/signal + stderrTail 마지막 500자)
+finish(failure) = 처음 한 번만: 타이머와 abort 리스너 해제, 그룹이 살아 있으면 killGroup(R31), outcome 확정
 ```
+
+`ProbeRunner.run()`은 첫 `await` 전에 `running`을 참으로 바꾸고 AbortController를 만든다. `cancel()`은 그 컨트롤러를 중단한다. `claudeVersion`을 기다린 뒤에도 중단되었는지 먼저 보고, 중단되었으면 `runClaude`를 부르지 않고 `cancelled`를 기록한다.
 
 ### inbox 읽기 (R35)
 
@@ -216,4 +233,5 @@ for name in sort(readdir(inbox)) where name ends with ".json":
 | 오류 | 그 밖 | 「서버에 연결하지 못했습니다. 열기 명령을 다시 실행하세요.」 |
 
 - **점검 결과 문구:** `ok`는 「성공: 분석기가 오너의 로그인으로 실행되었습니다.」, 실패는 「실패(<이유 코드>): <설명>」.
+- **점검 요청이 실패했을 때:** 409는 「이미 분석기를 점검하는 중입니다.」, 401은 화면 전체를 「세션 없음」 상태로 바꾼다. 그 밖의 응답이나 연결 오류는 「분석기 점검을 요청하지 못했습니다. 잠시 뒤 다시 누르세요.」
 - **제약:** 외부 자원(글꼴, CDN)을 쓰지 않는다. 인라인 스크립트를 쓰지 않는다(Vite의 `build.modulePreload.polyfill`을 끈다). 시각은 브라우저의 지역 시간으로 보인다.

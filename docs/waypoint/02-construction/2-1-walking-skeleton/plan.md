@@ -28,7 +28,7 @@
 - **낡은 `server.json`:** Mac을 다시 시작한 뒤 그 포트에서 다른 프로그램이 응답해도, 열기 명령은 새 서버를 띄운다. 테스트: 작업 8의 `replaces a stale server.json whose port answers with another program`.
 - **동시 열기:** 두 세션이 거의 같은 때 열기를 부르면 서버는 하나만 뜨고 둘 다 같은 서버의 주소를 받는다. 테스트: 작업 8의 `two concurrent opens start exactly one server`.
 - **다시 빌드한 뒤 열기:** 버전이 다르면 서버를 바꾸고, 점검 호출이 돌고 있으면 옛 서버를 그대로 쓰며 안내한다. 테스트: 작업 8의 `replaces an idle server of another version`, `keeps a busy server of another version`.
-- **훅의 이상한 작업 폴더:** git이 아닌 폴더, 커밋 없는 레포, 공백이 든 경로가 섞여도 훅은 끝 코드 0이고 유효한 JSON 하나를 남긴다. 테스트: 작업 10의 `skips non-git folders and empty repos` 외 두 개.
+- **훅의 이상한 작업 폴더:** git이 아닌 폴더, 커밋 없는 레포, 공백이 든 경로가 섞여도 훅은 끝 코드 0이고 유효한 JSON 하나를 남긴다. 테스트: 작업 10의 `writes one event for the matching workspace, skipping non-git folders and empty repos`, `escapes quotes and backslashes, and skips paths with control characters`, `handles a workspace path with spaces`.
 - **로그의 비밀 값:** 열기 토큰, 접근 키, 쿠키 값이 서버 로그에 남지 않는다. 테스트: 작업 5의 `R23 never logs secrets`, 작업 8의 `server log has no key, token or cookie`.
 
 ---
@@ -37,13 +37,14 @@
 
 **Files:**
 - Create: `package.json`, `.gitignore`, `tsconfig.json`, `vitest.config.ts`, `scripts/check`, `src/shared/version.ts`, `test/helpers/testHome.ts`, `test/helpers/proc.ts`, `test/helpers/wait.ts`
+- Create(생기면): `pnpm-workspace.yaml`(`pnpm approve-builds`가 빌드 승인을 적는 파일)
 - Test: `test/shared/version.test.ts`, `test/helpers/testHome.test.ts`
 
 **Interfaces:**
 - Produces:
   - `APP_NAME: "code-flow-viewer"`, `appVersion(): string` (`src/shared/version.ts`). `<package.json의 version>+<빌드 id>`이고, 빌드 상수 `__CFV_BUILD_ID__`가 없으면 빌드 id는 `dev`다(R12).
   - `interface TestHome { home: string; fakeBin: string; env: NodeJS.ProcessEnv; cleanup(): void }`, `makeTestHome(): TestHome` (`test/helpers/testHome.ts`)
-  - `runProcess(cmd: string, args: string[], opts: { env: NodeJS.ProcessEnv; cwd?: string; input?: string; timeoutMs?: number }): Promise<{ code: number | null; stdout: string; stderr: string }>` (`test/helpers/proc.ts`)
+  - `runProcess(cmd: string, args: string[], opts: { env: NodeJS.ProcessEnv; cwd?: string; input?: string; timeoutMs?: number }): Promise<{ code: number | null; stdout: string; stderr: string }>`, `isAlive(pid: number): boolean`, `killAll(opts: { pattern?: string; pids?: number[] }): Promise<void>` (`test/helpers/proc.ts`)
   - `waitFor(pred: () => boolean | Promise<boolean>, timeoutMs: number, intervalMs?: number): Promise<boolean>` (`test/helpers/wait.ts`)
 
 - [ ] **Step 1: 패키지 파일을 만들고 의존성을 설치한다**
@@ -67,7 +68,7 @@
 ```
 
 Run: `pnpm add -E fastify@5.12.8 zod@4.6.7 react@19.3.1 react-dom@19.3.1` 그리고 `pnpm add -D -E typescript@7.0.2 vitest@5.1.2 vite@8.4.2 @vitejs/plugin-react@6.3.1 esbuild@0.28.2 @types/node@24.19.4 @types/react@19.3.3 @types/react-dom@19.3.0`
-Expected: `pnpm-lock.yaml`이 생기고 `pnpm exec esbuild --version`이 `0.28.2`, `pnpm exec tsc --version`이 `7.0.2`를 출력한다. esbuild가 빌드 스크립트 승인 때문에 실행되지 않으면 `pnpm approve-builds`로 esbuild만 허용하고 다시 확인한다.
+Expected: `pnpm-lock.yaml`이 생기고 `pnpm exec esbuild --version`이 `0.28.2`, `pnpm exec tsc --version`이 `7.0.2`를 출력한다. esbuild가 빌드 스크립트 승인 때문에 실행되지 않으면 `pnpm approve-builds`로 esbuild만 허용하고 다시 확인한다. 이때 생기거나 바뀐 설정 파일(`pnpm-workspace.yaml` 등)도 커밋한다.
 
 `.gitignore`는 `node_modules/`, `plugin/dist/`, `*.log` 세 줄이다.
 
@@ -96,7 +97,7 @@ describe("version", () => {
 // test/helpers/testHome.test.ts
 import { describe, it, expect } from "vitest";
 import { existsSync, realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeTestHome } from "./testHome";
 
@@ -107,7 +108,9 @@ describe("makeTestHome (R40)", () => {
       expect(t.home.startsWith(realpathSync(tmpdir()))).toBe(true);
       expect(Object.keys(t.env).sort()).toEqual(["HOME", "LANG", "LOGNAME", "PATH", "SHELL", "TMPDIR", "USER"]);
       const dirs = t.env.PATH!.split(":");
-      expect(dirs[0]).toBe(t.fakeBin);
+      expect(dirs).toEqual([t.fakeBin, join(t.home, "node-bin"), "/usr/bin", "/bin"]);
+      expect(realpathSync(join(t.home, "node-bin", "node"))).toBe(realpathSync(process.execPath));
+      for (const d of dirs) expect(d.startsWith(homedir() + "/")).toBe(false);
       for (const d of dirs.slice(1)) expect(existsSync(join(d, "claude"))).toBe(false);
     } finally {
       t.cleanup();
@@ -125,8 +128,10 @@ Expected: FAIL, 모듈을 찾지 못한다.
 - [ ] **Step 5: `appVersion()`과 테스트 도우미를 구현한다**
 
 - `appVersion()`: 패키지 버전은 `import pkg from "../../package.json" with { type: "json" }`로 읽는다(esbuild가 묶음에 넣는다). 빌드 id는 `declare const __CFV_BUILD_ID__: string`을 `typeof`로 확인하고, 없으면 `dev`다(R12).
-- `makeTestHome()`: `mkdtempSync(join(realpathSync(tmpdir()), "cfv-test-"))`로 HOME을 만들고 `fakeBin = <home>/fake-bin`을 만든다. `env`는 `HOME`, `USER`(없으면 `"test"`), `LOGNAME`(`USER`와 같다), `PATH = <fakeBin>:<dirname(process.execPath)>:/usr/bin:/bin`, `LANG = "en_US.UTF-8"`, `TMPDIR = tmpdir()`, `SHELL = "/bin/sh"`다. 만든 뒤 HOME이 임시 폴더 아래인지, `fakeBin`을 뺀 PATH 폴더에 `claude`가 없는지 검사하고 어기면 예외를 던진다. `cleanup()`은 `rmSync(home, { recursive: true, force: true })`다.
+- `makeTestHome()`: `mkdtempSync(join(realpathSync(tmpdir()), "cfv-test-"))`로 HOME을 만들고 `fakeBin = <home>/fake-bin`과 `<home>/node-bin/node`(`process.execPath`로 가는 심볼릭 링크)를 만든다. `env`는 `HOME`, `USER`(없으면 `"test"`), `LOGNAME`(`USER`와 같다), `PATH = <fakeBin>:<home>/node-bin:/usr/bin:/bin`, `LANG = "en_US.UTF-8"`, `TMPDIR = tmpdir()`, `SHELL = "/bin/sh"`다. 만든 뒤 R40의 세 가지(HOME이 임시 폴더 아래, PATH의 어느 폴더도 `os.homedir()` 아래가 아님, `fakeBin` 밖 PATH 폴더에 `claude` 없음)를 검사하고 어기면 예외를 던진다. `cleanup()`은 `rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })`다.
 - `runProcess`: `spawn`으로 실행해 표준 출력과 표준 오류를 모으고, `timeoutMs`(기본 30000)가 지나면 SIGKILL을 보낸다.
+- `isAlive(pid)`: `process.kill(pid, 0)`이 던지지 않거나 `EPERM`이면 참.
+- `killAll({ pattern, pids })`: `pattern`이 있으면 `pgrep -f <pattern>`의 pid를 더하고(자기 pid는 뺀다), 살아 있는 것에 SIGKILL을 보낸 뒤 모두 끝날 때까지 5초까지 기다린다. 통합 테스트의 `afterEach`가 묶음 경로를 `pattern`으로 넘겨, 테스트가 띄운 서버가 남지 않게 한다.
 - `waitFor`: `intervalMs`(기본 100)마다 조건을 보고, 참이 되면 `true`, 시간이 지나면 `false`를 돌려준다.
 
 - [ ] **Step 6: 테스트와 타입 검사가 통과하는지 확인한다**
@@ -138,6 +143,7 @@ Expected: PASS, 타입 오류 0.
 
 ```bash
 git add package.json pnpm-lock.yaml .gitignore tsconfig.json vitest.config.ts scripts/check src/shared/version.ts test/
+git add pnpm-workspace.yaml 2>/dev/null || true
 git commit -m "chore: 레포 골격, 의존성, 테스트 도우미"
 git push
 ```
@@ -255,7 +261,7 @@ Expected: FAIL, 모듈을 찾지 못한다.
 
 - [ ] **Step 3: 모듈을 구현한다**
 
-- `ensureDataDir`: `mkdirSync(..., { recursive: true, mode: 0o700 })` 뒤에 루트 권한을 확인해 0700이 아니면 `chmodSync`한다. `workspaces`가 없으면 빈 파일을 0600으로 만든다.
+- `ensureDataDir`: `mkdirSync(..., { recursive: true, mode: 0o700 })` 뒤에 루트 권한을 확인해 0700이 아니면 `chmodSync`한다. `workspaces`는 `writeFileSync(..., "", { flag: "wx", mode: 0o600 })`로 만들고 `EEXIST`는 무시한다(두 열기 명령이 함께 만들 수 있다).
 - `openDatabase`: 파일을 0600으로 만든 뒤(없으면 `openSync(file, "a", 0o600)`) `new DatabaseSync(file)`로 열고 `PRAGMA journal_mode=WAL`, `PRAGMA foreign_keys=ON`, `PRAGMA busy_timeout=5000`을 실행한다.
 - `migrate`: `schema_migrations`를 `CREATE TABLE IF NOT EXISTS`로 만들고(domain-entities), 적용하지 않은 마이그레이션을 번호 순서로 하나씩 `BEGIN`/`COMMIT`으로 감싸 적용한다. 실패하면 `ROLLBACK`하고 다시 던진다. 끝나면 `currentSchemaVersion`을 돌려준다.
 - `MIGRATIONS`: domain-entities의 `session_start_events` SQL을 담은 1번 하나.
@@ -285,7 +291,7 @@ git push
 **Interfaces:**
 - Produces:
   - `ServerInfoSchema`(Zod), `type ServerInfo`, `readServerInfo(file: string): ServerInfo | null`, `writeServerInfo(file: string, info: ServerInfo): void`, `removeServerInfoIfOwned(file: string, instanceId: string): boolean`
-  - `withStartLock<T>(lockDir: string, fn: () => Promise<T>, opts?: { waitMs?: number; staleMs?: number; pollMs?: number }): Promise<T>`(기본 15000, 30000, 100), `class StartLockTimeoutError extends Error`
+  - `withStartLock<T>(lockDir: string, fn: () => Promise<T>, opts?: { waitMs?: number; staleMs?: number; orphanMs?: number; pollMs?: number }): Promise<T>`(기본 15000, 30000, 5000, 100), `class StartLockTimeoutError extends Error`
 
 - [ ] **Step 1: 실패하는 테스트를 쓴다**
 
@@ -332,9 +338,9 @@ describe("serverInfo (R9)", () => {
 ```ts
 // test/server/startLock.test.ts
 import { describe, it, expect } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { withStartLock, StartLockTimeoutError } from "../../src/server/lifecycle/startLock";
 
 const lockDir = () => join(mkdtempSync(join(tmpdir(), "cfv-lock-")), "start.lock");
@@ -349,6 +355,17 @@ describe("startLock (R5)", () => {
     expect(b![0]).toBeGreaterThanOrEqual(a![1]);
     await expect(withStartLock(l, async () => { throw new Error("x"); })).rejects.toThrow("x");
     expect(existsSync(l)).toBe(false);
+    expect(readdirSync(dirname(l))).toEqual([]);   // 임시 폴더와 stale 폴더가 남지 않는다
+  });
+
+  it("does not take over a fresh lock folder without owner", async () => {
+    const l = lockDir(); mkdirSync(l);
+    await expect(withStartLock(l, async () => "x", { waitMs: 300 })).rejects.toBeInstanceOf(StartLockTimeoutError);
+  });
+
+  it("takes over a lock folder without owner older than orphanMs", async () => {
+    const l = lockDir(); mkdirSync(l); const old = new Date(Date.now() - 10_000); utimesSync(l, old, old);
+    await expect(withStartLock(l, async () => "ok", { waitMs: 500 })).resolves.toBe("ok");
   });
 
   it("takes over a lock whose owner process is dead", async () => {
@@ -378,8 +395,9 @@ Expected: FAIL, 모듈을 찾지 못한다.
 
 - [ ] **Step 3: 모듈을 구현한다**
 
+- `ServerInfoSchema`: domain-entities의 칸 그대로이되, `instanceId`는 `z.string().min(1)`로만 검사한다(UUID 형식은 보지 않는다).
 - `writeServerInfo`: `<file>.<process.pid>.tmp`에 `{ mode: 0o600 }`로 쓰고 `renameSync`한다.
-- `withStartLock`: business-logic-model §2 「시작 잠금」의 의사 코드대로 구현한다. 프로세스가 살아 있는지는 `process.kill(pid, 0)`로 보고, `EPERM`은 살아 있는 것으로 본다. 풀 때는 `owner`의 pid가 자기일 때만 지운다.
+- `withStartLock`: business-logic-model §2 「시작 잠금」의 의사 코드대로 구현한다(임시 폴더에 `owner`를 쓴 뒤 `renameSync`로 잡고, 낡은 잠금은 이름을 바꾼 뒤 `owner`를 다시 확인하고 지운다). 프로세스가 살아 있는지는 `process.kill(pid, 0)`로 보고, `EPERM`은 살아 있는 것으로 본다. 풀 때는 `owner`의 난수가 자기 것일 때만 지운다.
 
 - [ ] **Step 4: 테스트가 통과하는지 확인한다**
 
@@ -403,14 +421,15 @@ git push
 - Test: `test/server/analyzer/claudeBinary.test.ts`, `test/server/analyzer/streamJson.test.ts`, `test/server/analyzer/runClaude.test.ts`, `test/server/analyzer/probe.test.ts`
 
 **Interfaces:**
-- Consumes: `allowlistedEnv`, `ENV_ALLOWLIST`(작업 2), `makeTestHome`, `TestHome`, `waitFor`(작업 1)
+- Consumes: `allowlistedEnv(src): Record<string, string>`, `ENV_ALLOWLIST`(작업 2), `makeTestHome(): TestHome`, `isAlive(pid): boolean`(작업 1), `waitFor(pred, timeoutMs, intervalMs?): Promise<boolean>`(작업 1)
 - Produces:
   - `src/shared/api.ts`: `FailureCodeSchema = z.enum([...아홉 개])`, `type FailureCode`, `type ProbeResult`(domain-entities의 칸)
-  - `claudeBinary.ts`: `MIN_CLAUDE_VERSION = "2.1.248"`, `findClaude(env: { PATH?: string; HOME?: string }, extraFallbacks?: string[]): string | null`(기본 `["/opt/homebrew/bin/claude", "/usr/local/bin/claude"]`), `claudeVersion(path: string, env: Record<string, string>): Promise<string | null>`, `isVersionAtLeast(v: string, min: string): boolean`
+  - `claudeBinary.ts`: `MIN_CLAUDE_VERSION = "2.1.248"`, `DEFAULT_CLAUDE_FALLBACKS = ["/opt/homebrew/bin/claude", "/usr/local/bin/claude"]`, `findClaude(env: { PATH?: string; HOME?: string }, fallbacks?: string[]): string | null`(PATH, `<HOME>/.local/bin/claude` 다음에 `fallbacks`를 본다. 넘기면 기본 목록을 대체한다), `claudeVersion(path: string, env: Record<string, string>): Promise<string | null>`, `isVersionAtLeast(v: string, min: string): boolean`
   - `streamJson.ts`: `ALLOWED_TOOLS = ["Read", "Grep", "Glob", "StructuredOutput"]`, `parseStreamLine(line: string): StreamMessage | null`, `checkInit(msg: StreamMessage): { ok: true } | { ok: false; detail: string }`, `countToolUses(msg: StreamMessage): number`
-  - `runClaude.ts`: `interface AnalyzerCall`, `type AnalyzerOutcome`(domain-entities), `buildClaudeArgs(call: AnalyzerCall): string[]`, `runClaude(call: AnalyzerCall, deps: { claudePath: string; env: NodeJS.ProcessEnv }): Promise<AnalyzerOutcome>`
+  - `runClaude.ts`: `interface AnalyzerCall`(domain-entities, `onSpawn` 포함), `type AnalyzerOutcome`(domain-entities), `buildClaudeArgs(call: AnalyzerCall): string[]`, `runClaude(call: AnalyzerCall, deps: { claudePath: string; env: NodeJS.ProcessEnv }): Promise<AnalyzerOutcome>`
+  - `probe.ts`의 상수: `PROBE_PROMPT`, `PROBE_SCHEMA`(R32의 값 그대로)
   - `probe.ts`: `class ProbeBusyError extends Error`, `class ProbeRunner { constructor(deps: { runsDir: string; env: NodeJS.ProcessEnv; claudeFallbacks?: string[]; timeoutMs?: number }); readonly running: boolean; readonly last: ProbeResult | null; run(): Promise<ProbeResult>; cancel(): void }`
-  - 테스트 도우미 `test/helpers/fakeClaude.ts`: `type FakeScenario = { name: "success" | "bad-init" | "hang" | "exit1" | "no-structured" | "error-result"; version?: string }`, `installFakeClaude(t: TestHome, scenario?: FakeScenario): string`(경로 반환, 기본 `success`), `setFakeScenario(t: TestHome, scenario: FakeScenario): void`, `readFakeClaudeLast(t: TestHome): { argv: string[]; envKeys: string[]; stdin: string; cwd: string; pid: number } | null`
+  - 테스트 도우미 `test/helpers/fakeClaude.ts`: `type FakeScenario = { name: "success" | "bad-init" | "no-init" | "hang" | "stubborn" | "exit1" | "no-structured" | "error-result"; version?: string }`, `installFakeClaude(t: TestHome, scenario?: FakeScenario): string`(경로 반환, 기본 `success`), `setFakeScenario(t: TestHome, scenario: FakeScenario): void`, `readFakeClaudeLast(t: TestHome): { argv: string[]; envKeys: string[]; stdin: string; cwd: string; pid: number; childPid?: number } | null`
 
 - [ ] **Step 1: 가짜 `claude`를 쓴다**
 
@@ -420,7 +439,9 @@ git push
 - 그 밖: 표준 입력을 끝까지 읽고 `$HOME/.fake-claude-last.json`에 `{ argv, envKeys: Object.keys(process.env).sort(), stdin, cwd: process.cwd(), pid: process.pid }`를 쓴 뒤 시나리오대로 한다. `INIT_OK = {"type":"system","subtype":"init","tools":["Read","Grep","Glob","StructuredOutput"],"mcp_servers":[]}`.
   - `success`: 표준 오류에 `warning: fake`를 쓰고, 표준 출력에 `INIT_OK`, `not json`, `{"type":"rate_limit_event"}`, `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Glob","input":{}}]}}`, `{"type":"user","message":{"content":[]}}`, `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"StructuredOutput","input":{"ok":true}}]}}`, `{"type":"result","subtype":"success","is_error":false,"num_turns":2,"structured_output":{"ok":true}}`를 한 줄씩 쓰고 끝 코드 0.
   - `bad-init`: `{"type":"system","subtype":"init","tools":["Read","Grep","Glob","StructuredOutput","Bash"],"mcp_servers":[{"name":"x"}]}`를 쓰고 60초 잔다.
+  - `no-init`: `{"type":"result","subtype":"success","is_error":false,"num_turns":1,"structured_output":{"ok":true}}`만 쓰고 끝 코드 0.
   - `hang`: `INIT_OK`를 쓰고 60초 잔다.
+  - `stubborn`: SIGTERM을 무시하도록(`process.on("SIGTERM", () => {})`) 하고, 자식 `sleep 60`을 같은 프로세스 그룹에 띄워 그 pid를 last 파일의 `childPid`에 덧붙여 쓴 뒤 `INIT_OK`를 쓰고 60초 잔다.
   - `exit1`: 표준 오류에 `boom`을 쓰고 끝 코드 1.
   - `no-structured`: `INIT_OK`, `{"type":"result","subtype":"success","is_error":false,"num_turns":1}`, 끝 코드 0.
   - `error-result`: `INIT_OK`, `{"type":"result","subtype":"error_max_turns","is_error":true,"result":"max turns reached"}`, 끝 코드 1.
@@ -436,7 +457,7 @@ import { copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
 import { installFakeClaude } from "../../helpers/fakeClaude";
-import { findClaude, claudeVersion, isVersionAtLeast } from "../../../src/server/analyzer/claudeBinary";
+import { findClaude, claudeVersion, isVersionAtLeast, DEFAULT_CLAUDE_FALLBACKS } from "../../../src/server/analyzer/claudeBinary";
 
 let t: TestHome; afterEach(() => t?.cleanup());
 
@@ -448,6 +469,7 @@ describe("claudeBinary", () => {
     mkdirSync(join(t.home, ".local/bin"), { recursive: true });
     copyFileSync(fake, join(t.home, ".local/bin/claude"));
     expect(findClaude({ PATH: "/usr/bin:/bin", HOME: t.home }, [])).toBe(join(t.home, ".local/bin/claude"));
+    expect(DEFAULT_CLAUDE_FALLBACKS).toEqual(["/opt/homebrew/bin/claude", "/usr/local/bin/claude"]);
   });
 
   it("reads the version and compares it (R25)", async () => {
@@ -489,13 +511,14 @@ import { describe, it, expect, afterEach } from "vitest";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
 import { installFakeClaude, readFakeClaudeLast } from "../../helpers/fakeClaude";
 import { waitFor } from "../../helpers/wait";
+import { isAlive } from "../../helpers/proc";
 import { ENV_ALLOWLIST } from "../../../src/server/env";
 import { buildClaudeArgs, runClaude, type AnalyzerCall } from "../../../src/server/analyzer/runClaude";
 
 const SCHEMA = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] };
 let t: TestHome; afterEach(() => t?.cleanup());
 const call = (over: Partial<AnalyzerCall> = {}): AnalyzerCall => ({ prompt: "hello", jsonSchema: SCHEMA, cwd: t.home, timeoutMs: 10_000, ...over });
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const fakeGone = () => { const l = readFakeClaudeLast(t); return l !== null && !isAlive(l.pid); };
 
 describe("runClaude", () => {
   it("builds the fixed argument list (R26)", () => {
@@ -508,10 +531,11 @@ describe("runClaude", () => {
   });
 
   it("returns structured output, counts tools, filters env, tolerates stderr (R4, R29, R30)", async () => {
-    t = makeTestHome(); const fake = installFakeClaude(t);
-    const out = await runClaude(call(), { claudePath: fake, env: { ...t.env, CFV_SENTINEL: "1", CLAUDECODE: "1" } });
+    t = makeTestHome(); const fake = installFakeClaude(t); const spawned: number[] = [];
+    const out = await runClaude(call({ onSpawn: (pid) => spawned.push(pid) }), { claudePath: fake, env: { ...t.env, CFV_SENTINEL: "1", CLAUDECODE: "1" } });
     expect(out).toMatchObject({ ok: true, structuredOutput: { ok: true }, numTurns: 2, toolCalls: 2 });
     const last = readFakeClaudeLast(t)!;
+    expect(spawned).toEqual([last.pid]);
     expect(last.stdin).toBe("hello");
     for (const k of last.envKeys) expect(ENV_ALLOWLIST as readonly string[]).toContain(k);
   });
@@ -520,15 +544,39 @@ describe("runClaude", () => {
     t = makeTestHome(); const fake = installFakeClaude(t, { name: "bad-init" });
     const out = await runClaude(call(), { claudePath: fake, env: t.env });
     expect(out).toMatchObject({ ok: false, failure: "start_check_failed" });
-    expect(await waitFor(() => !alive(readFakeClaudeLast(t)!.pid), 5000)).toBe(true);
+    expect(await waitFor(fakeGone, 5000)).toBe(true);
+  });
+
+  it("rejects a result that came without system/init (R28)", async () => {
+    t = makeTestHome(); const fake = installFakeClaude(t, { name: "no-init" });
+    const out = await runClaude(call(), { claudePath: fake, env: t.env });
+    expect(out).toMatchObject({ ok: false, failure: "start_check_failed" });
+    expect(!out.ok && out.detail).toContain("system/init");
   });
 
   it("times out and cancels (R30, R31)", async () => {
     t = makeTestHome(); const fake = installFakeClaude(t, { name: "hang" });
-    expect(await runClaude(call({ timeoutMs: 500 }), { claudePath: fake, env: t.env })).toMatchObject({ ok: false, failure: "timeout" });
-    expect(await waitFor(() => !alive(readFakeClaudeLast(t)!.pid), 5000)).toBe(true);
-    const ac = new AbortController(); setTimeout(() => ac.abort(), 200);
+    expect(await runClaude(call({ timeoutMs: 2000 }), { claudePath: fake, env: t.env })).toMatchObject({ ok: false, failure: "timeout" });
+    expect(await waitFor(fakeGone, 5000)).toBe(true);
+    const ac = new AbortController(); setTimeout(() => ac.abort(), 1000);
     expect(await runClaude(call({ signal: ac.signal }), { claudePath: fake, env: t.env })).toMatchObject({ ok: false, failure: "cancelled" });
+  });
+
+  it("kills the whole process group and escalates to SIGKILL (R27, R31)", async () => {
+    t = makeTestHome(); const fake = installFakeClaude(t, { name: "stubborn" });
+    expect(await runClaude(call({ timeoutMs: 2000 }), { claudePath: fake, env: t.env })).toMatchObject({ ok: false, failure: "timeout" });
+    const last = readFakeClaudeLast(t)!;
+    expect(await waitFor(() => !isAlive(last.pid) && !isAlive(last.childPid!), 6000)).toBe(true);
+  });
+
+  it("does not spawn when already aborted, and reports spawn errors (R30)", async () => {
+    t = makeTestHome(); const fake = installFakeClaude(t);
+    const ac = new AbortController(); ac.abort();
+    expect(await runClaude(call({ signal: ac.signal }), { claudePath: fake, env: t.env })).toMatchObject({ ok: false, failure: "cancelled" });
+    expect(readFakeClaudeLast(t)).toBeNull();
+    const missing = await runClaude(call(), { claudePath: `${t.home}/no-such-claude`, env: t.env });
+    expect(missing).toMatchObject({ ok: false, failure: "process_exit" });
+    expect(!missing.ok && missing.detail).toContain("ENOENT");
   });
 
   it("separates process exit from schema mismatch (R30)", async () => {
@@ -552,7 +600,7 @@ import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
 import { installFakeClaude, readFakeClaudeLast } from "../../helpers/fakeClaude";
-import { ProbeRunner, ProbeBusyError } from "../../../src/server/analyzer/probe";
+import { ProbeRunner, ProbeBusyError, PROBE_PROMPT, PROBE_SCHEMA } from "../../../src/server/analyzer/probe";
 
 let t: TestHome; afterEach(() => t?.cleanup());
 const runner = (env = t.env) => { const runsDir = join(t.home, "runs"); mkdirSync(runsDir, { recursive: true }); return { runsDir, p: new ProbeRunner({ runsDir, env, claudeFallbacks: [] }) }; };
@@ -567,6 +615,10 @@ describe("ProbeRunner (R32)", () => {
     const last = readFakeClaudeLast(t)!;
     expect(last.cwd.startsWith(join(runsDir, "probe-"))).toBe(true);
     expect(last.argv.slice(-2)).toEqual(["--max-turns", "3"]);
+    expect(PROBE_PROMPT).toBe("Reply via StructuredOutput with ok=true. Do not use any other tool.");
+    expect(PROBE_SCHEMA).toEqual({ type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] });
+    expect(last.stdin).toBe(PROBE_PROMPT);
+    expect(last.argv[last.argv.indexOf("--json-schema") + 1]).toBe(JSON.stringify(PROBE_SCHEMA));
   });
 
   it("rejects a second probe while one is running, and cancels", async () => {
@@ -599,8 +651,8 @@ Expected: FAIL, 모듈을 찾지 못한다.
 
 - `findClaude`: R24의 순서. 실행 가능 여부는 `accessSync(p, constants.X_OK)`로 본다.
 - `claudeVersion`: `execFile(path, ["--version"], { env, timeout: 10000 })`의 출력에서 `^(\d+\.\d+\.\d+)`를 읽는다.
-- `runClaude`: business-logic-model §2 「분석기 호출」의 의사 코드대로 구현한다. 줄 나누기는 `node:readline`의 `createInterface({ input: child.stdout })`를 쓴다. 실패 설명의 길이는 R30을 따르고, 프로세스 그룹 끝내기는 R31이다. `env`에는 `allowlistedEnv`를 건다.
-- `ProbeRunner.run()`: 돌고 있으면 `ProbeBusyError`를 던진다. `running`은 첫 `await`보다 먼저 참으로 바꿔서, 바로 뒤에 온 두 번째 호출도 거절되게 한다. `findClaude(env, claudeFallbacks)`, `claudeVersion`, 버전 비교(R24, R25) 뒤 `runs/probe-<randomUUID()>/`를 만들고 R32의 프롬프트, 스키마, `maxTurns: 3`, `timeoutMs`(기본 120000)로 `runClaude`를 부른다. `finally`에서 폴더를 지운다. `detail`은 500자에서 자른다. 시각은 `new Date().toISOString()`이다.
+- `runClaude`: business-logic-model §2 「분석기 호출」의 의사 코드대로 구현한다. 이미 중단된 `signal`, spawn과 표준 입력의 `error` 이벤트, init 없이 온 `result`를 의사 코드대로 다룬다. 줄 나누기는 `node:readline`의 `createInterface({ input: child.stdout })`를 쓴다. 실패 설명의 길이는 R30을 따르고, 프로세스 그룹 끝내기는 R31(`process.kill(-pid, "SIGTERM")`, 3초 뒤 `SIGKILL`)이다. `env`에는 `allowlistedEnv`를 건다.
+- `ProbeRunner.run()`: 돌고 있으면 `ProbeBusyError`를 던진다. `running`과 AbortController는 첫 `await`보다 먼저 만들어서, 바로 뒤에 온 두 번째 호출도 거절되고 `claudeVersion`을 기다리는 동안 온 `cancel()`도 놓치지 않게 한다(business-logic-model §2의 마지막 문단). `findClaude(env, claudeFallbacks)`, `claudeVersion`, 버전 비교(R24, R25) 뒤 `runs/probe-<randomUUID()>/`를 만들고 R32의 프롬프트, 스키마, `maxTurns: 3`, `timeoutMs`(기본 120000)로 `runClaude`를 부른다. `finally`에서 폴더를 지운다. `detail`은 500자에서 자른다. 시각은 `new Date().toISOString()`이다.
 
 - [ ] **Step 5: 테스트가 통과하는지 확인한다**
 
@@ -622,10 +674,10 @@ git push
 **Files:**
 - Create: `src/server/http/security.ts`, `src/server/http/openTokens.ts`, `src/server/http/webAssets.ts`, `src/server/http/app.ts`
 - Modify: `src/shared/api.ts`(응답 타입 더하기)
-- Test: `test/server/http/security.test.ts`, `test/server/http/openTokens.test.ts`, `test/server/http/app.test.ts`
+- Test: `test/server/http/security.test.ts`, `test/server/http/openTokens.test.ts`, `test/server/http/webAssets.test.ts`, `test/server/http/app.test.ts`
 
 **Interfaces:**
-- Consumes: `ProbeResult`, `ProbeBusyError`(작업 4)
+- Consumes: `type ProbeResult`(작업 4, `src/shared/api.ts`), `class ProbeBusyError`(작업 4, `src/server/analyzer/probe.ts`)
 - Produces:
   - `src/shared/api.ts`: `type HealthResponse`, `type OpenTokenResponse`, `type StopResponse`, `type StatusResponse`(domain-entities)
   - `security.ts`: `isAllowedHost(host: string | undefined, port: number): boolean`, `isAllowedOrigin(origin: string | undefined, port: number): boolean`, `keysEqual(given: string | undefined, key: string): boolean`, `readCookie(header: string | undefined, name: string): string | null`, `SECURITY_HEADERS: Record<string, string>`
@@ -684,6 +736,31 @@ it("issues single-use tokens that expire and are capped (R17)", () => {
 ```
 
 ```ts
+// test/server/http/webAssets.test.ts
+import { it, expect } from "vitest";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadWebAssets, contentTypeFor } from "../../../src/server/http/webAssets";
+
+it("loads nested files by URL path, and an empty Map when the folder is missing (R33)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cfv-wa-"));
+  mkdirSync(join(dir, "assets")); writeFileSync(join(dir, "index.html"), "<p>x</p>"); writeFileSync(join(dir, "assets", "a.js"), "1");
+  const m = loadWebAssets(dir);
+  expect([...m.keys()].sort()).toEqual(["/assets/a.js", "/index.html"]);
+  expect(m.get("/assets/a.js")).toEqual({ body: Buffer.from("1"), contentType: "text/javascript; charset=utf-8" });
+  expect(loadWebAssets(join(dir, "missing")).size).toBe(0);
+});
+
+it("maps extensions to content types (R34)", () => {
+  expect(["a.html", "a.js", "a.css", "a.svg", "a.json", "a.png", "a.ico", "a.woff2", "a.map"].map(contentTypeFor)).toEqual([
+    "text/html; charset=utf-8", "text/javascript; charset=utf-8", "text/css; charset=utf-8", "image/svg+xml",
+    "application/json", "image/png", "image/x-icon", "font/woff2", "application/octet-stream",
+  ]);
+});
+```
+
+```ts
 // test/server/http/app.test.ts
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { buildApp, type AppDeps } from "../../../src/server/http/app";
@@ -715,15 +792,18 @@ async function login(app: ReturnType<typeof buildApp>) {
 describe("buildApp", () => {
   it("R14 rejects foreign Host on every route", async () => {
     const app = buildApp(deps);
-    expect((await app.inject({ url: "/cli/health", headers: { host: `evil.test:${PORT}`, "x-cfv-key": KEY } })).statusCode).toBe(403);
+    const foreign = await app.inject({ url: "/cli/health", headers: { host: `evil.test:${PORT}`, "x-cfv-key": KEY } });
+    expect([foreign.statusCode, foreign.json()]).toEqual([403, { error: "host_not_allowed" }]);
     expect((await app.inject({ url: "/cli/health", headers: { host: `localhost:${PORT}`, "x-cfv-key": KEY } })).statusCode).toBe(200);
   });
 
   it("R15 guards the CLI routes with the key and refuses Origin", async () => {
     const app = buildApp(deps);
-    expect((await app.inject({ url: "/cli/health", headers: HOST })).statusCode).toBe(401);
+    const noKey = await app.inject({ url: "/cli/health", headers: HOST });
+    expect([noKey.statusCode, noKey.json()]).toEqual([401, { error: "bad_key" }]);
     expect((await app.inject({ url: "/cli/health", headers: { ...HOST, "x-cfv-key": "x".repeat(43) } })).statusCode).toBe(401);
-    expect((await app.inject({ url: "/cli/health", headers: { ...HOST, "x-cfv-key": KEY, origin: ORIGIN } })).statusCode).toBe(403);
+    const withOrigin = await app.inject({ url: "/cli/health", headers: { ...HOST, "x-cfv-key": KEY, origin: ORIGIN } });
+    expect([withOrigin.statusCode, withOrigin.json()]).toEqual([403, { error: "origin_not_allowed" }]);
     const ok = await app.inject({ url: "/cli/health", headers: { ...HOST, "x-cfv-key": KEY } });
     expect(ok.json()).toEqual(deps.health());
     const tok = await app.inject({ method: "POST", url: "/cli/open-token", headers: { ...HOST, "x-cfv-key": KEY } });
@@ -739,6 +819,7 @@ describe("buildApp", () => {
     const { res, token } = await login(app);
     expect(res.statusCode).toBe(303);
     expect(res.headers.location).toBe("/");
+    expect(res.headers["cache-control"]).toBe("no-store");
     expect(String(res.headers["set-cookie"])).toMatch(/^cfv_session=[A-Za-z0-9_-]{43}; HttpOnly; SameSite=Strict; Path=\/$/);
     const again = await app.inject({ url: `/open?token=${token}`, headers: HOST });
     expect(again.statusCode).toBe(401);
@@ -783,6 +864,8 @@ describe("buildApp", () => {
       expect(r.headers["access-control-allow-origin"]).toBeUndefined();
     }
     expect((await app.inject({ url: "/api/status", headers: { ...HOST, cookie } })).headers["cache-control"]).toBe("no-store");
+    expect((await app.inject({ url: "/cli/health", headers: { ...HOST, "x-cfv-key": KEY } })).headers["cache-control"]).toBe("no-store");
+    expect((await app.inject({ method: "OPTIONS", url: "/api/status", headers: { ...HOST, cookie, origin: ORIGIN } })).statusCode).toBe(404);
   });
 
   it("R23 never logs secrets", async () => {
@@ -811,7 +894,7 @@ Expected: FAIL, 모듈을 찾지 못한다.
 
 - Fastify는 `Fastify({ logger: false })`로 만든다.
 - 순서: `onRequest`에서 Host(R14) → 경로가 `/cli/`로 시작하면 `Origin` 거부와 키 검사(R15) → `/open`이 아니면 쿠키 검사(R19) → GET, HEAD가 아니면 `Origin` 검사(R20). 거부 응답의 본문은 business-rules의 값 그대로다.
-- `onSend`에서 `SECURITY_HEADERS`와, `/cli/`, `/open`, `/api/`이면 `Cache-Control: no-store`를 붙인다(R21). `onResponse`에서 쿼리를 뺀 경로로 로그 한 줄을 쓴다(R23).
+- `onSend`에서 `SECURITY_HEADERS`와, `/cli/`, `/open`, `/api/`이면 `Cache-Control: no-store`를 붙인다(R21). `onResponse`에서 쿼리를 뺀 경로로 로그 한 줄을 쓴다(R23). 걸린 시간은 `Math.round(reply.elapsedTime)`의 정수 ms다.
 - `/cli/stop`은 `{ stopping: true }`를 보낸 뒤 `setImmediate(deps.onStopRequested)`를 부른다.
 - `POST /api/analyzer/probe`는 `ProbeBusyError`를 409 `{"error":"probe_running"}`로 바꾼다.
 - 화면 라우트는 `GET /*` 하나로 두고, `/`를 `/index.html`로 바꿔 `assets`에서 찾는다(R33, R34). 없으면 404, `assets`가 비었으면 503.
@@ -839,7 +922,7 @@ git push
 - Test: `test/server/inbox.test.ts`, `test/server/recovery.test.ts`
 
 **Interfaces:**
-- Consumes: `DataDir`, `ensureDataDir`, `openDatabase`, `migrate`, `insertSessionStartEvent`(작업 2)
+- Consumes: `DataDir`, `dataDirPaths(home): DataDir`, `ensureDataDir(d): void`, `openDatabase(file): DatabaseSync`, `migrate(db): number`, `insertSessionStartEvent(db, row): boolean`(작업 2)
 - Produces:
   - `SessionStartEventFileSchema`(Zod, domain-entities), `interface IngestResult { inserted: number; duplicates: number; rejected: number }`, `ingestInbox(d: DataDir, db: DatabaseSync, opts?: { now?: () => Date; log?: (line: string) => void }): IngestResult`
   - `recoverOnStart(d: DataDir, db: DatabaseSync, log: (line: string) => void): { clearedRuns: number; inbox: IngestResult }`
@@ -929,16 +1012,17 @@ git push
 ### Task 7: 서버 본체와 서버 빌드
 
 **Files:**
-- Create: `src/server/serve.ts`, `src/server/cli/main.ts`, `scripts/build.mjs`, `test/helpers/bundle.ts`
+- Create: `src/server/serve.ts`, `src/server/cli/main.ts`, `scripts/build.mjs`, `scripts/build.d.mts`, `test/helpers/bundle.ts`
 - Modify: `package.json`(`"build": "node scripts/build.mjs"`), `scripts/check`(`== build` 단계)
-- Test: `test/integration/serve.test.ts`
+- Test: `test/integration/serve.test.ts`, `test/scripts/build.test.ts`
 
 **Interfaces:**
-- Consumes: 작업 2~6의 모듈 전부, `appVersion`(작업 1)
+- Consumes: `appVersion()`(작업 1), `dataDirPaths`, `ensureDataDir`, `allowlistedEnv`, `openDatabase`, `migrate`, `currentSchemaVersion`, `countSessionStartEvents`(작업 2), `type ServerInfo`, `writeServerInfo`, `readServerInfo`, `removeServerInfoIfOwned`(작업 3), `ProbeRunner`(작업 4), `buildApp`, `type AppDeps`, `OpenTokens`, `WebSessions`, `loadWebAssets`(작업 5), `ingestInbox`, `recoverOnStart`(작업 6). 테스트: `makeTestHome`, `killAll`, `waitFor`(작업 1), `installFakeClaude`(작업 4)
 - Produces:
   - `serve.ts`: `interface ServeOptions { home: string; version: string; webDir: string; preferredPort?: number; inboxIntervalMs?: number; log?: (line: string) => void }`(기본 47310, 5000), `interface RunningServer { info: ServerInfo; stop(reason: string): Promise<void>; done: Promise<void> }`, `startServer(opts: ServeOptions): Promise<RunningServer>`
   - `main.ts`: `main(argv: string[]): Promise<number>`. 2-1의 하위 명령은 `serve`이고, 작업 8이 `open`, `stop`, `status`를 더한다. 모르는 하위 명령은 `code-flow-viewer 오류: 알 수 없는 명령입니다: <이름>`, 끝 코드 1.
-  - `scripts/build.mjs`: `export async function buildServer({ outfile, buildId })`, CLI로 실행하면 빌드 id를 UTC 시각 `YYYYMMDDHHmmss`로 정해 `plugin/dist/server.mjs`를 만든다.
+  - `scripts/build.mjs`: `export function makeBuildId(date: Date): string`(UTC `YYYYMMDDHHmmss`), `export async function buildServer({ outfile, buildId })`. CLI로 실행하면 `makeBuildId(new Date())`로 `plugin/dist/server.mjs`를 만든다.
+  - `scripts/build.d.mts`: 위 두 함수의 타입 선언(TypeScript 테스트가 `.mjs`를 가져오려면 필요하다). 작업 9가 `buildWeb` 선언을 더한다.
   - `test/helpers/bundle.ts`: `buildServerBundle(dir: string, buildId: string, opts?: { web?: boolean }): Promise<string>`(`<dir>/server.mjs` 경로를 돌려주고, `web`이면 `<dir>/web/index.html`에 `<!doctype html><title>fixture</title>`를 쓴다)
 
 - [ ] **Step 1: 실패하는 테스트를 쓴다**
@@ -947,22 +1031,27 @@ git push
 // test/integration/serve.test.ts
 import { describe, it, expect, beforeAll, afterEach } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
-import { createServer } from "node:net";
+import { once } from "node:events";
+import { createServer, type AddressInfo } from "node:net";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../helpers/testHome";
 import { buildServerBundle } from "../helpers/bundle";
 import { waitFor } from "../helpers/wait";
+import { killAll } from "../helpers/proc";
+import { installFakeClaude } from "../helpers/fakeClaude";
 import { dataDirPaths, type DataDir } from "../../src/server/dataDir";
 import { readServerInfo, writeServerInfo } from "../../src/server/lifecycle/serverInfo";
+import { startServer } from "../../src/server/serve";
 
 let bundle: string; let t: TestHome; let d: DataDir; let child: ChildProcess | undefined; let stdout = "";
 beforeAll(async () => { bundle = await buildServerBundle(mkdtempSync(join(tmpdir(), "cfv-b1-")), "20261210000001", { web: true }); });
-afterEach(() => { child?.kill("SIGKILL"); t?.cleanup(); });
+afterEach(async () => { child?.kill("SIGKILL"); await killAll({ pattern: bundle }); t?.cleanup(); });
+const sessionStart = (id: string) => JSON.stringify({ v: 1, type: "session-start", at: "2026-12-10T00:00:00Z", workspace: "/w", cwd: "/w", hookInput: { session_id: id }, repos: [] });
 
 async function start(existing?: TestHome) {
-  t = existing ?? makeTestHome(); d = dataDirPaths(t.home); stdout = "";
+  t = existing ?? makeTestHome(); installFakeClaude(t); d = dataDirPaths(t.home); stdout = "";
   child = spawn(process.execPath, [bundle, "serve"], { env: t.env, cwd: t.home });
   child.stdout!.on("data", (b) => (stdout += b));
   expect(await waitFor(() => readServerInfo(d.serverJson) !== null, 10_000)).toBe(true);
@@ -979,15 +1068,27 @@ describe("serve", () => {
     expect(stdout).not.toContain(info.key);
   });
 
-  it("falls back to a free port when 47310 is taken (R8)", async () => {
-    const blocker = createServer().on("error", () => {}).listen(47310, "127.0.0.1");
-    try { expect((await start()).port).not.toBe(47310); } finally { blocker.close(); }
+  it("falls back to a free port when the preferred port is taken (R8)", async () => {
+    t = makeTestHome();
+    const blocker = createServer().listen(0, "127.0.0.1"); await once(blocker, "listening");
+    const taken = (blocker.address() as AddressInfo).port;
+    const s = await startServer({ home: t.home, version: "test", webDir: join(t.home, "no-web"), preferredPort: taken, log: () => {} });
+    try {
+      expect(s.info.port).not.toBe(taken);
+      expect(readServerInfo(dataDirPaths(t.home).serverJson)!.port).toBe(s.info.port);
+    } finally { await s.stop("test"); blocker.close(); }
+  });
+
+  it("reads the inbox every few seconds while running (R35)", async () => {
+    await start();
+    const f = join(d.inbox, "session-start-9-9.json"); writeFileSync(f, sessionStart("s9"));
+    expect(await waitFor(() => !existsSync(f), 8000)).toBe(true);
   });
 
   it("recovers runs/ and inbox on start (R13)", async () => {
     t = makeTestHome(); d = dataDirPaths(t.home);
     mkdirSync(join(d.runs, "old"), { recursive: true }); mkdirSync(d.inbox, { recursive: true });
-    writeFileSync(join(d.inbox, "session-start-1-1.json"), JSON.stringify({ v: 1, type: "session-start", at: "2026-12-10T00:00:00Z", workspace: "/w", cwd: "/w", hookInput: { session_id: "s" }, repos: [] }));
+    writeFileSync(join(d.inbox, "session-start-1-1.json"), sessionStart("s"));
     await start(t);
     expect(readdirSync(d.runs)).toEqual([]);
     expect(readdirSync(d.inbox).filter((n) => n.endsWith(".json"))).toEqual([]);
@@ -1009,26 +1110,36 @@ describe("serve", () => {
 });
 ```
 
+```ts
+// test/scripts/build.test.ts
+import { it, expect } from "vitest";
+import { makeBuildId } from "../../scripts/build.mjs";
+
+it("makes the build id from the UTC time (R12)", () => {
+  expect(makeBuildId(new Date("2026-12-10T01:02:03Z"))).toBe("20261210010203");
+});
+```
+
 - [ ] **Step 2: 테스트가 실패하는지 확인한다**
 
-Run: `pnpm vitest run test/integration/serve.test.ts`
+Run: `pnpm vitest run test/integration/serve.test.ts test/scripts/build.test.ts`
 Expected: FAIL, `scripts/build.mjs`나 `serve.ts`가 없다.
 
 - [ ] **Step 3: 빌드 스크립트와 서버 본체를 구현한다**
 
 - `buildServer`: esbuild `build({ entryPoints: ["src/server/cli/main.ts"], outfile, bundle: true, platform: "node", format: "esm", target: "node24", define: { __CFV_BUILD_ID__: JSON.stringify(buildId) }, banner: { js: "import { createRequire as __cfvCreateRequire } from 'node:module'; const require = __cfvCreateRequire(import.meta.url);" } })`. 끝에서 `main(process.argv.slice(2))`의 끝 코드로 `process.exitCode`를 정하는 코드는 `main.ts` 맨 아래에 둔다.
-- `startServer`: business-logic-model W2의 순서대로 조립한다. 접근 키는 `randomBytes(32).toString("base64url")`, `instanceId`는 `randomUUID()`다. 포트는 `preferredPort`로 `listen`을 시도하고 `EADDRINUSE`면 0으로 다시 연다(R8). 열린 포트는 `app.server.address().port`로 읽는다. `health().busy`와 `status().probeRunning`은 `ProbeRunner.running`이다. `ProbeRunner`의 `env`는 `allowlistedEnv(process.env)`이다. `stop(reason)`은 R11의 순서이고 두 번 불러도 한 번만 돈다. `log` 기본값은 `<ISO 시각> <줄>`을 표준 출력에 쓰는 함수다.
+- `startServer`: business-logic-model W2의 순서대로 조립한다. 접근 키는 `randomBytes(32).toString("base64url")`, `instanceId`는 `randomUUID()`다. 포트는 `preferredPort`로 `listen`을 시도하고 `EADDRINUSE`면 0으로 다시 연다(R8). 열린 포트는 `app.server.address().port`로 읽는다. `health().busy`와 `status().probeRunning`은 `ProbeRunner.running`이다. `ProbeRunner`의 `env`는 `allowlistedEnv(process.env)`이다. `stop(reason)`은 R11의 순서(점검 호출 취소가 `app.close()`보다 먼저)이고 두 번 불러도 한 번만 돈다. `process.exit`를 부르지 않는다(끝 코드는 `main`이 정한다). `log` 기본값은 `<ISO 시각> <줄>`을 표준 출력에 쓰는 함수다.
 - `main.ts`의 `serve`: `startServer({ home: os.homedir(), version: appVersion(), webDir: join(dirname(fileURLToPath(import.meta.url)), "web") })`를 부르고, SIGTERM과 SIGINT에서 `stop`을 부른 뒤 `done`을 기다리고 0을 돌려준다.
 
 - [ ] **Step 4: 테스트가 통과하는지 확인한다**
 
-Run: `pnpm vitest run test/integration/serve.test.ts && pnpm typecheck && pnpm build && ls plugin/dist/server.mjs`
+Run: `pnpm vitest run test/integration/serve.test.ts test/scripts/build.test.ts && pnpm typecheck && pnpm build && ls plugin/dist/server.mjs`
 Expected: PASS, `plugin/dist/server.mjs`가 있다.
 
 - [ ] **Step 5: 커밋한다**
 
 ```bash
-git add src/server/serve.ts src/server/cli/main.ts scripts/build.mjs scripts/check package.json test/helpers/bundle.ts test/integration
+git add src/server/serve.ts src/server/cli/main.ts scripts/build.mjs scripts/build.d.mts scripts/check package.json test/helpers/bundle.ts test/integration test/scripts
 git commit -m "feat(server): 서버 본체 조립과 esbuild 묶음"
 git push
 ```
@@ -1040,12 +1151,18 @@ git push
 **Files:**
 - Create: `src/server/cli/client.ts`, `src/server/cli/spawnServer.ts`, `src/server/cli/open.ts`, `src/server/cli/stop.ts`, `src/server/cli/status.ts`
 - Modify: `src/server/cli/main.ts`(`open`, `stop [--force]`, `status` 더하기)
-- Test: `test/integration/openStop.test.ts`
+- Test: `test/integration/openStop.test.ts`, `test/server/homedirUse.test.ts`
 
 **Interfaces:**
-- Consumes: `readServerInfo`, `withStartLock`, `StartLockTimeoutError`(작업 3), `allowlistedEnv`(작업 2), `HealthResponse`(작업 5)
+- Consumes:
+  - 작업 1: `appVersion(): string`, `makeTestHome(): TestHome`, `runProcess(cmd, args, opts)`, `isAlive(pid)`, `killAll({ pattern?, pids? })`, `waitFor(pred, timeoutMs, intervalMs?)`
+  - 작업 2: `type DataDir`, `dataDirPaths(home): DataDir`, `ensureDataDir(d): void`, `allowlistedEnv(src)`, `ENV_ALLOWLIST`
+  - 작업 3: `type ServerInfo`, `readServerInfo(file)`, `writeServerInfo(file, info)`, `withStartLock(lockDir, fn, opts?)`, `StartLockTimeoutError`
+  - 작업 4: `installFakeClaude(t, scenario?)`, `readFakeClaudeLast(t)`
+  - 작업 5: `type HealthResponse`, `type OpenTokenResponse`, `type StopResponse`
+  - 작업 7: `buildServerBundle(dir, buildId, opts?)`, `main(argv)`
 - Produces:
-  - `client.ts`: `health(info: ServerInfo, timeoutMs?: number): Promise<HealthResponse | null>`(R6, 기본 1000), `requestOpenToken(info: ServerInfo): Promise<string>`, `requestStop(info: ServerInfo): Promise<void>`, `waitUntilDown(info: ServerInfo, timeoutMs: number): Promise<boolean>`
+  - `client.ts`: `health(info: ServerInfo, timeoutMs?: number): Promise<HealthResponse | null>`(R6, 기본 1000), `requestOpenToken(info: ServerInfo): Promise<string>`, `requestStop(info: ServerInfo): Promise<void>`, `waitUntilDown(info: ServerInfo, timeoutMs: number): Promise<boolean>`(health가 실패하고 `info.pid`가 끝나야 참, R7)
   - `spawnServer.ts`: `spawnDetachedServer(opts: { serverScript: string; d: DataDir; env: NodeJS.ProcessEnv }): number`(자식 pid), `waitForReady(d: DataDir, pid: number, timeoutMs?: number): Promise<ServerInfo | null>`(기본 10000, 자식이 먼저 끝나면 바로 `null`)
   - `open.ts`: `openCommand(opts: { d: DataDir; version: string; serverScript: string; env: NodeJS.ProcessEnv; out: (line: string) => void }): Promise<number>`
   - `stop.ts`: `stopCommand(opts: { d: DataDir; force: boolean; launcherPath: string; out: (line: string) => void }): Promise<number>`
@@ -1053,18 +1170,21 @@ git push
 
 - [ ] **Step 1: 실패하는 테스트를 쓴다**
 
-테스트는 작업 7의 `buildServerBundle`로 빌드 id가 다른 묶음 두 개(`b1`, `b2`)를 만들고, `runProcess(process.execPath, [bundle, "open"], { env })`로 런처 대신 묶음을 직접 부른다. 모든 테스트의 `afterEach`는 `status`로 서버가 남았는지 보고, 남았으면 `stop --force`를 부른 뒤 `t.cleanup()`한다.
+테스트는 `beforeAll`에서 작업 7의 `buildServerBundle`로 빌드 id가 다른 묶음 두 개(`b1`은 `20261210000001`, `b2`는 `20261210000002`, 둘 다 `{ web: true }`)를 만들고, `runProcess(process.execPath, [bundle, "open"], { env })`로 런처 대신 묶음을 직접 부른다. `beforeEach`는 `t = makeTestHome()`, `installFakeClaude(t)`, `d = dataDirPaths(t.home)`, `ensureDataDir(d)`이다. `afterEach`는 `killAll({ pattern: b1 })`, `killAll({ pattern: b2 })`로 테스트가 띄운 서버와 분석기를 모두 끝낸 뒤 `t.cleanup()`한다.
 
 ```ts
 // test/integration/openStop.test.ts (요지)
-const URL_LINE = /^code-flow-viewer 화면: (http:\/\/127\.0\.0\.1:\d+\/open\?token=[A-Za-z0-9_-]{43})$/;
+const URL_LINE = /^code-flow-viewer 화면: (http:\/\/127\.0\.0\.1:\d+\/open\?token=[A-Za-z0-9_-]{43})$/m;
 
 it("opens from cold and the URL logs in once (R7, R10, R18, R38)", async () => {
   const r = await runProcess(process.execPath, [b1, "open"], { env: t.env });
   expect(r.code).toBe(0);
   const url = r.stdout.split("\n")[0]!.match(URL_LINE)![1]!;
+  const firstInstanceId = readServerInfo(d.serverJson)!.instanceId;
   const res = await fetch(url, { redirect: "manual" });
   expect(res.status).toBe(303);
+  const cookie = String(res.headers.get("set-cookie")).split(";")[0]!;
+  expect(await (await fetch(new URL("/", url), { headers: { cookie } })).text()).toContain("<title>fixture</title>");
   const again = await runProcess(process.execPath, [b1, "open"], { env: t.env });
   expect(readServerInfo(d.serverJson)!.instanceId).toBe(firstInstanceId);
   expect(again.stdout).toMatch(URL_LINE);
@@ -1085,7 +1205,7 @@ it("replaces an idle server of another version (R7)", async () => {
   const now = readServerInfo(d.serverJson)!;
   expect(now.instanceId).not.toBe(old.instanceId);
   expect(now.version.endsWith("+20261210000002")).toBe(true);
-  expect(alive(old.pid)).toBe(false);
+  expect(isAlive(old.pid)).toBe(false);
 });
 
 it("keeps a busy server of another version and stop needs --force (R7, R11, R38)", async () => {
@@ -1102,14 +1222,20 @@ it("keeps a busy server of another version and stop needs --force (R7, R11, R38)
   expect(stop.stdout).toContain("stop --force");
   const forced = await runProcess(process.execPath, [b1, "stop", "--force"], { env: t.env });
   expect(forced.stdout).toContain("서버를 멈췄습니다.");
-  expect(await waitFor(() => !alive(readFakeClaudeLast(t)!.pid), 5000)).toBe(true);
+  expect(await waitFor(() => !isAlive(readFakeClaudeLast(t)!.pid), 5000)).toBe(true);
 });
 
-it("passes only allowlisted env to the server and the analyzer (R4)", async () => {
-  installFakeClaude(t);
+it("passes only allowlisted env to the analyzer through a real server (R4)", async () => {
   const cookie = await openAndLogin(b1, { CFV_SENTINEL: "1", CLAUDECODE: "1" });
   await postProbe(cookie);                              // 200, outcome ok
   for (const k of readFakeClaudeLast(t)!.envKeys) expect(ENV_ALLOWLIST as readonly string[]).toContain(k);
+});
+
+it("spawns the server with only allowlisted env (R4)", async () => {
+  const dump = join(t.home, "envdump.mjs"); const out = join(t.home, "server-env.json");
+  writeFileSync(dump, `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(out)}, JSON.stringify(Object.keys(process.env))); process.exit(1);`);
+  await openCommand({ d, version: "x", serverScript: dump, env: { ...t.env, CFV_SENTINEL: "1", CLAUDECODE: "1" }, out: () => {} });
+  for (const k of JSON.parse(readFileSync(out, "utf8")) as string[]) expect(ENV_ALLOWLIST as readonly string[]).toContain(k);
 });
 
 it("replaces a stale server.json whose port answers with another program (R6)", async () => {
@@ -1145,18 +1271,30 @@ it("server log has no key, token or cookie (R23)", async () => {
 });
 ```
 
-위 블록은 요지다. 파일을 쓸 때 `openAndLogin(bundle, extraEnv?)`(open을 실행하고 주소의 토큰을 `lastIssuedToken`에 담은 뒤 `fetch(url, { redirect: "manual" })`의 쿠키를 돌려준다), `postProbe(cookie)`, `alive(pid)`, `firstInstanceId`를 같은 파일 안의 도우미로 정의하고, import는 앞 작업들의 모듈과 도우미에서 가져온다.
+위 블록은 요지다. 파일을 쓸 때 `openAndLogin(bundle, extraEnv?)`(open을 실행하고 주소의 토큰을 `lastIssuedToken`에 담은 뒤 `fetch(url, { redirect: "manual" })`의 쿠키를 돌려준다), `postProbe(cookie)`를 같은 파일 안의 도우미로 정의하고, import는 Consumes에 적은 모듈과 도우미에서 가져온다.
+
+```ts
+// test/server/homedirUse.test.ts
+import { it, expect } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+
+it("only src/server/cli/main.ts reads the home directory (R1)", () => {
+  const files = readdirSync("src", { recursive: true, encoding: "utf8" }).filter((f) => /\.tsx?$/.test(f));
+  expect(files.filter((f) => /\bhomedir\s*\(/.test(readFileSync(join("src", f), "utf8")))).toEqual([join("server", "cli", "main.ts")]);
+});
+```
 
 - [ ] **Step 2: 테스트가 실패하는지 확인한다**
 
-Run: `pnpm vitest run test/integration/openStop.test.ts`
+Run: `pnpm vitest run test/integration/openStop.test.ts test/server/homedirUse.test.ts`
 Expected: FAIL, 하위 명령 `open`을 모른다.
 
 - [ ] **Step 3: 런처 명령을 구현한다**
 
 - `openCommand`: business-logic-model §2 「열기 판단」 그대로다. `StartLockTimeoutError`는 R5의 문구로 바꾼다. 모든 출력은 R38의 형식이다.
 - `spawnDetachedServer`: `openSync(d.serverLog, "a", 0o600)`로 로그 파일을 열고 `spawn(process.execPath, [serverScript, "serve"], { detached: true, stdio: ["ignore", fd, fd], env: allowlistedEnv(env), cwd: d.root })` 뒤 `unref()`한다(R4).
-- `stopCommand`: business-logic-model W3 그대로다. `launcherPath`는 `main.ts`가 `join(dirname(dirname(serverScript)), "bin", "cfv")`로 넘긴다.
+- `stopCommand`: business-logic-model W3 그대로다. 멈춤 요청 뒤 `waitUntilDown(info, 10000)`이 거짓이면 W3 5번의 오류 문구로 끝 코드 1이다. `launcherPath`는 `main.ts`가 `join(dirname(dirname(serverScript)), "bin", "cfv")`로 넘긴다.
 - `main.ts`: `serverScript = fileURLToPath(import.meta.url)`, `d = dataDirPaths(os.homedir())`, `ensureDataDir(d)` 뒤 하위 명령으로 나눈다.
 
 - [ ] **Step 4: 테스트가 통과하는지 확인한다**
@@ -1167,7 +1305,7 @@ Expected: PASS.
 - [ ] **Step 5: 커밋한다**
 
 ```bash
-git add src/server/cli test/integration
+git add src/server/cli test/integration test/server/homedirUse.test.ts
 git commit -m "feat(cli): 열기·멈춤·상태 명령, 떼어 띄우기, 버전 교체"
 git push
 ```
@@ -1178,13 +1316,13 @@ git push
 
 **Files:**
 - Create: `src/web/index.html`, `src/web/main.tsx`, `src/web/App.tsx`, `src/web/api.ts`, `src/web/format.ts`, `src/web/app.css`, `src/web/tsconfig.json`, `vite.config.ts`
-- Modify: `scripts/build.mjs`(`buildWeb` 더하기), `package.json`(`typecheck`에 `&& tsc -p src/web/tsconfig.json`), `tsconfig.json`(`include`에 `vite.config.ts`)
+- Modify: `scripts/build.mjs`(`buildWeb` 더하기), `scripts/build.d.mts`(`buildWeb` 선언), `package.json`(`typecheck`에 `&& tsc -p src/web/tsconfig.json`), `tsconfig.json`(`include`에 `vite.config.ts`)
 - Test: `test/web/format.test.ts`, `test/web/build.test.ts`
 
 **Interfaces:**
 - Consumes: `StatusResponse`, `ProbeResult`, `FailureCode`(작업 4, 5. `import type`만 쓴다)
 - Produces:
-  - `src/web/format.ts`: `describeProbe(r: ProbeResult): string`
+  - `src/web/format.ts`: `describeProbe(r: ProbeResult): string`, `probeRequestErrorText(status: number | null): string | null`(business-logic-model §6 「점검 요청이 실패했을 때」. 401은 `null`을 돌려주고 화면이 「세션 없음」 상태로 바뀐다. `status`가 `null`이면 연결 오류다)
   - `src/web/api.ts`: `fetchStatus(): Promise<{ kind: "ok"; status: StatusResponse } | { kind: "no_session" } | { kind: "error" }>`, `runProbe(): Promise<ProbeResult | { error: string }>`
   - `scripts/build.mjs`: `export async function buildWeb({ outDir })`. CLI 실행은 서버와 화면을 모두 빌드한다.
 
@@ -1193,12 +1331,16 @@ git push
 ```ts
 // test/web/format.test.ts
 import { it, expect } from "vitest";
-import { describeProbe } from "../../src/web/format";
+import { describeProbe, probeRequestErrorText } from "../../src/web/format";
 
 const base = { startedAt: "s", finishedAt: "f", claudePath: "/c", claudeVersion: "2.1.330", durationMs: 1, toolCalls: 2 };
 it("describes probe results in the copy from the Build Spec", () => {
   expect(describeProbe({ ...base, outcome: "ok", detail: null })).toBe("성공: 분석기가 오너의 로그인으로 실행되었습니다.");
   expect(describeProbe({ ...base, outcome: "timeout", detail: "120초" })).toBe("실패(timeout): 120초");
+  expect(probeRequestErrorText(409)).toBe("이미 분석기를 점검하는 중입니다.");
+  expect(probeRequestErrorText(401)).toBeNull();
+  expect(probeRequestErrorText(500)).toBe("분석기 점검을 요청하지 못했습니다. 잠시 뒤 다시 누르세요.");
+  expect(probeRequestErrorText(null)).toBe("분석기 점검을 요청하지 못했습니다. 잠시 뒤 다시 누르세요.");
 });
 ```
 
@@ -1221,7 +1363,7 @@ it("builds a page with no inline scripts and no external resources (R21, R34)", 
 });
 ```
 
-`scripts/build.mjs`를 TypeScript 테스트에서 가져오려면 `scripts/build.d.mts`에 `export function buildWeb(o: { outDir: string }): Promise<void>; export function buildServer(o: { outfile: string; buildId: string }): Promise<void>;`를 둔다.
+작업 7이 만든 `scripts/build.d.mts`에 `export function buildWeb(o: { outDir: string }): Promise<void>;`를 더한다.
 
 - [ ] **Step 2: 테스트가 실패하는지 확인한다**
 
@@ -1312,30 +1454,51 @@ it("keeps plugin files consistent (R36, R39)", () => {
 
 ```ts
 // test/plugin/sessionStartHook.test.ts (요지)
-// 준비: t = makeTestHome(); ws = <t.home>/ws; git -c user.name=t -c user.email=t@example.com로
+// beforeEach(테스트마다 새로 만든다): t = makeTestHome(); ws = <t.home>/ws.
+//   git은 runProcess("git", [...], { env: { ...t.env, GIT_CONFIG_NOSYSTEM: "1" } })로 부르고 -c user.name=t -c user.email=t@example.com을 붙인다
+//   (HOME이 임시 폴더라 진짜 ~/.gitconfig를 읽지 않는다).
 //   ws/api(init -b main, 커밋 1), ws/web(init -b feature/x, 커밋 1), ws/empty(init만), ws/.hidden(커밋 1),
-//   ws/"my notes"(git 아님)를 만든다. <t.home>/.code-flow-viewer/inbox를 만들고 workspaces에 ws를 쓴다.
-// 실행: runProcess("/bin/sh", ["plugin/hooks/session-start.sh"], { env: { ...t.env, CLAUDE_PROJECT_DIR: `${ws}/api` }, input: '{"session_id":"s1","source":"startup"}' })
+//   ws/"my notes"(git 아님)를 만든다. dataRoot = <t.home>/.code-flow-viewer, inbox = <dataRoot>/inbox를 만들고 workspaces에 ws를 쓴다.
+// hook(projectDir?, cwd?) = runProcess("/bin/sh", ["plugin/hooks/session-start.sh"],
+//   { env: projectDir ? { ...t.env, CLAUDE_PROJECT_DIR: projectDir } : t.env, cwd, input: '{"session_id":"s1","source":"startup"}' })
+// onlyEvent() = inbox의 *.json이 정확히 하나인지 확인하고 SessionStartEventFileSchema.parse한 값을 돌려준다.
 
-it("writes one event for the matching workspace (R36)", async () => {
+it("writes one event for the matching workspace, skipping non-git folders and empty repos (R36)", async () => {
   const r = await hook(`${ws}/api`);
-  expect([r.code, r.stdout]).toEqual([0, ""]);
-  const files = readdirSync(inbox);
-  expect(files).toHaveLength(1);
-  expect(files[0]).toMatch(/^session-start-\d+-\d+\.json$/);
-  const ev = SessionStartEventFileSchema.parse(JSON.parse(readFileSync(join(inbox, files[0]!), "utf8")));
+  expect([r.code, r.stdout, r.stderr]).toEqual([0, "", ""]);
+  expect(readdirSync(inbox)[0]).toMatch(/^session-start-\d+-\d+\.json$/);
+  const ev = onlyEvent();
   expect(ev).toMatchObject({ workspace: ws, cwd: `${ws}/api`, hookInput: { session_id: "s1" } });
   expect(ev.repos.map((r) => [r.path, r.branch]).sort()).toEqual([[`${ws}/api`, "main"], [`${ws}/web`, "feature/x"]]);
+  expect(ev.repos.every((r) => /^[0-9a-f]{40}$/.test(r.head))).toBe(true);
 });
 
-it("skips non-git folders and empty repos", async () => { /* 위 결과에 ws/empty, ws/.hidden, ws/my notes가 없음을 확인한다 */ });
-it("handles a workspace path with spaces", async () => { /* workspaces에 "<t.home>/my ws"를 쓰고 그 안의 레포 a로 실행해 유효한 JSON 하나 */ });
+it("uses PWD when CLAUDE_PROJECT_DIR is missing", async () => {
+  expect((await hook(undefined, `${ws}/web`)).code).toBe(0);
+  expect(onlyEvent().cwd).toBe(`${ws}/web`);
+});
+
+it("escapes quotes and backslashes, and skips paths with control characters", async () => {
+  // ws/a"b, ws/c\d, ws/"bad<개행>name"을 각각 커밋 1개짜리 레포로 더 만든다
+  expect((await hook(`${ws}/api`)).code).toBe(0);
+  const paths = onlyEvent().repos.map((r) => r.path);
+  expect(paths).toEqual(expect.arrayContaining([`${ws}/a"b`, `${ws}/c\\d`]));
+  expect(paths.some((p) => p.includes("\n"))).toBe(false);
+});
+
+it("handles a workspace path with spaces", async () => {
+  // workspaces를 "<t.home>/my ws" 한 줄로 바꾸고 그 안에 레포 a(커밋 1)를 만든다
+  expect((await hook(`${t.home}/my ws/a`)).code).toBe(0);
+  expect(onlyEvent()).toMatchObject({ workspace: `${t.home}/my ws`, repos: [{ path: `${t.home}/my ws/a` }] });
+});
+
 it("writes nothing outside workspaces, for prefix look-alikes, or without a data folder", async () => {
   expect((await hook("/tmp/elsewhere")).code).toBe(0);
   expect((await hook(`${ws}2/api`)).code).toBe(0);     // ws의 접두어만 같은 폴더
+  expect(readdirSync(inbox)).toEqual([]);
   rmSync(dataRoot, { recursive: true });
   expect((await hook(`${ws}/api`)).code).toBe(0);
-  // 세 경우 모두 inbox에 새 파일이 없다
+  expect(existsSync(dataRoot)).toBe(false);
 });
 ```
 
@@ -1351,11 +1514,15 @@ it("passes arguments to dist/server.mjs with a Node 24+ found on PATH", async ()
   // <root>/dist/server.mjs = 'console.log(process.argv.slice(2).join(" "))'
   expect((await runProcess("/bin/sh", [`${root}/bin/cfv`, "open", "x"], { env: t.env })).stdout.trim()).toBe("open x");
 });
-it("skips an old node on PATH and uses nvm's", async () => {
-  // <t.home>/old/node: '#!/bin/sh\necho 22' (버전 확인에 22를 답한다), PATH 맨 앞에 <t.home>/old
-  // <t.home>/.nvm/versions/node/v24.99.0/bin/node → process.execPath 심볼릭 링크
-  // env.PATH = `${t.home}/old:/usr/bin:/bin` 로 실행해 "open x"가 나온다
+it("skips an old node on PATH and picks the highest nvm version", async () => {
+  // fakeNode(dir, major, label)은 <dir>/node(0755)를 쓴다:
+  //   '#!/bin/sh\nif [ "$1" = "-p" ]; then echo <major>; else echo "<label> $*"; fi'
+  // fakeNode(<t.home>/old, 22, "old"), fakeNode(<t.home>/.nvm/versions/node/v24.9.0/bin, 24, "v24.9.0"),
+  // fakeNode(<t.home>/.nvm/versions/node/v24.20.0/bin, 24, "v24.20.0"), <root>/dist/server.mjs는 빈 파일
+  const r = await runProcess("/bin/sh", [`${root}/bin/cfv`, "open"], { env: { ...t.env, PATH: `${t.home}/old:/usr/bin:/bin` } });
+  expect(r.stdout.trim()).toBe(`v24.20.0 ${root}/dist/server.mjs open`);
 });
+// Homebrew나 /usr/local에 node가 있는 Mac(오너의 Mac 포함)에서는 이 테스트를 건너뛴다. 그래서 「Node 없음」 문구는 이 Mac의 테스트로 확인되지 않는다.
 it.skipIf(existsSync("/opt/homebrew/bin/node") || existsSync("/usr/local/bin/node"))("explains a missing Node (R37)", async () => {
   const r = await runProcess("/bin/sh", [`${root}/bin/cfv`, "open"], { env: { ...t.env, PATH: "/usr/bin:/bin" } });
   expect(r.code).toBe(1);
@@ -1363,7 +1530,7 @@ it.skipIf(existsSync("/opt/homebrew/bin/node") || existsSync("/usr/local/bin/nod
 });
 ```
 
-훅과 런처 테스트의 요지 블록은 파일을 쓸 때 `hook(projectDir)` 같은 도우미와 준비 코드를 같은 파일 안에 완성한다. 단언은 위에 적은 것을 그대로 쓴다.
+훅과 런처 테스트의 요지 블록은 파일을 쓸 때 주석에 적은 준비 코드와 도우미(`hook`, `onlyEvent`, `fakeNode`)를 같은 파일 안에 완성한다. 준비는 `beforeEach`에 두어 테스트끼리 기대지 않게 한다. 단언은 위에 적은 것을 그대로 쓴다.
 
 - [ ] **Step 3: 테스트가 실패하는지 확인한다**
 
@@ -1372,7 +1539,7 @@ Expected: FAIL, 스크립트가 없다.
 
 - [ ] **Step 4: 런처와 훅을 구현한다**
 
-- `plugin/bin/cfv`: POSIX sh. 플러그인 루트는 `$(cd "$(dirname "$0")/.." && pwd)`다. R37의 순서로 후보를 보고, 후보마다 `"$cand" -p 'process.versions.node.split(".")[0]'`의 값이 24 이상이면 쓴다. nvm 후보는 `ls -d "$HOME"/.nvm/versions/node/v*/bin/node`를 버전 순서(`sort -t. -k1,1V`가 없으면 `sort -V`)로 정렬해 높은 것부터 본다. 메시지와 끝 코드는 R37 그대로다.
+- `plugin/bin/cfv`: POSIX sh. 플러그인 루트는 `$(cd "$(dirname "$0")/.." && pwd)`다. R37의 순서로 후보를 보고, 후보마다 `"$cand" -p 'process.versions.node.split(".")[0]'`의 값이 24 이상이면 쓴다. nvm 후보는 `ls -d "$HOME"/.nvm/versions/node/v*/bin/node 2>/dev/null | sort -V -r`로 높은 버전부터 본다(macOS의 `sort`는 `-V`를 지원한다). 메시지와 끝 코드는 R37 그대로다.
 - `plugin/hooks/session-start.sh`: POSIX sh. 맨 앞에서 `exec >/dev/null 2>&1`로 출력을 모두 버리고, 마지막은 `exit 0`이다. 나머지는 R36 그대로다. JSON 문자열 이스케이프는 `sed 's/\\/\\\\/g; s/"/\\"/g'`이고, 제어 문자 검사는 `printf '%s' "$p" | LC_ALL=C grep -q '[[:cntrl:]]'`다.
 
 - [ ] **Step 5: 테스트와 플러그인 검증을 확인한다**
