@@ -171,7 +171,7 @@ user record: !isSidechain && !hasToolResult && !isMeta && !isCompactSummary && (
              && !SYSTEM_TAGS.some(t => text.trimStart().startsWith(t))
 attachment:  attachment.type == "queued_command" && attachment.commandMode == "prompt" && !attachment.isMeta
              && prompt.trim() && !SYSTEM_TAGS.some(...)
-preview:     text에 <command-name>이 어디든 있으면 "<command-name> <command-args>"(앞에 <command-message>가 와도 같다)
+preview:     text가 <command-name>이나 <command-message>로 시작하고 <command-name>…</command-name> 쌍이 있으면 "<command-name> <command-args>"(R65)
              아니면 공백을 한 칸으로 줄여 80자에서 자른다. 글이 없고 이미지만 있으면 "(이미지)"
 ```
 

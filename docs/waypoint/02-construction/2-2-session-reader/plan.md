@@ -527,6 +527,10 @@ it("R63: a session started outside the root and its copies is not listed even if
 it("R63: sorted by endedAt desc then id; a session with no timestamps is left out", async () => {});
 // workspaceRoutes.test.ts
 it("R64: GET /api/workspaces/:id/sessions returns summaries without file and skippedFiles", async () => {});
+it("R56/R63: GET /api/workspaces/:id/sessions lists a session started in a worktree created outside the root after registration", async () => {
+  // register materializeShop root; git worktree add <outside>/shop-wt; SessionBuilder({ cwd: <outside>/shop-wt }) in projects/enc(<outside>/shop-wt)
+  // → GET lists it (fails if the route does not call refreshOutsideCopies before listSessions)
+});
 ```
 
 - [ ] **Step 2: 실패 확인** — Run: `pnpm vitest run test/server/sessions test/server/http/workspaceRoutes.test.ts`. Expected: FAIL.
