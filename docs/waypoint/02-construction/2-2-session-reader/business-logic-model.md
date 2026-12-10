@@ -19,7 +19,7 @@ updated: 2026-12-10
 4. 트랜잭션을 마친 뒤 레포 찾기(W2)를 돌린다. 찾기는 git 실패를 예외 없이 `skipped`로 처리한다. 찾기 결과를 저장하다 예외가 나면 등록은 남기고 500 `internal_error`를 돌려준다. 오너는 `POST /api/workspaces/:id/scan`으로 다시 찾을 수 있다.
 5. 201 `{ workspace, scan }`.
 
-### W2. 레포 찾기 (`scanWorkspace`, `scanAndStore`)
+### W2. 레포 찾기 (`scanWorkspace`, `WorkspaceRegistry.scan`)
 
 1. 같은 작업 폴더의 찾기가 돌고 있으면 그 Promise를 함께 기다린다(R56).
 2. 작업 폴더에서 너비 우선으로 폴더를 걷는다(R52, `fs.promises.readdir`). `.git`이 있는 폴더를 레포 후보로 모은다.
@@ -33,7 +33,7 @@ git 호출 수는 레포 후보마다 5~7번이다(`rev-parse` 두세 번, `conf
 ### W3. 세션 목록 (`GET /api/workspaces/:id/sessions`)
 
 1. 작업 폴더를 읽는다(없으면 404).
-2. 등록부에서 경로 주인 목록(`owners`, R63)을 만들고, 그 가운데 이 작업 폴더의 경로(`root`와 밖 사본)를 고른다.
+2. 이 작업 폴더의 레포마다 기본 사본에서 `git worktree list --porcelain`을 불러 새 밖 사본을 `outside_copies`에 더한다(R56, `refreshOutsideCopies`). 그다음 등록부에서 경로 주인 목록(`owners`, R63)을 만들고, 그 가운데 이 작업 폴더의 경로(`root`와 밖 사본)를 고른다.
 3. `<HOME>/.claude/projects`에서 작업 폴더와 그 사본들의 후보 폴더를 고르고(R57), 그 안의 세션 파일을 모은다.
 4. 파일마다 색인을 새로 고친다(R62, 아래 §2.2). 다른 새로 고침이 돌고 있으면 그것이 끝난 뒤에 한다.
 5. 색인의 요약 가운데 시작 폴더(`cwds[0]`)의 주인이 이 작업 폴더인 것만 고르고(R63) 정렬해 돌려준다(R64).
@@ -61,9 +61,9 @@ git 호출 수는 레포 후보마다 5~7번이다(`rev-parse` 두세 번, `conf
 
 `scripts/crosscheck.mjs`는 esbuild로 `scripts/crosscheck/main.ts`를 레포 안의 `node_modules/.cache/cfv-crosscheck/main.mjs`에 묶어 실행한다(서버 코드를 TypeScript 그대로 가져다 쓰기 위해서다). SDK는 묶지 않고(`external`), 묶음 파일이 레포의 `node_modules` 아래에 있으므로 SDK를 레포의 `node_modules`에서 찾는다.
 
-- 인자: `--workspace <폴더>`(필수), `--limit <N>`(선택, 기본 20: 최근 세션부터 N개).
+- 인자: `--workspace <폴더>`(필수), `--limit <N>`(선택, 기본 20). 세션 기록이 수 GB여도 실행 시간은 고른 N개의 크기에 비례한다.
 - 할 일:
-  1. 임시 폴더를 데이터 폴더로 하는 등록부(임시 DB)에 `--workspace` 하나를 등록하고(W1, W2), 그 등록부의 경로 주인 목록으로 실제 HOME에서 W3의 목록 논리를 돌린다. 다른 작업 폴더가 등록되어 있지 않으므로, 앱과 달리 오너의 다른 작업 폴더 안에 있는 사본도 밖 사본으로 본다. 색인은 앱의 `cfv.db`가 아니라 임시 폴더의 DB에 쓴다(오너의 앱 저장소를 건드리지 않는다).
+  1. 임시 폴더를 데이터 폴더로 하는 등록부(임시 DB)에 `--workspace` 하나를 등록하고(W1, W2), 그 등록부의 경로 주인 목록과 후보 폴더(R57)로 실제 HOME의 세션 파일을 고른다. 수정 시각이 늦은 순서로 `--limit`개만 `continueSummary`로 요약하고(색인은 쓰지 않는다), 주인(R63)이 이 작업 폴더인 세션만 비교한다. 다른 작업 폴더가 등록되어 있지 않으므로, 앱과 달리 오너의 다른 작업 폴더 안에 있는 사본도 밖 사본으로 본다. 등록부는 앱의 `cfv.db`가 아니라 임시 폴더의 DB를 쓴다(오너의 앱 저장소를 건드리지 않는다).
   2. 세션마다 `readSession`을 부르고, SDK로 같은 세션을 읽는다: `getSessionInfo(id, { dir })`, `getSessionMessages(id, { dir })`, `listSubagents(id, { dir })`, `getSubagentMessages(id, agentId, { dir })`. `dir`은 세션의 첫 `cwd`다.
   3. 비교:
      - SDK 메시지의 `uuid` 순서가 우리가 읽은 본 세션 `user`·`assistant` 레코드의 `uuid` 순서의 부분열인가(우리 쪽이 버린 갈래와 압축 이전 레코드까지 더 갖는 것은 정상이다).
@@ -89,21 +89,22 @@ function isCandidate(dirName: string, prefixes: string[]): boolean {
 `enc`는 Claude Code의 규칙을 흉내 내는 필요조건일 뿐이다. 후보 폴더의 세션이 정말 작업 폴더의 것인지는 시작 폴더(`cwds[0]`)의 주인으로 정한다(R63).
 
 ```ts
-// owners: 등록 작업 폴더마다 root, 그리고 어느 root 안에도 없는 사본(밖 사본). 같은 경로는 id가 작은 작업 폴더의 것만 둔다
+// owners: 등록 작업 폴더마다 root, 그리고 outside_copies 가운데 어느 root 안에도 없는 경로(밖 사본). 같은 경로는 id가 작은 작업 폴더의 것만 둔다
 function ownerOf(path: string, owners: { path: string; workspaceId: number }[]): number | null {
   const hits = owners.filter((o) => isInsideOrEqual(path, o.path));
   hits.sort((a, b) => b.path.length - a.path.length || a.workspaceId - b.workspaceId);
   return hits[0]?.workspaceId ?? null;
 }
-// 세션의 주인 = ownerOf(cwds[0]) ?? ownerOf(await realPathOrSelf(cwds[0]))
+// 세션의 주인 = cwds.length ? ownerOf(cwds[0], owners) : null   (기록된 경로 그대로 비교한다, R63)
 ```
 
 ### 2.2 색인 새로 고치기 (R62)
 
 ```
-for file in sessionFiles:
-  st = stat(file)                                   // 실패하면 skippedFiles++
-  row = index.get(file)
+listed = {}                                         // 폴더마다 readdir로 본 세션 파일. readdir가 실패한 폴더는 listed에 넣지 않는다
+for file in sessionFiles(listed):
+  st = stat(file)                                   // 실패하면 skippedFiles++, 행은 그대로 둔다
+  row = index.get(file)                             // state_json을 읽지 못하거나 summary_version이 다르면 row = null
   if row && row.size == st.size && row.mtime_ms == trunc(st.mtimeMs): use row.state; continue
   if row && st.size >= row.offset && sha256(read(file, 0, min(4096, row.offset))) == row.prefix_sha256:
        state, offset = continueSummary(file, row.offset, row.state)
@@ -112,8 +113,10 @@ for file in sessionFiles:
   pending.push(row(file, st.size, trunc(st.mtimeMs), offset, prefix, state))
   if pending.length == 100: index.writeInOneTransaction(pending); pending = []
 index.writeInOneTransaction(pending)
-index.deleteRowsNotSeen(dirs, seenFiles)            // 행의 폴더 경로를 코드에서 비교한다
+index.deleteRowsNotListed(listed)                   // listed에 있는 폴더만, 그 폴더 바로 아래의 행 가운데 목록에 없던 파일의 행을 지운다
 ```
+
+- 새로 고침은 하나씩 돈다. 앞 새로 고침을 기다리는 약속 사슬은 앞 호출의 예외를 삼키고 이어 가므로, 한 번 실패해도 다음 요청이 막히지 않는다(실패한 호출을 부른 쪽은 예외를 그대로 받는다).
 
 - 앞부분의 해시로 「같은 파일」을 판단하는 것은 Claude Code가 세션 파일을 뒤에 덧붙이기만 한다는 가정이다. 이 가정이 깨지면 처음부터 다시 읽게 되어 결과는 맞고 느려지기만 한다. 해시하는 길이를 `min(4096, offset)`으로 두므로, 4096바이트보다 작은 파일도 이미 읽은 부분이 그대로면 이어 읽는다.
 - `stat`과 읽기 사이에 파일이 더 자라도 괜찮다. 이어 읽기는 끝난 줄까지만 읽고, 저장하는 `size`가 실제보다 작으므로 다음 목록 때 다시 이어 읽는다.
@@ -122,29 +125,31 @@ index.deleteRowsNotSeen(dirs, seenFiles)            // 행의 폴더 경로를 �
 ### 2.3 수정 전·뒤 내용 (R70, R71)
 
 ```
-ops = 이 파일의 수정 작업(결과 ok·missing), doneAt 순서     // doneAt = 결과 시각, missing이면 작업 시각
+ops = 이 파일의 수정 작업(결과 ok·missing), (doneAt, seq) 순서   // doneAt = 결과 레코드 시각 ?? 작업 시각. missing이면 작업 시각
 v1 = 이 파일의 v1 백업(읽을 수 있는 것)
 before =
-  v1                       if v1 && no op has doneAt < v1.backupTime
+  v1                       if v1 && no op with result ok has doneAt <= v1.backupTime
   known(ops[0].originalFile) else if ops[0].originalFile is string
   known(null)              else if ops[0] is a Write that created the file
   unknown("no_base")       otherwise
 
 content = before
-prevDone = -∞
+prev = none
 for op in ops:
-  b = latest readable backup (any version) with prevDone < backupTime < op.doneAt
+  start = prev == none ? -∞ : prev.result == "missing" ? op.at : prev.doneAt
+  b = latest readable backup (any version) with start <= backupTime < op.doneAt
   if b: content = known(b.text)
   if op.originalFile is string: content = known(op.originalFile)
   if op.result == "missing": content = unknown("no_result")
   else: content = apply(op, content)
-  prevDone = op.doneAt                                // 결과와 관계없이 작업마다 갱신한다
+  prev = op                                // 결과와 관계없이 작업마다 갱신한다
 after = content
 
 apply(op, content):
   Write: return known(op.content)
   Edit, MultiEdit: for each e in edits(op):
-      if content is unknown or content.text == null: return unknown("no_base")
+      if content is unknown: return content             // 모름과 그 이유를 그대로 둔다
+      if content.text == null: return unknown("no_base")
       if !content.text.includes(e.old_string): return unknown("old_string_missing")
       content = known(e.replace_all ? replaceAll(...) : replaceFirst(...))
     return content

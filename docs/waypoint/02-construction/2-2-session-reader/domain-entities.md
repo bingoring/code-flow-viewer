@@ -105,12 +105,20 @@ CREATE TABLE repo_copies (
   PRIMARY KEY (workspace_id, path),
   FOREIGN KEY (workspace_id, key) REFERENCES repos(workspace_id, key) ON DELETE CASCADE
 ) STRICT;
+CREATE TABLE outside_copies (       -- 한 번이라도 본 작업 폴더 밖의 사본(R56, R63). 다시 찾기로 지우지 않는다
+  workspace_id  INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  path          TEXT NOT NULL,
+  first_seen_at TEXT NOT NULL,
+  last_seen_at  TEXT NOT NULL,
+  PRIMARY KEY (workspace_id, path)
+) STRICT;
 CREATE TABLE session_index (
   file          TEXT PRIMARY KEY,
   size          INTEGER NOT NULL,
   mtime_ms      INTEGER NOT NULL,   -- Math.trunc(stat.mtimeMs). STRICT라 소수는 넣을 수 없다
   offset        INTEGER NOT NULL,
   prefix_sha256 TEXT NOT NULL,
+  summary_version INTEGER NOT NULL,   -- SummaryState 형식 버전. 다르면 처음부터 다시 읽는다(R62)
   state_json    TEXT NOT NULL,
   scanned_at    TEXT NOT NULL
 ) STRICT;
@@ -186,7 +194,7 @@ type Hunk = { oldStart: number; oldLines: number; newStart: number; newLines: nu
 type LineRange = { start: number; end: number };   // 1부터, 양 끝 포함
 type FileEdit = {
   path: string;                  // 절대 경로
-  activitySeqs: number[];        // 이 파일을 고친 성공한 수정 작업
+  activitySeqs: number[];        // 이 파일을 고친 수정 작업(결과 ok·missing, R76)
   before: Content;               // 세션의 첫 수정 직전. R70
   after: Content;                // 세션의 마지막 수정 직후. R71
   source: "checkpoint" | "edit_input" | "none";   // R73

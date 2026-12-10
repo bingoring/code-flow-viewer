@@ -25,7 +25,7 @@
 
 1. **쓰는 중인 세션 파일:** 목록을 만드는 사이에 Claude Code가 줄을 덧붙이고 있다. 반쯤 쓴 줄 때문에 지시가 빠지거나 두 번 세지면 안 된다. → 작업 6의 「R62: an appended file continues from offset」.
 2. **아주 큰 줄과 큰 파일:** 줄 하나가 수십 MB여도 메모리가 터지지 않고 그 줄만 건너뛴다. 청크 경계에서 UTF-8 글자가 갈라져도 깨지지 않는다. → 작업 5의 「R58: oversized line」, 「R58: multibyte across chunks」.
-3. **심볼릭 링크와 끝의 `/`가 붙은 작업 폴더:** macOS의 `/var`↔`/private/var`처럼 같은 폴더를 다른 글자로 등록해도 겹침 검사와 세션 소속 판단이 같은 답을 낸다. → 작업 2의 「R44: realpath」, 「R44: case-only path」, 작업 4의 「R45: overlap through a symlink」, 「R45: case-only overlap」, 작업 6의 「R63: realpath membership」.
+3. **심볼릭 링크와 끝의 `/`가 붙은 작업 폴더:** macOS의 `/var`↔`/private/var`처럼 같은 폴더를 다른 글자로 등록해도 겹침 검사가 같은 답을 낸다. 심볼릭 링크를 거친 경로에서 시작한 세션은 세션 파일이 후보 폴더 밖에 있어 목록에 나오지 않는다(남는 위험으로 고정한다). → 작업 2의 「R44: realpath」, 「R44: case-only path」, 작업 4의 「R45: overlap through a symlink」, 「R45: case-only overlap」, 작업 6의 「R63: symlinked start path」.
 4. **원격 주소에 든 토큰:** `https://user:token@…` 원격을 가진 레포를 등록해도 토큰이 DB, 응답, 로그 어디에도 남지 않는다. → 작업 2의 「R50: credentials」, 작업 4의 「R50: token never stored」.
 5. **압축·대기열 지시가 섞인 세션의 지시 순번:** 2-3의 `sessionTaskIndex`가 이 순번을 가리키므로, 압축 요약·작업 알림·대기열 지시가 섞여도 순번이 사람의 지시만 센다. → 작업 7의 「R65: numbering with compaction and queued prompts」.
 
@@ -305,7 +305,7 @@ it("R55: an owner choice that still exists wins with defaultCopyBy owner; a vani
 - Produces:
   - 마이그레이션 2 `workspaces_repos_sessions`(domain-entities §2.5의 SQL 그대로)
   - `workspaceStore`: `insertWorkspace(db, w: { root; name; registeredAt }): number`, `listWorkspaces(db): WorkspaceRow[]`, `getWorkspace(db, id): WorkspaceRow | null`, `ownerDefaults(db, workspaceId): Map<string, string>`, `replaceRepos(db, workspaceId: number, scan: ScanResult, at: string): void`, `listRepos(db, workspaceId): ScanResult["repos"]`
-  - `class WorkspaceRegistry`: `constructor(opts: { db: DatabaseSync; dataDir: DataDir; env: NodeJS.ProcessEnv; now?: () => Date; scan?: typeof scanWorkspace; writeFile?: (path: string, text: string) => void })`, `register(path: string): Promise<RegisterResult>`, `scan(id: number): Promise<ScanResult | null>`(null이면 없는 작업 폴더), `list(): WorkspaceListItem[]`, `repos(id): ScanResult["repos"] | null`, `owners(): { path: string; workspaceId: number }[]`(R63의 경로 주인 목록. 작업 6과 9가 쓴다), `writeWorkspacesFile(): void`
+  - `class WorkspaceRegistry`: `constructor(opts: { db: DatabaseSync; dataDir: DataDir; env: NodeJS.ProcessEnv; now?: () => Date; scan?: typeof scanWorkspace; writeFile?: (path: string, text: string) => void })`, `register(path: string): Promise<RegisterResult>`, `scan(id: number): Promise<ScanResult | null>`(null이면 없는 작업 폴더), `list(): WorkspaceListItem[]`, `repos(id): ScanResult["repos"] | null`, `owners(): { path: string; workspaceId: number }[]`(R63의 경로 주인 목록. 작업 6과 9가 쓴다), `refreshOutsideCopies(id: number): Promise<void>`(R56. 작업 6의 라우트가 목록 전에 부른다), `writeWorkspacesFile(): void`
   - `RegisterResult = { ok: true; workspace: Workspace; scan: ScanResult } | { ok: false; status: 400 | 404 | 409 | 500; error: string; conflictId?: number }`
   - `registerWorkspaceRoutes(app: FastifyInstance, deps: WorkspaceRouteDeps)`, `WorkspaceRouteDeps = { registry: WorkspaceRegistry; log: (line: string) => void }`. 작업 6이 `sessions` 칸을 더한다.
   - `AppDeps.workspaces?: WorkspaceRouteDeps` — 있으면 `buildApp`이 마지막 `/*` 라우트보다 먼저 `registerWorkspaceRoutes`를 부른다. 없으면(2-1의 테스트) 등록하지 않는다.
@@ -316,9 +316,9 @@ it("R55: an owner choice that still exists wins with defaultCopyBy owner; a vani
 // store.test.ts
 // existing tests change: "applies migrations once" expects 2 and rows [{1, session_start_events}, {2, workspaces_repos_sessions}];
 // "rolls back a failing migration" appends { version: 3, name: "broken" } and expects currentSchemaVersion 2
-it("migration 2 creates the four tables and cascades repos and copies with the workspace", () => {
+it("migration 2 creates the five tables and cascades repos, copies and outside copies with the workspace", () => {
   expect(migrate(db)).toBe(2);
-  // insert workspace, repo, copy; DELETE FROM workspaces → repos and repo_copies are empty
+  // insert workspace, repo, copy, outside copy; DELETE FROM workspaces → repos, repo_copies and outside_copies are empty
 });
 // registry.test.ts (real scan on materializeShop unless a test injects scan)
 it("R44: invalid inputs map to error codes", async () => {
@@ -334,6 +334,10 @@ it("R45: two overlapping registrations started together give one 201-style ok an
 });
 it("R44: a folder whose name has a newline is invalid_path and the workspaces file is unchanged", async () => {});
 it("R63: owners lists each root and each outside copy; a copy inside another registered root is not an outside copy; a shared outside copy goes to the smallest id", async () => {});
+it("R56: a worktree added outside the root after registration is added by refreshOutsideCopies; after it is removed and the workspace rescanned it is still an owner", async () => {});
+it("R47: when COMMIT fails the registration is rolled back before the file is rewritten from the table", async () => {
+  // inject a db wrapper whose COMMIT throws once → 500 internal_error; reg.list() is unchanged and the workspaces file has no new root
+});
 it("R46: the name is the last segment cut to 40 code points", async () => { /* folder of 45 Korean letters */ });
 it("R47: the workspaces file lists sorted roots one per line with mode 0600", async () => {
   // register b then a → file === `${a}\n${b}\n`; (statSync(file).mode & 0o777) === 0o600
@@ -376,9 +380,10 @@ it("R47: server start rewrites the workspaces file from the table", async () => 
 - [ ] **Step 2: 실패 확인** — Run: `pnpm vitest run test/server/store.test.ts test/server/workspaces test/server/http/workspaceRoutes.test.ts`. Expected: FAIL.
 
 - [ ] **Step 3: 구현한다**
-  - `register`: business-logic-model W1. `normalizeRoot`를 `await`한 뒤로는 `await` 없이 겹침 검사(`listWorkspaces`의 모든 `root`와 `pathsOverlap`), `BEGIN`, 넣기, 파일 쓰기, `COMMIT`을 한다. 파일 쓰기가 실패하면 `ROLLBACK`한다. `COMMIT`이 실패하면 표에서 파일을 다시 쓰고(실패하면 로그) 500 `internal_error`.
+  - `register`: business-logic-model W1. `normalizeRoot`를 `await`한 뒤로는 `await` 없이 겹침 검사(`listWorkspaces`의 모든 `root`와 `pathsOverlap`), `BEGIN`, 넣기, 파일 쓰기, `COMMIT`을 한다. 파일 쓰기가 실패하면 `ROLLBACK`한다. `COMMIT`이 실패하면 `ROLLBACK`한 뒤 표에서 파일을 다시 쓰고(실패하면 로그) 500 `internal_error`.
   - `scan(id)`: 작업 폴더별 `Map<number, Promise<ScanResult>>`로 돌고 있는 찾기를 함께 쓴다(R56). 끝나면 지도에서 뺀다. `ownerDefaults`를 넘기고, 결과를 `replaceRepos`로 저장한다.
   - `writeWorkspacesFile`: `${d.workspaces}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`에 `writeFileSync(…, { mode: 0o600 })` 후 `renameSync`. `renameSync`가 실패하면 임시 파일을 지우고 다시 던진다.
+  - `refreshOutsideCopies(id)`: 레포마다 `repos.default_copy_path`에서 `runGit(["worktree", "list", "--porcelain"])`을 차례로 부르고, 나온 worktree 가운데 폴더가 있고 `root` 밖인 것을 `outside_copies`에 넣거나 `last_seen_at`을 고친다(`bare`·`prunable` 제외, 실제 경로). git이 실패한 레포는 건너뛴다. `scan`도 끝에 찾은 밖 사본을 같은 방식으로 넣는다. `outside_copies`의 행은 작업 폴더가 지워질 때만 지운다.
   - 라우트: Zod 스키마 `z.object({ path: z.string() }).strict()`, `:id`는 `/^[1-9][0-9]{0,15}$/`. 처리기의 예외는 `log(\`api error ${path} ${errorCodeOf(err)}\`)` 후 500.
   - `serve.ts`: 레지스트리를 만들고 시작할 때 `writeWorkspacesFile()`을 부른다(실패하면 로그 한 줄). `buildApp`에 `workspaces: { registry, log }`를 넘긴다.
 
@@ -398,8 +403,9 @@ it("R47: server start rewrites the workspaces file from the table", async () => 
 - Produces:
   - `readJsonLines(file: string, offset: number, opts?: { maxLineBytes?: number; chunkBytes?: number }): AsyncGenerator<{ kind: "record"; value: Record<string, unknown>; endOffset: number; line: number } | { kind: "bad" | "oversized"; endOffset: number; line: number }>` — 기본 64MiB, 64KiB. `endOffset`은 그 줄의 `\n` 다음 바이트 위치다. 끝나지 않은 마지막 조각은 내지 않는다.
   - `classifyRecord(r: Record<string, unknown>): { kind: "consumed"; type: ConsumedType } | { kind: "ignored" } | { kind: "unknown"; name: string }`, `class UnknownCounter { static from(byType: Record<string, number>): UnknownCounter; add(name: string): void; total: number; byType: Record<string, number> }`(R59의 50개 상한. `from`은 이어 읽을 때 저장된 상태에서 되살린다)
-  - `instructionOf(r: Record<string, unknown>, lastSeenAt: string | null): { at: string | null; source: "user" | "queued"; text: string; preview: string } | null`(R65). `lastSeenAt`은 파일에서 그 앞의 마지막 `timestamp`이고, 레코드에 시각이 없을 때 쓴다
+  - `instructionOf(r: Record<string, unknown>, lastSeenAt: string | null): { at: string | null; source: "user" | "queued"; text: string; preview: string } | null`(R65). `lastSeenAt`은 파일에서 그 앞의 마지막 `timestamp`이고, 레코드에 시각이 없을 때 쓴다. `continueSummary`는 `state.endedAt`을, `scanSession`은 지금까지 본 마지막 `timestamp`를 넘긴다
   - `emptySummaryState(): SummaryState`, `continueSummary(file: string, offset: number, state: SummaryState, opts?): Promise<{ state: SummaryState; nextOffset: number }>`, `toSummary(id: string, file: string, state: SummaryState, extra: { hasSubagents: boolean; sizeBytes: number }): SessionSummary`
+  - `SUMMARY_VERSION: number`(`SummaryState` 형식 버전, 1부터. 형식이나 R59·R61·R65의 규칙을 바꾸면 올린다, R62)
   - 테스트 도구 `SessionBuilder`(아래 Step 1의 사용 모양). 생성자 옵션 `projectDir?`로 프로젝트 폴더를 직접 정할 수 있다(기본은 `enc(cwd)`). 레코드 모양은 계획 중 실험에서 본 칸 이름을 쓴다(`type`, `uuid`, `parentUuid`, `timestamp`, `cwd`, `gitBranch`, `sessionId`, `version`, `isSidechain`, `message: { role, content }`, `toolUseResult`, `attachment`, `snapshot.trackedFileBackups`, `backup`). 파일은 `<home>/.claude/projects/<enc(cwd)>/<sessionId>.jsonl`, 서브에이전트는 `<…>/<sessionId>/subagents/agent-<id>.jsonl`과 `.meta.json`, 백업은 `<home>/.claude/file-history/<sessionId>/<name>`에 쓴다. 시각은 시작 시각에서 줄마다 1초씩 늘린다(직접 줄 수도 있다).
 
 ```ts
@@ -431,11 +437,12 @@ it("R58: non-JSON and non-object lines are bad", async () => { /* "{x", "[1]", "
 // records.test.ts
 it("R59: consumed, ignored and unknown record classes", () => {});
 it("R59: more than 50 unknown names and malformed names fold into (other)", () => {});
-it.each(instructionCases)("R65: %s", (_name, record, want) => expect(instructionOf(record)?.preview ?? null).toBe(want));
+it.each(instructionCases)("R65: %s", (_name, record, want) => expect(instructionOf(record, null)?.preview ?? null).toBe(want));
 // instructionCases: plain user text → its preview; isMeta → null; isCompactSummary → null; tool_result → null; isSidechain → null;
 // "<task-notification>…" → null; "<bash-input>ls</bash-input>" → null; "<system-reminder>…" → null;
 // "<command-name>/foo</command-name><command-args>bar</command-args>" → "/foo bar";
 // "<command-message>foo is running…</command-message>\n<command-name>/foo</command-name>\n<command-args>bar</command-args>" → "/foo bar"; image-only content → "(이미지)";
+// "<command-name>/foo" with no closing tag → plain preview "<command-name>/foo"; "<command-name>/foo</command-name>" with no args → "/foo";
 // queued_command prompt → its preview; queued_command task-notification → null; queued_command isMeta → null;
 // whitespace runs collapse and the preview is cut at 80 code points
 // summary.test.ts
@@ -470,10 +477,10 @@ it("R60: the state never holds session-owner or api-request fields", async () =>
 - Test: `test/server/sessions/projects.test.ts`, `test/server/sessions/sessionIndex.test.ts`, `test/server/sessions/listSessions.test.ts`, `test/server/http/workspaceRoutes.test.ts`
 
 **Interfaces:**
-- Consumes: `continueSummary`, `emptySummaryState`, `toSummary`(작업 5), `isInsideOrEqual`(작업 2), `SessionBuilder`
+- Consumes: `continueSummary`, `emptySummaryState`, `toSummary`, `SUMMARY_VERSION`(작업 5), `isInsideOrEqual`(작업 2), `WorkspaceRegistry.owners`, `WorkspaceRegistry.refreshOutsideCopies`(작업 4), `SessionBuilder`
 - Produces:
   - `enc(path: string): string`, `projectsRoot(home: string): string`, `candidateProjectDirs(home: string, prefixes: string[]): Promise<string[]>`(R57. `prefixes`는 경로 주인 목록 가운데 이 작업 폴더의 경로), `sessionFilesIn(dir: string): Promise<{ id: string; file: string; hasSubagents: boolean }[]>`
-  - `class SessionIndex`: `constructor(db: DatabaseSync, opts?: { summarize?: typeof continueSummary; batchSize?: number })`, `refresh(dirs: string[]): Promise<{ summaries: SessionSummary[]; skippedFiles: number }>` — 그 폴더들의 세션 파일을 R62대로 새로 고치고, 그 폴더 바로 아래 파일의 색인 행 가운데 이번에 보지 못한 행을 지운다(폴더 비교는 코드에서 `dirname(row.file) === dir`). `refresh`는 한 번에 하나만 돌고, 겹친 호출은 앞 호출이 끝난 뒤에 돈다
+  - `class SessionIndex`: `constructor(db: DatabaseSync, opts?: { summarize?: typeof continueSummary; batchSize?: number })`, `refresh(dirs: string[]): Promise<{ summaries: SessionSummary[]; skippedFiles: number }>` — 그 폴더들의 세션 파일을 R62대로 새로 고치고, 그 폴더 바로 아래 파일의 색인 행 가운데 이번에 보지 못한 행을 지운다(폴더 비교는 코드에서 `dirname(row.file) === dir`). `refresh`는 한 번에 하나만 돌고, 겹친 호출은 앞 호출이 끝난 뒤에 돈다(앞 호출이 예외로 끝나도 돈다). 폴더 목록을 읽지 못한 폴더의 행은 지우지 않고, `stat`이 실패한 파일의 행은 남긴다. `summary_version`이 `SUMMARY_VERSION`과 다르거나 `state_json`을 읽지 못한 행은 처음부터 다시 읽는다
   - `listSessions(opts: { home: string; db: DatabaseSync; workspaceId: number; owners: { path: string; workspaceId: number }[]; index?: SessionIndex }): Promise<{ sessions: SessionSummary[]; skippedFiles: number }>`(R63)
   - `ownerOf(path: string, owners: { path: string; workspaceId: number }[]): number | null`(R63, business-logic-model §2.1)
   - `WorkspaceRouteDeps.sessions: (workspace: Workspace) => Promise<{ sessions: SessionSummary[]; skippedFiles: number }>`
@@ -504,9 +511,11 @@ it("R63: a session belongs when its first cwd is inside the root; a sibling with
 });
 it("R63: with workspaces /x/b and /x/b-c, a session started in /x/b-c that later worked in /x/b is listed only under /x/b-c", async () => {});
 it("R63: ownerOf — nested owner paths pick the longest; equal paths pick the smaller workspace id", () => {});
-it("R63: realpath membership — a cwd recorded through a symlink still matches", async () => {
-  // SessionBuilder({ cwd: <symlink to root>/api, projectDir: <projects>/enc(root)-api }) so the file is in a candidate folder
-});
+it("R63: symlinked start path — a session recorded with cwd <symlink to root>/api in projects/enc(<symlink>/api) is not listed (residual risk)", async () => {});
+it("R63: a session with no cwd records has no owner and is not listed", async () => {});
+it("R62: a refresh that throws does not block the next refresh", async () => { /* summarize injected to throw once */ });
+it("R62: an unreadable project folder keeps its rows; a file whose stat fails keeps its row", async () => {});
+it("R62: a row with another summary_version or unparsable state_json is read from zero", async () => {});
 it("R63: a session in a worktree copy outside the root belongs to the workspace", async () => {
   // owners include { path: <outside>/api-wt, workspaceId: id }; session cwd <outside>/api-wt in projects/enc(<outside>/api-wt)
 });
@@ -518,7 +527,7 @@ it("R64: GET /api/workspaces/:id/sessions returns summaries without file and ski
 
 - [ ] **Step 2: 실패 확인** — Run: `pnpm vitest run test/server/sessions test/server/http/workspaceRoutes.test.ts`. Expected: FAIL.
 
-- [ ] **Step 3: 구현한다.** business-logic-model §2.1, §2.2. 파일 목록과 `stat`은 `fs.promises`로 한다. `listSessions`는 `candidateProjectDirs`로 고른 폴더만 `refresh`하고, 요약마다 `cwds[0]`의 주인을 `ownerOf`로 찾고(맞는 주인이 없으면 `realPathOrSelf` 값으로 다시 찾는다), 주인이 `workspaceId`인 것만 남긴다. 행 쓰기는 `batchSize`(기본 100)개마다 `await` 없는 트랜잭션 한 번이다. `mtime_ms`는 `Math.trunc(st.mtimeMs)`로 저장하고 비교한다(STRICT 표의 INTEGER 칸은 소수를 거부한다). `serve.ts`에서 `SessionIndex` 하나를 만들고, 라우트의 `sessions`는 `registry.owners()`를 넘겨 `listSessions`를 부른다.
+- [ ] **Step 3: 구현한다.** business-logic-model §2.1, §2.2. 파일 목록과 `stat`은 `fs.promises`로 한다. `listSessions`는 `candidateProjectDirs`로 고른 폴더만 `refresh`하고, 요약마다 `cwds[0]`의 주인을 `ownerOf`로 찾아(기록된 경로 그대로, `cwds`가 비면 주인 없음) 주인이 `workspaceId`인 것만 남긴다. 행 쓰기는 `batchSize`(기본 100)개마다 `await` 없는 트랜잭션 한 번이다. `mtime_ms`는 `Math.trunc(st.mtimeMs)`로 저장하고 비교한다(STRICT 표의 INTEGER 칸은 소수를 거부한다). `serve.ts`에서 `SessionIndex` 하나를 만들고, 라우트의 `sessions`는 `await registry.refreshOutsideCopies(id)` 뒤에 `registry.owners()`를 넘겨 `listSessions`를 부른다.
 
 - [ ] **Step 4: 통과 확인** — Run: `sh scripts/check`. Expected: 모두 통과.
 
@@ -583,7 +592,7 @@ it("domain-model §12: the worker debugging session reads as one instruction and
 - Test: `test/server/sessions/fileEdits.test.ts`, `test/server/sessions/diff.test.ts`, `test/server/sessions/readSession.test.ts`
 
 **Interfaces:**
-- Consumes: `scanSession`, `RawToolUse`, `RawToolResult`, `RawBackup`, `Activity`(작업 7)
+- Consumes: `scanSession`, `RawToolUse`, `RawToolResult`, `RawBackup`, `Activity`(작업 7), `realPathOrSelf`(작업 2)
 - Produces:
   - `buildFileEdits(input: { home: string; sessionId: string; uses: RawToolUse[]; results: Map<string, RawToolResult>; backups: RawBackup[]; activities: Activity[]; diffBudgetMs?: number }): Promise<{ fileEdits: FileEdit[]; unusableBackups: number }>`(R68~R76. `diffBudgetMs` 기본 5000. 파일 사이에서 `setImmediate`로 양보한다)
   - `diffContents(before: string | null, after: string | null, opts?: { timeoutMs?: number; context?: number }): { hunks: Hunk[] | null; timedOut: boolean }`(기본 2000, 3)
@@ -612,6 +621,10 @@ it("R71: a missing old_string makes after unknown old_string_missing; a later Wr
 it("R71: after an op becomes unknown, the backup window still advances (an old v2 backup is not reused for a later op)", async () => {
   // backup v2 at t1 with text X; op1 at t2 fails old_string; op2 at t4 whose old_string exists only in X → after stays unknown
 });
+it("R70/R71: a first edit with a missing result keeps v1 as before, and after is unknown no_result", async () => {});
+it("R71: after a missing edit, a backup taken before the next edit's call is not that edit's anchor; the backup taken for it is", async () => {});
+it("R70/R71: a backup whose time equals an edit's doneAt is not before; it is the next edit's anchor", async () => {});
+it("R71: equal doneAt replays in seq order; a result without a timestamp uses the edit's time", async () => {});
 it("R69: a backupFileName with '/' or '..' is not read and is counted in unusableBackups", async () => {});
 it("R68/R69: a file_path through a symlinked folder matches backups keyed by realParentDir", async () => {});
 it("R68: error results are skipped; a missing result makes after unknown no_result", async () => {});
@@ -620,7 +633,7 @@ it("R68: originalFile beyond the budget is dropped and counted", async () => { /
 it("R68: a relative file_path resolves against the record cwd", async () => {});
 it("R72: a later Bash naming the file sets shellMentionAfterLastEdit; an earlier one does not", async () => {});
 it("R73: source is checkpoint with a v1 backup and edit_input with originalFile", async () => {});
-it("R76: only files with a successful edit, sorted by path", async () => {});
+it("R76: files with an ok or missing edit are listed (error-only files are not), sorted by path", async () => {});
 // diff.test.ts
 it("R74: one changed line in a 10-line file gives one hunk with 3 context lines and both numberings", () => {
   // before lines "l1".."l10", after with l5 → "L5"
@@ -680,7 +693,7 @@ it("R81: the report has counts and 8-character id prefixes, never message text o
 
 - [ ] **Step 3: 실패 확인** — Run: `pnpm vitest run test/scripts/crosscheck.test.ts`. Expected: FAIL.
 
-- [ ] **Step 4: 구현한다.** business-logic-model W6. `crosscheck.mjs`는 esbuild로 `scripts/crosscheck/main.ts`를 `node_modules/.cache/cfv-crosscheck/main.mjs`에 묶고(SDK는 `external`, 묶음 파일이 레포의 `node_modules` 아래에 있으므로 SDK를 찾는다) 그 파일을 import한다. 세션 목록은 임시 데이터 폴더와 임시 DB의 등록부에 `--workspace`를 등록한 뒤 `registry.owners()`로 만든다(W6 1번). `main.ts`는 인자를 읽고(`--workspace`가 없으면 사용법을 출력하고 끝 코드 2), 임시 DB를 만들어 `migrate`한 뒤 `listSessions`와 세션별 비교를 돌린다. 진짜 HOME은 `main.ts`만 `os.homedir()`로 읽는다(개발 스크립트이므로 2-1 R1의 예외로 적는다).
+- [ ] **Step 4: 구현한다.** business-logic-model W6. `crosscheck.mjs`는 esbuild로 `scripts/crosscheck/main.ts`를 `node_modules/.cache/cfv-crosscheck/main.mjs`에 묶고(SDK는 `external`, 묶음 파일이 레포의 `node_modules` 아래에 있으므로 SDK를 찾는다) 그 파일을 import한다. 임시 데이터 폴더와 임시 DB의 등록부에 `--workspace`를 등록하고 `registry.owners()`와 `candidateProjectDirs`로 세션 파일을 고른다. 수정 시각이 늦은 순서로 `--limit`개만 `continueSummary`로 요약하고(색인은 쓰지 않는다), 주인이 그 작업 폴더인 세션만 비교한다(W6 1번). `main.ts`는 인자를 읽고(`--workspace`가 없으면 사용법을 출력하고 끝 코드 2), 임시 DB를 만들어 `migrate`한 뒤 `listSessions`와 세션별 비교를 돌린다. 진짜 HOME은 `main.ts`만 `os.homedir()`로 읽는다(개발 스크립트이므로 2-1 R1의 예외로 적는다).
 
 - [ ] **Step 5: 통과 확인** — Run: `sh scripts/check`, 그리고 `pnpm crosscheck`(인자 없음). Expected: 검사 통과, 사용법 출력과 끝 코드 2. 실제 세션으로 돌리는 것은 오너 단계(Build Spec §5)다. 구현하면서 돌려 봤다면 그 출력을 파일이나 커밋에 남기지 않는다.
 
