@@ -9,28 +9,30 @@ export class StartLockTimeoutError extends Error {
   }
 }
 
-interface Owner {
-  pid: number;
-  ms: number;
-  token: string | undefined;
-  raw: string;
-}
+type Seen = { kind: "missing" } | { kind: "bad"; raw: string } | { kind: "ok"; pid: number; ms: number; token: string; raw: string };
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const rand = () => randomBytes(8).toString("hex");
 
-function readOwner(dir: string): Owner | null {
+/** Owner file is exactly "<pid> <epoch ms> <token>". Missing (ENOENT) is told apart from bad. */
+function readOwner(dir: string): Seen {
+  let raw: string;
   try {
-    const raw = readFileSync(join(dir, "owner"), "utf8");
-    const [pid, ms, token] = raw.trim().split(/\s+/);
-    const p = Number(pid);
-    const m = Number(ms);
-    if (!Number.isInteger(p) || p <= 0 || !Number.isFinite(m)) return null;
-    return { pid: p, ms: m, token, raw };
-  } catch {
-    return null;
+    raw = readFileSync(join(dir, "owner"), "utf8");
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "ENOENT" ? { kind: "missing" } : { kind: "bad", raw: "" };
   }
+  const parts = raw.trim().split(/\s+/);
+  if (parts.length !== 3) return { kind: "bad", raw };
+  const [pid, ms, token] = parts as [string, string, string];
+  const p = Number(pid);
+  const m = Number(ms);
+  if (!Number.isInteger(p) || p <= 0 || !Number.isFinite(m)) return { kind: "bad", raw };
+  return { kind: "ok", pid: p, ms: m, token, raw };
 }
+
+const sameSeen = (a: Seen, b: Seen): boolean =>
+  a.kind === b.kind && (a.kind === "missing" || (b.kind !== "missing" && a.raw === b.raw));
 
 function isAlive(pid: number): boolean {
   try {
@@ -54,12 +56,18 @@ export async function withStartLock<T>(
   const { waitMs = 15000, staleMs = 30000, pollMs = 100 } = opts;
   const deadline = Date.now() + waitMs;
   const me = rand();
-  mkdirSync(dirname(lockDir), { recursive: true });
+  mkdirSync(dirname(lockDir), { recursive: true, mode: 0o700 });
+  let missingBefore = false;
 
   for (;;) {
     const tmp = `${lockDir}.${process.pid}.${rand()}`;
-    mkdirSync(tmp);
-    writeFileSync(join(tmp, "owner"), `${process.pid} ${Date.now()} ${me}`);
+    try {
+      mkdirSync(tmp);
+      writeFileSync(join(tmp, "owner"), `${process.pid} ${Date.now()} ${me}`);
+    } catch (e) {
+      rmSync(tmp, { recursive: true, force: true });
+      throw e;
+    }
     let held = false;
     try {
       renameSync(tmp, lockDir);
@@ -72,7 +80,12 @@ export async function withStartLock<T>(
     if (held) break;
 
     const seen = readOwner(lockDir);
-    const stale = seen === null || !isAlive(seen.pid) || Date.now() - seen.ms > staleMs;
+    if (seen.kind === "missing" && !missingBefore) {
+      missingBefore = true; // the holder may be releasing right now: retry the acquire without sleeping
+      continue;
+    }
+    missingBefore = false;
+    const stale = seen.kind !== "ok" || !isAlive(seen.pid) || Date.now() - seen.ms > staleMs;
     if (stale) {
       const moved = `${lockDir}.stale.${process.pid}.${rand()}`;
       try {
@@ -81,7 +94,7 @@ export async function withStartLock<T>(
         if ((e as NodeJS.ErrnoException).code === "ENOENT") continue; // someone else cleared it first
         throw e;
       }
-      if (readOwner(moved)?.raw === seen?.raw) {
+      if (sameSeen(readOwner(moved), seen)) {
         rmSync(moved, { recursive: true, force: true });
       } else {
         // A fresh lock was taken in between; put it back.
@@ -100,6 +113,16 @@ export async function withStartLock<T>(
   try {
     return await fn();
   } finally {
-    if (readOwner(lockDir)?.token === me) rmSync(lockDir, { recursive: true, force: true });
+    // Never throws and never leaves an empty lock folder behind: rename away first, then remove.
+    try {
+      const owner = readOwner(lockDir);
+      if (owner.kind === "ok" && owner.token === me) {
+        const rel = `${lockDir}.release.${process.pid}.${rand()}`;
+        renameSync(lockDir, rel);
+        rmSync(rel, { recursive: true, force: true });
+      }
+    } catch {
+      // release errors must not mask fn's result or error
+    }
   }
 }

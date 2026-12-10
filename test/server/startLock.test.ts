@@ -27,12 +27,30 @@ describe("startLock (R5)", () => {
   });
 
   it("takes over a lock whose owner process is dead", async () => {
-    const l = lockDir(); mkdirSync(l); writeFileSync(join(l, "owner"), `999999 ${Date.now()}`);
+    const l = lockDir(); mkdirSync(l); writeFileSync(join(l, "owner"), `999999 ${Date.now()} deadbeef`);
     await expect(withStartLock(l, async () => "ok", { waitMs: 500 })).resolves.toBe("ok");
   });
 
+  it("treats a two-field owner as malformed and takes over", async () => {
+    const l = lockDir(); mkdirSync(l); writeFileSync(join(l, "owner"), `${process.pid} ${Date.now()}`);
+    await expect(withStartLock(l, async () => "ok", { waitMs: 500 })).resolves.toBe("ok");
+  });
+
+  it("takes over a lock folder with junk but no owner file", async () => {
+    const l = lockDir(); mkdirSync(l); writeFileSync(join(l, "junk"), "x");
+    await expect(withStartLock(l, async () => "ok", { waitMs: 500 })).resolves.toBe("ok");
+  });
+
+  it("releases only its own lock", async () => {
+    const l = lockDir();
+    await withStartLock(l, async () => {
+      writeFileSync(join(l, "owner"), `${process.pid} ${Date.now()} someone-else`);
+    });
+    expect(existsSync(l)).toBe(true);
+  });
+
   it("takes over a lock older than staleMs", async () => {
-    const l = lockDir(); mkdirSync(l); writeFileSync(join(l, "owner"), `${process.pid} ${Date.now() - 60_000}`);
+    const l = lockDir(); mkdirSync(l); writeFileSync(join(l, "owner"), `${process.pid} ${Date.now() - 60_000} deadbeef`);
     await expect(withStartLock(l, async () => "ok", { waitMs: 500 })).resolves.toBe("ok");
   });
 

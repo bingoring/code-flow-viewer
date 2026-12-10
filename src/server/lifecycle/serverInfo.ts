@@ -5,10 +5,10 @@ export const ServerInfoSchema = z.object({
   app: z.literal("code-flow-viewer"),
   version: z.string(),
   instanceId: z.string().min(1),
-  pid: z.number().int(),
+  pid: z.number().int().positive(),
   port: z.number().int().min(1).max(65535),
-  key: z.string(),
-  startedAt: z.string(),
+  key: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  startedAt: z.iso.datetime(),
 });
 
 export type ServerInfo = z.infer<typeof ServerInfoSchema>;
