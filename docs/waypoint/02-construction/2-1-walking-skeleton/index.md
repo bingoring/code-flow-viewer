@@ -1,7 +1,7 @@
 ---
 build-spec: 2-1-walking-skeleton
 stage: 02-construction/2-1-walking-skeleton
-status: READY
+status: IMPLEMENTED
 depth: standard
 updated: 2026-12-10
 ---
@@ -114,23 +114,23 @@ updated: 2026-12-10
 
 구현 단위는 [plan.md](plan.md)의 작업 1~11이다. 작업을 마칠 때마다 여기에 표시한다.
 
-- [ ] 작업 1: 레포 골격과 도구
-- [ ] 작업 2: 데이터 폴더와 저장소
-- [ ] 작업 3: 서버 정보와 시작 잠금
-- [ ] 작업 4: 분석기 실행 모듈
-- [ ] 작업 5: HTTP 앱과 보안
-- [ ] 작업 6: inbox와 시작 복구
-- [ ] 작업 7: 서버 본체와 서버 빌드
-- [ ] 작업 8: 런처 명령(열기, 멈춤, 상태)
-- [ ] 작업 9: 자리표시 화면과 화면 빌드
-- [ ] 작업 10: 플러그인 파일과 마켓플레이스
-- [ ] 작업 11: 전체 검사와 문서 정리
+- [x] 작업 1: 레포 골격과 도구
+- [x] 작업 2: 데이터 폴더와 저장소
+- [x] 작업 3: 서버 정보와 시작 잠금
+- [x] 작업 4: 분석기 실행 모듈
+- [x] 작업 5: HTTP 앱과 보안
+- [x] 작업 6: inbox와 시작 복구
+- [x] 작업 7: 서버 본체와 서버 빌드
+- [x] 작업 8: 런처 명령(열기, 멈춤, 상태)
+- [x] 작업 9: 자리표시 화면과 화면 빌드
+- [x] 작업 10: 플러그인 파일과 마켓플레이스
+- [x] 작업 11: 전체 검사와 문서 정리
 
 ## §5. 검증 계획
 
-- [ ] `scripts/check`가 통과한다(타입 검사 두 프로젝트, `vitest run`, 빌드, `claude plugin validate`).
-- [ ] PR 브랜치에 base merge 커밋이 없다: `git log --merges origin/main..HEAD`가 비어 있다.
-- [ ] 단위·통합 테스트: business-rules의 규칙마다 plan.md의 테스트가 있다. 하위 프로세스를 띄우는 모든 테스트는 임시 HOME과 가짜 `claude`만 쓴다(R40).
+- [x] `scripts/check`가 통과한다(타입 검사 두 프로젝트, `vitest run`, 빌드, `claude plugin validate`).
+- [x] PR 브랜치에 base merge 커밋이 없다: `git log --merges origin/main..HEAD`가 비어 있다.
+- [x] 단위·통합 테스트: business-rules의 규칙마다 plan.md의 테스트가 있다. 하위 프로세스를 띄우는 모든 테스트는 임시 HOME과 가짜 `claude`만 쓴다(R40).
 - [ ] 오너 단계(결과 검토 때, 실제 HOME에서):
   1. 레포에서 `pnpm install`, `pnpm build`를 실행한다.
   2. `claude plugin marketplace add <레포 경로>`, `claude plugin install code-flow-viewer@code-flow-viewer`를 실행한다.
