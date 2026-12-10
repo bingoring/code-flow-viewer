@@ -3,7 +3,8 @@ import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
 import { installFakeClaude, readFakeClaudeLast } from "../../helpers/fakeClaude";
-import { killAll } from "../../helpers/proc";
+import { waitFor } from "../../helpers/wait";
+import { isAlive, killAll } from "../../helpers/proc";
 import { ProbeRunner, ProbeBusyError, PROBE_PROMPT, PROBE_SCHEMA } from "../../../src/server/analyzer/probe";
 
 let t: TestHome;
@@ -37,6 +38,18 @@ describe("ProbeRunner (R32)", () => {
     expect(p.running).toBe(true);
     p.cancel();
     expect((await first).outcome).toBe("cancelled");
+    expect(p.running).toBe(false);
+  });
+
+  it("cancels after the analyzer started and leaves no process", async () => {
+    t = makeTestHome(); installFakeClaude(t, { name: "hang" }); const { runsDir, p } = runner();
+    const first = p.run();
+    expect(await waitFor(() => readFakeClaudeLast(t) !== null, 5000)).toBe(true);
+    p.cancel();
+    expect((await first).outcome).toBe("cancelled");
+    const last = readFakeClaudeLast(t)!;
+    expect(await waitFor(() => !isAlive(last.pid), 5000)).toBe(true);
+    expect(readdirSync(runsDir)).toEqual([]);
     expect(p.running).toBe(false);
   });
 

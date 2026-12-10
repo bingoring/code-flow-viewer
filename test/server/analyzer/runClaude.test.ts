@@ -4,7 +4,7 @@ import { installFakeClaude, readFakeClaudeLast } from "../../helpers/fakeClaude"
 import { waitFor } from "../../helpers/wait";
 import { isAlive, killAll } from "../../helpers/proc";
 import { ENV_ALLOWLIST } from "../../../src/server/env";
-import { buildClaudeArgs, runClaude, type AnalyzerCall } from "../../../src/server/analyzer/runClaude";
+import { buildClaudeArgs, runClaude, withTail, type AnalyzerCall } from "../../../src/server/analyzer/runClaude";
 
 const SCHEMA = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] };
 let t: TestHome;
@@ -33,7 +33,12 @@ describe("runClaude", () => {
     const last = readFakeClaudeLast(t)!;
     expect(spawned).toEqual([last.pid]);
     expect(last.stdin).toBe("hello");
-    for (const k of last.envKeys) expect(ENV_ALLOWLIST as readonly string[]).toContain(k);
+    // macOS CoreFoundation adds __CF_USER_TEXT_ENCODING in the child; it is not inherited from the parent.
+    const keys = last.envKeys.filter((k) => k !== "__CF_USER_TEXT_ENCODING");
+    for (const k of keys) expect(ENV_ALLOWLIST as readonly string[]).toContain(k);
+    expect(keys).toEqual(expect.arrayContaining(["HOME", "PATH"]));
+    expect(keys).not.toContain("CFV_SENTINEL");
+    expect(keys).not.toContain("CLAUDECODE");
   });
 
   it("fails the start check and kills the process group (R28, R31)", async () => {
@@ -85,5 +90,28 @@ describe("runClaude", () => {
     installFakeClaude(t, { name: "error-result" });
     const err = await runClaude(call(), { claudePath: fake, env: t.env });
     expect(!err.ok && err.detail).toContain("error_max_turns");
+  });
+
+  it("resolves process_exit when spawn throws synchronously (R30)", async () => {
+    t = makeTestHome(); const fake = installFakeClaude(t);
+    const out = await runClaude(call({ cwd: fake }), { claudePath: fake, env: t.env });
+    expect(out).toMatchObject({ ok: false, failure: "process_exit" });
+    expect(!out.ok && out.detail).toContain("ENOTDIR");
+  });
+
+  it("resolves process_exit and kills the group when onSpawn throws (R30)", async () => {
+    t = makeTestHome(); const fake = installFakeClaude(t, { name: "hang" }); let pid = 0;
+    const out = await runClaude(call({ onSpawn: (p) => { pid = p; throw new Error("db down"); } }), { claudePath: fake, env: t.env });
+    expect(out).toMatchObject({ ok: false, failure: "process_exit" });
+    expect(await waitFor(() => !isAlive(pid), 6000)).toBe(true);
+    const last = readFakeClaudeLast(t);
+    if (last) expect(await waitFor(() => !isAlive(last.pid), 6000)).toBe(true);
+  });
+
+  it("keeps the latest stderr within 500 chars (R30)", () => {
+    const d = withTail("끝 코드 1", "x".repeat(2000) + "END");
+    expect(d.length).toBeLessThanOrEqual(500);
+    expect(d.endsWith("END")).toBe(true);
+    expect(d.startsWith("끝 코드 1 ")).toBe(true);
   });
 });

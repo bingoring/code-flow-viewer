@@ -18,8 +18,8 @@ if (process.argv[2] === "--version") {
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (d) => (stdin += d));
   process.stdin.on("end", () => {
-    const last = { argv: process.argv.slice(2), // macOS injects __CF_USER_TEXT_ENCODING into every process; it is not passed by the parent.
-    envKeys: Object.keys(process.env).filter((k) => k !== "__CF_USER_TEXT_ENCODING").sort(), stdin, cwd: process.cwd(), pid: process.pid };
+    const last = { argv: process.argv.slice(2),
+    envKeys: Object.keys(process.env).sort(), stdin, cwd: process.cwd(), pid: process.pid };
     fs.writeFileSync(lastFile, JSON.stringify(last));
     switch (scenario.name) {
       case "success":

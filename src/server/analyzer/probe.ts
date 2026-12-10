@@ -49,7 +49,7 @@ export class ProbeRunner {
     const startedAt = new Date();
     const finish = (p: Pick<ProbeResult, "claudePath" | "claudeVersion" | "outcome" | "detail" | "toolCalls">): ProbeResult => {
       const now = new Date();
-      const detail = p.detail === null ? null : p.detail.slice(0, 500);
+      const detail = p.detail === null ? null : p.detail.slice(0, 500); // callers keep the latest stderr within 500 chars (withTail)
       const r: ProbeResult = { startedAt: startedAt.toISOString(), finishedAt: now.toISOString(), ...p, detail, durationMs: now.getTime() - startedAt.getTime() };
       this.lastResult = r;
       return r;
@@ -62,14 +62,14 @@ export class ProbeRunner {
       }
       const env = allowlistedEnv(this.deps.env);
       const version = await claudeVersion(claudePath, env);
+      if (controller.signal.aborted) {
+        return finish({ claudePath, claudeVersion: version, outcome: "cancelled", detail: "취소됨", toolCalls: 0 });
+      }
       if (version === null || !isVersionAtLeast(version, MIN_CLAUDE_VERSION)) {
         return finish({
           claudePath, claudeVersion: version, outcome: "start_check_failed",
           detail: `Claude Code ${MIN_CLAUDE_VERSION} 이상이 필요합니다(지금: ${version ?? "알 수 없음"}).`, toolCalls: 0,
         });
-      }
-      if (controller.signal.aborted) {
-        return finish({ claudePath, claudeVersion: version, outcome: "cancelled", detail: "cancelled", toolCalls: 0 });
       }
       dir = join(this.deps.runsDir, `probe-${randomUUID()}`);
       mkdirSync(dir, { recursive: true });
@@ -81,8 +81,14 @@ export class ProbeRunner {
         ? finish({ claudePath, claudeVersion: version, outcome: "ok", detail: null, toolCalls: out.toolCalls })
         : finish({ claudePath, claudeVersion: version, outcome: out.failure, detail: out.detail, toolCalls: out.toolCalls });
     } finally {
-      if (dir !== null) rmSync(dir, { recursive: true, force: true });
       this.controller = null;
+      if (dir !== null) {
+        try {
+          rmSync(dir, { recursive: true, force: true });
+        } catch (e) {
+          console.error(`probe cleanup failed: ${(e as NodeJS.ErrnoException).code ?? e}`);
+        }
+      }
     }
   }
 }

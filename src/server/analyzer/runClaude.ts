@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface } from "node:readline";
 import type { FailureCode } from "../../shared/api";
 import { allowlistedEnv } from "../env";
@@ -35,6 +35,18 @@ export function buildClaudeArgs(call: AnalyzerCall): string[] {
   return args;
 }
 
+function errCode(e: unknown): string {
+  const err = e as NodeJS.ErrnoException;
+  return err?.code ?? err?.message ?? String(e);
+}
+
+// `<prefix> <tail>` of at most `max` chars; the tail is cut from the front so the latest stderr survives.
+export function withTail(prefix: string, tail: string, max = 500): string {
+  const room = max - prefix.length - 1;
+  const t = room > 0 ? tail.slice(-room) : "";
+  return t === "" ? prefix.slice(0, max) : `${prefix} ${t}`;
+}
+
 const STDERR_TAIL_BYTES = 4096;
 const KILL_GRACE_MS = 3000;
 
@@ -61,7 +73,7 @@ function killGroup(pid: number): void {
     } catch {
       // already gone
     }
-  }, KILL_GRACE_MS).unref();
+  }, KILL_GRACE_MS); // not unref'd: the process must stay alive until SIGKILL escalation fires (R31)
 }
 
 export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: NodeJS.ProcessEnv }): Promise<AnalyzerOutcome> {
@@ -70,7 +82,7 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
   const fail = (failure: FailureCode, detail: string): AnalyzerOutcome => ({
     ok: false, failure, detail, durationMs: Date.now() - started, toolCalls,
   });
-  if (call.signal?.aborted) return Promise.resolve(fail("cancelled", "cancelled before start"));
+  if (call.signal?.aborted) return Promise.resolve(fail("cancelled", "시작 전에 취소됨"));
 
   return new Promise((resolve) => {
     let finished = false;
@@ -79,14 +91,20 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
     let stderrTail = Buffer.alloc(0);
     let timer: NodeJS.Timeout | undefined;
 
-    const child = spawn(deps.claudePath, buildClaudeArgs(call), {
-      cwd: call.cwd,
-      env: allowlistedEnv(deps.env),
-      detached: true,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      child = spawn(deps.claudePath, buildClaudeArgs(call), {
+        cwd: call.cwd,
+        env: allowlistedEnv(deps.env),
+        detached: true,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+    } catch (e) {
+      resolve(fail("process_exit", `실행 오류(${errCode(e)})`));
+      return;
+    }
 
-    const onAbort = (): void => finish(fail("cancelled", "cancelled"));
+    const onAbort = (): void => finish(fail("cancelled", "취소됨"));
     function finish(outcome: AnalyzerOutcome): void {
       if (finished) return;
       finished = true;
@@ -96,17 +114,25 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
       resolve(outcome);
     }
 
-    const errDetail = (e: Error): string => (e as NodeJS.ErrnoException).code ?? e.message;
-    child.on("error", (e) => finish(fail("process_exit", errDetail(e))));
-    child.stdin.on("error", (e) => finish(fail("process_exit", errDetail(e))));
-    child.stderr.on("data", (d: Buffer) => {
+    child.on("error", (e) => finish(fail("process_exit", `실행 오류(${errCode(e)})`)));
+    child.stderr?.on("data", (d: Buffer) => {
       stderrTail = Buffer.concat([stderrTail, d]).subarray(-STDERR_TAIL_BYTES);
     });
-    if (child.pid !== undefined) call.onSpawn?.(child.pid);
-    child.stdin.end(call.prompt);
-
-    timer = setTimeout(() => finish(fail("timeout", `timed out after ${call.timeoutMs}ms`)), call.timeoutMs);
+    timer = setTimeout(() => finish(fail("timeout", `시간 초과(${call.timeoutMs}ms)`)), call.timeoutMs);
     call.signal?.addEventListener("abort", onAbort, { once: true });
+
+    if (!child.stdin || !child.stdout) {
+      finish(fail("process_exit", "표준 입출력 파이프 없음"));
+      return;
+    }
+    child.stdin.on("error", (e) => finish(fail("process_exit", `표준 입력 쓰기 오류(${errCode(e)})`)));
+    try {
+      if (child.pid !== undefined) call.onSpawn?.(child.pid);
+    } catch (e) {
+      finish(fail("process_exit", `onSpawn 오류(${errCode(e)})`));
+      return;
+    }
+    child.stdin.end(call.prompt);
 
     createInterface({ input: child.stdout }).on("line", (line) => {
       if (finished) return;
@@ -141,8 +167,8 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
           finish(fail("schema_mismatch", `${String(r.subtype)} ${text}`.trim()));
         }
       } else {
-        const tail = stderrTail.toString("utf8").slice(-500);
-        finish(fail("process_exit", `${code !== null ? `exit code ${code}` : `signal ${signal}`} ${tail}`.trim()));
+        const how = code !== null ? `끝 코드 ${code}` : `신호 ${signal}`;
+        finish(fail("process_exit", withTail(how, stderrTail.toString("utf8").trim())));
       }
     });
   });

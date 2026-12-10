@@ -21,14 +21,16 @@ export function parseStreamLine(line: string): StreamMessage | null {
 /** Start check: the tool set must be exactly ALLOWED_TOOLS and no MCP server may be loaded (R28). */
 export function checkInit(msg: StreamMessage): { ok: true } | { ok: false; detail: string } {
   const tools = Array.isArray(msg.tools) ? msg.tools.map(String) : [];
+  const mcpKnown = Array.isArray(msg.mcp_servers);
   const mcp = Array.isArray(msg.mcp_servers) ? msg.mcp_servers.length : 0;
   const extra = tools.filter((t) => !ALLOWED_TOOLS.includes(t));
   const missing = ALLOWED_TOOLS.filter((t) => !tools.includes(t));
-  if (extra.length === 0 && missing.length === 0 && mcp === 0) return { ok: true };
+  if (extra.length === 0 && missing.length === 0 && mcpKnown && mcp === 0) return { ok: true };
   const parts: string[] = [];
   if (extra.length > 0) parts.push(`남는 도구: ${extra.join(", ")}`);
   if (missing.length > 0) parts.push(`빠진 도구: ${missing.join(", ")}`);
-  if (mcp > 0) parts.push(`MCP ${mcp}개`);
+  if (!mcpKnown) parts.push("MCP 서버 목록 없음");
+  else if (mcp > 0) parts.push(`MCP ${mcp}개`);
   return { ok: false, detail: parts.join(" / ") };
 }
 

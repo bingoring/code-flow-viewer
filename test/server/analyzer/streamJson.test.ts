@@ -16,3 +16,9 @@ it("compares tools as a set and requires no MCP servers (R28)", () => {
   expect(!extra.ok && extra.detail).toContain("Bash");
   expect(!extra.ok && extra.detail).toContain("MCP 1");
 });
+
+it("fails closed when mcp_servers is missing or not an array (R28)", () => {
+  const base = { type: "system", subtype: "init", tools: ["Read", "Grep", "Glob", "StructuredOutput"] };
+  expect(checkInit(base).ok).toBe(false);
+  expect(checkInit({ ...base, mcp_servers: "none" }).ok).toBe(false);
+});
