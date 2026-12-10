@@ -40,8 +40,8 @@ updated: 2026-12-10
 
 | ID | 규칙 | 적용 대상 | 위반 시 동작 | 근거 |
 |---|---|---|---|---|
-| R14 | 모든 요청의 Host 헤더는 정확히 `127.0.0.1:<port>`이거나 `localhost:<port>`여야 한다. `<port>`는 서버가 실제로 잡은 포트다 | 모든 라우트 | 403, 본문 `{"error":"host_not_allowed"}` | architecture §8 |
-| R15 | CLI 경로는 `GET /cli/health`, `POST /cli/open-token`, `POST /cli/stop` 세 개뿐이다. 헤더 `x-cfv-key`가 접근 키와 같아야 하고, 비교는 `crypto.timingSafeEqual`로 한다. CLI 경로는 쿠키를 보지 않는다. `Origin` 헤더가 붙은 CLI 요청은 거부한다 | `/cli/*` | 키가 없거나 다르면 401 `{"error":"bad_key"}`, `Origin`이 있으면 403 `{"error":"origin_not_allowed"}` | architecture §8 「CLI 경로」 |
+| R14 | 모든 요청의 Host 헤더는 정확히 `127.0.0.1:<port>`이거나 `localhost:<port>`여야 한다. `<port>`는 서버가 실제로 잡은 포트다. 라우팅 전에 Fastify가 직접 내는 응답(잘못된 URL의 400 등)도 이 검사와 R21의 헤더를 거친다. 요청 대상은 `/`로 시작해야 한다(absolute-form은 400 `{"error":"bad_url"}`). 서버가 멈추는 중에도 요청은 훅을 거친다(Fastify의 `return503OnClosing`을 끈다) | 모든 라우트 | 403, 본문 `{"error":"host_not_allowed"}`. 잘못된 URL은 Host가 맞으면 400 `{"error":"bad_url"}` | architecture §8 |
+| R15 | CLI 경로는 `GET /cli/health`, `POST /cli/open-token`, `POST /cli/stop` 세 개뿐이다. 헤더 `x-cfv-key`가 접근 키와 같아야 하고, 비교는 `crypto.timingSafeEqual`로 한다. CLI 경로는 쿠키를 보지 않는다. `Origin` 헤더가 붙은 CLI 요청은 거부한다. 경로 분류(CLI, `/open`, 그 밖)는 원문 경로와 Fastify가 일치시킨 라우트를 함께 보고, 둘 중 하나라도 CLI이면 CLI로 다룬다(`/%63li/stop` 같은 인코딩 경로가 쿠키만으로 통과하지 못하게 한다). 같은 분류를 `no-store`, 401 본문 형식, 로그에도 쓴다 | `/cli/*` | 키가 없거나 다르면 401 `{"error":"bad_key"}`, `Origin`이 있으면 403 `{"error":"origin_not_allowed"}` | architecture §8 「CLI 경로」 |
 | R16 | 화면 세션 쿠키는 `cfv_session=<WebSession>; HttpOnly; SameSite=Strict; Path=/`이고 `Max-Age`와 `Secure`는 두지 않는다. 쿠키 헤더는 `;`로 나눠 직접 읽는다 | `/open`, 쿠키 검사 | 해당 없음 | architecture §8 |
 | R17 | 열기 토큰은 `crypto.randomBytes(32)`의 base64url이고, 10분 동안 한 번만 쓸 수 있다. 살아 있는 토큰이 20개를 넘으면 가장 오래된 것을 버린다 | `OpenTokens` | 쓴 토큰, 만료된 토큰, 모르는 토큰은 모두 무효 | architecture §8 |
 | R18 | `GET /open?token=<토큰>`: 토큰이 유효하면 그 토큰을 없애고 화면 세션을 만들어 쿠키를 붙인 뒤 `303 Location: /`로 보낸다. 쿠키가 없어도 받는다 | `/open` | 무효면 401과 HTML 「열기 링크가 만료되었거나 이미 쓰였습니다. 열기 명령(/code-flow-viewer:open)을 다시 실행하세요.」 | architecture §8 |
@@ -70,7 +70,7 @@ updated: 2026-12-10
 | ID | 규칙 | 적용 대상 | 위반 시 동작 | 근거 |
 |---|---|---|---|---|
 | R33 | 서버는 시작할 때 `<server.mjs가 있는 폴더>/web` 아래 파일을 모두 메모리에 읽어 둔다. 서버가 도는 동안 다시 빌드해도 돌고 있는 서버는 자기가 읽은 화면 파일을 계속 낸다 | `loadWebAssets` | 폴더가 없으면 빈 묶음으로 시작하고, `/`는 503과 HTML 「화면 파일이 없습니다. 레포에서 pnpm build를 실행하세요.」 | 스테이지 문서 「계획 중에 확인한 것」 3 |
-| R34 | `/`는 `index.html`을 낸다. 확장자별 Content-Type: `.html` `text/html; charset=utf-8`, `.js` `text/javascript; charset=utf-8`, `.css` `text/css; charset=utf-8`, `.svg` `image/svg+xml`, `.json` `application/json`, `.png` `image/png`, `.ico` `image/x-icon`, `.woff2` `font/woff2`, 그 밖 `application/octet-stream`. 묶음에 없는 경로는 404다(2-1에는 화면 안 경로 이동이 없다) | 화면 라우트 | 404 | |
+| R34 | `/`는 `index.html`을 낸다. 확장자별 Content-Type: `.html` `text/html; charset=utf-8`, `.js` `text/javascript; charset=utf-8`, `.css` `text/css; charset=utf-8`, `.svg` `image/svg+xml`, `.json` `application/json`, `.png` `image/png`, `.ico` `image/x-icon`, `.woff2` `font/woff2`, 그 밖 `application/octet-stream`. 묶음에 없는 경로는 404다(2-1에는 화면 안 경로 이동이 없다). 화면 파일은 일반 파일만 읽고 심볼릭 링크는 건너뛴다. 처리되지 않은 오류와 등록되지 않은 경로는 고정 본문을 낸다(요청 URL이나 오류 메시지를 되돌려주지 않는다) | 화면 라우트 | 404, HTML 「찾을 수 없습니다.」(화면 경로) 또는 `{"error":"not_found"}`. 처리되지 않은 오류는 500 `{"error":"internal"}`이고, 로그에는 오류 이름과 메시지만 남긴다 | |
 
 ### 1.6 inbox와 훅
 
