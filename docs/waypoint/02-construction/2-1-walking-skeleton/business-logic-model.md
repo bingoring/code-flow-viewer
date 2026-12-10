@@ -111,14 +111,18 @@ if notice: print notice
 ```
 deadline = now + 15s
 me = random hex
+missingBefore = false
 loop:
   tmp = startLock + "." + pid + "." + random hex
-  mkdir(tmp); write tmp/owner "<pid> <now ms> <me>"
+  mkdir(tmp); write tmp/owner "<pid> <now ms> <me>"   // 쓰기가 실패하면 tmp를 지우고 던진다
   try rename(tmp, startLock) → return release   // 빈 startLock 폴더는 rename이 덮어쓴다
   catch (EEXIST, ENOTEMPTY):
     rm -rf tmp
-    seen = read startLock/owner
-    stale = seen == null or !alive(seen.pid) or now - seen.ms > 30s   // seen: owner를 읽고 형식을 확인한 값
+    seen = read startLock/owner                  // missing(ENOENT) | bad(읽기 실패, 필드 세 개가 아님) | {pid, ms, token}
+    if seen == missing and !missingBefore:       // 막 풀리는 중일 수 있다
+      missingBefore = true; continue             // 기다리지 않고 다시 잡아 본다
+    missingBefore = false
+    stale = seen in (missing, bad) or !alive(seen.pid) or now - seen.ms > 30s
     if stale:
       moved = startLock + ".stale." + pid + "." + random hex
       try rename(startLock, moved) catch ENOENT: continue   // 다른 쪽이 먼저 치웠다
@@ -127,7 +131,10 @@ loop:
       continue
     if now > deadline: throw StartLockTimeoutError
     sleep 100ms
-release = owner의 난수가 me일 때만 rm -rf startLock
+release (finally 안, 오류는 모두 무시하고 fn의 결과나 오류를 그대로 돌려준다):
+  if read startLock/owner의 난수 == me:
+    rel = startLock + ".release." + pid + "." + random hex
+    rename(startLock, rel); rm -rf rel          // 빈 startLock이 남는 틈을 만들지 않는다
 ```
 
 ### 분석기 호출 (R26~R31)
