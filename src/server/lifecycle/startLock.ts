@@ -101,7 +101,11 @@ export async function withStartLock<T>(
       stale = st !== undefined && Date.now() - Number(st.mtimeMs) > staleMs;
     } else {
       missingBefore = false;
-      stale = seen.kind === "bad" || !isAlive(seen.pid) || Date.now() - seen.ms > staleMs;
+      // Re-read after judging: the owner read above may have released and exited since, and a live
+      // process may hold the lock now. Only a lock still showing the judged owner is stale.
+      stale =
+        (seen.kind === "bad" || !isAlive(seen.pid) || Date.now() - seen.ms > staleMs) &&
+        sameSeen(readOwner(lockDir), seen);
     }
     if (stale) {
       const moved = `${lockDir}.stale.${process.pid}.${rand()}`;
