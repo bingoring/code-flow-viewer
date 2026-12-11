@@ -1,8 +1,8 @@
 // Pure comparison and report code of the SDK crosscheck (R81, W6). No file or SDK access here.
 
-export type Mismatch = "message_order" | "subagent_ids" | "subagent_order" | "title" | "created_at";
+export type Mismatch = "not_found" | "message_order" | "subagent_ids" | "subagent_order" | "title" | "created_at";
 
-export const MISMATCH_KINDS: Mismatch[] = ["message_order", "subagent_ids", "subagent_order", "title", "created_at"];
+export const MISMATCH_KINDS: Mismatch[] = ["not_found", "message_order", "subagent_ids", "subagent_order", "title", "created_at"];
 
 export interface OursView {
   userAssistantUuids: string[];
@@ -13,6 +13,8 @@ export interface OursView {
 }
 
 export interface SdkView {
+  /** False when getSessionInfo returned nothing. */
+  infoFound: boolean;
   messageUuids: string[];
   subagents: Map<string, string[]>;
   customTitle?: string;
@@ -32,6 +34,8 @@ export function isSubsequence(sub: string[], seq: string[]): boolean {
 
 export function compareSession(ours: OursView, sdk: SdkView): Mismatch[] {
   const out: Mismatch[] = [];
+  // The SDK did not find the session: no info, or no messages where our main session has user/assistant records.
+  if (!sdk.infoFound || (ours.userAssistantUuids.length > 0 && sdk.messageUuids.length === 0)) out.push("not_found");
   // Ours may hold more than the SDK (dropped branches, records before compaction), never less or reordered.
   if (!isSubsequence(sdk.messageUuids, ours.userAssistantUuids)) out.push("message_order");
 
@@ -77,11 +81,12 @@ export function emptyReport(): CrosscheckReport {
     afterKnown: 0,
     afterUnknown: {},
     unknownTypes: {},
-    mismatches: { message_order: [], subagent_ids: [], subagent_order: [], title: [], created_at: [] },
+    mismatches: { not_found: [], message_order: [], subagent_ids: [], subagent_order: [], title: [], created_at: [] },
   };
 }
 
 const LABELS: Record<Mismatch, string> = {
+  not_found: "찾지 못함",
   message_order: "메시지 순서",
   subagent_ids: "서브에이전트 id 집합",
   subagent_order: "서브에이전트 메시지 순서",

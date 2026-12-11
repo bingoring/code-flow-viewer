@@ -1,6 +1,6 @@
 import { utimesSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { compareSession, emptyReport, formatReport, isSubsequence, type CrosscheckReport } from "../../scripts/crosscheck/compare";
+import { compareSession, emptyReport, formatReport, hasMismatch, isSubsequence, type CrosscheckReport } from "../../scripts/crosscheck/compare";
 import { parseArgs, runCrosscheck, type SdkSessions } from "../../scripts/crosscheck/main";
 import { makeTestHome } from "../helpers/testHome";
 import { scratch } from "../helpers/scratch";
@@ -22,6 +22,7 @@ const ours = (over: Partial<Parameters<typeof compareSession>[0]> = {}) => ({
   ...over,
 });
 const sdkView = (over: Partial<Parameters<typeof compareSession>[1]> = {}) => ({
+  infoFound: true,
   messageUuids: ["a", "c"],
   subagents: new Map([["x1", ["q"]]]),
   ...over,
@@ -48,6 +49,12 @@ describe("compareSession", () => {
     expect(compareSession(ours(), sdkView({ createdAt: t + 1000 }))).toEqual([]);
     expect(compareSession(ours(), sdkView({ createdAt: t + 1500 }))).toEqual(["created_at"]);
     expect(compareSession(ours({ startedAt: null }), sdkView({ createdAt: t }))).toEqual(["created_at"]);
+  });
+
+  it("R81: not_found when getSessionInfo gave nothing, or our main session has user/assistant records and the SDK none", () => {
+    expect(compareSession(ours(), sdkView({ infoFound: false }))).toEqual(["not_found"]);
+    expect(compareSession(ours(), sdkView({ messageUuids: [] }))).toEqual(["not_found"]);
+    expect(compareSession(ours({ userAssistantUuids: [] }), sdkView({ messageUuids: [] }))).toEqual([]);
   });
 });
 
@@ -151,6 +158,53 @@ describe("runCrosscheck against the real SDK functions on a test home", () => {
       const report = await runCrosscheck({ home: t.home, workspace, limit: 1, sdk: spy });
       expect(report.sessions).toBe(1);
       expect(asked).toEqual([n.sessionId]);
+    } finally {
+      restore();
+    }
+  });
+
+  it("R81: an empty subagent file is in our subagent id set too, so the SDK's listing matches", async () => {
+    const { t, workspace, sdk, restore } = await setup();
+    try {
+      const b = new SessionBuilder({ home: t.home, cwd: workspace });
+      b.user("with an empty agent").assistant("ok");
+      b.subagent("emptyagent"); // writes agent-emptyagent.jsonl with no records
+      b.write();
+      const listed: string[][] = [];
+      const spy: SdkSessions = {
+        ...sdk,
+        listSubagents: async (id, o) => {
+          const ids = await sdk.listSubagents(id, o);
+          listed.push(ids);
+          return ids;
+        },
+      };
+      const report = await runCrosscheck({ home: t.home, workspace, limit: 20, sdk: spy });
+      expect(report.sessions).toBe(2);
+      expect(listed.flat()).toContain("emptyagent"); // the SDK does list the empty file
+      expect(report.mismatches.subagent_ids).toEqual([]);
+      expect(hasMismatch(report)).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+
+  it("R81: a session the SDK does not find is counted as not_found and makes the run fail", async () => {
+    const { t, workspace, restore } = await setup();
+    try {
+      const nothing: SdkSessions = {
+        getSessionInfo: async () => undefined,
+        getSessionMessages: async () => [],
+        listSubagents: async () => [],
+        getSubagentMessages: async () => [],
+      };
+      const report = await runCrosscheck({ home: t.home, workspace, limit: 20, sdk: nothing });
+      expect(report.sessions).toBe(1);
+      expect(report.mismatches.not_found).toHaveLength(1);
+      expect(hasMismatch(report)).toBe(true); // main() exits 1
+      const out = formatReport(report);
+      expect(out).toContain("찾지 못함: 1개");
+      expect(out).toContain("결과: 다른 점이 있습니다.");
     } finally {
       restore();
     }

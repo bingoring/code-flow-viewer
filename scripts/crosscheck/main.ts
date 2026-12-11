@@ -117,6 +117,7 @@ async function compareOne(
   const o = { dir: cwd };
   const info = await opts.sdk.getSessionInfo(sessionId, o);
   const sdk: SdkView = {
+    infoFound: info !== undefined && info !== null,
     messageUuids: (await opts.sdk.getSessionMessages(sessionId, o)).map((m) => m.uuid),
     subagents: new Map(),
     ...(info?.customTitle !== undefined ? { customTitle: info.customTitle } : {}),

@@ -46,7 +46,8 @@ export async function scanSession(
   const uses: RawToolUse[] = [];
   const results = new Map<string, RawToolResult>();
   const backups: RawBackup[] = [];
-  const uuids = { main: [] as string[], subagents: new Map<string, string[]>() };
+  // W6: the subagent id set is the set of subagent files, so a file without user or assistant records counts too.
+  const uuids = { main: [] as string[], subagents: new Map<string, string[]>(subs.map((s) => [s.agentId, []])) };
   const seenUses = new Set<string>();
   const unknown = UnknownCounter.from(state.unknownTypes);
   let badLines = state.badLines;
