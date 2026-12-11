@@ -98,3 +98,21 @@ export interface WorkspaceScanResponse {
 export interface WorkspaceReposResponse {
   repos: ScanResult["repos"];
 }
+
+// Session list (2-2). One line of the session list, computed from a session file (R61).
+export interface SessionSummary {
+  id: string;
+  file: string;
+  title: string;
+  firstPrompt: string;
+  startedAt: string | null;
+  endedAt: string | null;
+  cwds: string[];
+  branches: string[];
+  cliVersions: string[];
+  instructionCount: number;
+  hasSubagents: boolean;
+  sizeBytes: number;
+  unknownRecords: number;
+  badLines: number;
+}
