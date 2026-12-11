@@ -1,6 +1,5 @@
 // Structural facts of one session or subagent file, read for the crosscheck (W6 step 3). Record shape only.
-import { createReadStream } from "node:fs";
-import { createInterface } from "node:readline";
+import { readJsonLines } from "../../src/server/sessions/lineReader";
 
 export interface FileFacts {
   /** Uuids the SDK turns into user messages: queued_command attachments. */
@@ -79,18 +78,9 @@ export function factsOfRecords(records: Record<string, unknown>[]): FileFacts {
   return c.done();
 }
 
-/** Streams the file; lines that do not parse, or are not objects, are skipped. */
+/** Streams the file with the reader's own line reader (R58: lines end at "\n" only; an unfinished last line is ignored). */
 export async function readFacts(file: string): Promise<FileFacts> {
   const c = new FactsCollector();
-  const rl = createInterface({ input: createReadStream(file, { encoding: "utf8" }), crlfDelay: Infinity });
-  for await (const line of rl) {
-    if (line.trim() === "") continue;
-    try {
-      const v: unknown = JSON.parse(line);
-      if (isObj(v)) c.add(v);
-    } catch {
-      // not JSON: skipped
-    }
-  }
+  for await (const l of readJsonLines(file, 0)) if (l.kind === "record") c.add(l.value);
   return c.done();
 }

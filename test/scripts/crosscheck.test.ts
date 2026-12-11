@@ -93,6 +93,20 @@ describe("compareSession known differences (W6 step 3)", () => {
     expect(r.known.parallelToolOrder).toBe(1);
   });
 
+  it("R81: an inversion where only the earlier SDK record is preserved is known", () => {
+    const o = ours({ ...noSub, facts: facts({ preserved: new Set(["c"]) }) });
+    const r = compareSession(o, sdkView({ messageUuids: ["c", "a"], subagents: new Map() }));
+    expect(r.mismatches).toEqual([]);
+    expect(r.known.compactionReorder).toBe(1);
+  });
+
+  it("R81: a known inversion and an ordinary one in one list is a mismatch, and the known one is still counted", () => {
+    const o = ours({ userAssistantUuids: ["a", "b", "c", "d"], ...noSub, facts: facts({ toolCall: new Set(["a", "b"]) }) });
+    const r = compareSession(o, sdkView({ messageUuids: ["b", "a", "d", "c"], subagents: new Map() }));
+    expect(r.mismatches).toEqual(["message_order"]);
+    expect(r.known.parallelToolOrder).toBe(1);
+  });
+
   it("R81: an inversion of two ordinary records is a mismatch", () => {
     expect(mm(ours({ ...noSub, facts: facts() }), sdkView({ messageUuids: ["b", "a"], subagents: new Map() }))).toEqual(["message_order"]);
   });
@@ -373,7 +387,7 @@ describe("runCrosscheck against the real SDK functions on a test home", () => {
     try {
       const b = new SessionBuilder({ home: t.home, cwd: workspace });
       b.user("first").assistant("ok").queued("queued prompt").assistant("after");
-      const { sessionId } = b.write();
+      b.write();
       const report = await runCrosscheck({ home: t.home, workspace, limit: 20, sdk });
       expect(hasMismatch(report)).toBe(false);
       expect(report.known.queued).toBe(1);

@@ -7,9 +7,9 @@ import { scratch } from "../helpers/scratch";
 const s = scratch();
 afterEach(() => s.cleanup());
 
-async function factsOf(lines: (Record<string, unknown> | string)[]) {
+async function factsOf(lines: (Record<string, unknown> | string)[], tail = "\n") {
   const file = join(s.dir("cfv-facts-"), "x.jsonl");
-  writeFileSync(file, lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n") + "\n");
+  writeFileSync(file, lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n") + tail);
   return readFacts(file);
 }
 
@@ -67,5 +67,20 @@ describe("readFacts (W6 step 3)", () => {
       { type: "file-history-snapshot", snapshot: { timestamp: "2026-01-01T00:00:09.000Z" } },
     ]);
     expect(f.snapshotTimesBeforeStart).toEqual(["2026-01-01T00:00:00.000Z", "2026-01-01T00:00:01.000Z"]);
+  });
+
+  it("R58: a raw U+2028 / U+2029 inside a JSON string does not split the line", async () => {
+    // JSON.stringify leaves these two characters raw in the output, like real session files do.
+    const f = await factsOf([
+      { type: "user", uuid: "u1", message: { role: "user", content: [{ type: "tool_result", content: "a\u2028b\u2029c" }] } },
+      { type: "assistant", uuid: "a1", message: { role: "assistant", content: [{ type: "text", text: "x\u2028y\u2029z" }, { type: "tool_use", id: "t" }] } },
+    ]);
+    expect([...f.toolCall].sort()).toEqual(["a1", "u1"]);
+  });
+
+  it("R58: a last line without a trailing newline is ignored, like the reader", async () => {
+    const rec = (uuid: string) => ({ type: "assistant", uuid, message: { role: "assistant", content: [{ type: "tool_use" }] } });
+    const f = await factsOf([rec("a1"), rec("a2")], "");
+    expect([...f.toolCall]).toEqual(["a1"]);
   });
 });
