@@ -95,6 +95,25 @@ describe("workspace routes", () => {
     expect([r2.statusCode, r2.json()]).toEqual([404, { error: "workspace_not_found" }]);
   });
 
+  it("R77: a JSON body that cannot be parsed, or is empty, is 400 invalid_body on the workspace routes; 2-1 routes keep bad_request", async () => {
+    const { post } = await setup();
+    const json = { "content-type": "application/json" };
+    for (const [url, payload] of [
+      ["/api/workspaces", "{bad"],
+      ["/api/workspaces", ""],
+      ["/api/workspaces/1/scan", "{bad"],
+      ["/api/workspaces/1/scan", ""],
+    ] as const) {
+      const r = await post(url, payload, json);
+      expect([url, payload, r.statusCode, r.json()]).toEqual([url, payload, 400, { error: "invalid_body" }]);
+    }
+    // Other errors still go to the app's error handler, and 2-1 routes answer as before.
+    const media = await post("/api/workspaces", "<path>/x</path>", { "content-type": "application/xml" });
+    expect([media.statusCode, media.json()]).toEqual([415, { error: "bad_request" }]);
+    const probe = await post("/api/analyzer/probe", "{bad", json);
+    expect([probe.statusCode, probe.json()]).toEqual([400, { error: "bad_request" }]);
+  });
+
   it("R77: POST /api/workspaces/:id/scan and GET /api/workspaces/:id/repos", async () => {
     const { post, get, base } = await setup();
     const root = join(base, "ws");
