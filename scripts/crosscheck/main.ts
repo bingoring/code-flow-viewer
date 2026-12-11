@@ -1,6 +1,7 @@
 // Dev-only SDK crosscheck (R81, W6). This file is the one place besides src/server/cli/main.ts that reads
 // os.homedir() (documented dev-script exception to 2-1 R1); the rest of the code takes `home` as an argument.
 import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import type { DatabaseSync } from "node:sqlite";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { dataDirPaths, ensureDataDir } from "../../src/server/dataDir";
@@ -48,9 +49,10 @@ export interface CrosscheckOptions {
 export async function runCrosscheck(opts: CrosscheckOptions): Promise<CrosscheckReport> {
   const tmp = mkdtempSync(join(realpathSync(tmpdir()), "cfv-crosscheck-"));
   const dataDir = dataDirPaths(tmp);
-  ensureDataDir(dataDir);
-  const db = openDatabase(dataDir.db);
+  let db: DatabaseSync | null = null;
   try {
+    ensureDataDir(dataDir);
+    db = openDatabase(dataDir.db);
     migrate(db);
     const registry = new WorkspaceRegistry({
       db,
@@ -87,7 +89,7 @@ export async function runCrosscheck(opts: CrosscheckOptions): Promise<Crosscheck
     }
     return report;
   } finally {
-    db.close();
+    db?.close();
     rmSync(tmp, { recursive: true, force: true });
   }
 }

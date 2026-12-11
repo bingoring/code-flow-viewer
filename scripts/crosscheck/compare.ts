@@ -107,7 +107,7 @@ export function formatReport(r: CrosscheckReport): string {
   const lines = [
     `비교한 세션: ${num(r.sessions)}개`,
     `지시 ${num(r.instructions)}개, 작업 ${num(r.activities)}개, 파일 수정 ${num(r.fileEdits)}개`,
-    `파일 수정 수정 뒤 내용: 아는 것 ${num(r.afterKnown)}개, 모르는 것 ${unknownAfter}개 (이유별: ${countsLine(r.afterUnknown)})`,
+    `파일 수정의 수정 뒤 내용: 아는 것 ${num(r.afterKnown)}개, 모르는 것 ${unknownAfter}개 (이유별: ${countsLine(r.afterUnknown)})`,
     `모르는 레코드 종류별: ${countsLine(r.unknownTypes)}`,
     "SDK와 다른 세션 수:",
   ];

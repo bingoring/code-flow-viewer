@@ -1,3 +1,4 @@
+import { utimesSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { compareSession, emptyReport, formatReport, isSubsequence, type CrosscheckReport } from "../../scripts/crosscheck/compare";
 import { parseArgs, runCrosscheck, type SdkSessions } from "../../scripts/crosscheck/main";
@@ -122,8 +123,34 @@ describe("runCrosscheck against the real SDK functions on a test home", () => {
       const flipped: SdkSessions = { ...sdk, getSessionMessages: async (id, o) => (await sdk.getSessionMessages(id, o)).reverse() };
       const report = await runCrosscheck({ home: t.home, workspace, limit: 20, sdk: flipped });
       expect(report.mismatches.message_order).toHaveLength(1);
-      const none = await runCrosscheck({ home: t.home, workspace, limit: 1, sdk });
-      expect(none.sessions).toBeLessThanOrEqual(1);
+    } finally {
+      restore();
+    }
+  });
+
+  it("R81: --limit keeps only the newest session files by mtime", async () => {
+    const { t, workspace, sdk, restore } = await setup();
+    try {
+      const older = new SessionBuilder({ home: t.home, cwd: workspace });
+      older.user("older").assistant("a");
+      const newer = new SessionBuilder({ home: t.home, cwd: workspace });
+      newer.user("newer").assistant("b");
+      const o = older.write();
+      const n = newer.write();
+      utimesSync(o.file, new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
+      utimesSync(n.file, new Date("2099-01-01T00:00:00Z"), new Date("2099-01-01T00:00:00Z"));
+      // the session made by setup() has the current mtime: older than newer, newer than older
+      const asked: string[] = [];
+      const spy: SdkSessions = {
+        ...sdk,
+        getSessionInfo: async (id, opts) => {
+          asked.push(id);
+          return sdk.getSessionInfo(id, opts);
+        },
+      };
+      const report = await runCrosscheck({ home: t.home, workspace, limit: 1, sdk: spy });
+      expect(report.sessions).toBe(1);
+      expect(asked).toEqual([n.sessionId]);
     } finally {
       restore();
     }
