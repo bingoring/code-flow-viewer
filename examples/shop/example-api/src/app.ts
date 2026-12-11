@@ -1,0 +1,12 @@
+// Example only: read, never run.
+import express from 'express';
+import { ordersRouter } from './routes/orders';
+import { subscriptionsRouter } from './routes/subscriptions';
+import { adminRouter } from './routes/admin';
+
+export const app = express();
+
+app.use(express.json());
+app.use('/orders', ordersRouter);
+app.use('/subscriptions', subscriptionsRouter);
+app.use('/admin', adminRouter);
