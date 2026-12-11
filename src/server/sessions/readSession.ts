@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import { basename, resolve } from "node:path";
 import type { Actor, Instruction, ReadInfo, SessionRead, SessionSummary } from "../../shared/api";
 import { collectActivities, type RawBackup, type RawToolResult, type RawToolUse } from "./activities";
+import { buildFileEdits } from "./fileEdits";
 import { readJsonLines } from "./lineReader";
 import { subagentFilesOf } from "./projects";
 import { classifyRecord, cutCodePoints, instructionOf, readTimestamp, UnknownCounter } from "./records";
@@ -32,7 +33,7 @@ export async function scanSession(
   file: string,
   opts: { originalFileBudgetBytes?: number } = {},
 ): Promise<ScanResult> {
-  void home; // backups are located by the file-edit builder
+  void home; // backups are read by buildFileEdits
   let budget = opts.originalFileBudgetBytes ?? DEFAULT_ORIGINAL_FILE_BUDGET;
   const sizeBytes = (await fs.stat(file)).size;
   const { state, nextOffset } = await continueSummary(file, 0, emptySummaryState());
@@ -108,11 +109,14 @@ export async function scanSession(
   function collectResults(r: Record<string, unknown>, at: string | null, main: boolean): void {
     const content = isObject(r.message) ? r.message.content : null;
     if (!Array.isArray(content)) return;
+    // The record-level toolUseResult belongs to one tool use only when the record holds a single
+    // tool_result block; with several it is not used (nor counted against the budget) for any.
+    const resultBlocks = content.filter((b: unknown) => isObject(b) && b.type === "tool_result").length;
     for (const b of content) {
       if (!isObject(b) || b.type !== "tool_result" || typeof b.tool_use_id !== "string") continue;
       if (results.has(b.tool_use_id)) continue;
       let toolUseResult: RawToolResult["toolUseResult"] = null;
-      if (main && isObject(r.toolUseResult)) {
+      if (main && resultBlocks === 1 && isObject(r.toolUseResult)) {
         const t = r.toolUseResult;
         toolUseResult = {};
         if (typeof t.type === "string") toolUseResult.type = t.type;
@@ -208,9 +212,23 @@ async function readSubagentMeta(metaFile: string): Promise<{ agentType: string |
   }
 }
 
-// W4: one session read. Task 8 fills fileEdits.
+// W4: one session read.
 export async function readSession(opts: { home: string; file: string }): Promise<SessionRead> {
   const scan = await scanSession(opts.home, opts.file);
   const activities = collectActivities(scan.uses, scan.results, scan.instructions, scan.summary.startedAt);
-  return { summary: scan.summary, instructions: scan.instructions, activities, fileEdits: [], info: scan.info };
+  const { fileEdits, unusableBackups } = await buildFileEdits({
+    home: opts.home,
+    sessionId: scan.summary.id,
+    uses: scan.uses,
+    results: scan.results,
+    backups: scan.backups,
+    activities,
+  });
+  return {
+    summary: scan.summary,
+    instructions: scan.instructions,
+    activities,
+    fileEdits,
+    info: { ...scan.info, unusableBackups },
+  };
 }

@@ -26,6 +26,10 @@ export interface ToolUseOptions {
   toolUseResult?: unknown;
   /** Explicit time of the tool_use line. */
   timestamp?: string;
+  /** Explicit time of the tool_result line; null writes it without a timestamp. */
+  resultTimestamp?: string | null;
+  /** Text of the tool_result block (default "done", or an error text for result "error"). */
+  resultText?: string;
 }
 
 interface Shared {
@@ -133,13 +137,15 @@ export class SessionBuilder {
       const block = {
         type: "tool_result",
         tool_use_id: id,
-        content: result === "error" ? "Error: tool failed" : "done",
+        content: opts.resultText ?? (result === "error" ? "Error: tool failed" : "done"),
         ...(result === "error" ? { is_error: true } : {}),
       };
+      const base = this.base(opts.resultTimestamp ?? undefined);
+      if (opts.resultTimestamp === null) delete base.timestamp;
       this.lines.push(
         JSON.stringify({
           type: "user",
-          ...this.base(),
+          ...base,
           message: { role: "user", content: [block] },
           ...(opts.toolUseResult !== undefined ? { toolUseResult: opts.toolUseResult } : {}),
         }),
@@ -149,7 +155,12 @@ export class SessionBuilder {
   }
 
   /** A file-history-snapshot record with tracked backups (name -> backupFileName). */
-  snapshot(trackedFileBackups: Record<string, { backupFileName: string | null; version: number; backupTime?: string }>): this {
+  snapshot(
+    trackedFileBackups: Record<
+      string,
+      { backupFileName: string | null; version: number; backupTime?: string; realParentDir?: string }
+    >,
+  ): this {
     return this.record({
       type: "file-history-snapshot",
       messageId: randomUUID(),
@@ -159,7 +170,13 @@ export class SessionBuilder {
   }
 
   /** A file-history-delta record. */
-  delta(backup: { path: string; version: number; backupFileName: string | null }): this {
+  delta(backup: {
+    path: string;
+    version: number;
+    backupFileName: string | null;
+    backupTime?: string;
+    realParentDir?: string;
+  }): this {
     return this.record({ type: "file-history-delta", backup });
   }
 

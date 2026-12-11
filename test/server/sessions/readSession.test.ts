@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { makeTestHome } from "../../helpers/testHome";
 import { SessionBuilder } from "../../helpers/sessionBuilder";
 import { materializeShop } from "../../helpers/exampleRepos";
@@ -182,6 +183,49 @@ describe("readSession", () => {
     expect(scan.results.get(a)!.textHead).toBe("done");
   });
 
+  it("R68: a user record with several tool_result blocks attaches its toolUseResult to none of them", async () => {
+    const t = newHome();
+    const s = new SessionBuilder({ home: t.home, cwd: CWD });
+    s.user("go");
+    s.record({
+      type: "assistant",
+      timestamp: T(1),
+      message: { role: "assistant", content: [
+        { type: "tool_use", id: "pair-1", name: "Edit", input: { file_path: `${CWD}/a.ts`, old_string: "x", new_string: "y" } },
+        { type: "tool_use", id: "pair-2", name: "Edit", input: { file_path: `${CWD}/b.ts`, old_string: "x", new_string: "y" } },
+      ] },
+    });
+    // one record-level toolUseResult cannot be told apart between the two blocks
+    s.record({
+      type: "user",
+      timestamp: T(2),
+      message: { role: "user", content: [
+        { type: "tool_result", tool_use_id: "pair-1", content: "done" },
+        { type: "tool_result", tool_use_id: "pair-2", content: "done" },
+      ] },
+      toolUseResult: { type: "update", originalFile: "x1234\n" },
+    });
+    const c = s.toolUse("Edit", { file_path: `${CWD}/c.ts`, old_string: "x", new_string: "y" }, {
+      timestamp: T(3),
+      resultTimestamp: T(4),
+      toolUseResult: { type: "update", originalFile: "x5678\n" },
+    });
+    const { file } = s.write();
+    // the budget fits one originalFile: the shared one must not use it up
+    const scan = await scanSession(t.home, file, { originalFileBudgetBytes: 6 });
+    expect(scan.results.get("pair-1")!.toolUseResult).toBeNull();
+    expect(scan.results.get("pair-2")!.toolUseResult).toBeNull();
+    expect(scan.results.get("pair-1")!.isError).toBe(false);
+    expect(scan.results.get(c)!.toolUseResult).toEqual({ type: "update", originalFile: "x5678\n" });
+    expect(scan.info.droppedOriginalFiles).toBe(0);
+    const r = await readSession({ home: t.home, file });
+    expect(r.fileEdits.map((e) => [e.path, e.before.state])).toEqual([
+      [`${CWD}/a.ts`, "unknown"],
+      [`${CWD}/b.ts`, "unknown"],
+      [`${CWD}/c.ts`, "known"],
+    ]);
+  });
+
   it("R59: info counts unknown types and bad lines and lists cliVersions", async () => {
     const t = newHome();
     const s = new SessionBuilder({ home: t.home, cwd: CWD, version: "2.1.334" });
@@ -214,5 +258,41 @@ describe("readSession", () => {
     expect(r.instructions).toHaveLength(1);
     expect(r.activities.map((a) => a.toolName)).toEqual(["Bash", "Edit"]);
     expect(r.activities[0]!.inputPreview).toContain("gateway-response.ts");
+  });
+
+  it("domain-model §12: the parseGatewayResponse fix has before from the repo, the fixed after, a hunk with the new line, source checkpoint", async () => {
+    const t = newHome();
+    const shop = materializeShop(t.home);
+    const target = `${shop.worker}/src/gateway-response.ts`;
+    const original = readFileSync(target, "utf8");
+    const fixed = original.replace("body.status === 'APPROVED'", "body.status === 'approved'");
+    const s = new SessionBuilder({ home: t.home, cwd: shop.worker });
+    s.user("결제가 가끔 실패해요");
+    s.toolUse("Bash", { command: "sed -n 1,40p src/gateway-response.ts" }, { timestamp: T(1), resultTimestamp: T(2) });
+    s.toolUse(
+      "Edit",
+      { file_path: target, old_string: "body.status === 'APPROVED'", new_string: "body.status === 'approved'" },
+      { timestamp: T(3), resultTimestamp: T(4), toolUseResult: { type: "update", originalFile: original } },
+    );
+    s.delta({ path: target, version: 1, backupFileName: "5b2c7e19a0d4f6c3@v1", backupTime: T(3.5) });
+    s.backupFile("5b2c7e19a0d4f6c3@v1", original);
+    const { file } = s.write();
+    const r = await readSession({ home: t.home, file });
+    expect(r.info.unusableBackups).toBe(0);
+    expect(r.fileEdits).toHaveLength(1);
+    const e = r.fileEdits[0]!;
+    expect(e).toMatchObject({
+      path: target,
+      activitySeqs: [2],
+      before: { state: "known", text: original },
+      after: { state: "known", text: fixed },
+      source: "checkpoint",
+      afterRanges: [{ start: 3, end: 3 }],
+      shellMentionAfterLastEdit: false,
+      diffTimedOut: false,
+    });
+    expect(e.hunks).toHaveLength(1);
+    expect(e.hunks![0]!.lines).toContain("-  if (body.status === 'APPROVED') {");
+    expect(e.hunks![0]!.lines).toContain("+  if (body.status === 'approved') {");
   });
 });

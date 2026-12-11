@@ -1,0 +1,319 @@
+import { promises as fs } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
+import type { Activity, Content, FileEdit, Hunk, LineRange } from "../../shared/api";
+import { realPathOrSelf } from "../paths";
+import type { RawBackup, RawToolResult, RawToolUse } from "./activities";
+import { afterRangesOf, diffContents, lineCountOf, mergeRanges } from "./diff";
+
+const BACKUP_NAME = /^[A-Za-z0-9_-]{1,128}@v[0-9]{1,9}$/;
+const PER_FILE_DIFF_MS = 2000;
+const DEFAULT_DIFF_BUDGET_MS = 5000;
+const CREATED_PREFIX = "File created successfully";
+
+interface EditStep {
+  oldString: string;
+  newString: string;
+  replaceAll: boolean;
+}
+type OpBody = { kind: "Write"; content: string } | { kind: "Edit" | "MultiEdit"; edits: EditStep[] };
+type EditOp = OpBody & {
+  seq: number;
+  at: number; // call time, ms
+  doneAt: number; // R71: result time, else call time
+  result: "ok" | "missing";
+  originalFile: string | null;
+  created: boolean;
+};
+interface Backup {
+  version: number;
+  time: number; // ms
+  name: string | null; // null: the file did not exist then
+}
+
+const known = (text: string | null): Content => ({ state: "known", text });
+const unknown = (reason: "no_base" | "old_string_missing" | "no_result"): Content => ({ state: "unknown", reason });
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+/**
+ * W5: the files a session changed with Write, Edit and MultiEdit (R68~R76): the content before the
+ * first edit, the content after the last one (edit inputs replayed over the nearest full-content
+ * anchor), a time-budgeted diff and the changed line ranges.
+ */
+export async function buildFileEdits(input: {
+  home: string;
+  sessionId: string;
+  uses: RawToolUse[];
+  results: Map<string, RawToolResult>;
+  backups: RawBackup[];
+  activities: Activity[];
+  diffBudgetMs?: number;
+}): Promise<{ fileEdits: FileEdit[]; unusableBackups: number }> {
+  const keyOf = fileKeyMaker();
+  const cwdOf = new Map<string, string | null>();
+  for (const u of input.uses) if (!cwdOf.has(u.id)) cwdOf.set(u.id, u.cwd);
+
+  // R68: edit ops (result ok or missing) grouped by file key.
+  const opsByKey = new Map<string, EditOp[]>();
+  for (const a of input.activities) {
+    if (a.result === "error") continue;
+    const parsed = opOf(a.toolName, a.input);
+    if (!parsed) continue;
+    const key = await keyOf(resolve("/", cwdOf.get(a.toolUseId) ?? "/", parsed.filePath));
+    const res = a.result === "ok" ? input.results.get(a.toolUseId) : undefined;
+    const main = a.actor.kind === "main";
+    const at = Date.parse(a.at);
+    const resultAt = a.result === "ok" && a.resultAt !== null ? Date.parse(a.resultAt) : NaN;
+    const op: EditOp = {
+      ...parsed.body,
+      seq: a.seq,
+      at,
+      doneAt: Number.isNaN(resultAt) ? at : resultAt,
+      result: a.result,
+      originalFile: main && typeof res?.toolUseResult?.originalFile === "string" ? res.toolUseResult.originalFile : null,
+      created:
+        parsed.body.kind === "Write" &&
+        res !== undefined &&
+        (main ? res.toolUseResult?.type === "create" : res.textHead.startsWith(CREATED_PREFIX)),
+    };
+    const list = opsByKey.get(key);
+    if (list) list.push(op);
+    else opsByKey.set(key, [op]);
+  }
+
+  // R69: backups per file key, the last record of a (file, version) winning; bad names are counted.
+  const lastByKey = new Map<string, Map<number, RawBackup>>();
+  for (const b of input.backups) {
+    const key = await keyOf(b.path);
+    const versions = lastByKey.get(key) ?? new Map<number, RawBackup>();
+    versions.set(b.version, b);
+    lastByKey.set(key, versions);
+  }
+  let unusable = 0;
+  const backupsByKey = new Map<string, Backup[]>();
+  for (const [key, versions] of lastByKey) {
+    const list: Backup[] = [];
+    for (const b of versions.values()) {
+      if (b.backupFileName !== null && !BACKUP_NAME.test(b.backupFileName)) {
+        unusable++;
+        continue;
+      }
+      const time = Date.parse(b.backupTime);
+      if (Number.isNaN(time)) continue; // cannot be placed in time: neither v1 nor an anchor
+      list.push({ version: b.version, time, name: b.backupFileName });
+    }
+    list.sort((x, y) => x.time - y.time || x.version - y.version);
+    backupsByKey.set(key, list);
+  }
+
+  const historyRoot = join(input.home, ".claude", "file-history");
+  const historyDir = join(historyRoot, input.sessionId);
+  const readBackup = async (name: string): Promise<string | undefined> => {
+    const p = join(historyDir, name);
+    if (dirname(historyDir) !== historyRoot || dirname(p) !== historyDir) return undefined;
+    try {
+      return await fs.readFile(p, "utf8");
+    } catch {
+      return undefined;
+    }
+  };
+
+  const bashes = input.activities
+    .filter((a) => a.toolName === "Bash")
+    .map((a) => ({ at: Date.parse(a.at), command: isObject(a.input) && typeof a.input.command === "string" ? a.input.command : "" }));
+
+  const budgetMs = input.diffBudgetMs ?? DEFAULT_DIFF_BUDGET_MS;
+  let spentMs = 0;
+  const fileEdits: FileEdit[] = [];
+  const keys = [...opsByKey.keys()].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
+  for (const [i, key] of keys.entries()) {
+    if (i > 0) await new Promise<void>((r) => setImmediate(r)); // R74: yield between files
+    const ops = opsByKey.get(key)!.sort((x, y) => x.doneAt - y.doneAt || x.seq - y.seq);
+    const backups = backupsByKey.get(key) ?? [];
+
+    // Backup contents are read when needed, once per backup; an unreadable one counts as unusable.
+    const texts = new Map<Backup, Promise<string | null | undefined>>();
+    const textOf = (b: Backup): Promise<string | null | undefined> => {
+      let t = texts.get(b);
+      if (!t) {
+        t =
+          b.name === null
+            ? Promise.resolve(null)
+            : readBackup(b.name).then((text) => {
+                if (text === undefined) unusable++;
+                return text;
+              });
+        texts.set(b, t);
+      }
+      return t;
+    };
+    // R71: the latest readable backup with start <= time < end.
+    const anchorIn = async (start: number, end: number): Promise<Content | null> => {
+      for (let j = backups.length - 1; j >= 0; j--) {
+        const b = backups[j]!;
+        if (b.time >= end) continue;
+        if (b.time < start) break;
+        const text = await textOf(b);
+        if (text !== undefined) return known(text);
+      }
+      return null;
+    };
+
+    // R70: before.
+    const first = ops[0]!;
+    const v1 = backups.find((b) => b.version === 1);
+    const v1Text = v1 && !ops.some((op) => op.result === "ok" && op.doneAt <= v1.time) ? await textOf(v1) : undefined;
+    let before: Content;
+    if (v1Text !== undefined) before = known(v1Text);
+    else if (first.originalFile !== null) before = known(first.originalFile);
+    else if (first.created) before = known(null);
+    else before = unknown("no_base");
+
+    // R71: after, by replaying every op over the nearest anchor.
+    let content = before;
+    let prev: EditOp | null = null;
+    for (const op of ops) {
+      const start = prev === null ? -Infinity : prev.result === "missing" ? op.at : prev.doneAt;
+      const anchor = await anchorIn(start, op.doneAt);
+      if (anchor) content = anchor;
+      if (op.originalFile !== null) content = known(op.originalFile);
+      content = op.result === "missing" ? unknown("no_result") : applyOp(op, content);
+      prev = op;
+    }
+    const after = content;
+
+    // R72
+    const lastDoneAt = ops[ops.length - 1]!.doneAt;
+    const name = basename(key);
+    const shellMentionAfterLastEdit = name !== "" && bashes.some((b) => b.at > lastDoneAt && b.command.includes(name));
+
+    // R74: diff within the per-file limit and the session budget.
+    let hunks: Hunk[] | null = null;
+    let diffTimedOut = false;
+    if (before.state === "known" && after.state === "known") {
+      const remaining = budgetMs - spentMs;
+      if (remaining <= 0) {
+        diffTimedOut = true;
+      } else {
+        const t0 = performance.now();
+        const d = diffContents(before.text, after.text, { timeoutMs: Math.min(PER_FILE_DIFF_MS, remaining) });
+        spentMs += performance.now() - t0;
+        hunks = d.hunks;
+        diffTimedOut = d.timedOut;
+      }
+    }
+
+    // R75
+    let afterRanges: LineRange[] | null = null;
+    if (after.state === "known") afterRanges = hunks !== null ? afterRangesOf(hunks) : rangesFromInputs(ops, after.text ?? "");
+
+    fileEdits.push({
+      path: key,
+      activitySeqs: ops.map((op) => op.seq).sort((x, y) => x - y),
+      before,
+      after,
+      source: after.state === "unknown" ? "none" : v1Text !== undefined ? "checkpoint" : "edit_input", // R73
+      hunks,
+      afterRanges,
+      shellMentionAfterLastEdit,
+      diffTimedOut,
+    });
+  }
+  return { fileEdits, unusableBackups: unusable };
+}
+
+/** R68: the file key is the real path of the parent folder (when it exists) plus the file name. */
+function fileKeyMaker(): (absPath: string) => Promise<string> {
+  const dirs = new Map<string, Promise<string>>();
+  return async (absPath) => {
+    const dir = dirname(absPath);
+    let real = dirs.get(dir);
+    if (!real) {
+      real = realPathOrSelf(dir);
+      dirs.set(dir, real);
+    }
+    return join(await real, basename(absPath));
+  };
+}
+
+/** The edit tool's input when it has the R68 shape; anything else is not an edit op. */
+function opOf(toolName: string, input: unknown): { filePath: string; body: OpBody } | null {
+  if (!isObject(input) || typeof input.file_path !== "string" || input.file_path === "") return null;
+  const filePath = input.file_path;
+  if (toolName === "Write") {
+    return typeof input.content === "string" ? { filePath, body: { kind: "Write", content: input.content } } : null;
+  }
+  if (toolName === "Edit") {
+    const step = stepOf(input);
+    return step ? { filePath, body: { kind: "Edit", edits: [step] } } : null;
+  }
+  if (toolName === "MultiEdit") {
+    if (!Array.isArray(input.edits)) return null;
+    const edits: EditStep[] = [];
+    for (const e of input.edits) {
+      const step = stepOf(e);
+      if (!step) return null;
+      edits.push(step);
+    }
+    return { filePath, body: { kind: "MultiEdit", edits } };
+  }
+  return null;
+}
+
+function stepOf(e: unknown): EditStep | null {
+  if (!isObject(e) || typeof e.old_string !== "string" || typeof e.new_string !== "string") return null;
+  return { oldString: e.old_string, newString: e.new_string, replaceAll: e.replace_all === true };
+}
+
+/** R71: one op over the content. Replacements are literal (a function replacer ignores `$` patterns). */
+function applyOp(op: EditOp, content: Content): Content {
+  if (op.kind === "Write") return known(op.content);
+  let c = content;
+  for (const e of op.edits) {
+    if (c.state === "unknown") return c;
+    if (c.text === null) return unknown("no_base");
+    if (!c.text.includes(e.oldString)) return unknown("old_string_missing");
+    c = known(
+      e.replaceAll ? c.text.replaceAll(e.oldString, () => e.newString) : c.text.replace(e.oldString, () => e.newString),
+    );
+  }
+  return c;
+}
+
+/**
+ * R75 without hunks: the whole file when the last op is a Write; otherwise the lines of each
+ * new_string, written after the last Write, that occurs exactly once in the after content.
+ */
+function rangesFromInputs(ops: EditOp[], text: string): LineRange[] {
+  const lines = lineCountOf(text);
+  if (lines === 0) return [];
+  const lastWrite = ops.findLastIndex((op) => op.kind === "Write");
+  if (lastWrite === ops.length - 1) return [{ start: 1, end: lines }];
+  const out: LineRange[] = [];
+  for (const op of ops.slice(lastWrite + 1)) {
+    if (op.kind === "Write") continue;
+    for (const e of op.edits) {
+      const at = onlyIndexOf(text, e.newString);
+      if (at === -1) continue;
+      out.push({ start: lineAt(text, at), end: lineAt(text, at + e.newString.length - 1) });
+    }
+  }
+  return mergeRanges(out);
+}
+
+/** Index of needle when it occurs exactly once (overlaps counted), else -1. */
+function onlyIndexOf(text: string, needle: string): number {
+  if (needle === "") return -1;
+  const first = text.indexOf(needle);
+  if (first === -1 || text.indexOf(needle, first + 1) !== -1) return -1;
+  return first;
+}
+
+/** 1-based line number of the character at index. */
+function lineAt(text: string, index: number): number {
+  let line = 1;
+  for (let i = text.indexOf("\n"); i !== -1 && i < index; i = text.indexOf("\n", i + 1)) line++;
+  return line;
+}
