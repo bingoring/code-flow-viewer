@@ -202,6 +202,79 @@ describe("buildFileEdits", () => {
     });
   });
 
+  it("R71: an Edit with an empty old_string on a file that did not exist gives new_string and a diff from empty", async () => {
+    const { home, w, s } = setup();
+    const a = `${w}/a.ts`;
+    s.toolUse("Edit", { file_path: a, old_string: "", new_string: "hello\n" }, { timestamp: T(1), resultTimestamp: T(2) });
+    s.delta({ path: a, version: 1, backupFileName: null, backupTime: T(1.5) });
+    const { fileEdits } = await run(home, s);
+    expect(at(fileEdits, a)).toMatchObject({
+      before: { state: "known", text: null },
+      after: { state: "known", text: "hello\n" },
+      source: "checkpoint",
+      hunks: [{ oldStart: 1, oldLines: 0, newStart: 1, newLines: 1, lines: ["+hello"] }],
+      afterRanges: [{ start: 1, end: 1 }],
+    });
+  });
+
+  it("R71: an empty old_string on known empty text gives new_string, and a MultiEdit goes on after it", async () => {
+    const { home, w, s } = setup();
+    const a = `${w}/a.ts`;
+    const b = `${w}/b.ts`;
+    s.toolUse(
+      "Edit",
+      { file_path: a, old_string: "", new_string: "x\n" },
+      { timestamp: T(1), resultTimestamp: T(2), toolUseResult: { type: "update", originalFile: "" } },
+    );
+    s.toolUse(
+      "MultiEdit",
+      { file_path: b, edits: [{ old_string: "", new_string: "a\nb\n" }, { old_string: "b", new_string: "B" }] },
+      { timestamp: T(3), resultTimestamp: T(4) },
+    );
+    s.delta({ path: b, version: 1, backupFileName: null, backupTime: T(3.5) });
+    const { fileEdits } = await run(home, s);
+    expect(at(fileEdits, a)).toMatchObject({ before: { state: "known", text: "" }, after: { state: "known", text: "x\n" } });
+    expect(at(fileEdits, b)).toMatchObject({ before: { state: "known", text: null }, after: { state: "known", text: "a\nB\n" } });
+  });
+
+  it("R71: an empty old_string on known non-empty text gives unknown old_string_missing", async () => {
+    const { home, w, s } = setup();
+    const a = `${w}/a.ts`;
+    s.toolUse(
+      "Edit",
+      { file_path: a, old_string: "", new_string: "new\n" },
+      { timestamp: T(1), resultTimestamp: T(2), toolUseResult: { type: "update", originalFile: "existing\n" } },
+    );
+    const { fileEdits } = await run(home, s);
+    expect(at(fileEdits, a)).toMatchObject({
+      before: { state: "known", text: "existing\n" },
+      after: { state: "unknown", reason: "old_string_missing" },
+      source: "none",
+      hunks: null,
+      afterRanges: null,
+    });
+  });
+
+  it("R71: replace_all with an empty old_string follows the same rule", async () => {
+    const { home, w, s } = setup();
+    const a = `${w}/a.ts`;
+    const b = `${w}/b.ts`;
+    s.toolUse(
+      "Edit",
+      { file_path: a, old_string: "", new_string: "X\n", replace_all: true },
+      { timestamp: T(1), resultTimestamp: T(2) },
+    );
+    s.delta({ path: a, version: 1, backupFileName: null, backupTime: T(1.5) });
+    s.toolUse(
+      "Edit",
+      { file_path: b, old_string: "", new_string: "X", replace_all: true },
+      { timestamp: T(3), resultTimestamp: T(4), toolUseResult: { type: "update", originalFile: "ab\n" } },
+    );
+    const { fileEdits } = await run(home, s);
+    expect(at(fileEdits, a).after).toEqual({ state: "known", text: "X\n" });
+    expect(at(fileEdits, b).after).toEqual({ state: "unknown", reason: "old_string_missing" });
+  });
+
   it("R71: a v2 backup between two ops re-anchors the replay", async () => {
     const { home, w, s } = setup();
     const a = `${w}/a.ts`;

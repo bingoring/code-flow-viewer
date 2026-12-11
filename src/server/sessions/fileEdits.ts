@@ -273,6 +273,14 @@ function applyOp(op: EditOp, content: Content): Content {
   let c = content;
   for (const e of op.edits) {
     if (c.state === "unknown") return c;
+    if (e.oldString === "") {
+      // An edit with an empty old_string creates the file; Claude Code refuses it on a non-empty file.
+      if (c.text === null || c.text === "") {
+        c = known(e.newString);
+        continue;
+      }
+      return unknown("old_string_missing");
+    }
     if (c.text === null) return unknown("no_base");
     if (!c.text.includes(e.oldString)) return unknown("old_string_missing");
     c = known(
