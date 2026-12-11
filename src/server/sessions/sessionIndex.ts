@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
 import type { SessionSummary } from "../../shared/api";
 import { sessionFilesIn } from "./projects";
 import { continueSummary, emptySummaryState, SUMMARY_VERSION, toSummary, type SummaryState } from "./summary";
@@ -45,13 +46,30 @@ function defaultWriteBatch(db: DatabaseSync, rows: SessionIndexRow[]): void {
   }
 }
 
+const count = z.number().int().nonnegative();
+// Every field continueSummary and toSummary read; a row that does not match is read again from the start (R62).
+const SummaryStateSchema = z.object({
+  title: z.string(),
+  firstPrompt: z.string(),
+  startedAt: z.string().nullable(),
+  endedAt: z.string().nullable(),
+  cwds: z.array(z.string()),
+  branches: z.array(z.string()),
+  cliVersions: z.array(z.string()),
+  instructionCount: count,
+  unknownRecords: count,
+  badLines: count,
+  customTitle: z.string().nullable(),
+  summaryTitle: z.string().nullable(),
+  oversizedLines: count,
+  unknownTypes: z.record(z.string(), count),
+}) satisfies z.ZodType<SummaryState>;
+
 function parseState(json: unknown): SummaryState | null {
   if (typeof json !== "string") return null;
   try {
-    const v = JSON.parse(json) as Partial<SummaryState> | null;
-    if (!v || typeof v !== "object" || !Array.isArray(v.cwds) || !Array.isArray(v.branches) || !Array.isArray(v.cliVersions)) return null;
-    if (typeof v.title !== "string" || typeof v.instructionCount !== "number") return null;
-    return v as SummaryState;
+    const parsed = SummaryStateSchema.safeParse(JSON.parse(json));
+    return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
@@ -143,8 +161,8 @@ export class SessionIndex {
         }
         const mtimeMs = Math.trunc(st.mtimeMs);
         const extra = { hasSubagents: f.hasSubagents, sizeBytes: st.size };
+        const row = this.getRow(f.file); // a database error leaves refresh (R62); it is not a file error
         try {
-          const row = this.getRow(f.file);
           if (row && row.size === st.size && row.mtimeMs === mtimeMs) {
             summaries.push(toSummary(f.id, f.file, row.state, extra));
             continue;

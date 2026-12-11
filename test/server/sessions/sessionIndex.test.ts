@@ -189,6 +189,67 @@ describe("SessionIndex", () => {
     expect(r.summaries[0]!.instructionCount).toBe(2);
   });
 
+  it("R62: a row whose state_json lacks or mistypes a field the summary needs is read from zero", async () => {
+    const { db, index, calls } = setup();
+    const w = sessionIn(new SessionBuilder({ home: t.home, cwd: CWD }).user("one"));
+    await index.refresh([w.projectDir]);
+    const good = JSON.parse((db.prepare("SELECT state_json AS j FROM session_index").get() as { j: string }).j) as Record<string, unknown>;
+    const broken: Record<string, unknown>[] = [
+      { unknownTypes: undefined },
+      { unknownTypes: { relocated: "2" } },
+      { unknownTypes: [] },
+      { cwds: [1] },
+      { badLines: "0" },
+      { oversizedLines: undefined },
+      { unknownRecords: -1 },
+      { instructionCount: 1.5 },
+      { firstPrompt: undefined },
+      { startedAt: 5 },
+      { customTitle: 7 },
+      { summaryTitle: undefined },
+    ];
+    for (const [i, change] of broken.entries()) {
+      db.prepare("UPDATE session_index SET state_json = ?").run(JSON.stringify({ ...good, ...change }));
+      const r = await index.refresh([w.projectDir]);
+      expect([i, calls.length, calls[calls.length - 1]!.offset]).toEqual([i, i + 2, 0]);
+      expect(r.summaries[0]).toMatchObject({ instructionCount: 1, cwds: [CWD] });
+    }
+  });
+
+  it("R62: an appended file whose row lacks unknownTypes is read from zero, not skipped for good", async () => {
+    const { db, index } = setup();
+    const w = sessionIn(new SessionBuilder({ home: t.home, cwd: CWD }).user("one"));
+    await index.refresh([w.projectDir]);
+    const st = JSON.parse((db.prepare("SELECT state_json AS j FROM session_index").get() as { j: string }).j) as Record<string, unknown>;
+    delete st.unknownTypes;
+    db.prepare("UPDATE session_index SET state_json = ?").run(JSON.stringify(st));
+    appendFileSync(w.file, JSON.stringify({ type: "user", timestamp: "2026-01-01T00:01:00.000Z", cwd: CWD, message: { role: "user", content: "two" } }) + "\n");
+    for (let i = 0; i < 2; i++) {
+      const r = await index.refresh([w.projectDir]);
+      expect(r.skippedFiles).toBe(0);
+      expect(r.summaries[0]!.instructionCount).toBe(2);
+    }
+  });
+
+  it("R62: a database error while reading a row is not a skipped file: refresh rejects", async () => {
+    const { db } = setup();
+    const w = sessionIn(new SessionBuilder({ home: t.home, cwd: CWD }).user("one"));
+    const failing = new Proxy(db, {
+      get(target, prop) {
+        if (prop === "prepare") {
+          return (sql: string) => {
+            if (sql.includes("WHERE file = ?")) throw new Error("row read failed");
+            return target.prepare(sql);
+          };
+        }
+        const v: unknown = Reflect.get(target, prop);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    });
+    const index = new SessionIndex(failing);
+    await expect(index.refresh([w.projectDir])).rejects.toThrow("row read failed");
+  });
+
   it("R62: rows are written in batches of batchSize", async () => {
     const sizes: number[] = [];
     const { index } = setup({ batchSize: 2, writeBatch: (_db, rows) => void sizes.push(rows.length) });
