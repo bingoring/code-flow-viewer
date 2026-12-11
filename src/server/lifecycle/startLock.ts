@@ -10,6 +10,24 @@ export class StartLockTimeoutError extends Error {
   }
 }
 
+/** The lock module's own file work failed for a reason R5 does not handle (R41); the original error is the cause. */
+export class StartLockIoError extends Error {
+  constructor(cause: unknown) {
+    super("start lock file operation failed");
+    this.name = "StartLockIoError";
+    this.cause = cause;
+  }
+}
+
+/** Runs one of the lock module's own file operations; any failure becomes a StartLockIoError. */
+function io<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (e) {
+    throw new StartLockIoError(e);
+  }
+}
+
 type Seen = { kind: "missing" } | { kind: "bad"; raw: string } | { kind: "ok"; pid: number; ms: number; token: string; raw: string };
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -64,7 +82,7 @@ export async function withStartLock<T>(
   const { waitMs = 15000, staleMs = 30000, pollMs = 100 } = opts;
   const deadline = Date.now() + waitMs;
   const me = rand();
-  mkdirSync(dirname(lockDir), { recursive: true, mode: 0o700 });
+  io(() => mkdirSync(dirname(lockDir), { recursive: true, mode: 0o700 }));
   let missingBefore = false;
 
   for (;;) {
@@ -73,8 +91,12 @@ export async function withStartLock<T>(
       mkdirSync(tmp);
       writeFileSync(join(tmp, "owner"), `${process.pid} ${Date.now()} ${me}`);
     } catch (e) {
-      rmSync(tmp, { recursive: true, force: true });
-      throw e;
+      try {
+        rmSync(tmp, { recursive: true, force: true });
+      } catch {
+        // the original error is the one to report
+      }
+      throw new StartLockIoError(e);
     }
     let held = false;
     try {
@@ -82,8 +104,8 @@ export async function withStartLock<T>(
       held = true;
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
-      rmSync(tmp, { recursive: true, force: true });
-      if (code !== "EEXIST" && code !== "ENOTEMPTY") throw e;
+      io(() => rmSync(tmp, { recursive: true, force: true }));
+      if (code !== "EEXIST" && code !== "ENOTEMPTY") throw new StartLockIoError(e);
     }
     if (held) break;
 
@@ -113,10 +135,10 @@ export async function withStartLock<T>(
         renameSync(lockDir, moved);
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code === "ENOENT") continue; // someone else cleared it first
-        throw e;
+        throw new StartLockIoError(e);
       }
       if (isJudgedLock(moved, seen, judgedIno)) {
-        rmSync(moved, { recursive: true, force: true });
+        io(() => rmSync(moved, { recursive: true, force: true }));
       } else {
         // A fresh lock was taken in between; put it back.
         try {

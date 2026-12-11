@@ -16,6 +16,7 @@ import { ENV_ALLOWLIST } from "../../src/server/env";
 import { readServerInfo, writeServerInfo } from "../../src/server/lifecycle/serverInfo";
 import { health } from "../../src/server/cli/client";
 import { openCommand } from "../../src/server/cli/open";
+import { stopCommand } from "../../src/server/cli/stop";
 
 // macOS adds this key to every process on its own; it is not passed by us.
 const OS_INJECTED = new Set(["__CF_USER_TEXT_ENCODING"]);
@@ -182,6 +183,61 @@ describe("open and stop", () => {
     for (const command of ["open", "stop", "status"]) {
       const r = await run(b1, command);
       expect([command, r.code, r.stdout, r.stderr]).toEqual([command, 1, "code-flow-viewer 오류: 데이터 폴더를 만들지 못했습니다(EEXIST).\n", ""]);
+    }
+  });
+});
+
+describe("timeouts", () => {
+  // A stand-in old server in this process: answers health with a given version and 200 to stop, but keeps running.
+  async function fakeOldServer(version: string): Promise<http.Server> {
+    const srv = http.createServer((q, s) => {
+      s.setHeader("content-type", "application/json");
+      if (q.url === "/cli/health") {
+        s.end(JSON.stringify({ app: "code-flow-viewer", version, instanceId: "old", pid: process.pid, port: (srv.address() as AddressInfo).port, startedAt: "s", busy: false }));
+        return;
+      }
+      s.end('{"stopping":true}');
+    }).listen(0, "127.0.0.1");
+    await once(srv, "listening");
+    writeServerInfo(d.serverJson, { app: "code-flow-viewer", version, instanceId: "old", pid: process.pid, port: (srv.address() as AddressInfo).port, key: "k".repeat(43), startedAt: "2026-01-01T00:00:00Z" });
+    return srv;
+  }
+
+  it("2-1 R10: a server that never becomes ready is sent SIGTERM", async () => {
+    const pidFile = join(t.home, "pid");
+    const sleeper = join(t.home, "sleeper.mjs");
+    writeFileSync(sleeper, `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 60000);`);
+    const lines: string[] = [];
+    const code = await openCommand({ d, version: "x", serverScript: sleeper, env: t.env, out: (l) => lines.push(l), timeouts: { readyMs: 300 } });
+    expect(code).toBe(1);
+    expect(lines[0]).toMatch(/^code-flow-viewer 오류: 서버가 시작하지 않았습니다\. 로그: /);
+    expect(await waitFor(() => existsSync(pidFile), 3000, 20)).toBe(true);
+    expect(await waitFor(() => !isAlive(Number(readFileSync(pidFile, "utf8"))), 3000)).toBe(true);
+  });
+
+  it("2-1 R7: an old server that ignores stop ends open with the stuck-server error", async () => {
+    const srv = await fakeOldServer("0.0.0+old");
+    try {
+      const lines: string[] = [];
+      const code = await openCommand({ d, version: "1.0.0+new", serverScript: join(t.home, "unused.mjs"), env: t.env, out: (l) => lines.push(l), timeouts: { stopMs: 300 } });
+      expect(code).toBe(1);
+      expect(lines).toContain("code-flow-viewer 오류: 옛 서버가 멈추지 않습니다.");
+    } finally {
+      srv.close();
+      srv.closeAllConnections();
+    }
+  });
+
+  it("2-1 W3: stop reports a server that does not stop in time", async () => {
+    const srv = await fakeOldServer("0.0.0+old");
+    try {
+      const lines: string[] = [];
+      const code = await stopCommand({ d, force: false, launcherPath: "cfv", out: (l) => lines.push(l), timeoutMs: 300 });
+      expect(code).toBe(1);
+      expect(lines).toContain("code-flow-viewer 오류: 서버가 10초 안에 멈추지 않았습니다.");
+    } finally {
+      srv.close();
+      srv.closeAllConnections();
     }
   });
 });

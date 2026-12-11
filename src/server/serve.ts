@@ -15,6 +15,7 @@ import { countSessionStartEvents } from "./store/sessionStartEvents";
 export interface ServeOptions {
   home: string;
   version: string;
+  env: NodeJS.ProcessEnv; // R43: passed in by the entry point
   webDir: string;
   preferredPort?: number;
   inboxIntervalMs?: number;
@@ -45,13 +46,14 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
   let timer: NodeJS.Timeout | null = null;
   try {
     migrate(db);
-    recoverOnStart(d, db, log);
+    const reported = new Set<string>(); // R42: unprocessable inbox files are logged once per name
+    recoverOnStart(d, db, log, reported);
     const assets = loadWebAssets(opts.webDir);
 
     const key = randomBytes(32).toString("base64url");
     const instanceId = randomUUID();
     const startedAt = new Date().toISOString();
-    const probe = new ProbeRunner({ runsDir: d.runs, env: allowlistedEnv(process.env) });
+    const probe = new ProbeRunner({ runsDir: d.runs, env: allowlistedEnv(opts.env) });
     let port = 0;
     let stopping: Promise<void> | null = null;
     let finish!: () => void;
@@ -128,7 +130,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     // R35: periodic inbox read; a failure must never crash the server.
     timer = setInterval(() => {
       try {
-        ingestInbox(d, db, { log });
+        ingestInbox(d, db, { log, reported });
       } catch (err) {
         log(`inbox read failed: ${(err as Error).message}`);
       }

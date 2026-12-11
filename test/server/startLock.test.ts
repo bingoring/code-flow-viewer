@@ -2,7 +2,7 @@ import { afterEach, describe, it, expect } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { withStartLock, StartLockTimeoutError } from "../../src/server/lifecycle/startLock";
+import { withStartLock, StartLockIoError, StartLockTimeoutError } from "../../src/server/lifecycle/startLock";
 
 const made: string[] = [];
 const lockDir = () => {
@@ -79,5 +79,18 @@ describe("startLock (R5)", () => {
     await sleep(50);
     await expect(withStartLock(l, async () => "late", { waitMs: 300 })).rejects.toBeInstanceOf(StartLockTimeoutError);
     release(); await held;
+  });
+
+  it("R41: a lock path under a regular file throws StartLockIoError(ENOTDIR)", async () => {
+    const base = dirname(lockDir());
+    writeFileSync(join(base, "file"), "x");
+    const err = await withStartLock(join(base, "file", "sub", "start.lock"), async () => 1).catch((e) => e);
+    expect(err).toBeInstanceOf(StartLockIoError);
+    expect(((err as StartLockIoError).cause as NodeJS.ErrnoException).code).toBe("ENOTDIR");
+  });
+
+  it("R41: an error thrown by fn passes through unwrapped", async () => {
+    const boom = new Error("from fn");
+    await expect(withStartLock(lockDir(), async () => { throw boom; })).rejects.toBe(boom);
   });
 });
