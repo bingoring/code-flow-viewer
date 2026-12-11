@@ -20,6 +20,8 @@ export interface ScanResult {
   results: Map<string, RawToolResult>;
   backups: RawBackup[];
   info: ReadInfo;
+  /** Only with `collectUuids`: `uuid`s of the user and assistant records in file order (crosscheck only). */
+  uuids?: { main: string[]; subagents: Map<string, string[]> };
 }
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -31,7 +33,7 @@ function isObject(v: unknown): v is Record<string, unknown> {
 export async function scanSession(
   home: string,
   file: string,
-  opts: { originalFileBudgetBytes?: number } = {},
+  opts: { originalFileBudgetBytes?: number; collectUuids?: boolean } = {},
 ): Promise<ScanResult> {
   void home; // backups are read by buildFileEdits
   let budget = opts.originalFileBudgetBytes ?? DEFAULT_ORIGINAL_FILE_BUDGET;
@@ -44,6 +46,7 @@ export async function scanSession(
   const uses: RawToolUse[] = [];
   const results = new Map<string, RawToolResult>();
   const backups: RawBackup[] = [];
+  const uuids = { main: [] as string[], subagents: new Map<string, string[]>() };
   const seenUses = new Set<string>();
   const unknown = UnknownCounter.from(state.unknownTypes);
   let badLines = state.badLines;
@@ -70,6 +73,14 @@ export async function scanSession(
       if (cls.kind === "consumed") {
         const cwd = typeof r.cwd === "string" ? r.cwd : null;
         if (cwd) lastCwd = cwd;
+        if (opts.collectUuids && (cls.type === "user" || cls.type === "assistant") && typeof r.uuid === "string") {
+          if (actor.kind === "main") uuids.main.push(r.uuid);
+          else {
+            const list = uuids.subagents.get(actor.agentId) ?? [];
+            list.push(r.uuid);
+            uuids.subagents.set(actor.agentId, list);
+          }
+        }
         if (cls.type === "assistant") {
           collectUses(r, at, cwd, actor, fileRank, item.line);
         } else if (cls.type === "user") {
@@ -187,7 +198,7 @@ export async function scanSession(
     unusableBackups: 0,
     droppedOriginalFiles: dropped,
   };
-  return { summary, instructions, uses, results, backups, info };
+  return { summary, instructions, uses, results, backups, info, ...(opts.collectUuids ? { uuids } : {}) };
 }
 
 function textOf(content: unknown): string {

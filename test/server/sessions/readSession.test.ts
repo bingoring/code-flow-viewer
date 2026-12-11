@@ -296,3 +296,24 @@ describe("readSession", () => {
     expect(e.hunks![0]!.lines).toContain("+  if (body.status === 'approved') {");
   });
 });
+
+describe("scanSession collectUuids", () => {
+  it("R58: collects user and assistant uuids in file order for the main session and each subagent", async () => {
+    const t = newHome();
+    const s = new SessionBuilder({ home: t.home, cwd: CWD });
+    s.user("one");
+    s.assistant("two");
+    s.record({ type: "system", subtype: "compact_boundary" });
+    const sub = s.subagent("ag1");
+    sub.user("s1");
+    sub.assistant("s2");
+    const { file } = s.write();
+    const lines = (p: string) => readFileSync(p, "utf8").trim().split("\n").map((l) => JSON.parse(l) as { type: string; uuid: string });
+    const want = lines(file).filter((r) => r.type === "user" || r.type === "assistant").map((r) => r.uuid);
+    const wantSub = lines(file.replace(/\.jsonl$/, "/subagents/agent-ag1.jsonl")).filter((r) => r.type === "user" || r.type === "assistant").map((r) => r.uuid);
+    const scan = await scanSession(t.home, file, { collectUuids: true });
+    expect(scan.uuids?.main).toEqual(want);
+    expect(scan.uuids?.subagents.get("ag1")).toEqual(wantSub);
+    expect((await scanSession(t.home, file)).uuids).toBeUndefined();
+  });
+});
