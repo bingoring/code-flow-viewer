@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import { basename, join } from "node:path";
 import { runGit } from "../git/git";
-import { realPathOrSelf } from "../paths";
+import { isInsideOrEqual, realPathOrSelf } from "../paths";
 import { repoKeyAt } from "./repoKey";
 
 export type RepoCopyInfo = { path: string; kind: "checkout" | "worktree"; branch: string | null };
@@ -27,18 +27,21 @@ function repoNameOf(key: string): string | null {
   return key.startsWith("root:") ? null : (key.split("/").pop() ?? null);
 }
 
-/** R55: the owner's choice if it is still a copy, else a copy folder named like the repo, else the shortest path, then lexicographic order. */
+/** R55: the owner's choice if it is still a copy; else, among copies inside the root (all copies when none is inside), a copy folder named like the repo, else the shortest path, then lexicographic order. */
 export function chooseDefaultCopy(
   key: string,
   copies: { path: string }[],
-  ownerPath?: string,
+  opts: { root: string; ownerPath?: string },
 ): { path: string; by: "auto" | "owner" } {
+  const { ownerPath } = opts;
   if (ownerPath !== undefined && copies.some((c) => c.path === ownerPath)) return { path: ownerPath, by: "owner" };
+  const inside = copies.filter((c) => isInsideOrEqual(c.path, opts.root));
+  const candidates = inside.length > 0 ? inside : copies;
   const order = (a: { path: string }, b: { path: string }): number =>
     a.path.length - b.path.length || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   const name = repoNameOf(key);
-  const named = name === null ? [] : copies.filter((c) => basename(c.path) === name);
-  const pool = named.length > 0 ? named : copies;
+  const named = name === null ? [] : candidates.filter((c) => basename(c.path) === name);
+  const pool = named.length > 0 ? named : candidates;
   return { path: [...pool].sort(order)[0]!.path, by: "auto" };
 }
 
@@ -106,6 +109,7 @@ export async function scanWorkspace(root: string, env: NodeJS.ProcessEnv, opts: 
     opts.maxDepth ?? DEFAULT_MAX_DEPTH,
     opts.maxDirs ?? DEFAULT_MAX_DIRS,
   );
+  const realRoot = await realPathOrSelf(root);
   const skipped: ScanResult["skipped"] = [];
   const byKey = new Map<string, Map<string, RepoCopyInfo>>();
   const seen = new Set<string>();
@@ -168,7 +172,7 @@ export async function scanWorkspace(root: string, env: NodeJS.ProcessEnv, opts: 
     const copies = [...map.values()].sort(
       (a, b) => (a.kind === b.kind ? 0 : a.kind === "checkout" ? -1 : 1) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
     );
-    const def = chooseDefaultCopy(key, copies, opts.ownerDefaults?.get(key));
+    const def = chooseDefaultCopy(key, copies, { root: realRoot, ownerPath: opts.ownerDefaults?.get(key) });
     const name = repoNameOf(key) ?? basename(def.path);
     repos.push({
       key,

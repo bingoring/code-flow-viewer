@@ -34,10 +34,26 @@ describe("scanWorkspace", () => {
     git(shop.api, "worktree", "add", join(outside, "api-wt"), "-b", "feature");
     const r = await scanWorkspace(root, t.env);
     const api = r.repos.find((x) => x.copies.some((c) => c.path === shop.api))!;
+    expect(api.displayName).toBe("example-api");
+    expect(api.defaultCopyPath).toBe(shop.api);
     expect(api.copies).toEqual([
       { path: shop.api, kind: "checkout", branch: "main" },
       { path: realpathSync(join(outside, "api-wt")), kind: "worktree", branch: "feature" },
     ]);
+  });
+
+  it("R55: an outside worktree with a shorter path does not become the default copy", async () => {
+    const { root, outside } = setup();
+    const shop = materializeShop(root, t.env);
+    git(shop.api, "worktree", "add", join(outside, "w"), "-b", "feature");
+    const api = (await scanWorkspace(root, t.env)).repos.find((x) => x.copies.some((c) => c.path === shop.api))!;
+    expect(api.defaultCopyPath).toBe(shop.api);
+    expect(api.defaultCopyBy).toBe("auto");
+  });
+
+  it("R55: outside copies are candidates only when no copy is inside the root", () => {
+    const c = (...p: string[]) => p.map((path) => ({ path }));
+    expect(chooseDefaultCopy("root:abc", c("/o/zz", "/o/a"), { root: "/w" }).path).toBe("/o/a");
   });
 
   it("R53: a linked worktree inside the workspace is not counted twice", async () => {
@@ -106,8 +122,8 @@ describe("scanWorkspace", () => {
 
   it("R55: without a name match the shortest path wins, then lexicographic order", () => {
     const c = (...p: string[]) => p.map((path) => ({ path }));
-    expect(chooseDefaultCopy("root:abc", c("/w/long/dir", "/w/b", "/w/a"))).toEqual({ path: "/w/a", by: "auto" });
-    expect(chooseDefaultCopy("github.com/acme/zzz", c("/w/long/dir", "/w/b"))).toEqual({ path: "/w/b", by: "auto" });
+    expect(chooseDefaultCopy("root:abc", c("/w/long/dir", "/w/b", "/w/a"), { root: "/w" })).toEqual({ path: "/w/a", by: "auto" });
+    expect(chooseDefaultCopy("github.com/acme/zzz", c("/w/long/dir", "/w/b"), { root: "/w" })).toEqual({ path: "/w/b", by: "auto" });
   });
 
   it("R55: an owner choice that still exists wins with defaultCopyBy owner; a vanished one falls back to auto", async () => {
