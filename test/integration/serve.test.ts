@@ -14,6 +14,9 @@ import { installFakeClaude, readFakeClaudeLast, readFakeClaudeVersionPid, setFak
 import { dataDirPaths, type DataDir } from "../../src/server/dataDir";
 import { readServerInfo, writeServerInfo } from "../../src/server/lifecycle/serverInfo";
 import { startServer } from "../../src/server/serve";
+import { ensureDataDir } from "../../src/server/dataDir";
+import { migrate, openDatabase } from "../../src/server/store/db";
+import { insertWorkspace } from "../../src/server/store/workspaceStore";
 
 let bundle: string; let bundleDir: string; let t: TestHome; let d: DataDir; let child: ChildProcess | undefined; let stdout = "";
 const homes: TestHome[] = [];
@@ -53,6 +56,21 @@ describe("serve", () => {
       expect(s.info.port).not.toBe(taken);
       expect(readServerInfo(dataDirPaths(t.home).serverJson)!.port).toBe(s.info.port);
     } finally { await s.stop("test"); blocker.close(); }
+  });
+
+  it("R47: server start rewrites the workspaces file from the table", async () => {
+    t = mk();
+    const dd = dataDirPaths(t.home);
+    ensureDataDir(dd);
+    const db = openDatabase(dd.db);
+    migrate(db);
+    insertWorkspace(db, { root: "/w/example", name: "example", registeredAt: "2026-12-10T00:00:00Z" });
+    db.close();
+    writeFileSync(dd.workspaces, "garbage\n");
+    const srv = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    try {
+      expect(readFileSync(dd.workspaces, "utf8")).toBe("/w/example\n");
+    } finally { await srv.stop("test"); }
   });
 
   it("reads the inbox every few seconds while running (R35)", async () => {

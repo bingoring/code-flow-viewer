@@ -6,6 +6,7 @@ import { ProbeBusyError } from "../analyzer/probe";
 import type { OpenTokens, WebSessions } from "./openTokens";
 import { isAllowedHost, isAllowedOrigin, keysEqual, readCookie, SECURITY_HEADERS } from "./security";
 import type { WebAsset } from "./webAssets";
+import { registerWorkspaceRoutes, type WorkspaceRouteDeps } from "./workspaceRoutes";
 
 export interface AppDeps {
   key: string;
@@ -18,6 +19,7 @@ export interface AppDeps {
   probe: { run(): Promise<ProbeResult> };
   onStopRequested: () => void;
   log: (line: string) => void;
+  workspaces?: WorkspaceRouteDeps; // 2-2: absent in tests that do not need the workspace API
 }
 
 const COOKIE_NAME = "cfv_session";
@@ -205,6 +207,8 @@ export function buildApp(deps: AppDeps): App {
       throw err;
     }
   });
+
+  if (deps.workspaces) registerWorkspaceRoutes(app, deps.workspaces);
 
   // R33, R34: screen files; unknown paths are 404 (no client-side routing in 2-1).
   app.get("/*", async (request, reply) => {

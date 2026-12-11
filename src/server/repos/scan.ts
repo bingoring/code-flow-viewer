@@ -1,21 +1,12 @@
 import { promises as fs } from "node:fs";
 import { basename, join } from "node:path";
+import type { ScanResult } from "../../shared/api";
 import { runGit } from "../git/git";
 import { isInsideOrEqual, realPathOrSelf } from "../paths";
 import { repoKeyAt } from "./repoKey";
 
 export type RepoCopyInfo = { path: string; kind: "checkout" | "worktree"; branch: string | null };
-export type ScanResult = {
-  repos: {
-    key: string;
-    displayName: string;
-    defaultCopyPath: string;
-    defaultCopyBy: "auto" | "owner";
-    copies: RepoCopyInfo[];
-  }[];
-  skipped: { path: string; reason: "no_commits" | "not_toplevel" | "git_failed" }[];
-  truncated: boolean;
-};
+export type { ScanResult };
 
 export type ScanOptions = { maxDepth?: number; maxDirs?: number; ownerDefaults?: Map<string, string> };
 

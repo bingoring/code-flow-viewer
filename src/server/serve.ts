@@ -11,6 +11,8 @@ import { recoverOnStart } from "./lifecycle/recovery";
 import { removeServerInfoIfOwned, writeServerInfo, type ServerInfo } from "./lifecycle/serverInfo";
 import { currentSchemaVersion, migrate, openDatabase } from "./store/db";
 import { countSessionStartEvents } from "./store/sessionStartEvents";
+import { errorCode } from "./cli/errors";
+import { WorkspaceRegistry } from "./workspaces/registry";
 
 export interface ServeOptions {
   home: string;
@@ -49,6 +51,14 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     const reported = new Set<string>(); // R42: unprocessable inbox files are logged once per name
     recoverOnStart(d, db, log, reported);
     const assets = loadWebAssets(opts.webDir);
+
+    // R47: the workspaces file is a copy of the table; a failed rewrite is logged and the server goes on.
+    const registry = new WorkspaceRegistry({ db, dataDir: d, env: opts.env, log });
+    try {
+      registry.writeWorkspacesFile();
+    } catch (err) {
+      log(`workspaces file rewrite failed ${errorCode(err)}`);
+    }
 
     const key = randomBytes(32).toString("base64url");
     const instanceId = randomUUID();
@@ -112,6 +122,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
       probe,
       onStopRequested: () => void stop("stop request"),
       log,
+      workspaces: { registry, log },
     });
 
     // R8: preferred port first, then any free port.

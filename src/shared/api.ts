@@ -56,3 +56,45 @@ export interface StatusResponse {
   probeRunning: boolean;
   lastProbe: ProbeResult | null;
 }
+
+// Workspaces and repos (2-2).
+export interface Workspace {
+  id: number;
+  root: string;
+  name: string;
+  registeredAt: string;
+  scannedAt: string | null;
+}
+
+export interface WorkspaceListItem extends Workspace {
+  repoCount: number;
+}
+
+export interface ScanResult {
+  repos: {
+    key: string;
+    displayName: string;
+    defaultCopyPath: string;
+    defaultCopyBy: "auto" | "owner";
+    copies: { path: string; kind: "checkout" | "worktree"; branch: string | null }[];
+  }[];
+  skipped: { path: string; reason: "no_commits" | "not_toplevel" | "git_failed" }[];
+  truncated: boolean;
+}
+
+export interface RegisterWorkspaceResponse {
+  workspace: Workspace;
+  scan: ScanResult;
+}
+
+export interface WorkspaceListResponse {
+  workspaces: WorkspaceListItem[];
+}
+
+export interface WorkspaceScanResponse {
+  scan: ScanResult;
+}
+
+export interface WorkspaceReposResponse {
+  repos: ScanResult["repos"];
+}
