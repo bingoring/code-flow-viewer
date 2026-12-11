@@ -131,7 +131,7 @@ describe("runCrosscheck against the real SDK functions on a test home", () => {
     }
   });
 
-  it("R81: a differing SDK view is reported and --limit keeps only the newest files", async () => {
+  it("R81: an SDK view with the main messages in another order is reported as message_order", async () => {
     const { t, workspace, sdk, restore } = await setup();
     try {
       const flipped: SdkSessions = { ...sdk, getSessionMessages: async (id, o) => (await sdk.getSessionMessages(id, o)).reverse() };

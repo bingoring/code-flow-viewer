@@ -32,7 +32,7 @@ describe("listSessions", () => {
     inside.write();
     new SessionBuilder({ home: t.home, cwd: `${root}-x` }).user("b").write();
     const later = new SessionBuilder({ home: t.home, cwd: "/elsewhere", projectDir: `${enc(root)}-web` });
-    later.user("c").record({ cwd: `${root}/web` });
+    later.user("c").record({ type: "user", cwd: `${root}/web`, message: { role: "user", content: "d" } }); // a later cwd inside the root
     later.write();
     const r = await list(db, [{ path: root, workspaceId: 1 }]);
     expect(ids(r)).toEqual([inside.sessionId]);
