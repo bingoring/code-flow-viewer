@@ -149,6 +149,9 @@ apply(op, content):
   Write: return known(op.content)
   Edit, MultiEdit: for each e in edits(op):
       if content is unknown: return content             // 모름과 그 이유를 그대로 둔다
+      if e.old_string == "":                            // 파일을 새로 만든 수정(구현 중 고침)
+        if content.text == null or content.text == "": content = known(e.new_string); continue
+        return unknown("old_string_missing")
       if content.text == null: return unknown("no_base")
       if !content.text.includes(e.old_string): return unknown("old_string_missing")
       content = known(e.replace_all ? replaceAll(...) : replaceFirst(...))
