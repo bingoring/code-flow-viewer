@@ -1,16 +1,17 @@
 // Dev-only SDK crosscheck (R81, W6). This file is the one place besides src/server/cli/main.ts that reads
 // os.homedir() (documented dev-script exception to 2-1 R1); the rest of the code takes `home` as an argument.
-import { mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { dataDirPaths, ensureDataDir } from "../../src/server/dataDir";
 import { migrate, openDatabase } from "../../src/server/store/db";
-import { candidateProjectDirs, sessionFilesIn } from "../../src/server/sessions/projects";
+import { candidateProjectDirs, projectsRoot, sessionFilesIn, subagentFilesOf } from "../../src/server/sessions/projects";
 import { ownerOf } from "../../src/server/sessions/listSessions";
 import { continueSummary, emptySummaryState } from "../../src/server/sessions/summary";
 import { readSession, scanSession } from "../../src/server/sessions/readSession";
 import { WorkspaceRegistry } from "../../src/server/workspaces/registry";
+import { readFacts, type FileFacts } from "./facts";
 import { compareSession, emptyReport, formatReport, hasMismatch, type CrosscheckReport, type SdkView } from "./compare";
 
 export const USAGE = "사용법: pnpm crosscheck --workspace <폴더> [--limit <N>]  (N 기본 20)";
@@ -18,10 +19,10 @@ const DEFAULT_LIMIT = 20;
 
 /** The subset of the Agent SDK's session functions used here (signatures of 0.3.337). */
 export interface SdkSessions {
-  getSessionInfo(id: string, o: { dir: string }): Promise<{ customTitle?: string; createdAt?: number } | undefined>;
-  getSessionMessages(id: string, o: { dir: string }): Promise<{ uuid: string }[]>;
-  listSubagents(id: string, o: { dir: string }): Promise<string[]>;
-  getSubagentMessages(id: string, agentId: string, o: { dir: string }): Promise<{ uuid: string }[]>;
+  getSessionInfo(id: string, o: { dir?: string }): Promise<{ customTitle?: string; createdAt?: number } | undefined>;
+  getSessionMessages(id: string, o: { dir?: string }): Promise<{ uuid: string }[]>;
+  listSubagents(id: string, o: { dir?: string }): Promise<string[]>;
+  getSubagentMessages(id: string, agentId: string, o: { dir?: string }): Promise<{ uuid: string }[]>;
 }
 
 export function parseArgs(argv: string[]): { workspace: string; limit: number } | null {
@@ -81,11 +82,12 @@ export async function runCrosscheck(opts: CrosscheckOptions): Promise<Crosscheck
     candidates.sort((a, b) => b.mtimeMs - a.mtimeMs || (a.file < b.file ? -1 : 1));
 
     const report = emptyReport();
+    const ambiguousSeen = new Set<string>(); // each copy of an ambiguous id is a candidate; count the id once
     for (const c of candidates.slice(0, opts.limit)) {
       const { state } = await continueSummary(c.file, 0, emptySummaryState());
       const cwd = state.cwds[0];
       if (cwd === undefined || ownerOf(cwd, owners) !== id) continue;
-      await compareOne(opts, report, c.id, c.file, cwd, state);
+      await compareOne(opts, report, ambiguousSeen, c.id, c.file, cwd, state);
     }
     return report;
   } finally {
@@ -97,11 +99,17 @@ export async function runCrosscheck(opts: CrosscheckOptions): Promise<Crosscheck
 async function compareOne(
   opts: CrosscheckOptions,
   report: CrosscheckReport,
+  ambiguousSeen: Set<string>,
   sessionId: string,
   file: string,
   cwd: string,
   state: { title: string; startedAt: string | null; customTitle: string | null },
 ): Promise<void> {
+  if (foldersWithSession(opts.home, sessionId) > 1) {
+    if (!ambiguousSeen.has(sessionId)) report.ambiguousIds++;
+    ambiguousSeen.add(sessionId); // the SDK cannot tell which copy to read: not compared, not counted
+    return;
+  }
   const scan = await scanSession(opts.home, file, { collectUuids: true });
   const read = await readSession({ home: opts.home, file });
   report.sessions++;
@@ -114,8 +122,14 @@ async function compareOne(
   }
   for (const [t, n] of Object.entries(read.info.unknownTypes)) report.unknownTypes[t] = (report.unknownTypes[t] ?? 0) + n;
 
-  const o = { dir: cwd };
-  const info = await opts.sdk.getSessionInfo(sessionId, o);
+  let o: { dir?: string } = { dir: cwd };
+  let info = await opts.sdk.getSessionInfo(sessionId, o);
+  if (info === undefined || info === null) {
+    // The project folder name may differ from the one made from cwd; without `dir` the SDK searches every folder (W6 step 2).
+    o = {};
+    info = await opts.sdk.getSessionInfo(sessionId, o);
+    if (info !== undefined && info !== null) report.retriedWithoutDir++;
+  }
   const sdk: SdkView = {
     infoFound: info !== undefined && info !== null,
     messageUuids: (await opts.sdk.getSessionMessages(sessionId, o)).map((m) => m.uuid),
@@ -126,17 +140,45 @@ async function compareOne(
   for (const agentId of await opts.sdk.listSubagents(sessionId, o)) {
     sdk.subagents.set(agentId, (await opts.sdk.getSubagentMessages(sessionId, agentId, o)).map((m) => m.uuid));
   }
-  const mismatches = compareSession(
+  const subagentFacts = new Map<string, FileFacts>();
+  for (const f of await subagentFilesOf(file)) subagentFacts.set(f.agentId, await readFacts(f.file));
+  const { mismatches, known } = compareSession(
     {
       userAssistantUuids: scan.uuids?.main ?? [],
       subagents: scan.uuids?.subagents ?? new Map(),
       title: state.title,
       startedAt: state.startedAt,
       customTitle: state.customTitle,
+      facts: await readFacts(file),
+      subagentFacts,
     },
     sdk,
   );
   for (const m of mismatches) report.mismatches[m].push(sessionId);
+  report.known.queued += known.queued;
+  report.known.compactionReorder += known.compactionReorder;
+  report.known.parallelToolOrder += known.parallelToolOrder;
+  report.known.snapshotStart += known.snapshotStart;
+}
+
+/** W6 step 2: how many project folders directly under the projects folder hold `<id>.jsonl`. */
+function foldersWithSession(home: string, sessionId: string): number {
+  const root = projectsRoot(home);
+  let n = 0;
+  let names: string[];
+  try {
+    names = readdirSync(root);
+  } catch {
+    return 0;
+  }
+  for (const name of names) {
+    try {
+      if (statSync(join(root, name, `${sessionId}.jsonl`)).isFile()) n++;
+    } catch {
+      // not in this folder
+    }
+  }
+  return n;
 }
 
 /** Entry used by scripts/crosscheck.mjs. Returns the exit code. */
