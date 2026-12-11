@@ -3,7 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { Activity, Content, FileEdit, Hunk, LineRange } from "../../shared/api";
 import { realPathOrSelf } from "../paths";
 import type { RawBackup, RawToolResult, RawToolUse } from "./activities";
-import { afterRangesOf, diffContents, lineCountOf, mergeRanges } from "./diff";
+import { afterRangesOf, DIFF_MAX_INPUT_LENGTH, diffContents, diffInputLength, lineCountOf, mergeRanges } from "./diff";
 
 const BACKUP_NAME = /^[A-Za-z0-9_-]{1,128}@v[0-9]{1,9}$/;
 const PER_FILE_DIFF_MS = 2000;
@@ -53,6 +53,8 @@ export async function buildFileEdits(input: {
   backups: RawBackup[];
   activities: Activity[];
   diffBudgetMs?: number;
+  /** R74: before and after longer than this in all (UTF-16 units) are not diffed (default 8,000,000). */
+  diffMaxInputLength?: number;
   /** R69: a backup file larger than this is not read (default 16 MiB). */
   backupFileMaxBytes?: number;
   /** R69: backup bytes read for one session in all (default 64 MiB). */
@@ -156,6 +158,7 @@ export async function buildFileEdits(input: {
     .map((a) => ({ at: Date.parse(a.at), command: isObject(a.input) && typeof a.input.command === "string" ? a.input.command : "" }));
 
   const budgetMs = input.diffBudgetMs ?? DEFAULT_DIFF_BUDGET_MS;
+  const maxDiffInput = input.diffMaxInputLength ?? DIFF_MAX_INPUT_LENGTH;
   let spentMs = 0;
   const fileEdits: FileEdit[] = [];
   const keys = [...opsByKey.keys()].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
@@ -221,16 +224,17 @@ export async function buildFileEdits(input: {
     const name = basename(key);
     const shellMentionAfterLastEdit = name !== "" && bashes.some((b) => b.at > lastDoneAt && b.command.includes(name));
 
-    // R74: diff within the per-file limit and the session budget.
+    // R74: diff within the input cap, the per-file limit and the session budget. Inputs over the
+    // cap are not diffed and charge no time.
     let hunks: Hunk[] | null = null;
     let diffTimedOut = false;
     if (before.state === "known" && after.state === "known") {
       const remaining = budgetMs - spentMs;
-      if (remaining <= 0) {
+      if (remaining <= 0 || diffInputLength(before.text, after.text) > maxDiffInput) {
         diffTimedOut = true;
       } else {
         const t0 = performance.now();
-        const d = diffContents(before.text, after.text, { timeoutMs: Math.min(PER_FILE_DIFF_MS, remaining) });
+        const d = diffContents(before.text, after.text, { timeoutMs: Math.min(PER_FILE_DIFF_MS, remaining), maxInputLength: maxDiffInput });
         spentMs += performance.now() - t0;
         hunks = d.hunks;
         diffTimedOut = d.timedOut;

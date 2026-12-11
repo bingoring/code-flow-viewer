@@ -5,7 +5,7 @@ import { SessionBuilder } from "../../helpers/sessionBuilder";
 import { scanSession } from "../../../src/server/sessions/readSession";
 import { collectActivities } from "../../../src/server/sessions/activities";
 import { buildFileEdits } from "../../../src/server/sessions/fileEdits";
-import { afterRangesOf, diffContents } from "../../../src/server/sessions/diff";
+import { afterRangesOf, DIFF_MAX_INPUT_LENGTH, diffContents } from "../../../src/server/sessions/diff";
 import type { Hunk } from "../../../src/shared/api";
 
 const homes: { cleanup(): void }[] = [];
@@ -16,7 +16,7 @@ afterEach(() => {
 const T = (s: number) => new Date(Date.parse("2026-02-01T00:00:00.000Z") + s * 1000).toISOString();
 const lines = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `${prefix}${i + 1}`);
 
-async function fileEditsOf(s: SessionBuilder, home: string, diffBudgetMs?: number) {
+async function fileEditsOf(s: SessionBuilder, home: string, diffBudgetMs?: number, diffMaxInputLength?: number) {
   const { file } = s.write();
   const scan = await scanSession(home, file);
   const activities = collectActivities(scan.uses, scan.results, scan.instructions, scan.summary.startedAt);
@@ -28,6 +28,7 @@ async function fileEditsOf(s: SessionBuilder, home: string, diffBudgetMs?: numbe
     backups: scan.backups,
     activities,
     diffBudgetMs,
+    diffMaxInputLength,
   });
 }
 
@@ -95,6 +96,37 @@ describe("diffContents", () => {
         afterRanges: [{ start: 1, end: 3000 }], // R75 fallback: the last op is a Write
       });
     }
+  });
+
+  it("R74: before and after longer than the cap in all (8,000,000 UTF-16 units; 10 here) are not diffed", () => {
+    expect(DIFF_MAX_INPUT_LENGTH).toBe(8_000_000);
+    expect(diffContents("abcde\n", "abcdef\n", { maxInputLength: 10 })).toEqual({ hunks: null, timedOut: true });
+    // exactly at the cap is diffed; null counts as 0
+    expect(diffContents("abcd\n", null, { maxInputLength: 5 })).toEqual({
+      hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 0, lines: ["-abcd"] }],
+      timedOut: false,
+    });
+  });
+
+  it("R74: a file over the input cap gets diffTimedOut without a diff; the next file is still diffed", async () => {
+    const { home, w, s } = setup();
+    s.toolUse(
+      "Write",
+      { file_path: `${w}/a.ts`, content: "new a line\n".repeat(3) },
+      { timestamp: T(1), resultTimestamp: T(2), toolUseResult: { type: "update", originalFile: "old a line\n".repeat(3) } },
+    );
+    s.toolUse(
+      "Write",
+      { file_path: `${w}/b.ts`, content: "b2\n" },
+      { timestamp: T(3), resultTimestamp: T(4), toolUseResult: { type: "update", originalFile: "b1\n" } },
+    );
+    const { fileEdits } = await fileEditsOf(s, home, undefined, 20);
+    expect(fileEdits[0]).toMatchObject({ path: `${w}/a.ts`, hunks: null, diffTimedOut: true, afterRanges: [{ start: 1, end: 3 }] });
+    expect(fileEdits[1]).toMatchObject({
+      path: `${w}/b.ts`,
+      hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-b1", "+b2"] }],
+      diffTimedOut: false,
+    });
   });
 });
 
