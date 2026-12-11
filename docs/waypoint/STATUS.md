@@ -10,7 +10,7 @@
 | 1-2 | Domain Model | MERGED | | | | [1-2](01-inception/1-2-domain-model.md) · [PR #8](https://github.com/bingoring/code-flow-viewer/pull/8) |
 | 1-3 | Architecture Decision ⚠️ | MERGED | | | | [1-3](01-inception/1-3-architecture-decision.md) · [PR #9](https://github.com/bingoring/code-flow-viewer/pull/9) |
 | 2-1 | Walking Skeleton | MERGED | | | | [2-1](02-construction/2-1-walking-skeleton.md) · [PR #17](https://github.com/bingoring/code-flow-viewer/pull/17) |
-| 2-2 | Session Reader | AI_PROPOSED | | 계획 검토: Build Spec과 구현 계획, 정해야 할 것 11개 | 오너 판정 | [PR #18](https://github.com/bingoring/code-flow-viewer/pull/18) |
+| 2-2 | Session Reader | IN_PROGRESS | | 구현: 작업 1~10을 서브에이전트 방식으로 구현 | | [PR #18](https://github.com/bingoring/code-flow-viewer/pull/18) |
 | 2-3 | Analysis Run | PENDING | | | | |
 | 2-4 | Verifier and Map | PENDING | | | | |
 | 2-5 | Flow Screen | PENDING | | | | |
