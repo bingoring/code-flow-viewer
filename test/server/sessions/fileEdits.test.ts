@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { mkdirSync, symlinkSync } from "node:fs";
+import { closeSync, constants as fsConstants, mkdirSync, openSync, symlinkSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { makeTestHome } from "../../helpers/testHome";
 import { SessionBuilder } from "../../helpers/sessionBuilder";
@@ -24,7 +25,11 @@ function setup() {
 
 const T = (s: number) => new Date(Date.parse("2026-02-01T00:00:00.000Z") + s * 1000).toISOString();
 
-async function run(home: string, s: SessionBuilder, opts: { originalFileBudgetBytes?: number } = {}) {
+async function run(
+  home: string,
+  s: SessionBuilder,
+  opts: { originalFileBudgetBytes?: number; backupFileMaxBytes?: number; backupTotalMaxBytes?: number } = {},
+) {
   const { file } = s.write();
   const scan = await scanSession(home, file, { originalFileBudgetBytes: opts.originalFileBudgetBytes });
   const activities = collectActivities(scan.uses, scan.results, scan.instructions, scan.summary.startedAt);
@@ -35,8 +40,20 @@ async function run(home: string, s: SessionBuilder, opts: { originalFileBudgetBy
     results: scan.results,
     backups: scan.backups,
     activities,
+    backupFileMaxBytes: opts.backupFileMaxBytes,
+    backupTotalMaxBytes: opts.backupTotalMaxBytes,
   });
   return { ...built, scan, activities };
+}
+
+/** An Edit of path whose v1 backup (name) sits between its call and its result, with originalFile "orig\n" as the fallback base. */
+function editWithV1(s: SessionBuilder, path: string, name: string, base: number): void {
+  s.toolUse(
+    "Edit",
+    { file_path: path, old_string: "orig", new_string: "next" },
+    { timestamp: T(base), resultTimestamp: T(base + 1), toolUseResult: { type: "update", originalFile: "orig\n" } },
+  );
+  s.delta({ path, version: 1, backupFileName: name, backupTime: T(base + 0.5) });
 }
 
 function at(edits: FileEdit[], path: string): FileEdit {
@@ -483,6 +500,68 @@ describe("buildFileEdits", () => {
     const r = await buildFileEdits({ home, sessionId: "..", uses: scan.uses, results: scan.results, backups: scan.backups, activities });
     expect(r.fileEdits[0]).toMatchObject({ before: { state: "known", text: "orig\n" }, source: "edit_input" });
     expect(r.unusableBackups).toBe(1);
+  });
+
+  it("R69: a FIFO or a folder at the backup path is not read and counts as unusable", async () => {
+    const { home, w, s } = setup();
+    const [a, b, c] = ["a", "b", "c"].map((n) => `${w}/${n}.ts`) as [string, string, string];
+    editWithV1(s, a, "fifo@v1", 1);
+    editWithV1(s, b, "dir@v1", 3);
+    editWithV1(s, c, "plain@v1", 5);
+    s.backupFile("plain@v1", "orig\n");
+    const historyDir = join(home, ".claude", "file-history", s.sessionId);
+    mkdirSync(join(historyDir, "dir@v1"), { recursive: true });
+    let rescue: NodeJS.Timeout | undefined;
+    try {
+      execFileSync("mkfifo", [join(historyDir, "fifo@v1")]);
+      // A reader blocked on the FIFO would hang the test: a writer that opens and closes it ends such a read with EOF.
+      rescue = setInterval(() => {
+        try {
+          closeSync(openSync(join(historyDir, "fifo@v1"), fsConstants.O_WRONLY | fsConstants.O_NONBLOCK));
+        } catch {
+          // ENXIO: nobody is reading
+        }
+      }, 200);
+    } catch {
+      // no mkfifo on this platform: the folder and plain cases still run
+    }
+    try {
+      const { fileEdits, unusableBackups } = await run(home, s);
+      for (const p of [a, b]) {
+        expect(at(fileEdits, p)).toMatchObject({ before: { state: "known", text: "orig\n" }, source: "edit_input" });
+      }
+      expect(at(fileEdits, c)).toMatchObject({ before: { state: "known", text: "orig\n" }, source: "checkpoint" });
+      expect(unusableBackups).toBe(2);
+    } finally {
+      clearInterval(rescue);
+    }
+  });
+
+  it("R69: a backup larger than the per-file cap is not read and counts as unusable", async () => {
+    const { home, w, s } = setup();
+    const [a, b] = ["a", "b"].map((n) => `${w}/${n}.ts`) as [string, string];
+    editWithV1(s, a, "fits@v1", 1);
+    s.backupFile("fits@v1", "orig\n"); // 5 bytes
+    editWithV1(s, b, "big@v1", 3);
+    s.backupFile("big@v1", "orig\nmore\n"); // 10 bytes
+    const { fileEdits, unusableBackups } = await run(home, s, { backupFileMaxBytes: 5 });
+    expect(at(fileEdits, a).source).toBe("checkpoint");
+    expect(at(fileEdits, b)).toMatchObject({ before: { state: "known", text: "orig\n" }, source: "edit_input" });
+    expect(unusableBackups).toBe(1);
+  });
+
+  it("R69: backups past the per-session total cap are not read and count as unusable", async () => {
+    const { home, w, s } = setup();
+    const [a, b, c] = ["a", "b", "c"].map((n) => `${w}/${n}.ts`) as [string, string, string];
+    for (const [i, p] of [a, b, c].entries()) {
+      editWithV1(s, p, `t${i}@v1`, 1 + 2 * i);
+      s.backupFile(`t${i}@v1`, "orig\n"); // 5 bytes each; files are handled in path order
+    }
+    const { fileEdits, unusableBackups } = await run(home, s, { backupTotalMaxBytes: 10 });
+    expect(at(fileEdits, a).source).toBe("checkpoint");
+    expect(at(fileEdits, b).source).toBe("checkpoint"); // 10 bytes in all: at the cap, not over it
+    expect(at(fileEdits, c)).toMatchObject({ before: { state: "known", text: "orig\n" }, source: "edit_input" });
+    expect(unusableBackups).toBe(1);
   });
 
   it("R69/R71: an unreadable latest backup in the window gives way to the next readable one and is counted once", async () => {

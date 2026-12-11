@@ -1,4 +1,4 @@
-import { promises as fs } from "node:fs";
+import { constants as fsConstants, promises as fs } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Activity, Content, FileEdit, Hunk, LineRange } from "../../shared/api";
 import { realPathOrSelf } from "../paths";
@@ -8,6 +8,8 @@ import { afterRangesOf, diffContents, lineCountOf, mergeRanges } from "./diff";
 const BACKUP_NAME = /^[A-Za-z0-9_-]{1,128}@v[0-9]{1,9}$/;
 const PER_FILE_DIFF_MS = 2000;
 const DEFAULT_DIFF_BUDGET_MS = 5000;
+const DEFAULT_BACKUP_FILE_MAX_BYTES = 16 * 1024 * 1024; // R69
+const DEFAULT_BACKUP_TOTAL_MAX_BYTES = 64 * 1024 * 1024; // R69, apart from the originalFile budget of R68
 const CREATED_PREFIX = "File created successfully";
 
 interface EditStep {
@@ -50,6 +52,10 @@ export async function buildFileEdits(input: {
   backups: RawBackup[];
   activities: Activity[];
   diffBudgetMs?: number;
+  /** R69: a backup file larger than this is not read (default 16 MiB). */
+  backupFileMaxBytes?: number;
+  /** R69: backup bytes read for one session in all (default 64 MiB). */
+  backupTotalMaxBytes?: number;
 }): Promise<{ fileEdits: FileEdit[]; unusableBackups: number }> {
   const keyOf = fileKeyMaker();
   const cwdOf = new Map<string, string | null>();
@@ -110,13 +116,36 @@ export async function buildFileEdits(input: {
 
   const historyRoot = join(input.home, ".claude", "file-history");
   const historyDir = join(historyRoot, input.sessionId);
+  const fileMax = input.backupFileMaxBytes ?? DEFAULT_BACKUP_FILE_MAX_BYTES;
+  let totalLeft = input.backupTotalMaxBytes ?? DEFAULT_BACKUP_TOTAL_MAX_BYTES;
+  // R69: only a regular file within the per-file cap and the session's remaining total is read;
+  // anything else is treated as absent (undefined). At most the fstat size is read.
   const readBackup = async (name: string): Promise<string | undefined> => {
     const p = join(historyDir, name);
     if (dirname(historyDir) !== historyRoot || dirname(p) !== historyDir) return undefined;
+    let fh: fs.FileHandle;
     try {
-      return await fs.readFile(p, "utf8");
+      // O_NONBLOCK: opening a FIFO for reading must not wait for a writer.
+      fh = await fs.open(p, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
     } catch {
       return undefined;
+    }
+    try {
+      const st = await fh.stat();
+      if (!st.isFile() || st.size > fileMax || st.size > totalLeft) return undefined;
+      totalLeft -= st.size;
+      const buf = Buffer.alloc(st.size);
+      let got = 0;
+      while (got < st.size) {
+        const { bytesRead } = await fh.read(buf, got, st.size - got, got);
+        if (bytesRead === 0) break;
+        got += bytesRead;
+      }
+      return buf.toString("utf8", 0, got);
+    } catch {
+      return undefined;
+    } finally {
+      await fh.close().catch(() => undefined);
     }
   };
 
