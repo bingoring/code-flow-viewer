@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyRecord, instructionOf, MARKER_TEXTS, UnknownCounter } from "../../../src/server/sessions/records";
+import { classifyRecord, cutCodePoints, instructionOf, MARKER_TEXTS, UnknownCounter } from "../../../src/server/sessions/records";
 
 describe("classifyRecord", () => {
   it("R59: consumed, ignored and unknown record classes", () => {
@@ -145,5 +145,60 @@ describe("instructionOf", () => {
 
   it("R65: a marker in a queued prompt is not a marker reply (the rule covers user records only)", () => {
     expect(instructionOf(queued({ prompt: "[Request interrupted by user]" }), null)?.preview).toBe("[Request interrupted by user]");
+  });
+});
+
+// The implementation before the prefix-only change, kept here as the oracle: outputs must not change.
+const oldCut = (s: string, max: number): string => {
+  const chars = Array.from(s);
+  return chars.length <= max ? s : chars.slice(0, max).join("");
+};
+const oldSlashCommand = (text: string): string | null => {
+  const t = text.trimStart();
+  if (!t.startsWith("<command-name>") && !t.startsWith("<command-message>")) return null;
+  const name = /<command-name>([\s\S]*?)<\/command-name>/.exec(t)?.[1]?.trim();
+  if (!name) return null;
+  const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(t)?.[1]?.trim();
+  return args ? `${name} ${args}` : name;
+};
+const oldPreview = (text: string): string => oldCut((oldSlashCommand(text) ?? text).replace(/\s+/g, " ").trim(), 80);
+
+// Deterministic pseudo-random strings over pieces that stress code points and whitespace.
+const PIECES = ["a", "b", "가", "😀", " ", "   ", "\n", "\t", "\r\n", " ", "　", " ", "﻿", "\ud83d", "\ude00", "x́"];
+function strings(seed: number, count: number, maxPieces: number): string[] {
+  let s = seed >>> 0;
+  const next = (n: number): number => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s % n;
+  };
+  return Array.from({ length: count }, () => Array.from({ length: next(maxPieces) }, () => PIECES[next(PIECES.length)]!).join(""));
+}
+
+describe("code point cutting reads only the prefix it needs", () => {
+  it("R60/R65/R66: cutCodePoints gives the same result as the whole-string version", () => {
+    const inputs = [...strings(1, 400, 60), "", "😀".repeat(5), "ab😀", "a\ud83d", "\ude00b"];
+    for (const s of inputs) {
+      for (const max of [0, 1, 2, 3, 5, 10, 40, 80]) expect([s, max, cutCodePoints(s, max)]).toEqual([s, max, oldCut(s, max)]);
+    }
+    expect(cutCodePoints("a😀b", 2)).toBe("a😀"); // an astral character at the cut stays whole
+  });
+
+  it("R65: the instruction preview gives the same result as collapsing the whole text first", () => {
+    const preview = (text: string) => instructionOf(user(text), null)?.preview;
+    const inputs = [
+      ...strings(7, 400, 120),
+      "a".repeat(79) + " \n\t b", // the collapsed space is the 80th code point
+      "a".repeat(80) + "   ",
+      "😀".repeat(79) + " 　가나",
+      "가 😀\t\n".repeat(200_000), // a long input
+      " ".repeat(100_000) + "end",
+      "<command-name>/review</command-name>\n<command-args>" + "x  y\n".repeat(50) + "</command-args>",
+      "  <command-message>review</command-message>\n<command-name>/review</command-name>",
+    ];
+    for (const text of inputs) {
+      const got = preview(text);
+      if (got === undefined) continue; // not an instruction (blank)
+      expect([text.slice(0, 40), got]).toEqual([text.slice(0, 40), oldPreview(text)]);
+    }
   });
 });

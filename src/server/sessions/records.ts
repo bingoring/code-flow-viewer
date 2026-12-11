@@ -99,9 +99,17 @@ const NOT_INSTRUCTION_PREFIXES = [
 ];
 const PREVIEW_CODE_POINTS = 80;
 
+/** The first `max` code points of `s` (`s` itself when it is not longer); reads only that prefix. */
 export function cutCodePoints(s: string, max: number): string {
-  const chars = Array.from(s);
-  return chars.length <= max ? s : chars.slice(0, max).join("");
+  if (s.length <= max) return s; // a code point is at least one UTF-16 unit
+  let n = 0;
+  let end = 0;
+  for (const ch of s) {
+    if (n === max) return s.slice(0, end);
+    n++;
+    end += ch.length;
+  }
+  return s;
 }
 
 // The record's own timestamp when it is a readable time string.
@@ -197,11 +205,35 @@ function startsWithSystemTag(text: string): boolean {
 }
 
 function previewOf(text: string): string {
-  return cutCodePoints(collapse(slashCommand(text) ?? text), PREVIEW_CODE_POINTS);
+  return collapsedPrefix(slashCommand(text) ?? text, PREVIEW_CODE_POINTS);
 }
 
-function collapse(s: string): string {
-  return s.replace(/\s+/g, " ").trim();
+const WHITESPACE = /\s/;
+
+/**
+ * The first `max` code points of `s` with each whitespace run made one space and the ends trimmed
+ * (the same as cutting `s.replace(/\s+/g, " ").trim()`), reading `s` only until `max` is reached.
+ */
+function collapsedPrefix(s: string, max: number): string {
+  let out = "";
+  let n = 0;
+  let gap = false; // whitespace seen since the last kept character
+  for (const ch of s) {
+    if (n === max) break;
+    if (WHITESPACE.test(ch)) {
+      if (n > 0) gap = true;
+      continue;
+    }
+    if (gap) {
+      out += " ";
+      n++;
+      gap = false;
+      if (n === max) break;
+    }
+    out += ch;
+    n++;
+  }
+  return out;
 }
 
 // "/name args" for a complete <command-name> pair; null when the text is not a slash command.
