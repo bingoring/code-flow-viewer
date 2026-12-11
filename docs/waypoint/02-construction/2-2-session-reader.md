@@ -73,7 +73,7 @@ stage: 2-2-session-reader
 - [x] 구현 계획 작성
 - [x] 계획 독립 리뷰와 반영
 - [x] 계획 검토 요청
-- [ ] 구현(작업 1~10, Build Spec §4)
+- [x] 구현(작업 1~10, Build Spec §4)
 - [ ] 결과 독립 리뷰와 반영
 - [ ] 결과 검토 요청
 
@@ -81,6 +81,19 @@ stage: 2-2-session-reader
 
 - [Build Spec](2-2-session-reader/index.md): [domain-entities](2-2-session-reader/domain-entities.md), [business-rules](2-2-session-reader/business-rules.md)(R41~R81), [business-logic-model](2-2-session-reader/business-logic-model.md)
 - [구현 계획](2-2-session-reader/plan.md): 작업 1~10
+
+## 구현 중 판정
+
+구현을 서브에이전트에게 맡기는 동안 컨트롤러 세션이 오너 대신 정한 것이다. 규칙 글을 고친 것(2, 3)은 결과 검토 때 「구현 중 고친 규칙」으로 함께 본다.
+
+| # | 판정 | 근거 | 틀렸을 때 드는 비용 |
+|---|------|------|--------------------|
+| 1 | 작업 9가 `readSession.ts`에 `scanSession`의 `collectUuids` 옵션을 더한다(계획의 파일 목록에 없었다) | 작업 9의 Produces가 이 옵션을 요구한다 | 작업 9의 변경에 파일 하나가 더 들어간다 |
+| 2 | R55를 고쳤다: 기본 사본은 작업 폴더 안의 사본 가운데에서 고르고, 밖 사본은 안에 사본이 없을 때만 고른다 | 작업 폴더 밖 worktree는 잠시 쓰고 지우는 사본이므로, 표시 이름과 분석의 기본 사본을 정하면 안 된다 | 기본 사본을 고를 때 거르기가 한 번 더 들어간다 |
+| 3 | R71과 business-logic-model §2.3을 고쳤다: `old_string`이 빈 수정은 파일을 새로 만든 것으로 재생한다. 내용이 「파일 없음」이거나 빈 글이면 결과는 `new_string`이고, 그 밖에는 모름(`old_string_missing`)이다 | Claude Code의 `Edit`은 `old_string`이 비어 있으면 파일을 만들고, 내용이 있는 파일에는 이 수정을 거부한다 | 드문 수정이 모름이나 「새로 만듦」으로 잘못 보인다 |
+| 4 | 한 user 레코드에 `tool_result` 블록이 여럿이고 `toolUseResult`를 함께 쓰면, 그 `toolUseResult`를 어느 블록에도 붙이지 않고 `originalFile` 예산(R68)도 쓰지 않는다 | 어느 작업의 결과인지 가릴 수 없으므로, 두 번 세거나 다른 작업에 잘못 붙이는 것보다 버리는 편이 안전하다 | 그런 레코드에 있는 본 세션 `Write`가 「새로 만듦」 판정을 잃는다 |
+| 5 | 시각을 읽을 수 없는 체크포인트 백업은 쓰지 않고, 읽기 실패(`unusableBackups`)로도 세지 않는다 | R70·R71의 시각 창에 넣을 수 없다 | 그런 백업이 있는 파일의 수정 전 내용이 `originalFile`이나 모름으로 바뀐다 |
+| 6 | 작업 8의 「빌드된 `server.mjs`에 `diff`가 묶인다」는, 외부 import가 없는지와 `readSession.ts`를 따로 묶었을 때 `diff`가 안에 들어가는지로 대신 확인했다 | `readSession`은 2-3에서 서버 경로에 연결되므로(business-logic-model 통합 지점 표), 2-2의 `server.mjs`에는 아직 `diff` 코드가 없다. 빌드 설정에는 외부로 빼는 의존성이 없다 | 2-3에서 `readSession`을 연결할 때 번들을 한 번 더 확인해야 한다 |
 
 ## 독립 리뷰
 
@@ -176,3 +189,4 @@ stage: 2-2-session-reader
 - 2026-12-11 작업 1~4 구현과 작업별 독립 리뷰(sonnet) 통과: 2-1에서 미룬 항목, 경로·git·레포 키, 예제 레포와 레포 찾기, 작업 폴더 등록과 API. 리뷰 중 R55를 고침(기본 사본은 작업 폴더 안의 사본에서 고른다) (35ebeaf, 1a2f59b, a9ce3cd, ba95242, 3b8d545) / 다음: 작업 5
 - 2026-12-11 작업 5~6 구현과 작업별 독립 리뷰(sonnet) 통과: 줄 읽기·레코드 분류·세션 요약, 세션 색인과 세션 목록 API. 작업 5는 수정 1회(R61의 시작·끝 시각을 모든 레코드에서 읽음) (63a1c00, 5adb500, c390245) / 다음: 작업 7
 - 2026-12-11 작업 7~8 구현과 작업별 독립 리뷰 통과: 세션 읽기(지시·작업·서브에이전트), 파일 수정의 수정 전·뒤 내용과 diff(구현 opus, 리뷰 opus). 구현 중 R71을 고침(old_string이 빈 수정은 파일을 새로 만든 것) (85a9bd2, 630dd0f, 828a5ec, e526613) / 다음: 작업 9
+- 2026-12-11 작업 9~10 구현과 작업별 독립 리뷰 통과(작업 9는 수정 1회). 전체 검사 통과(367개 통과, 1개 건너뜀), Build Spec IMPLEMENTED, 「구현 중 판정」 표 추가 (babefb2, c126439) / 다음: 최종 전체 리뷰

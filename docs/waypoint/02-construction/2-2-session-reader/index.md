@@ -1,7 +1,7 @@
 ---
 build-spec: 2-2-session-reader
 stage: 02-construction/2-2-session-reader
-status: READY
+status: IMPLEMENTED
 depth: standard
 updated: 2026-12-11
 ---
@@ -125,14 +125,14 @@ updated: 2026-12-11
 - [x] 작업 6: 세션 색인과 세션 목록 API
 - [x] 작업 7: 세션 읽기(사용자 지시, 작업, 서브에이전트)
 - [x] 작업 8: 파일 수정(수정 전·뒤 내용, diff)
-- [ ] 작업 9: SDK 대조 검사 스크립트
-- [ ] 작업 10: 전체 검사와 문서 정리
+- [x] 작업 9: SDK 대조 검사 스크립트
+- [x] 작업 10: 전체 검사와 문서 정리
 
 ## §5. 검증 계획
 
-- [ ] `scripts/check`가 통과한다(타입 검사, `vitest run`, 빌드, `claude plugin validate`).
-- [ ] PR 브랜치에 base merge 커밋이 없다: `git log --merges origin/main..HEAD`가 비어 있다.
-- [ ] 단위·통합 테스트: business-rules의 규칙마다 plan.md의 테스트가 있다. 세션 읽기 테스트는 테스트 HOME 안에 직접 만든 세션 기록만 쓰고, 진짜 `~/.claude`를 읽지 않는다(R80).
+- [x] `scripts/check`가 통과한다(타입 검사, `vitest run`, 빌드, `claude plugin validate`).
+- [x] PR 브랜치에 base merge 커밋이 없다: `git log --merges origin/main..HEAD`가 비어 있다.
+- [x] 단위·통합 테스트: business-rules의 규칙마다 plan.md의 테스트가 있다. 세션 읽기 테스트는 테스트 HOME 안에 직접 만든 세션 기록만 쓰고, 진짜 `~/.claude`를 읽지 않는다(R80).
 - [ ] 오너 단계(결과 검토 때, 실제 HOME에서):
   1. 레포에서 `pnpm install`을 실행한다(SDK 개발 의존성이 깔린다).
   2. `pnpm crosscheck --workspace <작업 폴더로 쓸 상위 폴더>`를 실행한다. 통과 기준: 세션 수, 사용자 지시·작업·파일 수정 수, 모르는 레코드 종류가 출력되고, SDK와 다른 점이 있으면 종류별 개수로 나온다. 결과는 채팅으로만 알려 주고 레포에 남기지 않는다.
