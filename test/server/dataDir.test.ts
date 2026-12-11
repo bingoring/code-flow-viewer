@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { chmodSync, readFileSync, statSync } from "node:fs";
+import { chmodSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { scratch } from "../helpers/scratch";
 import { dataDirPaths, ensureDataDir } from "../../src/server/dataDir";
 
@@ -25,5 +25,13 @@ describe("dataDir", () => {
     chmodSync(d.root, 0o755);
     ensureDataDir(d);
     expect(mode(d.root)).toBe(0o700);
+  });
+
+  it("2-1 follow-up: ensureDataDir keeps existing workspaces content", () => {
+    const d = dataDirPaths(s.dir("cfv-dd-"));
+    ensureDataDir(d);
+    writeFileSync(d.workspaces, "/a\n/b\n");
+    ensureDataDir(d);
+    expect(readFileSync(d.workspaces, "utf8")).toBe("/a\n/b\n");
   });
 });

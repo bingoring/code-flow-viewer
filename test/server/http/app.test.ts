@@ -3,9 +3,8 @@ import { describe, it, expect, beforeEach, vi } from "vitest";
 import { buildApp, type AppDeps } from "../../../src/server/http/app";
 import { OpenTokens, WebSessions } from "../../../src/server/http/openTokens";
 import { ProbeBusyError } from "../../../src/server/analyzer/probe";
+import { HOST, KEY, login, ORIGIN, PORT } from "../../helpers/appSession";
 
-const PORT = 47310; const KEY = "k".repeat(43); const HOST = { host: `127.0.0.1:${PORT}` };
-const ORIGIN = `http://127.0.0.1:${PORT}`;
 const probeResult = { startedAt: "s", finishedAt: "f", claudePath: "/c", claudeVersion: "2.1.330", outcome: "ok" as const, detail: null, durationMs: 1, toolCalls: 2 };
 let deps: AppDeps; let logs: string[];
 
@@ -19,12 +18,6 @@ beforeEach(() => {
     probe: { run: vi.fn(async () => probeResult) }, onStopRequested: vi.fn(), log: (l) => logs.push(l),
   };
 });
-
-async function login(app: ReturnType<typeof buildApp>) {
-  const url = new URL((await app.inject({ method: "POST", url: "/cli/open-token", headers: { ...HOST, "x-cfv-key": KEY } })).json().url);
-  const res = await app.inject({ method: "GET", url: `/open${url.search}`, headers: HOST });
-  return { res, token: url.searchParams.get("token")!, cookie: String(res.headers["set-cookie"]).split(";")[0]! };
-}
 
 describe("buildApp", () => {
   it("R14 rejects foreign Host on every route", async () => {
