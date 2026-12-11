@@ -13,6 +13,8 @@ import { currentSchemaVersion, migrate, openDatabase } from "./store/db";
 import { countSessionStartEvents } from "./store/sessionStartEvents";
 import { errorCode } from "./cli/errors";
 import { WorkspaceRegistry } from "./workspaces/registry";
+import { sessionsLister } from "./sessions/listSessions";
+import { SessionIndex } from "./sessions/sessionIndex";
 
 export interface ServeOptions {
   home: string;
@@ -122,7 +124,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
       probe,
       onStopRequested: () => void stop("stop request"),
       log,
-      workspaces: { registry, log },
+      workspaces: { registry, log, sessions: sessionsLister({ home: opts.home, db, registry, index: new SessionIndex(db) }) },
     });
 
     // R8: preferred port first, then any free port.

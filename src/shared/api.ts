@@ -116,3 +116,9 @@ export interface SessionSummary {
   unknownRecords: number;
   badLines: number;
 }
+
+// GET /api/workspaces/:id/sessions (R64): the summaries without the file path.
+export interface SessionListResponse {
+  sessions: Omit<SessionSummary, "file">[];
+  skippedFiles: number;
+}

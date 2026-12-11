@@ -1,15 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
+import { enc } from "../../src/server/sessions/projects";
+
+export { enc };
 
 // Builds invented Claude Code session files inside a test HOME only (R80).
 // Layout: <home>/.claude/projects/<enc(cwd)>/<sessionId>.jsonl, subagents under
 // <sessionId>/subagents/agent-<id>.jsonl (+ .meta.json), backups under <home>/.claude/file-history/<sessionId>/.
-
-/** The project folder name Claude Code uses for a working folder (non-alphanumerics become "-"). */
-export function enc(cwd: string): string {
-  return cwd.replace(/[^A-Za-z0-9]/g, "-");
-}
 
 export interface SessionBuilderOptions {
   home: string;

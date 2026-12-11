@@ -10,8 +10,14 @@ import { OpenTokens, WebSessions } from "../../../src/server/http/openTokens";
 import { dataDirPaths, ensureDataDir } from "../../../src/server/dataDir";
 import { migrate, openDatabase } from "../../../src/server/store/db";
 import { WorkspaceRegistry } from "../../../src/server/workspaces/registry";
+import { sessionsLister } from "../../../src/server/sessions/listSessions";
+import { SessionIndex } from "../../../src/server/sessions/sessionIndex";
+import { SessionBuilder } from "../../helpers/sessionBuilder";
+import { execFileSync } from "node:child_process";
 
 const s = scratch();
+const git = (cwd: string, ...a: string[]): string =>
+  execFileSync("git", a, { cwd, env: { ...t.env, GIT_CONFIG_GLOBAL: "/dev/null" }, encoding: "utf8", stdio: "pipe" });
 let t: TestHome;
 afterEach(() => { t?.cleanup(); s.cleanup(); });
 
@@ -28,7 +34,11 @@ async function setup(registryOverride?: (real: WorkspaceRegistry) => unknown) {
     health: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", pid: 1, port: PORT, startedAt: "s", busy: false }),
     status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 2, sessionStartEvents: 0, probeRunning: false, lastProbe: null }),
     assets: new Map(), probe: { run: async () => { throw new Error("unused"); } }, onStopRequested: () => {}, log: (l) => logs.push(l),
-    workspaces: { registry: (registryOverride ? registryOverride(registry) : registry) as WorkspaceRegistry, log: (l) => logs.push(l) },
+    workspaces: {
+      registry: (registryOverride ? registryOverride(registry) : registry) as WorkspaceRegistry,
+      log: (l) => logs.push(l),
+      sessions: sessionsLister({ home: t.home, db, registry, index: new SessionIndex(db) }),
+    },
   };
   const app = buildApp(deps);
   const { cookie } = await login(app);
@@ -108,5 +118,36 @@ describe("workspace routes", () => {
     expect(all).toContain("/api/workspaces");
     expect(all).toContain("EBOOM");
     expect(all).not.toContain("secret detail");
+  });
+
+  it("R64: GET /api/workspaces/:id/sessions returns summaries without file and skippedFiles", async () => {
+    const { post, get, base } = await setup();
+    const root = join(base, "ws");
+    materializeShop(root, t.env);
+    await post("/api/workspaces", { path: root });
+    const b = new SessionBuilder({ home: t.home, cwd: join(root, "example-api") }).user("hello");
+    b.write();
+    const res = await get("/api/workspaces/1/sessions");
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.skippedFiles).toBe(0);
+    expect(body.sessions).toHaveLength(1);
+    expect(body.sessions[0]).toMatchObject({ id: b.sessionId, title: "hello", instructionCount: 1 });
+    expect(body.sessions[0]).not.toHaveProperty("file");
+    expect((await get("/api/workspaces/9/sessions")).statusCode).toBe(404);
+    expect((await get("/api/workspaces/x/sessions")).statusCode).toBe(400);
+  });
+
+  it("R56/R63: GET /api/workspaces/:id/sessions lists a session started in a worktree created outside the root after registration", async () => {
+    const { post, get, base } = await setup();
+    const root = join(base, "ws");
+    const shop = materializeShop(root, t.env);
+    await post("/api/workspaces", { path: root });
+    const wt = join(s.realDir("cfv-routes-out-"), "shop-wt");
+    git(shop.api, "worktree", "add", wt, "-b", "late");
+    const b = new SessionBuilder({ home: t.home, cwd: wt }).user("in the worktree");
+    b.write();
+    const res = await get("/api/workspaces/1/sessions");
+    expect(res.json().sessions.map((x: { id: string }) => x.id)).toEqual([b.sessionId]);
   });
 });

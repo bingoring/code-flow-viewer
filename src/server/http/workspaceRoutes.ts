@@ -1,12 +1,13 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import type { RegisterWorkspaceResponse, WorkspaceListResponse, WorkspaceReposResponse, WorkspaceScanResponse } from "../../shared/api";
+import type { RegisterWorkspaceResponse, SessionListResponse, SessionSummary, Workspace, WorkspaceListResponse, WorkspaceReposResponse, WorkspaceScanResponse } from "../../shared/api";
 import { errorCode } from "../cli/errors";
 import type { WorkspaceRegistry } from "../workspaces/registry";
 
 export interface WorkspaceRouteDeps {
   registry: WorkspaceRegistry;
   log: (line: string) => void;
+  sessions: (workspace: Workspace) => Promise<{ sessions: SessionSummary[]; skippedFiles: number }>;
 }
 
 const RegisterBody = z.object({ path: z.string() }).strict();
@@ -14,7 +15,7 @@ const ID = /^[1-9][0-9]{0,15}$/;
 
 /** R77, R78. */
 export function registerWorkspaceRoutes(app: FastifyInstance, deps: WorkspaceRouteDeps): void {
-  const { registry, log } = deps;
+  const { registry, log, sessions } = deps;
 
   // R78: an unexpected error is a fixed 500; the log has only the path and the error code.
   const guarded =
@@ -67,6 +68,17 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: WorkspaceRou
     const repos = registry.repos(id);
     if (!repos) return notFound(reply);
     const res: WorkspaceReposResponse = { repos };
+    return res;
+  }));
+
+  // R64: the summaries without `file`, and the number of skipped files.
+  app.get("/api/workspaces/:id/sessions", guarded(async (request, reply) => {
+    const id = idOf(request, reply);
+    if (id === null) return reply;
+    const ws = registry.list().find((w) => w.id === id);
+    if (!ws) return notFound(reply);
+    const { sessions: found, skippedFiles } = await sessions(ws);
+    const res: SessionListResponse = { sessions: found.map(({ file: _file, ...rest }) => rest), skippedFiles };
     return res;
   }));
 }
