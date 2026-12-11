@@ -107,4 +107,16 @@ describe("listSessions", () => {
     expect(r.sessions.map((x) => x.id)).toEqual([b.sessionId, ...tied]);
     expect(r.skippedFiles).toBe(0);
   });
+
+  it("R63: endedAt is ordered by time, not by text (…00.500Z ended after …00Z)", async () => {
+    const { db } = setup();
+    const at = (timestamp: string, content: string) => ({ type: "user", timestamp, message: { role: "user", content } });
+    const whole = new SessionBuilder({ home: t.home, cwd: "/w/root", sessionId: "00000000-0000-4000-8000-000000000001" });
+    whole.record(at("2026-03-01T00:00:00Z", "whole second"));
+    const half = new SessionBuilder({ home: t.home, cwd: "/w/root", sessionId: "00000000-0000-4000-8000-000000000002" });
+    half.record(at("2026-03-01T00:00:00.500Z", "half a second later"));
+    for (const x of [whole, half]) x.write();
+    const r = await list(db, [{ path: "/w/root", workspaceId: 1 }]);
+    expect(r.sessions.map((x) => x.id)).toEqual([half.sessionId, whole.sessionId]);
+  });
 });

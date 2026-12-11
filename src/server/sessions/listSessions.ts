@@ -31,11 +31,17 @@ export async function listSessions(opts: ListSessionsOptions): Promise<{ session
   const sessions = summaries
     .filter((s) => s.startedAt !== null && s.cwds.length > 0 && ownerOf(s.cwds[0]!, opts.owners) === opts.workspaceId)
     .sort((a, b) => {
-      const ea = a.endedAt ?? "";
-      const eb = b.endedAt ?? "";
+      const ea = endedMs(a);
+      const eb = endedMs(b);
       return ea === eb ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : ea < eb ? 1 : -1;
     });
   return { sessions, skippedFiles };
+}
+
+// R63: newest end first, compared as times (timestamps may differ in fraction digits); no or an unreadable time last.
+function endedMs(s: SessionSummary): number {
+  const ms = s.endedAt === null ? NaN : Date.parse(s.endedAt);
+  return Number.isNaN(ms) ? -Infinity : ms;
 }
 
 /** The `sessions` dependency of the workspace routes: refresh outside copies (R56), then list. */
