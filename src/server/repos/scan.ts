@@ -81,16 +81,20 @@ export function parseWorktreeList(stdout: string): string[] {
   return out;
 }
 
-/** R53: checkout when --git-dir equals --git-common-dir, else worktree; branch from symbolic-ref (null when detached). */
-async function copyInfoAt(path: string, env: NodeJS.ProcessEnv): Promise<RepoCopyInfo | null> {
+/** R53: --git-dir and --git-common-dir as real paths; null when git fails. */
+async function gitDirsAt(path: string, env: NodeJS.ProcessEnv): Promise<{ gitDir: string; common: string } | null> {
   const dirs = await runGit(path, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], { env });
   if (!dirs.ok) return null;
   const [gitDir, common] = dirs.stdout.split("\n");
   if (!gitDir || !common) return null;
-  const same = (await realPathOrSelf(gitDir)) === (await realPathOrSelf(common));
+  return { gitDir: await realPathOrSelf(gitDir), common: await realPathOrSelf(common) };
+}
+
+/** R53: checkout when --git-dir equals --git-common-dir, else worktree; branch from symbolic-ref (null when detached). */
+async function copyInfoAt(path: string, dirs: { gitDir: string; common: string }, env: NodeJS.ProcessEnv): Promise<RepoCopyInfo> {
   const br = await runGit(path, ["symbolic-ref", "--quiet", "--short", "HEAD"], { env });
   const branch = br.ok ? br.stdout.replace(/\n$/, "") || null : null;
-  return { path, kind: same ? "checkout" : "worktree", branch };
+  return { path, kind: dirs.gitDir === dirs.common ? "checkout" : "worktree", branch };
 }
 
 /** R52~R55: finds the repos below a workspace root and groups their copies by repo key. Calls git one repo at a time. */
@@ -122,15 +126,15 @@ export async function scanWorkspace(root: string, env: NodeJS.ProcessEnv, opts: 
       skipped.push({ path: dir, reason: k.reason });
       continue;
     }
-    const info = await copyInfoAt(real, env);
-    if (!info) {
+    const own = await gitDirsAt(real, env);
+    if (!own) {
       skipped.push({ path: dir, reason: "git_failed" });
       continue;
     }
     seen.add(real);
     const copies = byKey.get(k.key) ?? new Map<string, RepoCopyInfo>();
     byKey.set(k.key, copies);
-    copies.set(real, info);
+    copies.set(real, await copyInfoAt(real, own, env));
 
     const list = await runGit(real, ["worktree", "list", "--porcelain"], { env });
     if (!list.ok) {
@@ -148,13 +152,16 @@ export async function scanWorkspace(root: string, env: NodeJS.ProcessEnv, opts: 
       // A repo made with --separate-git-dir lists its git dir as the main worktree; that folder has no top level, so it is not a copy.
       const wtTop = await runGit(wtReal, ["rev-parse", "--show-toplevel"], { env });
       if (!wtTop.ok || (await realPathOrSelf(wtTop.stdout.replace(/\n$/, ""))) !== wtReal) continue;
-      const wtInfo = await copyInfoAt(wtReal, env);
-      if (!wtInfo) {
+      const wtDirs = await gitDirsAt(wtReal, env);
+      if (!wtDirs) {
         skipped.push({ path: wt, reason: "git_failed" });
         continue;
       }
+      // R53: a deleted worktree's folder reused by another repo is still listed. It is not a copy and
+      // is not marked seen, so the walk can still take it as its own candidate.
+      if (wtDirs.common !== own.common) continue;
       seen.add(wtReal);
-      copies.set(wtReal, wtInfo);
+      copies.set(wtReal, await copyInfoAt(wtReal, wtDirs, env));
     }
   }
 

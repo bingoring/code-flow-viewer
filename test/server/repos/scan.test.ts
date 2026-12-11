@@ -1,11 +1,11 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, realpathSync, symlinkSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
 import { scratch } from "../../helpers/scratch";
 import { makeGitRepo, materializeShop } from "../../helpers/exampleRepos";
-import { chooseDefaultCopy, scanWorkspace } from "../../../src/server/repos/scan";
+import { chooseDefaultCopy, parseWorktreeList, scanWorkspace } from "../../../src/server/repos/scan";
 
 let t: TestHome;
 const s = scratch();
@@ -63,6 +63,58 @@ describe("scanWorkspace", () => {
     const r = await scanWorkspace(root, t.env);
     expect(r.repos).toHaveLength(3);
     expect(r.repos.find((x) => x.copies.some((c) => c.path === shop.api))!.copies).toHaveLength(2);
+  });
+
+  it("R53: a deleted worktree's folder reused by another repo is not a copy; inside the root it is its own repo", async () => {
+    const { root, outside } = setup();
+    const a = join(root, "a");
+    repo(a);
+    const inside = join(root, "x", "b"); // deeper than a, so a and its worktree list come first in the walk
+    const out = join(outside, "c");
+    git(a, "worktree", "add", inside, "-b", "f1");
+    git(a, "worktree", "add", out, "-b", "f2");
+    for (const p of [inside, out]) {
+      rmSync(p, { recursive: true, force: true });
+      repo(p);
+    }
+    const listed = git(a, "worktree", "list", "--porcelain");
+    expect(listed).toContain(`worktree ${inside}\n`); // git still lists both entries (not prunable)
+    expect(listed).toContain(`worktree ${out}\n`);
+    const r = await scanWorkspace(root, t.env);
+    expect(r.repos.map((x) => [x.displayName, x.copies.map((c) => [c.path, c.kind])])).toEqual([
+      ["a", [[a, "checkout"]]],
+      ["b", [[inside, "checkout"]]],
+    ]);
+    expect(r.skipped).toEqual([]);
+  });
+
+  it("R53: parseWorktreeList leaves out bare and prunable entries", () => {
+    const out = [
+      "worktree /r/main\nHEAD 1111\nbranch refs/heads/main\n",
+      "worktree /r/bare.git\nbare\n",
+      "worktree /r/gone\nHEAD 2222\ndetached\nprunable gitdir file points to non-existent location\n",
+      "worktree /r/gone2\nHEAD 3333\nbranch refs/heads/x\nprunable\n",
+      "worktree /r/live\nHEAD 4444\nbranch refs/heads/y\nlocked in use\n",
+    ].join("\n");
+    expect(parseWorktreeList(out)).toEqual(["/r/main", "/r/live"]);
+    expect(parseWorktreeList("")).toEqual([]);
+  });
+
+  it("R53: a folder whose top level is a parent repo is skipped as not_toplevel; a broken .git file is git_failed", async () => {
+    const { root: base } = setup();
+    const outer = join(base, "outer");
+    mkdirSync(outer);
+    git(outer, "init", "-q", "-b", "main");
+    const root = join(outer, "ws");
+    mkdirSync(join(root, "z", ".git"), { recursive: true }); // not a git dir: git finds the outer repo
+    mkdirSync(join(root, "y"), { recursive: true });
+    writeFileSync(join(root, "y", ".git"), "nonsense"); // invalid gitfile format
+    const r = await scanWorkspace(root, t.env);
+    expect(r.repos).toEqual([]);
+    expect([...r.skipped].sort((p, q) => (p.path < q.path ? -1 : 1))).toEqual([
+      { path: join(root, "y"), reason: "git_failed" },
+      { path: join(root, "z"), reason: "not_toplevel" },
+    ]);
   });
 
   it("R52: dot folders, node_modules, symlinks and repos deeper than 4 are not found", async () => {

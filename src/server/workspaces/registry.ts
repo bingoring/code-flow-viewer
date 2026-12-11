@@ -4,8 +4,8 @@ import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { ScanResult, Workspace, WorkspaceListItem } from "../../shared/api";
 import type { DataDir } from "../dataDir";
-import { runGit } from "../git/git";
-import { isInsideOrEqual, normalizeRoot, pathsOverlap } from "../paths";
+import { runGit, type GitResult } from "../git/git";
+import { isInsideOrEqual, normalizeRoot, pathsOverlap, realPathOrSelf } from "../paths";
 import { parseWorktreeList, scanWorkspace } from "../repos/scan";
 import {
   getWorkspace,
@@ -158,7 +158,11 @@ export class WorkspaceRegistry {
     return out;
   }
 
-  /** R56: adds worktrees made outside the root since the last look. Failed repos are skipped; 2 s per call, 3 s in all, once per 10 s per workspace. */
+  /**
+   * R56: adds worktrees made outside the root since the last look. A new one is added only when its
+   * top level is its own folder and its common git dir is the default copy's (R53). Failed calls are
+   * skipped; each call gets min(2 s, what is left of 3 s); once per 10 s per workspace.
+   */
   async refreshOutsideCopies(id: number): Promise<void> {
     const ws = getWorkspace(this.db, id);
     if (!ws) return;
@@ -166,11 +170,19 @@ export class WorkspaceRegistry {
     const last = this.lastRefresh.get(id);
     if (last !== undefined && start - last < REFRESH_INTERVAL_MS) return;
     this.lastRefresh.set(id, start);
+    // null once the budget is spent: no call starts after that.
+    const git = async (cwd: string, args: string[]): Promise<GitResult | null> => {
+      const left = REFRESH_BUDGET_MS - (this.now().getTime() - start);
+      if (left <= 0) return null;
+      return this.git(cwd, args, { env: this.env, timeoutMs: Math.min(REFRESH_CALL_MS, left) });
+    };
+    const known = new Set(listOutsideCopies(this.db).filter((c) => c.workspaceId === id).map((c) => c.path));
     const found = new Set<string>();
-    for (const repo of listRepos(this.db, id)) {
-      if (this.now().getTime() - start >= REFRESH_BUDGET_MS) break;
-      const r = await this.git(repo.defaultCopyPath, ["worktree", "list", "--porcelain"], { env: this.env, timeoutMs: REFRESH_CALL_MS });
+    repos: for (const repo of listRepos(this.db, id)) {
+      const r = await git(repo.defaultCopyPath, ["worktree", "list", "--porcelain"]);
+      if (r === null) break;
       if (!r.ok) continue;
+      let common: string | null | undefined; // the default copy's common git dir, asked once when needed
       for (const wt of parseWorktreeList(r.stdout)) {
         let real: string;
         try {
@@ -178,7 +190,25 @@ export class WorkspaceRegistry {
         } catch {
           continue; // the folder is gone
         }
-        if (!isInsideOrEqual(real, ws.root)) found.add(real);
+        if (isInsideOrEqual(real, ws.root)) continue;
+        if (known.has(real)) {
+          found.add(real);
+          continue;
+        }
+        if (common === undefined) {
+          const c = await git(repo.defaultCopyPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+          if (c === null) break repos;
+          const line = c.ok ? c.stdout.split("\n")[0] : "";
+          common = line ? await realPathOrSelf(line) : null;
+        }
+        if (common === null) continue;
+        const check = await git(real, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"]);
+        if (check === null) break repos;
+        if (!check.ok) continue;
+        const [top, wtCommon] = check.stdout.split("\n");
+        if (!top || !wtCommon) continue;
+        if ((await realPathOrSelf(top)) !== real || (await realPathOrSelf(wtCommon)) !== common) continue;
+        found.add(real);
       }
     }
     if (found.size > 0 && getWorkspace(this.db, id)) upsertOutsideCopies(this.db, id, [...found], this.now().toISOString());

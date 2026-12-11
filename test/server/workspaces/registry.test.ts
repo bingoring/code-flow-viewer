@@ -259,4 +259,60 @@ describe("WorkspaceRegistry owners and outside copies", () => {
     await reg.refreshOutsideCopies(id);
     expect(calls.length).toBeGreaterThan(0);
   });
+
+  it("R53/R56: refreshOutsideCopies does not add a deleted outside worktree's folder that another repo now uses", async () => {
+    const { reg, base } = setup();
+    const root = dir(base, "ws");
+    const shop = materializeShop(root, t.env);
+    const id = okOf(await reg.register(root)).workspace.id;
+    const out = s.realDir("cfv-reg-out-");
+    const stale = join(out, "stale");
+    const live = join(out, "live");
+    git(shop.api, "worktree", "add", stale, "-b", "s1");
+    git(shop.api, "worktree", "add", live, "-b", "l1");
+    rmSync(stale, { recursive: true, force: true });
+    makeGitRepo(stale, { "x.txt": "x" }, { env: t.env });
+    expect(git(shop.api, "worktree", "list", "--porcelain")).toContain(`worktree ${stale}\n`);
+    await reg.refreshOutsideCopies(id);
+    const mine = reg.owners().filter((o) => o.workspaceId === id).map((o) => o.path);
+    expect(mine).toContain(live);
+    expect(mine).not.toContain(stale);
+  });
+
+  it("R56: each refreshOutsideCopies git call gets min(2 s, the remaining budget) as its limit, none starts after 3 s, and only checked worktrees are added", async () => {
+    let clock = 0;
+    const calls: { cwd: string; args: string[]; at: number; timeoutMs: number | undefined }[] = [];
+    const out = s.realDir("cfv-reg-out-");
+    const [w1, w2, w3, w4] = ["w1", "w2", "w3", "w4"].map((n) => dir(out, n)) as [string, string, string, string];
+    const fakeGit = async (cwd: string, args: string[], opts: { env: NodeJS.ProcessEnv; timeoutMs?: number }) => {
+      calls.push({ cwd, args, at: clock, timeoutMs: opts.timeoutMs });
+      clock += 700;
+      if (args[0] === "worktree") {
+        return { ok: true as const, stdout: [w1, w2, w3, w4].map((w) => `worktree ${w}\nHEAD 1111\nbranch refs/heads/b\n`).join("\n") };
+      }
+      if (!args.includes("--show-toplevel")) return { ok: true as const, stdout: "/common/repo\n" }; // the default copy's common dir
+      if (cwd === w2) return { ok: true as const, stdout: `${w2}\n/common/other\n` }; // another repo's folder
+      if (cwd === w3) return { ok: true as const, stdout: `${out}\n/common/repo\n` }; // not a top level
+      return { ok: true as const, stdout: `${cwd}\n/common/repo\n` };
+    };
+    const { reg, base } = setup({ git: fakeGit, now: () => new Date(clock) });
+    const root = dir(base, "ws");
+    materializeShop(root, t.env);
+    const id = okOf(await reg.register(root)).workspace.id;
+    clock = 0;
+    await reg.refreshOutsideCopies(id);
+    // 0: worktree list, 700: default copy's common dir, 1400/2100/2800: w1, w2, w3; at 3500 the budget is spent (w4 unchecked)
+    expect(calls.map((c) => [c.at, c.timeoutMs])).toEqual([
+      [0, 2000],
+      [700, 2000],
+      [1400, 1600],
+      [2100, 900],
+      [2800, 200],
+    ]);
+    for (const c of calls) expect(c.timeoutMs!).toBeLessThanOrEqual(Math.min(2000, 3000 - c.at));
+    expect(calls.slice(2).map((c) => c.cwd)).toEqual([w1, w2, w3]);
+    const mine = reg.owners().filter((o) => o.workspaceId === id).map((o) => o.path);
+    expect(mine).toContain(w1);
+    for (const w of [w2, w3, w4]) expect(mine).not.toContain(w);
+  });
 });
