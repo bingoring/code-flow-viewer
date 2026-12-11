@@ -137,6 +137,20 @@ describe("readSession", () => {
     ]);
   });
 
+  it("R66: the same tool_use id in the main session and a subagent is one activity (the first) with the main file's result only", async () => {
+    const t = newHome();
+    const s = new SessionBuilder({ home: t.home, cwd: CWD });
+    s.user("go");
+    const sub = s.subagent("sa");
+    const m = s.toolUse("Bash", { command: "main" }, { timestamp: T(1), result: "missing" });
+    // The subagent file repeats the id with its own ok result.
+    sub.record({ type: "assistant", timestamp: T(2), message: { role: "assistant", content: [{ type: "tool_use", id: m, name: "Bash", input: { command: "again" } }] } });
+    sub.record({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: m, content: "done" }] } });
+    const { file } = s.write();
+    const r = await readSession({ home: t.home, file });
+    expect(r.activities.map((a) => [a.toolUseId, a.actor.kind, a.input, a.result])).toEqual([[m, "main", { command: "main" }, "missing"]]);
+  });
+
   it("R66: inputPreview is the input JSON cut at 200 code points; input keeps the whole object", async () => {
     const t = newHome();
     const s = new SessionBuilder({ home: t.home, cwd: CWD });
