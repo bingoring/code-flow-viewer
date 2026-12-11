@@ -189,6 +189,32 @@ describe("runCrosscheck against the real SDK functions on a test home", () => {
     }
   });
 
+  it("R81/R57: a subagent in a nested workflow folder is in both id sets (same recursive discovery)", async () => {
+    const { t, workspace, sdk, restore } = await setup();
+    try {
+      const b = new SessionBuilder({ home: t.home, cwd: workspace });
+      b.user("with a workflow agent").assistant("ok");
+      const wf = b.subagent("wfagent", {}, { folder: "workflows/run-1" });
+      wf.user("step").assistant("done");
+      b.write();
+      const listed: string[][] = [];
+      const spy: SdkSessions = {
+        ...sdk,
+        listSubagents: async (id, o) => {
+          const ids = await sdk.listSubagents(id, o);
+          listed.push(ids);
+          return ids;
+        },
+      };
+      const report = await runCrosscheck({ home: t.home, workspace, limit: 20, sdk: spy });
+      expect(listed.flat()).toContain("wfagent"); // the SDK searches subfolders
+      expect(report.mismatches.subagent_ids).toEqual([]);
+      expect(hasMismatch(report)).toBe(false);
+    } finally {
+      restore();
+    }
+  });
+
   it("R81: a session the SDK does not find is counted as not_found and makes the run fail", async () => {
     const { t, workspace, restore } = await setup();
     try {

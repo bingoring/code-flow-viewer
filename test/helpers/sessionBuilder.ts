@@ -7,7 +7,7 @@ export { enc };
 
 // Builds invented Claude Code session files inside a test HOME only (R80).
 // Layout: <home>/.claude/projects/<enc(cwd)>/<sessionId>.jsonl, subagents under
-// <sessionId>/subagents/agent-<id>.jsonl (+ .meta.json), backups under <home>/.claude/file-history/<sessionId>/.
+// <sessionId>/subagents/[<folder>/]agent-<id>.jsonl (+ .meta.json), backups under <home>/.claude/file-history/<sessionId>/.
 
 export interface SessionBuilderOptions {
   home: string;
@@ -44,7 +44,12 @@ interface Shared {
 export class SessionBuilder {
   private readonly lines: string[] = [];
   private lastUuid: string | null = null;
-  private readonly subs: { id: string; builder: SessionBuilder; meta: { agentType: string | null; description: string | null } }[] = [];
+  private readonly subs: {
+    id: string;
+    builder: SessionBuilder;
+    meta: { agentType: string | null; description: string | null };
+    folder: string;
+  }[] = [];
   private readonly backups: { name: string; content: string }[] = [];
   private readonly shared: Shared;
   private readonly agentId: string | null;
@@ -186,13 +191,21 @@ export class SessionBuilder {
     return this;
   }
 
-  /** A subagent transcript builder; its file is written together with the main one. */
-  subagent(id: string, meta: { agentType?: string; description?: string } = {}): SessionBuilder {
+  /**
+   * A subagent transcript builder; its file is written together with the main one. `folder` puts it
+   * in a subfolder of subagents/ (e.g. "workflows/run-1", like the agents a workflow starts).
+   */
+  subagent(id: string, meta: { agentType?: string; description?: string } = {}, opts: { folder?: string } = {}): SessionBuilder {
     const sub = new SessionBuilder(
       { home: this.shared.home, cwd: this.shared.cwd, projectDir: this.projectDir },
       { shared: this.shared, agentId: id },
     );
-    this.subs.push({ id, builder: sub, meta: { agentType: meta.agentType ?? null, description: meta.description ?? null } });
+    this.subs.push({
+      id,
+      builder: sub,
+      meta: { agentType: meta.agentType ?? null, description: meta.description ?? null },
+      folder: opts.folder ?? "",
+    });
     return sub;
   }
 
@@ -213,7 +226,7 @@ export class SessionBuilder {
     };
     put(file, this.content());
     for (const sub of this.subs) {
-      const base = join(dir, this.sessionId, "subagents", `agent-${sub.id}`);
+      const base = join(dir, this.sessionId, "subagents", ...sub.folder.split("/").filter((p) => p !== ""), `agent-${sub.id}`);
       put(`${base}.jsonl`, sub.builder.content());
       put(`${base}.meta.json`, JSON.stringify(sub.meta));
     }

@@ -193,6 +193,23 @@ describe("readSession", () => {
     expect(actors).toContainEqual({ kind: "subagent", agentId: "b1", agentType: null, description: null });
   });
 
+  it("R57/R67: a subagent only in a nested workflow folder is read with its meta, and its activities appear", async () => {
+    const t = newHome();
+    const s = new SessionBuilder({ home: t.home, cwd: CWD });
+    s.user("go");
+    const wf = s.subagent("wf1", { agentType: "Explore", description: "look around" }, { folder: "workflows/run-1" });
+    wf.user("workflow step");
+    wf.toolUse("Bash", { command: "nested" });
+    const { file } = s.write();
+    const r = await readSession({ home: t.home, file });
+    expect(r.summary.hasSubagents).toBe(true);
+    expect(r.info.subagentFiles).toBe(1);
+    expect(r.instructions).toHaveLength(1);
+    expect(r.activities.map((a) => [a.actor, (a.input as { command: string }).command])).toEqual([
+      [{ kind: "subagent", agentId: "wf1", agentType: "Explore", description: "look around" }, "nested"],
+    ]);
+  });
+
   it("R68: originalFile is kept up to the budget; the rest is dropped and counted", async () => {
     const t = newHome();
     const s = new SessionBuilder({ home: t.home, cwd: CWD });
