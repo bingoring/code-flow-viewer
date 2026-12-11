@@ -176,6 +176,19 @@ describe("SessionIndex", () => {
     expect((db.prepare("SELECT summary_version AS v FROM session_index").get() as { v: number }).v).toBe(SUMMARY_VERSION);
   });
 
+  it("R62/R65: a row stored by summary version 1 (marker replies counted as instructions) is read again from zero", async () => {
+    const { db, index, calls } = setup();
+    const b = new SessionBuilder({ home: t.home, cwd: CWD }).user("real").user("[Request interrupted by user]").user("second");
+    const w = sessionIn(b);
+    await index.refresh([w.projectDir]);
+    // What version 1 stored for this file: the marker reply counted as an instruction.
+    const old = JSON.parse((db.prepare("SELECT state_json AS j FROM session_index").get() as { j: string }).j);
+    db.prepare("UPDATE session_index SET summary_version = 1, state_json = ?").run(JSON.stringify({ ...old, instructionCount: 3 }));
+    const r = await index.refresh([w.projectDir]);
+    expect(calls.map((c) => c.offset)).toEqual([0, 0]);
+    expect(r.summaries[0]!.instructionCount).toBe(2);
+  });
+
   it("R62: rows are written in batches of batchSize", async () => {
     const sizes: number[] = [];
     const { index } = setup({ batchSize: 2, writeBatch: (_db, rows) => void sizes.push(rows.length) });

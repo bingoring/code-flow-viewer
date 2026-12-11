@@ -114,6 +114,38 @@ function isObject(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 
+// R65: the replies Claude Code inserts as user records (interruptions, cancelled or skipped tool
+// calls). Copied verbatim and in order from the marker list of Agent SDK 0.3.337 sdk.mjs, which
+// uses it for the same decision.
+export const MARKER_TEXTS: readonly string[] = [
+  "[Request interrupted by user]",
+  "[Request interrupted: the session ended before this agent finished. Nobody asked it to stop.]",
+  "[This turn ended before it finished.]",
+  "[Agent call interrupted: the process running this conversation stopped before this agent finished, so it returned no result. Nobody asked it to stop.]",
+  "[Request interrupted by user for tool use]",
+  "[Tool call did not complete: the turn was ended to deliver the message that follows. Nothing refused it; re-run it if still needed.]",
+  "[Tool call interrupted: the session ended before this call's result was recorded, so its outcome is unknown. Check whether it took effect before relying on it or running it again.]",
+  "[Tool call result not in this copy: this session was copied from another session before that session recorded this call's result. The call may have finished there, may still be running there, or may never have run. Check whether it took effect before relying on it or running it again.]",
+  "The user doesn't want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed.",
+  "[Tool call skipped: the turn was stopped before this call ran, by the check whose denial is on another call in this batch. Nothing refused this call and it had no effects; re-run it if still needed.]",
+  "[Tool call skipped: the turn ended to deliver the message that follows before this call ran. Nothing refused it; re-run it if still needed.]",
+];
+
+const startsWithMarker = (s: unknown): boolean => typeof s === "string" && MARKER_TEXTS.some((m) => s.startsWith(m));
+
+// R65: a marker reply is a string content starting with a marker, or a non-empty block list whose
+// every block is a text block starting with a marker or an is_error tool_result whose string
+// content starts with one (the SDK's check, without trimming).
+function isMarkerReply(content: unknown): boolean {
+  if (typeof content === "string") return startsWithMarker(content);
+  if (!Array.isArray(content) || content.length === 0) return false;
+  return content.every((b: unknown) => {
+    if (!isObject(b)) return false;
+    if (b.type === "text") return startsWithMarker(b.text);
+    return b.type === "tool_result" && b.is_error === true && startsWithMarker(b.content);
+  });
+}
+
 export function instructionOf(r: Record<string, unknown>, lastSeenAt: string | null): Instruction | null {
   if (r.type === "user") return userInstruction(r, lastSeenAt);
   if (r.type === "attachment") return queuedInstruction(r, lastSeenAt);
@@ -125,6 +157,7 @@ function userInstruction(r: Record<string, unknown>, lastSeenAt: string | null):
   const message = r.message;
   if (!isObject(message)) return null;
   const content = message.content;
+  if (isMarkerReply(content)) return null;
   let text = "";
   let hasImage = false;
   if (typeof content === "string") {

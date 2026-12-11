@@ -4,7 +4,7 @@ import { classifyRecord, cutCodePoints, instructionOf, readTimestamp, UnknownCou
 
 // Version of the SummaryState format. Raise it whenever the format or the rules of
 // R59, R61 and R65 change, so cached states are read again from the start (R62).
-export const SUMMARY_VERSION = 1;
+export const SUMMARY_VERSION = 2;
 
 export type SummaryState = Omit<SessionSummary, "id" | "file" | "hasSubagents" | "sizeBytes"> & {
   customTitle: string | null;

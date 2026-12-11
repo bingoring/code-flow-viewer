@@ -38,6 +38,30 @@ describe("readSession", () => {
     expect(r.fileEdits).toEqual([]);
   });
 
+  it("R65: Claude Code marker replies are not instructions; numbering and instructionIndex skip them", async () => {
+    const t = newHome();
+    const s = new SessionBuilder({ home: t.home, cwd: CWD });
+    s.record({ type: "user", timestamp: T(1), message: { role: "user", content: "real" } });
+    s.toolUse("Bash", { command: "one" }, { timestamp: T(2) });
+    s.record({ type: "user", timestamp: T(3), message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user]" }] } });
+    s.record({
+      type: "user",
+      timestamp: T(4),
+      message: { role: "user", content: [{ type: "text", text: "[Request interrupted by user for tool use]" }] },
+    });
+    s.toolUse("Bash", { command: "after-marker" }, { timestamp: T(5) });
+    s.record({ type: "user", timestamp: T(6), message: { role: "user", content: "second" } });
+    s.toolUse("Bash", { command: "after-second" }, { timestamp: T(7) });
+    const { file } = s.write();
+    const r = await readSession({ home: t.home, file });
+    expect(r.instructions.map((i) => [i.index, i.text])).toEqual([
+      [1, "real"],
+      [2, "second"],
+    ]);
+    expect(r.summary.instructionCount).toBe(2);
+    expect(r.activities.map((a) => a.instructionIndex)).toEqual([1, 1, 2]);
+  });
+
   it("R66: main and subagent activities merge by time; ties go main, then agent id, then line and block order", async () => {
     const t = newHome();
     const s = new SessionBuilder({ home: t.home, cwd: CWD });

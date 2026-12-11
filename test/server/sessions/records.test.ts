@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyRecord, instructionOf, UnknownCounter } from "../../../src/server/sessions/records";
+import { classifyRecord, instructionOf, MARKER_TEXTS, UnknownCounter } from "../../../src/server/sessions/records";
 
 describe("classifyRecord", () => {
   it("R59: consumed, ignored and unknown record classes", () => {
@@ -103,5 +103,47 @@ describe("instructionOf", () => {
     const long = "가".repeat(100);
     expect(instructionOf(user(long), null)).toMatchObject({ source: "user", text: long });
     expect(instructionOf(queued({ prompt: "q" }), null)).toMatchObject({ source: "queued", text: "q", preview: "q" });
+  });
+
+  it("R65: the marker list is the 11 texts of Agent SDK 0.3.337, in order", () => {
+    expect(MARKER_TEXTS).toHaveLength(11);
+    expect(MARKER_TEXTS[0]).toBe("[Request interrupted by user]");
+    expect(MARKER_TEXTS[4]).toBe("[Request interrupted by user for tool use]");
+    expect(MARKER_TEXTS[8]).toBe(
+      "The user doesn't want to take this action right now. STOP what you are doing and wait for the user to tell you how to proceed.",
+    );
+  });
+
+  it("R65: a string content that starts with a marker is a marker reply, not an instruction", () => {
+    for (const m of MARKER_TEXTS) {
+      expect(instructionOf(user(m), null)).toBeNull();
+      expect(instructionOf(user(`${m} and more`), null)).toBeNull();
+    }
+    // startsWith without trimming, as the SDK does
+    expect(instructionOf(user(` ${MARKER_TEXTS[0]}`), null)?.preview).toBe(MARKER_TEXTS[0]);
+  });
+
+  it("R65: text blocks that all start with a marker are a marker reply", () => {
+    expect(instructionOf(user([{ type: "text", text: "[Request interrupted by user]" }]), null)).toBeNull();
+    expect(
+      instructionOf(
+        user([
+          { type: "text", text: "[Request interrupted by user for tool use]" },
+          { type: "text", text: "[This turn ended before it finished.]" },
+        ]),
+        null,
+      ),
+    ).toBeNull();
+  });
+
+  it("R65: a marker text block mixed with real text or an image stays an instruction", () => {
+    const mixed = instructionOf(user([{ type: "text", text: "[Request interrupted by user]" }, { type: "text", text: "real" }]), null);
+    expect(mixed).toMatchObject({ source: "user", text: "[Request interrupted by user]\nreal" });
+    const withImage = instructionOf(user([{ type: "text", text: "[Request interrupted by user]" }, { type: "image", source: {} }]), null);
+    expect(withImage).not.toBeNull();
+  });
+
+  it("R65: a marker in a queued prompt is not a marker reply (the rule covers user records only)", () => {
+    expect(instructionOf(queued({ prompt: "[Request interrupted by user]" }), null)?.preview).toBe("[Request interrupted by user]");
   });
 });

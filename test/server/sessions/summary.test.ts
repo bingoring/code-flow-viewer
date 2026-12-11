@@ -52,7 +52,7 @@ describe("session summary", () => {
     expect(summary.startedAt).toBe("2026-01-01T00:00:00.000Z");
     // the ignored session-owner line (7th line, 6 s) is the last record and moves endedAt
     expect(summary.endedAt).toBe(new Date(Date.parse("2026-01-01T00:00:00.000Z") + 6000).toISOString());
-    expect(SUMMARY_VERSION).toBe(1);
+    expect(SUMMARY_VERSION).toBe(2);
   });
 
   it("R61: ignored and unknown records at the start and the end move startedAt and endedAt", async () => {
