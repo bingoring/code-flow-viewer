@@ -70,6 +70,7 @@ git 호출 수는 레포 후보마다 5~7번이다(`rev-parse` 두세 번, `conf
      - `listSubagents`의 id 집합과 우리가 찾은 서브에이전트 파일의 id 집합이 같은가.
      - 서브에이전트마다 SDK 메시지 `uuid`가 우리 서브에이전트 파일 레코드의 부분열인가.
      - `customTitle`이 있으면 우리 제목과 같은가. `createdAt`이 우리 `startedAt`과 1초 안인가.
+     - SDK가 세션을 찾았는가. `getSessionInfo`가 아무것도 돌려주지 않거나, 우리 쪽 본 세션 `user`·`assistant` 레코드가 있는데 SDK 메시지가 0개면 「찾지 못함」으로 센다(구현 중 고침, 2026-12-11).
   4. 출력: 세션 수, 지시·작업·파일 수정 수의 합, 파일 수정 가운데 `after`를 아는 수와 모르는 수(이유별), 모르는 레코드 종류별 개수, 위 비교마다 다른 세션 수. 세션 id는 앞 8자만 쓰고, 메시지 내용과 경로는 쓰지 않는다.
 - 끝 코드: 비교가 하나라도 다르면 1, 아니면 0.
 
@@ -136,7 +137,7 @@ before =
 content = before
 prev = none
 for op in ops:
-  start = prev == none ? -∞ : prev.result == "missing" ? op.at : prev.doneAt
+  start = prev == none ? -∞ : (prev.result == "missing" or prev.resultAt == none) ? op.at : prev.doneAt   // 시각 없는 결과는 구현 중 고침
   b = latest readable backup (any version) with start <= backupTime < op.doneAt
   if b: content = known(b.text)
   if op.originalFile is string: content = known(op.originalFile)
