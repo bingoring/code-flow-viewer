@@ -1,9 +1,9 @@
 ---
 build-spec: 2-2-session-reader
 stage: 02-construction/2-2-session-reader
-status: DRAFT
+status: READY
 depth: standard
-updated: 2026-12-10
+updated: 2026-12-11
 ---
 
 # Build Spec: 2-2 Session Reader
