@@ -122,3 +122,74 @@ export interface SessionListResponse {
   sessions: Omit<SessionSummary, "file">[];
   skippedFiles: number;
 }
+
+// One session read (2-2, domain-entities §2.7). Not an HTTP response: 2-3 calls the reader inside the server.
+export interface Instruction {
+  index: number;
+  at: string | null;
+  source: "user" | "queued";
+  text: string;
+  preview: string;
+}
+
+export type Actor =
+  | { kind: "main" }
+  | { kind: "subagent"; agentId: string; agentType: string | null; description: string | null };
+
+export interface Activity {
+  seq: number;
+  at: string;
+  actor: Actor;
+  toolUseId: string;
+  toolName: string;
+  input: unknown;
+  inputPreview: string;
+  result: "ok" | "error" | "missing";
+  resultAt: string | null;
+  instructionIndex: number;
+}
+
+export type UnknownReason = "no_base" | "old_string_missing" | "no_result";
+export type Content = { state: "known"; text: string | null } | { state: "unknown"; reason: UnknownReason };
+export interface Hunk {
+  oldStart: number;
+  oldLines: number;
+  newStart: number;
+  newLines: number;
+  lines: string[];
+}
+export interface LineRange {
+  start: number;
+  end: number;
+}
+
+export interface FileEdit {
+  path: string;
+  activitySeqs: number[];
+  before: Content;
+  after: Content;
+  source: "checkpoint" | "edit_input" | "none";
+  hunks: Hunk[] | null;
+  afterRanges: LineRange[] | null;
+  shellMentionAfterLastEdit: boolean;
+  diffTimedOut: boolean;
+}
+
+export interface ReadInfo {
+  cliVersions: string[];
+  unknownRecords: number;
+  unknownTypes: Record<string, number>;
+  badLines: number;
+  oversizedLines: number;
+  subagentFiles: number;
+  unusableBackups: number;
+  droppedOriginalFiles: number;
+}
+
+export interface SessionRead {
+  summary: SessionSummary;
+  instructions: Instruction[];
+  activities: Activity[];
+  fileEdits: FileEdit[];
+  info: ReadInfo;
+}

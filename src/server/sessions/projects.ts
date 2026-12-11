@@ -1,5 +1,5 @@
 import { promises as fs } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 const UUID_FILE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
 const LONG_NAME = 200;
@@ -57,4 +57,21 @@ export async function sessionFilesIn(dir: string): Promise<SessionFiles> {
   }
   files.sort((a, b) => (a.file < b.file ? -1 : 1));
   return { ok: true, files };
+}
+
+/** R57: the `agent-<id>.jsonl` files of a session, sorted by agent id. */
+export async function subagentFilesOf(sessionFile: string): Promise<{ agentId: string; file: string; metaFile: string }[]> {
+  const dir = join(dirname(sessionFile), basename(sessionFile, ".jsonl"), "subagents");
+  let entries;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const out: { agentId: string; file: string; metaFile: string }[] = [];
+  for (const e of entries) {
+    const m = e.isFile() ? /^agent-(.+)\.jsonl$/.exec(e.name) : null;
+    if (m) out.push({ agentId: m[1]!, file: join(dir, e.name), metaFile: join(dir, `agent-${m[1]!}.meta.json`) });
+  }
+  return out.sort((a, b) => (a.agentId < b.agentId ? -1 : a.agentId > b.agentId ? 1 : 0));
 }
