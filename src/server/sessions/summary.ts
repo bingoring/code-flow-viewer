@@ -46,7 +46,7 @@ function addCapped(list: string[], value: unknown, max: number): void {
 
 // Continues a summary from `offset` (a line boundary) with the lines after it. Returns a new
 // state (the input is not changed) and the position after the last complete line read.
-// Timestamps, cwd, branch and version come from consumed records only (R60).
+// Timestamps come from every record; cwd, branch and version from consumed records only (R60).
 export async function continueSummary(
   file: string,
   offset: number,
@@ -65,15 +65,16 @@ export async function continueSummary(
       continue;
     }
     const r = item.value;
-    const cls = classifyRecord(r);
-    if (cls.kind === "unknown") unknown.add(cls.name);
-    if (cls.kind !== "consumed") continue;
-
+    // A timestamp is read from every record (R61); nothing else of ignored kinds is (R60).
     const at = readTimestamp(r);
     if (at) {
       next.startedAt ??= at;
       next.endedAt = at;
     }
+    const cls = classifyRecord(r);
+    if (cls.kind === "unknown") unknown.add(cls.name);
+    if (cls.kind !== "consumed") continue;
+
     addCapped(next.cwds, r.cwd, LIMITS.cwds);
     addCapped(next.branches, r.gitBranch, LIMITS.branches);
     addCapped(next.cliVersions, r.version, LIMITS.cliVersions);

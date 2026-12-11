@@ -50,9 +50,31 @@ describe("session summary", () => {
       badLines: 1,
     });
     expect(summary.startedAt).toBe("2026-01-01T00:00:00.000Z");
-    // the ignored session-owner line after the title does not move endedAt
-    expect(summary.endedAt).toBe(new Date(Date.parse("2026-01-01T00:00:00.000Z") + 5000).toISOString());
+    // the ignored session-owner line (7th line, 6 s) is the last record and moves endedAt
+    expect(summary.endedAt).toBe(new Date(Date.parse("2026-01-01T00:00:00.000Z") + 6000).toISOString());
     expect(SUMMARY_VERSION).toBe(1);
+  });
+
+  it("R61: ignored and unknown records at the start and the end move startedAt and endedAt", async () => {
+    const t = newHome();
+    const s = new SessionBuilder({ home: t.home, cwd: CWD });
+    s.record({ type: "mode", mode: "x" });
+    s.record({ type: "brand-new-kind" });
+    s.user("지시");
+    s.record({ type: "brand-new-kind" });
+    s.record({ type: "queue-operation" });
+    const { file } = s.write();
+    const { state } = await continueSummary(file, 0, emptySummaryState());
+    expect(state.startedAt).toBe("2026-01-01T00:00:00.000Z");
+    expect(state.endedAt).toBe("2026-01-01T00:00:04.000Z");
+    // an instruction without its own timestamp is dated by the last record before it (R65)
+    const noTime = new SessionBuilder({ home: t.home, cwd: CWD });
+    noTime.record({ type: "session-owner" });
+    noTime.record({ type: "user", timestamp: undefined, message: { role: "user", content: "x" } });
+    const w = noTime.write();
+    const r = await continueSummary(w.file, 0, emptySummaryState());
+    expect(r.state.instructionCount).toBe(1);
+    expect(r.state.endedAt).toBe("2026-01-01T00:00:00.000Z");
   });
 
   it("R61: title falls back to the last summary record, then the first instruction cut at 40, then (제목 없음)", async () => {
