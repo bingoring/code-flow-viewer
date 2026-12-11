@@ -453,6 +453,26 @@ describe("buildFileEdits", () => {
     });
   });
 
+  it("R71: after an ok result without a timestamp, the next edit's window starts at its own call time", async () => {
+    const { home, w, s } = setup();
+    const a = `${w}/a.ts`;
+    s.toolUse(
+      "Edit",
+      { file_path: a, old_string: "one", new_string: "two" },
+      { timestamp: T(1), resultTimestamp: null, toolUseResult: { type: "update", originalFile: "one\nx\n" } },
+    );
+    // v1 holds the content before the first edit; it was taken after that edit's call time (its doneAt)
+    s.delta({ path: a, version: 1, backupFileName: "nt@v1", backupTime: T(1.5) });
+    s.backupFile("nt@v1", "one\nx\n");
+    s.toolUse("Edit", { file_path: a, old_string: "x", new_string: "y" }, { timestamp: T(3), resultTimestamp: T(4) });
+    const { fileEdits, activities } = await run(home, s);
+    expect(activities[0]!.resultAt).toBeNull();
+    expect(at(fileEdits, a)).toMatchObject({
+      before: { state: "known", text: "one\nx\n" },
+      after: { state: "known", text: "two\ny\n" },
+    });
+  });
+
   it("R69: a backupFileName with '/' or '..' is not read and is counted in unusableBackups", async () => {
     const { home, w, s } = setup();
     const [a, b, c, d] = ["a", "b", "c", "d"].map((n) => `${w}/${n}.ts`) as [string, string, string, string];

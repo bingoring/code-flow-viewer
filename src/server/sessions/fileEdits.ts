@@ -22,6 +22,7 @@ type EditOp = OpBody & {
   seq: number;
   at: number; // call time, ms
   doneAt: number; // R71: result time, else call time
+  timedResult: boolean; // R71: an ok result with a readable time (doneAt is that time)
   result: "ok" | "missing";
   originalFile: string | null;
   created: boolean;
@@ -77,6 +78,7 @@ export async function buildFileEdits(input: {
       seq: a.seq,
       at,
       doneAt: Number.isNaN(resultAt) ? at : resultAt,
+      timedResult: !Number.isNaN(resultAt),
       result: a.result,
       originalFile: main && typeof res?.toolUseResult?.originalFile === "string" ? res.toolUseResult.originalFile : null,
       created:
@@ -204,7 +206,8 @@ export async function buildFileEdits(input: {
     let content = before;
     let prev: EditOp | null = null;
     for (const op of ops) {
-      const start = prev === null ? -Infinity : prev.result === "missing" ? op.at : prev.doneAt;
+      // After a missing or untimed result the previous edit's real end is unknown, so the window starts at this call.
+      const start = prev === null ? -Infinity : prev.result === "missing" || !prev.timedResult ? op.at : prev.doneAt;
       const anchor = await anchorIn(start, op.doneAt);
       if (anchor) content = anchor;
       if (op.originalFile !== null) content = known(op.originalFile);
