@@ -56,6 +56,13 @@ describe("compareSession", () => {
     expect(compareSession(ours(), sdkView({ messageUuids: [] }))).toEqual(["not_found"]);
     expect(compareSession(ours({ userAssistantUuids: [] }), sdkView({ messageUuids: [] }))).toEqual([]);
   });
+
+  it("R81/R60: a custom title over 40 code points matches our stored (cut) title; a different one does not", () => {
+    const long = "결".repeat(50);
+    const cut = "결".repeat(40);
+    expect(compareSession(ours({ customTitle: cut, title: cut }), sdkView({ customTitle: long }))).toEqual([]);
+    expect(compareSession(ours({ customTitle: cut, title: cut }), sdkView({ customTitle: "결".repeat(39) }))).toEqual(["title"]);
+  });
 });
 
 it("R81: the report has counts and 8-character id prefixes, never message text or paths", () => {

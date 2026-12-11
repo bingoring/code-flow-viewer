@@ -14,7 +14,8 @@ export type SummaryState = Omit<SessionSummary, "id" | "file" | "hasSubagents" |
 };
 
 const NO_TITLE = "(제목 없음)";
-const TITLE_CODE_POINTS = 40;
+/** R60, R61: titles are kept (in the state too) cut to this many code points. */
+export const TITLE_CODE_POINTS = 40;
 const LIMITS = { cwds: 20, branches: 20, cliVersions: 10 } as const;
 
 export function emptySummaryState(): SummaryState {
@@ -38,6 +39,10 @@ export function emptySummaryState(): SummaryState {
 
 function nonEmptyString(v: unknown): string | null {
   return typeof v === "string" && v !== "" ? v : null;
+}
+
+function cutTitle(v: string | null): string | null {
+  return v === null ? null : cutCodePoints(v, TITLE_CODE_POINTS);
 }
 
 function addCapped(list: string[], value: unknown, max: number): void {
@@ -79,10 +84,11 @@ export async function continueSummary(
     addCapped(next.branches, r.gitBranch, LIMITS.branches);
     addCapped(next.cliVersions, r.version, LIMITS.cliVersions);
 
+    // R60: the stored state keeps titles cut to 40 code points only.
     if (cls.type === "custom-title") {
-      next.customTitle = nonEmptyString(r.customTitle) ?? next.customTitle;
+      next.customTitle = cutTitle(nonEmptyString(r.customTitle)) ?? next.customTitle;
     } else if (cls.type === "summary") {
-      next.summaryTitle = nonEmptyString(r.summary) ?? next.summaryTitle;
+      next.summaryTitle = cutTitle(nonEmptyString(r.summary)) ?? next.summaryTitle;
     }
     const instruction = instructionOf(r, next.endedAt);
     if (instruction) {

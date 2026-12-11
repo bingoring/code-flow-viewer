@@ -1,4 +1,6 @@
 // Pure comparison and report code of the SDK crosscheck (R81, W6). No file or SDK access here.
+import { cutCodePoints } from "../../src/server/sessions/records";
+import { TITLE_CODE_POINTS } from "../../src/server/sessions/summary";
 
 export type Mismatch = "not_found" | "message_order" | "subagent_ids" | "subagent_order" | "title" | "created_at";
 
@@ -51,7 +53,11 @@ export function compareSession(ours: OursView, sdk: SdkView): Mismatch[] {
     }
   }
 
-  if (sdk.customTitle !== undefined && ours.customTitle !== sdk.customTitle && ours.title !== sdk.customTitle) out.push("title");
+  if (sdk.customTitle !== undefined) {
+    // Our titles are kept cut to 40 code points (R60, R61), so the SDK's is cut the same way.
+    const want = cutCodePoints(sdk.customTitle, TITLE_CODE_POINTS);
+    if (ours.customTitle !== want && ours.title !== want) out.push("title");
+  }
 
   if (sdk.createdAt !== undefined) {
     const started = ours.startedAt === null ? Number.NaN : Date.parse(ours.startedAt);

@@ -96,6 +96,19 @@ describe("session summary", () => {
     expect(await run((s) => s.record({ type: "mode", mode: "x" }))).toBe("(제목 없음)");
   });
 
+  it("R60/R61: customTitle and summaryTitle are stored cut to 40 code points; the title is unchanged", async () => {
+    const t = newHome();
+    const s = new SessionBuilder({ home: t.home, cwd: CWD });
+    s.user("hello");
+    s.customTitle("😀".repeat(45));
+    s.record({ type: "summary", summary: "요".repeat(60) });
+    const { file } = s.write();
+    const { state } = await continueSummary(file, 0, emptySummaryState());
+    expect(state.customTitle).toBe("😀".repeat(40));
+    expect(state.summaryTitle).toBe("요".repeat(40));
+    expect(state.title).toBe("😀".repeat(40));
+  });
+
   it("R61: cwds and branches stop at 20, cliVersions at 10", async () => {
     const t = newHome();
     const s = new SessionBuilder({ home: t.home, cwd: CWD });
