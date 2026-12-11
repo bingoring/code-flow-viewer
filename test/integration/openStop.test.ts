@@ -208,7 +208,10 @@ describe("timeouts", () => {
     const sleeper = join(t.home, "sleeper.mjs");
     writeFileSync(sleeper, `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => {}, 60000);`);
     const lines: string[] = [];
-    const code = await openCommand({ d, version: "x", serverScript: sleeper, env: t.env, out: (l) => lines.push(l), timeouts: { readyMs: 300 } });
+    // Long enough for the child Node process to start and write its pid on a loaded machine, so the
+    // SIGTERM reaches a running process; still far below the real ready timeout.
+    const readyMs = 2000;
+    const code = await openCommand({ d, version: "x", serverScript: sleeper, env: t.env, out: (l) => lines.push(l), timeouts: { readyMs } });
     expect(code).toBe(1);
     expect(lines[0]).toMatch(/^code-flow-viewer 오류: 서버가 시작하지 않았습니다\. 로그: /);
     expect(await waitFor(() => existsSync(pidFile), 3000, 20)).toBe(true);
