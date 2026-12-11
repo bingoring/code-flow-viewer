@@ -119,6 +119,24 @@ describe("readSession", () => {
     expect(r.activities[2]!.resultAt).toBeNull();
   });
 
+  it("R66: a tool use is paired only with a tool_result from its own file (main session or the same subagent file)", async () => {
+    const t = newHome();
+    const s = new SessionBuilder({ home: t.home, cwd: CWD });
+    s.user("go");
+    const sub = s.subagent("sa");
+    const m = s.toolUse("Bash", { command: "main" }, { timestamp: T(1), result: "missing" });
+    const x = sub.toolUse("Bash", { command: "sub" }, { timestamp: T(2), result: "error" });
+    const resultFor = (id: string) => ({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "done" }] } });
+    s.record(resultFor(x)); // an ok result for the subagent's tool use, in the main file
+    sub.record(resultFor(m)); // an ok result for the main tool use, in the subagent file
+    const { file } = s.write();
+    const r = await readSession({ home: t.home, file });
+    expect(r.activities.map((a) => [a.toolUseId, a.result])).toEqual([
+      [m, "missing"],
+      [x, "error"],
+    ]);
+  });
+
   it("R66: inputPreview is the input JSON cut at 200 code points; input keeps the whole object", async () => {
     const t = newHome();
     const s = new SessionBuilder({ home: t.home, cwd: CWD });

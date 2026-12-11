@@ -17,6 +17,7 @@ export interface ScanResult {
   summary: SessionSummary;
   instructions: Instruction[];
   uses: RawToolUse[];
+  /** By tool use id: the result from the same file as that tool use (R66). */
   results: Map<string, RawToolResult>;
   backups: RawBackup[];
   info: ReadInfo;
@@ -44,7 +45,7 @@ export async function scanSession(
 
   const instructions: Instruction[] = [];
   const uses: RawToolUse[] = [];
-  const results = new Map<string, RawToolResult>();
+  const resultsByFile = new Map<number, Map<string, RawToolResult>>(); // file rank -> tool_use_id -> first result in that file
   const backups: RawBackup[] = [];
   // W6: the subagent id set is the set of subagent files, so a file without user or assistant records counts too.
   const uuids = { main: [] as string[], subagents: new Map<string, string[]>(subs.map((s) => [s.agentId, []])) };
@@ -85,7 +86,7 @@ export async function scanSession(
         if (cls.type === "assistant") {
           collectUses(r, at, cwd, actor, fileRank, item.line);
         } else if (cls.type === "user") {
-          collectResults(r, at, main);
+          collectResults(r, at, fileRank);
         } else if (main && cls.type === "file-history-snapshot") {
           collectSnapshot(r, at, lastCwd);
         } else if (main && cls.type === "file-history-delta") {
@@ -118,9 +119,12 @@ export async function scanSession(
     });
   }
 
-  function collectResults(r: Record<string, unknown>, at: string | null, main: boolean): void {
+  function collectResults(r: Record<string, unknown>, at: string | null, fileRank: number): void {
     const content = isObject(r.message) ? r.message.content : null;
     if (!Array.isArray(content)) return;
+    const main = fileRank === 0;
+    let results = resultsByFile.get(fileRank);
+    if (!results) resultsByFile.set(fileRank, (results = new Map()));
     // The record-level toolUseResult belongs to one tool use only when the record holds a single
     // tool_result block; with several it is not used (nor counted against the budget) for any.
     const resultBlocks = content.filter((b: unknown) => isObject(b) && b.type === "tool_result").length;
@@ -187,6 +191,13 @@ export async function scanSession(
     rank++;
     const meta = await readSubagentMeta(sub.metaFile);
     await scanFile(sub.file, rank, { kind: "subagent", agentId: sub.agentId, ...meta }, Infinity);
+  }
+
+  // R66: a tool use's result is the tool_result with its id in the same file.
+  const results = new Map<string, RawToolResult>();
+  for (const u of uses) {
+    const res = resultsByFile.get(u.fileRank)?.get(u.id);
+    if (res) results.set(u.id, res);
   }
 
   const info: ReadInfo = {
