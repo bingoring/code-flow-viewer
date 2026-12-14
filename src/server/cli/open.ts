@@ -12,8 +12,10 @@ export async function openCommand(opts: {
   serverScript: string;
   env: NodeJS.ProcessEnv;
   out: (line: string) => void;
+  timeouts?: { stopMs?: number; readyMs?: number };
 }): Promise<number> {
   const { d, version, out } = opts;
+  const { stopMs = 10000, readyMs = 10000 } = opts.timeouts ?? {};
   let notice: string | null = null;
   try {
     const target = await withStartLock(d.startLock, async (): Promise<ServerInfo> => {
@@ -27,10 +29,10 @@ export async function openCommand(opts: {
       if (info && h) {
         // R7: a failed stop request means the old server may have ended in between; the wait decides.
         await requestStop(info).catch(() => {});
-        if (!(await waitUntilDown(info, 10000))) throw new CliError("옛 서버가 멈추지 않습니다.");
+        if (!(await waitUntilDown(info, stopMs))) throw new CliError("옛 서버가 멈추지 않습니다.");
       }
       const pid = await spawnDetachedServer({ serverScript: opts.serverScript, d, env: opts.env });
-      const ready = await waitForReady(d, pid, 10000);
+      const ready = await waitForReady(d, pid, readyMs);
       if (!ready) {
         try {
           process.kill(pid, "SIGTERM");

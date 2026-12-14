@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -10,6 +10,12 @@ export function scratch() {
   return {
     dir(prefix: string): string {
       const d = mkdtempSync(join(tmpdir(), prefix));
+      dirs.push(d);
+      return d;
+    },
+    /** Like dir(), but the real path (macOS temp folders sit under the /var -> /private/var symlink). */
+    realDir(prefix: string): string {
+      const d = realpathSync.native(mkdtempSync(join(tmpdir(), prefix)));
       dirs.push(d);
       return d;
     },

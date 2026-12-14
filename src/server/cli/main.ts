@@ -14,6 +14,7 @@ async function serve(): Promise<number> {
   const server = await startServer({
     home: homedir(), // R1: the only place that reads the real home
     version: appVersion(),
+    env: process.env,
     webDir: join(dirname(fileURLToPath(import.meta.url)), "web"), // R33
   });
   for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => void server.stop(sig));

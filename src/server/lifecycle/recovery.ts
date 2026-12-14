@@ -9,6 +9,7 @@ export function recoverOnStart(
   d: DataDir,
   db: DatabaseSync,
   log: (line: string) => void,
+  reported?: Set<string>,
 ): { clearedRuns: number; inbox: IngestResult } {
   let clearedRuns = 0;
   for (const name of readdirSync(d.runs)) {
@@ -22,7 +23,7 @@ export function recoverOnStart(
   // R13: a failure is logged and start-up goes on; ingestInbox already isolates each file (R35).
   let inbox: IngestResult = { inserted: 0, duplicates: 0, rejected: 0 };
   try {
-    inbox = ingestInbox(d, db, { log });
+    inbox = ingestInbox(d, db, { log, reported });
   } catch (err) {
     log(`recovery could not read the inbox: ${errorCodeOf(err)}`);
   }

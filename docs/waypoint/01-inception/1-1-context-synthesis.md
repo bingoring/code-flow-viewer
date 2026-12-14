@@ -110,3 +110,4 @@ stage: 1-1-context-synthesis
 - 2026-12-09 오너 계획 승인(머지 포함) 기록 / 다음: PR 머지, 1-2 Domain Model
 - 2026-12-09 1-2 계약 확장: 확인 비율의 분모와 단계 판정, 흐름의 모양(합쳐지는 그래프), 코드 상태의 파일 내용 해시 → [1-2-domain-model.md](1-2-domain-model.md)의 「1-1 계약 확장」
 - 2026-12-09 1-3 계약 확장: 세션 읽기, 분석기의 도구와 입력 → [1-3-architecture-decision.md](1-3-architecture-decision.md)의 「1-1 계약 확장」
+- 2026-12-11 2-2 계약 확장: 작업 폴더 밖 worktree를 그 레포의 사본에 넣음(prd §5) → [2-2-session-reader.md](../02-construction/2-2-session-reader.md)의 Build Spec §7

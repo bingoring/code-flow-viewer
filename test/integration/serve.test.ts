@@ -14,6 +14,9 @@ import { installFakeClaude, readFakeClaudeLast, readFakeClaudeVersionPid, setFak
 import { dataDirPaths, type DataDir } from "../../src/server/dataDir";
 import { readServerInfo, writeServerInfo } from "../../src/server/lifecycle/serverInfo";
 import { startServer } from "../../src/server/serve";
+import { ensureDataDir } from "../../src/server/dataDir";
+import { migrate, openDatabase } from "../../src/server/store/db";
+import { insertWorkspace } from "../../src/server/store/workspaceStore";
 
 let bundle: string; let bundleDir: string; let t: TestHome; let d: DataDir; let child: ChildProcess | undefined; let stdout = "";
 const homes: TestHome[] = [];
@@ -48,11 +51,26 @@ describe("serve", () => {
     t = mk();
     const blocker = createServer().listen(0, "127.0.0.1"); await once(blocker, "listening");
     const taken = (blocker.address() as AddressInfo).port;
-    const s = await startServer({ home: t.home, version: "test", webDir: join(t.home, "no-web"), preferredPort: taken, log: () => {} });
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: taken, log: () => {} });
     try {
       expect(s.info.port).not.toBe(taken);
       expect(readServerInfo(dataDirPaths(t.home).serverJson)!.port).toBe(s.info.port);
     } finally { await s.stop("test"); blocker.close(); }
+  });
+
+  it("R47: server start rewrites the workspaces file from the table", async () => {
+    t = mk();
+    const dd = dataDirPaths(t.home);
+    ensureDataDir(dd);
+    const db = openDatabase(dd.db);
+    migrate(db);
+    insertWorkspace(db, { root: "/w/example", name: "example", registeredAt: "2026-12-10T00:00:00Z" });
+    db.close();
+    writeFileSync(dd.workspaces, "garbage\n");
+    const srv = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    try {
+      expect(readFileSync(dd.workspaces, "utf8")).toBe("/w/example\n");
+    } finally { await srv.stop("test"); }
   });
 
   it("reads the inbox every few seconds while running (R35)", async () => {
@@ -140,9 +158,20 @@ describe("startServer (in process)", () => {
       req.on("error", reject); req.end();
     });
 
+  it("2-1 R11: stop closes the database (no -wal file left)", async () => {
+    t = mk();
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    const dd = dataDirPaths(t.home);
+    try {
+      expect(existsSync(dd.db + "-wal")).toBe(true); // open: the database is in WAL mode
+      await s.stop("test");
+      expect(existsSync(dd.db + "-wal")).toBe(false);
+    } finally { await s.stop("cleanup"); }
+  });
+
   it("stops promptly while an idle keep-alive connection is open (R11)", async () => {
     t = mk();
-    const s = await startServer({ home: t.home, version: "test", webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
     const agent = new Agent({ keepAlive: true });
     try {
       expect(await keepAliveGet(s.info.port, s.info.key, agent)).toBe(200);
@@ -155,7 +184,7 @@ describe("startServer (in process)", () => {
 
   it("stops promptly even with a half-sent request holding a connection (R11)", async () => {
     t = mk();
-    const s = await startServer({ home: t.home, version: "test", webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
     const sock = createConnection({ host: "127.0.0.1", port: s.info.port });
     try {
       sock.on("error", () => {});
@@ -171,7 +200,7 @@ describe("startServer (in process)", () => {
   it("runs the stop sequence once for concurrent and repeated calls (R11)", async () => {
     t = mk();
     const lines: string[] = [];
-    const s = await startServer({ home: t.home, version: "test", webDir: join(t.home, "no-web"), preferredPort: 0, log: (l) => lines.push(l) });
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: (l) => lines.push(l) });
     const a = s.stop("first"); const b = s.stop("second");
     expect(b).toBe(a);
     await a; await s.stop("third"); await s.done;
@@ -183,7 +212,7 @@ describe("startServer (in process)", () => {
   it("logs one line and keeps serving when the periodic inbox read throws (R35)", async () => {
     t = mk(); d = dataDirPaths(t.home);
     const lines: string[] = [];
-    const s = await startServer({ home: t.home, version: "test", webDir: join(t.home, "no-web"), preferredPort: 0, inboxIntervalMs: 30, log: (l) => lines.push(l) });
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, inboxIntervalMs: 30, log: (l) => lines.push(l) });
     try {
       rmSync(d.inbox, { recursive: true, force: true });
       expect(await waitFor(() => lines.some((l) => l.startsWith("inbox read failed:")), 3000)).toBe(true);
@@ -199,7 +228,7 @@ describe("startServer (in process)", () => {
     async function probeWhileStopping(scenario: FakeScenario, ready: (busy: () => Promise<boolean>) => boolean | Promise<boolean>) {
       t = mk(); installFakeClaude(t, scenario);
       process.env.HOME = t.home; process.env.PATH = t.env.PATH;
-      const s = await startServer({ home: t.home, version: "test", webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+      const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
       const base = `http://127.0.0.1:${s.info.port}`;
       try {
         const tok = (await (await fetch(`${base}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": s.info.key } })).json()) as { url: string };

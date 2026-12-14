@@ -9,6 +9,7 @@ export async function stopCommand(opts: {
   force: boolean;
   launcherPath: string;
   out: (line: string) => void;
+  timeoutMs?: number;
 }): Promise<number> {
   const { d, out } = opts;
   const info = readServerInfo(d.serverJson);
@@ -27,7 +28,7 @@ export async function stopCommand(opts: {
     out(`code-flow-viewer 오류: ${describeError(err)}`);
     return 1;
   }
-  if (!(await waitUntilDown(info, 10000))) {
+  if (!(await waitUntilDown(info, opts.timeoutMs ?? 10000))) {
     out("code-flow-viewer 오류: 서버가 10초 안에 멈추지 않았습니다.");
     return 1;
   }

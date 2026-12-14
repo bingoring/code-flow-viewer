@@ -11,10 +11,15 @@ import { recoverOnStart } from "./lifecycle/recovery";
 import { removeServerInfoIfOwned, writeServerInfo, type ServerInfo } from "./lifecycle/serverInfo";
 import { currentSchemaVersion, migrate, openDatabase } from "./store/db";
 import { countSessionStartEvents } from "./store/sessionStartEvents";
+import { errorCode } from "./cli/errors";
+import { WorkspaceRegistry } from "./workspaces/registry";
+import { sessionsLister } from "./sessions/listSessions";
+import { SessionIndex } from "./sessions/sessionIndex";
 
 export interface ServeOptions {
   home: string;
   version: string;
+  env: NodeJS.ProcessEnv; // R43: passed in by the entry point
   webDir: string;
   preferredPort?: number;
   inboxIntervalMs?: number;
@@ -45,13 +50,22 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
   let timer: NodeJS.Timeout | null = null;
   try {
     migrate(db);
-    recoverOnStart(d, db, log);
+    const reported = new Set<string>(); // R42: unprocessable inbox files are logged once per name
+    recoverOnStart(d, db, log, reported);
     const assets = loadWebAssets(opts.webDir);
+
+    // R47: the workspaces file is a copy of the table; a failed rewrite is logged and the server goes on.
+    const registry = new WorkspaceRegistry({ db, dataDir: d, env: opts.env, log });
+    try {
+      registry.writeWorkspacesFile();
+    } catch (err) {
+      log(`workspaces file rewrite failed ${errorCode(err)}`);
+    }
 
     const key = randomBytes(32).toString("base64url");
     const instanceId = randomUUID();
     const startedAt = new Date().toISOString();
-    const probe = new ProbeRunner({ runsDir: d.runs, env: allowlistedEnv(process.env) });
+    const probe = new ProbeRunner({ runsDir: d.runs, env: allowlistedEnv(opts.env) });
     let port = 0;
     let stopping: Promise<void> | null = null;
     let finish!: () => void;
@@ -110,6 +124,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
       probe,
       onStopRequested: () => void stop("stop request"),
       log,
+      workspaces: { registry, log, sessions: sessionsLister({ home: opts.home, db, registry, index: new SessionIndex(db) }) },
     });
 
     // R8: preferred port first, then any free port.
@@ -128,7 +143,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     // R35: periodic inbox read; a failure must never crash the server.
     timer = setInterval(() => {
       try {
-        ingestInbox(d, db, { log });
+        ingestInbox(d, db, { log, reported });
       } catch (err) {
         log(`inbox read failed: ${(err as Error).message}`);
       }

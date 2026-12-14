@@ -21,16 +21,19 @@ describe("store", () => {
 
   it("applies migrations once and records them", () => {
     const db = fresh();
-    expect(migrate(db)).toBe(1);
-    expect(migrate(db)).toBe(1);
-    expect(db.prepare("SELECT version, name FROM schema_migrations").all()).toEqual([{ version: 1, name: "session_start_events" }]);
-    expect(currentSchemaVersion(db)).toBe(1);
+    expect(migrate(db)).toBe(2);
+    expect(migrate(db)).toBe(2);
+    expect(db.prepare("SELECT version, name FROM schema_migrations").all()).toEqual([
+      { version: 1, name: "session_start_events" },
+      { version: 2, name: "workspaces_repos_sessions" },
+    ]);
+    expect(currentSchemaVersion(db)).toBe(2);
   });
 
   it("rolls back a failing migration", () => {
     const db = fresh();
-    expect(() => migrate(db, [...MIGRATIONS, { version: 2, name: "broken", sql: "CREATE TABLE x (; " }])).toThrow();
-    expect(currentSchemaVersion(db)).toBe(1);
+    expect(() => migrate(db, [...MIGRATIONS, { version: 3, name: "broken", sql: "CREATE TABLE x (; " }])).toThrow();
+    expect(currentSchemaVersion(db)).toBe(2);
   });
 
   it("keeps the first session start event per session", () => {
@@ -40,5 +43,18 @@ describe("store", () => {
     expect(insertSessionStartEvent(db, row("/second"))).toBe(false);
     expect(countSessionStartEvents(db)).toBe(1);
     expect(db.prepare("SELECT workspace FROM session_start_events").get()).toEqual({ workspace: "/first" });
+  });
+
+  it("migration 2 creates the five tables and cascades repos, copies and outside copies with the workspace", () => {
+    const db = fresh();
+    expect(migrate(db)).toBe(2);
+    const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
+    expect(tables.map((t) => (t as { name: string }).name)).toEqual(["outside_copies", "repo_copies", "repos", "schema_migrations", "session_index", "session_start_events", "workspaces"]);
+    db.exec(`INSERT INTO workspaces (id, root, name, registered_at) VALUES (1, '/w', 'w', 't');
+INSERT INTO repos VALUES (1, 'k', 'k', '/w/a', 'auto');
+INSERT INTO repo_copies VALUES (1, '/w/a', 'k', 'checkout', 'main', 't');
+INSERT INTO outside_copies VALUES (1, '/o/a', 't', 't')`);
+    db.exec("DELETE FROM workspaces");
+    for (const t of ["repos", "repo_copies", "outside_copies"]) expect(db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get()).toEqual({ n: 0 });
   });
 });

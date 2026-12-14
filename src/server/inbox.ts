@@ -78,14 +78,18 @@ function ingestFile(
   return inserted ? "inserted" : "duplicate";
 }
 
-/** Reads inbox/*.json in name order into session_start_events (R35). One file's error ends only that file. */
+/**
+ * Reads inbox/*.json in name order into session_start_events (R35). One file's error ends only that file.
+ * With `reported`, a file that cannot be processed is logged once per name until it leaves the inbox (R42).
+ */
 export function ingestInbox(
   d: DataDir,
   db: DatabaseSync,
-  opts: { now?: () => Date; log?: (line: string) => void } = {},
+  opts: { now?: () => Date; log?: (line: string) => void; reported?: Set<string> } = {},
 ): IngestResult {
   const now = opts.now ?? (() => new Date());
   const log = opts.log ?? (() => {});
+  const reported = opts.reported;
   const result: IngestResult = { inserted: 0, duplicates: 0, rejected: 0 };
   const names = readdirSync(d.inbox, { withFileTypes: true })
     .filter((e) => e.isFile() && e.name.endsWith(".json"))
@@ -98,8 +102,13 @@ export function ingestInbox(
       else if (outcome === "duplicate") result.duplicates++;
       else if (outcome === "rejected") result.rejected++;
     } catch (err) {
-      log(`inbox could not process ${name}: ${errorCodeOf(err)}`);
+      if (!reported || !reported.has(name)) log(`inbox could not process ${name}: ${errorCodeOf(err)}`);
+      reported?.add(name);
     }
+  }
+  if (reported) {
+    const present = new Set(names);
+    for (const name of reported) if (!present.has(name)) reported.delete(name);
   }
   return result;
 }

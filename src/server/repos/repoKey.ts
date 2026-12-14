@@ -1,0 +1,69 @@
+import { promises as fs } from "node:fs";
+import { dirname } from "node:path";
+import { runGit } from "../git/git";
+
+const REMOTE_SCHEMES = new Set(["http", "https", "ssh", "git", "git+ssh"]);
+
+function joinKey(host: string, path: string): string | null {
+  const segs = path.split("/").filter((s) => s !== "");
+  if (segs.length > 0) segs[segs.length - 1] = segs[segs.length - 1]!.replace(/\.git$/, "");
+  const clean = segs.filter((s) => s !== "").join("/");
+  if (host === "" || clean === "") return null;
+  return `${host.toLowerCase()}/${clean}`;
+}
+
+/** R50: normalizes a remote URL into <host>/<path>; null means "no remote" (local path, file://, other scheme). */
+export function remoteKey(url: string): string | null {
+  const u = url.trim();
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(u);
+  if (scheme) {
+    if (!REMOTE_SCHEMES.has(scheme[1]!.toLowerCase())) return null;
+    try {
+      const parsed = new URL(u);
+      return joinKey(parsed.hostname, parsed.pathname);
+    } catch {
+      return null;
+    }
+  }
+  const scp = /^(?:[^@/]+@)?([^:/]+):(.+)$/.exec(u);
+  return scp ? joinKey(scp[1]!, scp[2]!) : null;
+}
+
+export type RepoKeyResult = { ok: true; key: string; remote: boolean } | { ok: false; reason: "no_commits" | "git_failed" };
+
+/** R50, R51: origin-based key, else root:<smallest root commit>. */
+export async function repoKeyAt(topLevel: string, env: NodeJS.ProcessEnv): Promise<RepoKeyResult> {
+  const cfg = await runGit(topLevel, ["config", "--get", "remote.origin.url"], { env });
+  if (cfg.ok) {
+    const key = remoteKey(cfg.stdout.split("\n")[0] ?? "");
+    if (key !== null) return { ok: true, key, remote: true };
+  } else if (!(cfg.reason === "exit" && cfg.code === 1)) {
+    return { ok: false, reason: "git_failed" };
+  }
+  const head = await runGit(topLevel, ["rev-parse", "--verify", "--quiet", "HEAD"], { env });
+  if (!head.ok) return { ok: false, reason: head.reason === "exit" && head.code === 1 ? "no_commits" : "git_failed" };
+  const roots = await runGit(topLevel, ["rev-list", "--max-parents=0", "HEAD"], { env });
+  if (!roots.ok) return { ok: false, reason: "git_failed" };
+  const first = roots.stdout.split("\n").filter((l) => l !== "").sort()[0];
+  return first ? { ok: true, key: `root:${first}`, remote: false } : { ok: false, reason: "git_failed" };
+}
+
+export type IdentifyResult =
+  | { ok: true; topLevel: string; key: string }
+  | { ok: false; reason: "not_a_repo" | "no_commits" | "git_failed" };
+
+/** R53: finds the repo top level and key for any path (a file uses its folder). */
+export async function identifyRepoAt(path: string, env: NodeJS.ProcessEnv): Promise<IdentifyResult> {
+  let dir = path;
+  try {
+    if (!(await fs.stat(path)).isDirectory()) dir = dirname(path);
+  } catch {
+    return { ok: false, reason: "not_a_repo" };
+  }
+  const top = await runGit(dir, ["rev-parse", "--show-toplevel"], { env });
+  if (!top.ok) return { ok: false, reason: top.reason === "exit" && top.code === 128 ? "not_a_repo" : "git_failed" };
+  const topLevel = top.stdout.replace(/\n$/, "");
+  if (topLevel === "") return { ok: false, reason: "git_failed" };
+  const k = await repoKeyAt(topLevel, env);
+  return k.ok ? { ok: true, topLevel, key: k.key } : { ok: false, reason: k.reason };
+}

@@ -73,4 +73,19 @@ describe("ingestInbox (R35)", () => {
     ingestInbox(d, db, { now: () => new Date("2026-01-02T03:04:05.000Z") });
     expect(db.prepare("SELECT received_at AS r FROM session_start_events").get()).toEqual({ r: "2026-01-02T03:04:05.000Z" });
   });
+
+  it("R42: an unprocessable file is logged once until it disappears", () => {
+    const { d, db } = setup();
+    const file = join(d.inbox, "a.json");
+    writeFileSync(file, event("/w"));
+    chmodSync(file, 0o000); // reading it fails with EACCES
+    const lines: string[] = [];
+    const reported = new Set<string>();
+    ingestInbox(d, db, { log: (l) => lines.push(l), reported });
+    ingestInbox(d, db, { log: (l) => lines.push(l), reported });
+    expect(lines.filter((l) => l.includes("a.json"))).toHaveLength(1);
+    rmSync(file, { force: true });
+    ingestInbox(d, db, { log: (l) => lines.push(l), reported });
+    expect(reported.has("a.json")).toBe(false);
+  });
 });

@@ -1,4 +1,4 @@
-import { StartLockTimeoutError } from "../lifecycle/startLock";
+import { StartLockIoError, StartLockTimeoutError } from "../lifecycle/startLock";
 
 /** A failure whose message is already the Korean <설명> of `code-flow-viewer 오류: <설명>` (R38). */
 export class CliError extends Error {
@@ -20,10 +20,11 @@ export const dataDirFailure = (err: unknown): CliError => new CliError(`데이�
 
 /**
  * R38: the Korean description for any failure of a CLI command. Every expected failure is a CliError
- * from its throw site; what is left comes from creating the start lock inside the data folder (R5).
+ * from its throw site; the start lock reports its own file failures as StartLockIoError (R41).
  */
 export function describeError(err: unknown): string {
   if (err instanceof CliError) return err.message;
   if (err instanceof StartLockTimeoutError) return "다른 열기 명령이 서버를 띄우는 중입니다. 잠시 뒤 다시 실행하세요.";
-  return dataDirFailure(err).message;
+  if (err instanceof StartLockIoError) return dataDirFailure(err.cause).message;
+  return `예상하지 못한 오류가 났습니다(${errorCode(err)}).`;
 }
