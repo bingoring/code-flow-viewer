@@ -38,6 +38,13 @@ describe("analyzerSchema", () => {
     }
   });
 
+  it("R95: JSON schemas generated for CLI carry no $schema key (Claude Code 2.1.330 rejects draft 2020-12)", () => {
+    for (const schema of [FLOW_CALL_JSON_SCHEMA, ACTIVITY_BATCH_JSON_SCHEMA]) {
+      expect(schema).not.toHaveProperty("$schema");
+      expect(schema).toHaveProperty("type", "object");
+    }
+  });
+
   it("R95: server validator truncates >40 code-point names/titles/inputs/outputs/summaries, >80 code-point symptom messages, and >10 stackFiles instead of rejecting, and records truncatedFields with code-point originalLength", () => {
     const emoji = "😀".repeat(50); // 50 code points, 100 UTF-16 units
     const long = (n: number) => "a".repeat(n);

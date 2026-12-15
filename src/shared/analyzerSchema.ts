@@ -173,8 +173,13 @@ export const ActivityBatchOutputSchema = z.object({ activities: z.array(Activity
 export type ActivityBatchOutput = z.infer<typeof ActivityBatchOutputSchema>;
 
 // CLI --json-schema variants: z.toJSONSchema omits server-only limits because none are declared.
-export const FLOW_CALL_JSON_SCHEMA: Record<string, unknown> = z.toJSONSchema(FlowCallOutputSchema);
-export const ACTIVITY_BATCH_JSON_SCHEMA: Record<string, unknown> = z.toJSONSchema(ActivityBatchOutputSchema);
+// The CLI's validator has no draft 2020-12 meta-schema registered, so the `$schema` key is dropped (measured on 2.1.330).
+function cliJsonSchema(schema: z.ZodType): Record<string, unknown> {
+  const { $schema: _dropped, ...rest } = z.toJSONSchema(schema) as Record<string, unknown>;
+  return rest;
+}
+export const FLOW_CALL_JSON_SCHEMA: Record<string, unknown> = cliJsonSchema(FlowCallOutputSchema);
+export const ACTIVITY_BATCH_JSON_SCHEMA: Record<string, unknown> = cliJsonSchema(ActivityBatchOutputSchema);
 
 // --- Truncation (R95) ---
 
