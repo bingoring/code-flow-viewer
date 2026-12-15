@@ -155,7 +155,8 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
       skipped.push(edit.path);
     } else if (loc) {
       mapped.push({ edit, repoKey: loc.repoKey, relPath: relative(loc.topLevel, real) });
-    } else if (!isInsideOrEqual(real, workspace.root)) {
+    } else if (!isInsideOrEqual(real, workspace.root) && !input.outsideCopies.some((c) => isInsideOrEqual(real, c))) {
+      // Outside the root and under no registered copy. Under an outside copy that can no longer be tied to a repo, it stays missing.
       skipped.push(edit.path);
       skippedOutside++;
     } else {

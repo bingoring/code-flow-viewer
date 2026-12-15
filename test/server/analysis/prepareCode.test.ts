@@ -269,6 +269,27 @@ describe("prepareCode", () => {
     expect(p.warnings.join("\n")).not.toContain(x.home);
   });
 
+  it("R87: an edit under a registered outside copy that can no longer be tied to a repo stays missing (current_fallback), not skipped", async () => {
+    const x = await setup();
+    const copy2 = join(s.realDir("cfv-prep-out-"), "api2");
+    git(x.shop.api, x.env, "worktree", "add", "-q", "--detach", copy2, "HEAD");
+    rmSync(copy2, { recursive: true, force: true });
+    git(x.shop.api, x.env, "worktree", "prune");
+    const file = join(copy2, API_FILE);
+    const p = await prepareCode({
+      runId: "runQ",
+      workspace: x.workspace,
+      repos: x.repos,
+      outsideCopies: [copy2],
+      session: session([copy2], [edit(file, "export const gone = true;\n")]),
+      dataDir: x.dataDir,
+      env: x.env,
+    });
+    expect(p.codeState.basis).toBe("current_fallback");
+    expect(p.codeState.missingEditFiles).toEqual([file]);
+    expect(p.codeState.skippedEditFiles).toEqual([]);
+  });
+
   describe("R89 fallbacks", () => {
     it("R89: cleans temp worktree and falls back with warning when branch lacks edits, unmapped file exists, or signal aborts", async () => {
       const x = await setup();
