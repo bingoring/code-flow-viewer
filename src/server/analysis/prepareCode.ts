@@ -191,7 +191,8 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
       basis = "session_copy";
     } else {
       const branch = [...session.summary.branches].reverse().find((b) => b !== "") ?? null;
-      if (branch !== null && mismatches.length > 0) {
+      // A temp worktree cannot fix an edit that maps to no repo, so none is made then.
+      if (branch !== null && mismatches.length > 0 && unmapped.length === 0) {
         const mismatchSet = new Set(mismatches);
         const wanted = [...new Set(mapped.filter((m) => mismatchSet.has(m.edit.path)).map((m) => m.repoKey))];
         // Folder names never repeat within a run, even after a failed add.

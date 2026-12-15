@@ -345,6 +345,30 @@ describe("prepareCode", () => {
       for (const repo of [x.shop.api, x.shop.worker]) expect(git(repo, x.env, "worktree", "list", "--porcelain")).not.toContain("runE-");
     });
 
+    it("R89: does not try a temp worktree when an edit maps to no registered repo", async () => {
+      const x = await setup();
+      const text = "export const onFeature = true;\n";
+      git(x.shop.api, x.env, "checkout", "-q", "-b", "feature");
+      writeFileSync(join(x.shop.api, API_FILE), text);
+      git(x.shop.api, x.env, "commit", "-q", "-am", "feature work");
+      git(x.shop.api, x.env, "checkout", "-q", "main");
+      const stray = join(x.base, "stray.txt");
+      writeFileSync(stray, "x");
+      const trace = join(x.home, "git-trace.log");
+      writeFileSync(join(x.home, ".gitconfig"), `[trace2]\n\tnormalTarget = ${trace}\n`);
+      const p = await prepareCode({
+        runId: "runU",
+        workspace: x.workspace,
+        repos: x.repos,
+        outsideCopies: [],
+        session: session([x.shop.api], [edit(join(x.shop.api, API_FILE), text), edit(stray, "x")], ["feature"]),
+        dataDir: x.dataDir,
+        env: x.env,
+      });
+      expect(p.codeState.basis).toBe("current_fallback");
+      expect(readFileSync(trace, "utf8")).not.toMatch(/ start .*worktree add /);
+    });
+
     it("R89: falls back without creating a worktree when the session branch does not exist locally", async () => {
       const x = await setup();
       const apiFile = join(x.shop.api, API_FILE);
