@@ -1,7 +1,7 @@
 ---
 build-spec: 2-3-analysis-run
 stage: 02-construction/2-3-analysis-run
-status: DRAFT
+status: READY
 depth: standard
 updated: 2026-12-14
 ---
