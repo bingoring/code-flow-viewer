@@ -1,12 +1,13 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { symlinkSync } from "node:fs";
+import type { SessionSummary } from "../../../src/shared/api";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
 import { scratch } from "../../helpers/scratch";
 import { SessionBuilder, enc } from "../../helpers/sessionBuilder";
 import { dataDirPaths, ensureDataDir } from "../../../src/server/dataDir";
 import { migrate, openDatabase } from "../../../src/server/store/db";
-import { listSessions, ownerOf, type Owners } from "../../../src/server/sessions/listSessions";
+import { dedupeSessionSummaries, listSessions, ownerOf, type Owners } from "../../../src/server/sessions/listSessions";
 import { candidateProjectDirs } from "../../../src/server/sessions/projects";
 
 const s = scratch();
@@ -118,5 +119,38 @@ describe("listSessions", () => {
     for (const x of [whole, half]) x.write();
     const r = await list(db, [{ path: "/w/root", workspaceId: 1 }]);
     expect(r.sessions.map((x) => x.id)).toEqual([half.sessionId, whole.sessionId]);
+  });
+});
+
+describe("dedupeSessionSummaries (R86)", () => {
+  const sum = (id: string, file: string, endedAt: string | null): SessionSummary => ({
+    id, file, title: "", firstPrompt: "", startedAt: "2026-01-01T00:00:00Z", endedAt, cwds: ["/w"], branches: [], cliVersions: [],
+    instructionCount: 0, hasSubagents: false, sizeBytes: 0, unknownRecords: 0, badLines: 0,
+  });
+
+  it("R86: deduplicates same session id across two project dirs by Date.parse(endedAt), mtimeMs, then file path", async () => {
+    const mtimes: Record<string, number> = { "/p/b/s.jsonl": 5, "/p/a/s.jsonl": 5, "/p/c/s.jsonl": 9 };
+    const mtime = (f: string): number => mtimes[f] ?? 0;
+    // by time, not text: ...00.500Z is later than ...00Z; null is last
+    expect(await dedupeSessionSummaries([sum("s", "/p/a/s.jsonl", "2026-03-01T00:00:00Z"), sum("s", "/p/b/s.jsonl", "2026-03-01T00:00:00.500Z"), sum("s", "/p/c/s.jsonl", null)], mtime))
+      .toEqual([sum("s", "/p/b/s.jsonl", "2026-03-01T00:00:00.500Z")]);
+    // same end instant in different notation: the larger mtime wins
+    expect((await dedupeSessionSummaries([sum("s", "/p/a/s.jsonl", "2026-03-01T00:00:00Z"), sum("s", "/p/c/s.jsonl", "2026-03-01T00:00:00.000Z")], mtime))[0]!.file).toBe("/p/c/s.jsonl");
+    // same end and mtime: the smaller path wins
+    expect((await dedupeSessionSummaries([sum("s", "/p/b/s.jsonl", "2026-03-01T00:00:00Z"), sum("s", "/p/a/s.jsonl", "2026-03-01T00:00:00Z")], mtime))[0]!.file).toBe("/p/a/s.jsonl");
+    // unparsable endedAt counts as -Infinity; other ids are untouched and keep their order
+    const r = await dedupeSessionSummaries([sum("x", "/p/a/x.jsonl", "bad"), sum("s", "/p/a/s.jsonl", "bad"), sum("s", "/p/b/s.jsonl", "2020-01-01T00:00:00Z")], mtime);
+    expect(r.map((x) => x.file)).toEqual(["/p/a/x.jsonl", "/p/b/s.jsonl"]);
+  });
+
+  it("R86: listSessions lists a session id found in two project dirs once, the one that ended later", async () => {
+    const { db } = setup();
+    const id = "00000000-0000-4000-8000-0000000000aa";
+    const old = new SessionBuilder({ home: t.home, cwd: "/w/root", sessionId: id, start: "2026-01-01T00:00:00.000Z" }).user("old");
+    const fresh = new SessionBuilder({ home: t.home, cwd: "/w/root", sessionId: id, start: "2026-02-01T00:00:00.000Z", projectDir: `${enc("/w/root")}-b` }).user("new");
+    old.write();
+    fresh.write();
+    const r = await list(db, [{ path: "/w/root", workspaceId: 1 }]);
+    expect(r.sessions.map((x) => [x.id, x.startedAt])).toEqual([[id, "2026-02-01T00:00:00.000Z"]]);
   });
 });

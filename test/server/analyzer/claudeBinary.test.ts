@@ -26,6 +26,18 @@ it("ends claude --version at once when its signal aborts (R11)", async () => {
   expect(await waitFor(() => !isAlive(readFakeClaudeVersionPid(t)!), 2000, 20)).toBe(true);
 });
 
+it("R82: escalates to SIGKILL when claude --version ignores SIGTERM", async () => {
+  t = makeTestHome(); const fake = installFakeClaude(t, { name: "success", versionDelayMs: 60_000, versionStubborn: true });
+  const ac = new AbortController();
+  const pending = claudeVersion(fake, t.env as Record<string, string>, ac.signal);
+  expect(await waitFor(() => (readFakeClaudeVersionPid(t) ?? 0) > 0, 5000, 20)).toBe(true);
+  const pid = readFakeClaudeVersionPid(t)!;
+  ac.abort();
+  expect(await pending).toBeNull();
+  expect(isAlive(pid)).toBe(true); // SIGTERM alone does not end it
+  expect(await waitFor(() => !isAlive(pid), 6000, 50)).toBe(true); // SIGKILL after the 3 second grace
+});
+
 describe("claudeBinary", () => {
   it("finds claude on PATH first, then <HOME>/.local/bin (R24)", () => {
     t = makeTestHome(); const fake = installFakeClaude(t);

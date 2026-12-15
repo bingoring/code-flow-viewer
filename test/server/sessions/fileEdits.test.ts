@@ -473,6 +473,23 @@ describe("buildFileEdits", () => {
     });
   });
 
+  it("R84: keeps earlier untimed edit when a later-done op was called earlier", async () => {
+    const { home, w, s } = setup();
+    const a = `${w}/a.ts`;
+    // op2 is called first (T2) but finishes last (T12); op1 has no result time, so its doneAt is its call (T10)
+    s.toolUse("Edit", { file_path: a, old_string: "two", new_string: "three" }, { timestamp: T(2), resultTimestamp: T(12) });
+    s.toolUse(
+      "Edit",
+      { file_path: a, old_string: "one", new_string: "two" },
+      { timestamp: T(10), resultTimestamp: null, toolUseResult: { type: "update", originalFile: "one\n" } },
+    );
+    // a stale v2 backup taken between op2's call and op1's doneAt must not replace op1's effect
+    s.delta({ path: a, version: 2, backupFileName: "stale@v2", backupTime: T(5) });
+    s.backupFile("stale@v2", "one\n");
+    const { fileEdits } = await run(home, s);
+    expect(at(fileEdits, a).after).toEqual({ state: "known", text: "three\n" });
+  });
+
   it("R69: a backupFileName with '/' or '..' is not read and is counted in unusableBackups", async () => {
     const { home, w, s } = setup();
     const [a, b, c, d] = ["a", "b", "c", "d"].map((n) => `${w}/${n}.ts`) as [string, string, string, string];

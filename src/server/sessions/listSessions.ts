@@ -1,3 +1,4 @@
+import { promises as fs } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import type { SessionSummary, Workspace } from "../../shared/api";
 import { isInsideOrEqual } from "../paths";
@@ -28,14 +29,57 @@ export async function listSessions(opts: ListSessionsOptions): Promise<{ session
   const dirs = await candidateProjectDirs(opts.home, prefixes);
   const index = opts.index ?? new SessionIndex(opts.db);
   const { summaries, skippedFiles } = await index.refresh(dirs);
-  const sessions = summaries
-    .filter((s) => s.startedAt !== null && s.cwds.length > 0 && ownerOf(s.cwds[0]!, opts.owners) === opts.workspaceId)
+  const sessions = (await dedupeSessionSummaries(summaries
+    .filter((s) => s.startedAt !== null && s.cwds.length > 0 && ownerOf(s.cwds[0]!, opts.owners) === opts.workspaceId)))
     .sort((a, b) => {
       const ea = endedMs(a);
       const eb = endedMs(b);
       return ea === eb ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : ea < eb ? 1 : -1;
     });
   return { sessions, skippedFiles };
+}
+
+async function statMtimeMs(file: string): Promise<number> {
+  try {
+    return (await fs.stat(file)).mtimeMs;
+  } catch {
+    return -Infinity;
+  }
+}
+
+/**
+ * R86: one summary per session id. The latest `Date.parse(endedAt)` wins (unparsable/null = -Infinity),
+ * then the larger file mtime, then the smaller file path. mtime is read only for ids with an endedAt tie.
+ */
+export async function dedupeSessionSummaries(
+  summaries: SessionSummary[],
+  getMtimeMs: (file: string) => Promise<number> | number = statMtimeMs,
+): Promise<SessionSummary[]> {
+  const groups = new Map<string, SessionSummary[]>();
+  for (const s of summaries) {
+    const g = groups.get(s.id);
+    if (g) g.push(s);
+    else groups.set(s.id, [s]);
+  }
+  const out: SessionSummary[] = [];
+  for (const group of groups.values()) {
+    if (group.length === 1) {
+      out.push(group[0]!);
+      continue;
+    }
+    const maxEnd = Math.max(...group.map(endedMs));
+    const tied = group.filter((s) => endedMs(s) === maxEnd);
+    if (tied.length === 1) {
+      out.push(tied[0]!);
+      continue;
+    }
+    const mtimes = new Map<SessionSummary, number>();
+    for (const s of tied) mtimes.set(s, await getMtimeMs(s.file));
+    const maxMtime = Math.max(...mtimes.values());
+    const best = tied.filter((s) => mtimes.get(s) === maxMtime).sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0))[0]!;
+    out.push(best);
+  }
+  return out;
 }
 
 // R63: newest end first, compared as times (timestamps may differ in fraction digits); no or an unreadable time last.

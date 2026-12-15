@@ -1,10 +1,11 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
 import { scratch } from "../../helpers/scratch";
 import { makeGitRepo } from "../../helpers/exampleRepos";
+import { realPathWithMissingTail } from "../../../src/server/paths";
 import { identifyRepoAt, remoteKey, repoKeyAt } from "../../../src/server/repos/repoKey";
 
 let t: TestHome;
@@ -80,5 +81,32 @@ describe("identifyRepoAt (R53)", () => {
     const dir = s.realDir("cfv-plain-");
     mkdirSync(join(dir, "sub"));
     expect(await identifyRepoAt(join(dir, "sub"), t.env)).toEqual({ ok: false, reason: "not_a_repo" });
+  });
+});
+
+describe("identifyRepoAt missing paths (R85)", () => {
+  it("R85: identifyRepoAt resolves realPathOrSelf and finds repo from missing file/folder path via nearest existing ancestor", async () => {
+    const { dir, env } = setup();
+    const expected = await identifyRepoAt(dir, env);
+    expect(expected.ok).toBe(true);
+    // a deleted file and a folder that exists only on another branch
+    expect(await identifyRepoAt(join(dir, "src/gone.ts"), env)).toEqual(expected);
+    expect(await identifyRepoAt(join(dir, "feature/deep/new.ts"), env)).toEqual(expected);
+    // through a symlink to the repo: the top level is the real path
+    const link = join(s.realDir("cfv-rk-link-"), "link");
+    symlinkSync(dir, link);
+    expect(await identifyRepoAt(join(link, "feature/new.ts"), env)).toEqual(expected);
+    // outside any repo, a missing path is not a repo
+    expect(await identifyRepoAt(join(s.realDir("cfv-rk-none-"), "x/y.ts"), env)).toEqual({ ok: false, reason: "not_a_repo" });
+  });
+});
+
+describe("realPathWithMissingTail (R85)", () => {
+  it("R85: resolves the longest existing ancestor and appends the missing tail", async () => {
+    const real = s.realDir("cfv-rp-");
+    const link = join(s.realDir("cfv-rp-l-"), "link");
+    symlinkSync(real, link);
+    expect(await realPathWithMissingTail(join(link, "a/b.ts"))).toBe(join(real, "a/b.ts"));
+    expect(await realPathWithMissingTail(real)).toBe(real);
   });
 });

@@ -4,10 +4,15 @@ import { fileURLToPath } from "node:url";
 import type { TestHome } from "./testHome";
 
 export type FakeScenario = {
-  name: "success" | "bad-init" | "no-init" | "hang" | "stubborn" | "exit1" | "no-structured" | "error-result";
+  name: "success" | "bad-init" | "no-init" | "hang" | "stubborn" | "exit1" | "no-structured" | "error-result" | "script";
   version?: string;
   /** Delays the --version answer, to stop the server while that stage runs. */
   versionDelayMs?: number;
+  /** The --version run ignores SIGTERM, so only SIGKILL ends it (R82). */
+  versionStubborn?: boolean;
+  /** With name "script": the exact stdout bytes and exit code. */
+  stdout?: string;
+  exitCode?: number;
 };
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "../fixtures/fake-claude/claude");
@@ -33,7 +38,7 @@ export function readFakeClaudeVersionPid(t: TestHome): number | null {
 
 export function readFakeClaudeLast(
   t: TestHome,
-): { argv: string[]; envKeys: string[]; stdin: string; cwd: string; pid: number; childPid?: number } | null {
+): { argv: string[]; envKeys: string[]; maxOutputTokens: string | null; stdin: string; cwd: string; pid: number; childPid?: number } | null {
   const f = join(t.home, ".fake-claude-last.json");
   return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : null;
 }

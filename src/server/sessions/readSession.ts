@@ -9,6 +9,7 @@ import { classifyRecord, cutCodePoints, instructionOf, readTimestamp, UnknownCou
 import { continueSummary, emptySummaryState, toSummary } from "./summary";
 
 const DEFAULT_ORIGINAL_FILE_BUDGET = 64 * 1024 * 1024;
+const DEFAULT_RESULT_TEXT_BUDGET = 32 * 1024 * 1024;
 const TEXT_HEAD_CODE_POINTS = 40;
 const AGENT_TYPE_CODE_POINTS = 40;
 const DESCRIPTION_CODE_POINTS = 80;
@@ -21,6 +22,8 @@ export interface ScanResult {
   results: Map<string, RawToolResult>;
   backups: RawBackup[];
   info: ReadInfo;
+  /** Only with `resultTextLimitBytes > 0` (R93): tool_result text by tool use id, each cut to the limit and all within the budget. */
+  resultTexts?: Map<string, string>;
   /** Only with `collectUuids`: `uuid`s of the user and assistant records in file order (crosscheck only). */
   uuids?: { main: string[]; subagents: Map<string, string[]> };
 }
@@ -34,10 +37,20 @@ function isObject(v: unknown): v is Record<string, unknown> {
 export async function scanSession(
   home: string,
   file: string,
-  opts: { originalFileBudgetBytes?: number; collectUuids?: boolean } = {},
+  opts: {
+    originalFileBudgetBytes?: number;
+    collectUuids?: boolean;
+    /** R93: per-result byte limit of the collected tool_result text; 0 (default) collects none. */
+    resultTextLimitBytes?: number;
+    /** R93: total bytes of collected tool_result text (default 32 MiB). */
+    resultTextBudgetBytes?: number;
+  } = {},
 ): Promise<ScanResult> {
   void home; // backups are read by buildFileEdits
   let budget = opts.originalFileBudgetBytes ?? DEFAULT_ORIGINAL_FILE_BUDGET;
+  const textLimit = opts.resultTextLimitBytes ?? 0;
+  let textBudget = opts.resultTextBudgetBytes ?? DEFAULT_RESULT_TEXT_BUDGET;
+  const textsByFile = new Map<number, Map<string, string>>(); // file rank -> tool_use_id -> bounded result text
   const sizeBytes = (await fs.stat(file)).size;
   const { state, nextOffset } = await continueSummary(file, 0, emptySummaryState());
   const subs = await subagentFilesOf(file);
@@ -146,6 +159,13 @@ export async function scanSession(
           }
         }
       }
+      if (textLimit > 0 && textBudget > 0) {
+        const cut = cutBytes(textOf(b.content), Math.min(textLimit, textBudget));
+        textBudget -= Buffer.byteLength(cut);
+        let texts = textsByFile.get(fileRank);
+        if (!texts) textsByFile.set(fileRank, (texts = new Map()));
+        texts.set(b.tool_use_id, cut);
+      }
       results.set(b.tool_use_id, {
         toolUseId: b.tool_use_id,
         isError: b.is_error === true,
@@ -195,9 +215,12 @@ export async function scanSession(
 
   // R66: a tool use's result is the tool_result with its id in the same file.
   const results = new Map<string, RawToolResult>();
+  const resultTexts = new Map<string, string>();
   for (const u of uses) {
     const res = resultsByFile.get(u.fileRank)?.get(u.id);
     if (res) results.set(u.id, res);
+    const text = textsByFile.get(u.fileRank)?.get(u.id);
+    if (text !== undefined) resultTexts.set(u.id, text);
   }
 
   const info: ReadInfo = {
@@ -210,7 +233,20 @@ export async function scanSession(
     unusableBackups: 0,
     droppedOriginalFiles: dropped,
   };
-  return { summary, instructions, uses, results, backups, info, ...(opts.collectUuids ? { uuids } : {}) };
+  return {
+    summary, instructions, uses, results, backups, info,
+    ...(textLimit > 0 ? { resultTexts } : {}),
+    ...(opts.collectUuids ? { uuids } : {}),
+  };
+}
+
+// At most `max` bytes of UTF-8 text, never ending inside a character.
+function cutBytes(text: string, max: number): string {
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= max) return text;
+  let n = max;
+  while (n > 0 && (buf[n]! & 0xc0) === 0x80) n--;
+  return buf.toString("utf8", 0, n);
 }
 
 function textOf(content: unknown): string {

@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import { dirname } from "node:path";
 import { runGit } from "../git/git";
+import { realPathOrSelf, realPathWithMissingTail } from "../paths";
 
 const REMOTE_SCHEMES = new Set(["http", "https", "ssh", "git", "git+ssh"]);
 
@@ -52,17 +53,23 @@ export type IdentifyResult =
   | { ok: true; topLevel: string; key: string }
   | { ok: false; reason: "not_a_repo" | "no_commits" | "git_failed" };
 
-/** R53: finds the repo top level and key for any path (a file uses its folder). */
+/** R53, R85: finds the repo top level and key for any path (a file uses its folder; a missing path uses its nearest existing ancestor). */
 export async function identifyRepoAt(path: string, env: NodeJS.ProcessEnv): Promise<IdentifyResult> {
-  let dir = path;
-  try {
-    if (!(await fs.stat(path)).isDirectory()) dir = dirname(path);
-  } catch {
-    return { ok: false, reason: "not_a_repo" };
+  let dir = await realPathWithMissingTail(path);
+  for (;;) {
+    try {
+      if (!(await fs.stat(dir)).isDirectory()) dir = dirname(dir);
+      break;
+    } catch (e) {
+      const parent = dirname(dir);
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT" && (e as NodeJS.ErrnoException).code !== "ENOTDIR") return { ok: false, reason: "not_a_repo" };
+      if (parent === dir) return { ok: false, reason: "not_a_repo" };
+      dir = parent;
+    }
   }
   const top = await runGit(dir, ["rev-parse", "--show-toplevel"], { env });
   if (!top.ok) return { ok: false, reason: top.reason === "exit" && top.code === 128 ? "not_a_repo" : "git_failed" };
-  const topLevel = top.stdout.replace(/\n$/, "");
+  const topLevel = await realPathOrSelf(top.stdout.replace(/\n$/, ""));
   if (topLevel === "") return { ok: false, reason: "git_failed" };
   const k = await repoKeyAt(topLevel, env);
   return k.ok ? { ok: true, topLevel, key: k.key } : { ok: false, reason: k.reason };

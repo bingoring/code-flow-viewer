@@ -1,5 +1,4 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { createInterface } from "node:readline";
 import type { FailureCode } from "../../shared/api";
 import { allowlistedEnv } from "../env";
 import { checkInit, countToolUses, parseStreamLine } from "./streamJson";
@@ -11,6 +10,10 @@ export interface AnalyzerCall {
   addDirs?: string[];
   model?: string;
   maxTurns?: number;
+  /** Passed as CLAUDE_CODE_MAX_OUTPUT_TOKENS, the only addition to the env allowlist (R83). */
+  maxOutputTokens?: number;
+  /** A stdout line over this many bytes is dropped up to the next newline (R82, default 64 MiB). */
+  maxLineBytes?: number;
   timeoutMs: number;
   signal?: AbortSignal;
   onProgress?: (p: { toolCalls: number }) => void;
@@ -59,8 +62,9 @@ function groupAlive(pid: number): boolean {
   }
 }
 
-// SIGTERM the process group, SIGKILL after 3 seconds if it is still alive (R31).
-function killGroup(pid: number): void {
+/** SIGTERM the process group, SIGKILL after 3 seconds if it is still alive (R31, R82). Ignores pids that are not a real child group. */
+export function killProcessGroup(pid: number): void {
+  if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return;
   try {
     process.kill(-pid, "SIGTERM");
   } catch {
@@ -76,6 +80,63 @@ function killGroup(pid: number): void {
   }, KILL_GRACE_MS); // not unref'd: the process must stay alive until SIGKILL escalation fires (R31)
 }
 
+const DEFAULT_MAX_LINE_BYTES = 64 * 1024 * 1024;
+const AUTH_ERRORS = new Set(["authentication_failed", "oauth_org_not_allowed", "account_on_hold", "verification_required", "cloud_credential_error"]);
+const AUTH_STARTUP = new Set([
+  "org_signin_ended", "gateway_signin_required", "gateway_access_denied", "consumer_terms_review_in_terminal", "consumer_terms_accept_on_web",
+]);
+const AUTH_PHRASES = ["not logged in", "please run /login", "invalid api key"];
+const USAGE_ERRORS = new Set(["rate_limit", "billing_error"]);
+const USAGE_TERMINAL = new Set(["blocking_limit", "rapid_refill_breaker", "budget_exhausted"]);
+const USAGE_PHRASES = ["rate limit", "usage limit", "quota exceeded"];
+
+const hasPhrase = (text: string, phrases: string[]): boolean => {
+  const t = text.toLowerCase();
+  return phrases.some((p) => t.includes(p));
+};
+
+// R82: splits a byte stream at 0x0a only (not U+2028/U+2029), drops lines over maxLineBytes, flushes the unterminated tail on end.
+class LineSplitter {
+  private pending: Buffer[] = [];
+  private pendingBytes = 0;
+  private skipping = false;
+  constructor(private readonly maxBytes: number, private readonly onLine: (line: string) => void) {}
+
+  push(chunk: Buffer): void {
+    let start = 0;
+    while (start < chunk.length) {
+      const nl = chunk.indexOf(0x0a, start);
+      const end = nl === -1 ? chunk.length : nl;
+      if (!this.skipping) {
+        if (this.pendingBytes + (end - start) > this.maxBytes) {
+          this.skipping = true;
+          this.pending = [];
+          this.pendingBytes = 0;
+        } else if (end > start) {
+          this.pending.push(chunk.subarray(start, end));
+          this.pendingBytes += end - start;
+        }
+      }
+      if (nl === -1) return;
+      if (this.skipping) this.skipping = false;
+      else this.emit();
+      start = nl + 1;
+    }
+  }
+
+  end(): void {
+    if (!this.skipping && this.pendingBytes > 0) this.emit();
+    this.skipping = false;
+  }
+
+  private emit(): void {
+    const line = Buffer.concat(this.pending, this.pendingBytes).toString("utf8");
+    this.pending = [];
+    this.pendingBytes = 0;
+    this.onLine(line);
+  }
+}
+
 export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: NodeJS.ProcessEnv }): Promise<AnalyzerOutcome> {
   const started = Date.now();
   let toolCalls = 0;
@@ -89,13 +150,20 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
     let sawInit = false;
     let result: Record<string, unknown> | null = null;
     let stderrTail = Buffer.alloc(0);
+    let lastAssistantError: string | null = null;
+    let lastRetryError: string | null = null;
+    let lastApiStatus: number | null = null;
+    let rateLimitRejected = false;
     let timer: NodeJS.Timeout | undefined;
 
     let child: ChildProcessWithoutNullStreams;
     try {
       child = spawn(deps.claudePath, buildClaudeArgs(call), {
         cwd: call.cwd,
-        env: allowlistedEnv(deps.env),
+        env: {
+          ...allowlistedEnv(deps.env),
+          ...(call.maxOutputTokens !== undefined ? { CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(call.maxOutputTokens) } : {}),
+        },
         detached: true,
         stdio: ["pipe", "pipe", "pipe"],
       });
@@ -110,7 +178,7 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
       finished = true;
       if (timer) clearTimeout(timer);
       call.signal?.removeEventListener("abort", onAbort);
-      if (child.pid !== undefined && groupAlive(child.pid)) killGroup(child.pid);
+      if (child.pid !== undefined && groupAlive(child.pid)) killProcessGroup(child.pid);
       resolve(outcome);
     }
 
@@ -134,7 +202,7 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
     }
     child.stdin.end(call.prompt);
 
-    createInterface({ input: child.stdout }).on("line", (line) => {
+    const handleLine = (line: string): void => {
       if (finished) return;
       const msg = parseStreamLine(line);
       if (msg === null) return;
@@ -142,30 +210,78 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
         sawInit = true;
         const c = checkInit(msg);
         if (!c.ok) finish(fail("start_check_failed", c.detail));
+      } else if (msg.type === "system" && msg.subtype === "api_retry") {
+        if (typeof msg.error === "string") lastRetryError = msg.error;
+        if (typeof msg.error_status === "number") lastApiStatus = msg.error_status;
       } else if (msg.type === "assistant") {
         const n = countToolUses(msg);
         if (n > 0) {
           toolCalls += n;
-          call.onProgress?.({ toolCalls });
+          try {
+            call.onProgress?.({ toolCalls });
+          } catch {
+            // a progress callback must not break the run (R82)
+          }
         }
+        if (typeof msg.error === "string") lastAssistantError = msg.error;
+        if (typeof msg.api_error_status === "number") lastApiStatus = msg.api_error_status;
+      } else if (msg.type === "rate_limit_event") {
+        const info = msg.rate_limit_info !== null && typeof msg.rate_limit_info === "object" ? (msg.rate_limit_info as Record<string, unknown>) : msg;
+        if (info.status === "rejected" || info.overageStatus === "rejected") rateLimitRejected = true;
+        else if (info.status === "allowed") rateLimitRejected = false;
       } else if (msg.type === "result") {
         result = msg;
       }
-    });
+    };
+    const splitter = new LineSplitter(call.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES, handleLine);
+    child.stdout.on("data", (d: Buffer) => splitter.push(d));
+    child.stdout.on("end", () => splitter.end());
+
+    // R83 step 3/4/7: which kind of failure the stream showed, auth first.
+    const classify = (r: Record<string, unknown> | null): "auth_failed" | "usage_limit" | null => {
+      const isErr = r?.is_error === true;
+      const status = typeof r?.api_error_status === "number" ? r.api_error_status : lastApiStatus;
+      const text = typeof r?.result === "string" ? r.result : "";
+      const startup = typeof r?.startup_failure_reason === "string" ? r.startup_failure_reason : "";
+      if (
+        (lastAssistantError !== null && AUTH_ERRORS.has(lastAssistantError)) ||
+        (lastRetryError !== null && AUTH_ERRORS.has(lastRetryError)) ||
+        AUTH_STARTUP.has(startup) ||
+        (r === null && lastApiStatus === 401) ||
+        (isErr && (status === 401 || hasPhrase(text, AUTH_PHRASES)))
+      ) return "auth_failed";
+      const terminal = typeof r?.terminal_reason === "string" ? r.terminal_reason : "";
+      if (
+        (lastAssistantError !== null && USAGE_ERRORS.has(lastAssistantError)) ||
+        (lastRetryError !== null && USAGE_ERRORS.has(lastRetryError)) ||
+        rateLimitRejected ||
+        (r === null && lastApiStatus === 429) ||
+        (isErr && (status === 429 || USAGE_TERMINAL.has(terminal) || hasPhrase(text, USAGE_PHRASES)))
+      ) return "usage_limit";
+      return null;
+    };
 
     child.on("close", (code, signal) => {
       if (finished) return;
-      if (result !== null && !sawInit) {
+      const r = result;
+      const succeeded = r !== null && r.subtype === "success" && r.is_error !== true && "structured_output" in r;
+      if (succeeded && !sawInit) {
+        finish(fail("start_check_failed", "시작 메시지(system/init)를 받지 못했습니다.")); // 2-1 R28
+        return;
+      }
+      if (r !== null && succeeded) {
+        const numTurns = typeof r.num_turns === "number" ? r.num_turns : null;
+        finish({ ok: true, structuredOutput: r.structured_output, numTurns, durationMs: Date.now() - started, toolCalls });
+        return;
+      }
+      const kind = classify(r);
+      const text = typeof r?.result === "string" ? r.result.slice(0, 200) : "";
+      if (kind !== null) {
+        finish(fail(kind, r !== null ? `${String(r.subtype)} ${text}`.trim() : withTail(kind === "auth_failed" ? "인증 실패 신호 후 종료" : "사용량 한도 신호 후 종료", stderrTail.toString("utf8").trim())));
+      } else if (r !== null && !sawInit) {
         finish(fail("start_check_failed", "시작 메시지(system/init)를 받지 못했습니다."));
-      } else if (result !== null) {
-        const r = result;
-        if (r.subtype === "success" && r.is_error !== true && "structured_output" in r) {
-          const numTurns = typeof r.num_turns === "number" ? r.num_turns : null;
-          finish({ ok: true, structuredOutput: r.structured_output, numTurns, durationMs: Date.now() - started, toolCalls });
-        } else {
-          const text = typeof r.result === "string" ? r.result.slice(0, 200) : "";
-          finish(fail("schema_mismatch", `${String(r.subtype)} ${text}`.trim()));
-        }
+      } else if (r !== null) {
+        finish(fail("schema_mismatch", `${String(r.subtype)} ${text}`.trim()));
       } else {
         const how = code !== null ? `끝 코드 ${code}` : `신호 ${signal}`;
         finish(fail("process_exit", withTail(how, stderrTail.toString("utf8").trim())));

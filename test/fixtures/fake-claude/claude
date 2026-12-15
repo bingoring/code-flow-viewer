@@ -12,6 +12,7 @@ const scenario = fs.existsSync(scenarioFile) ? JSON.parse(fs.readFileSync(scenar
 if (process.argv[2] === "--version") {
   fs.writeFileSync(`${home}/.fake-claude-version-pid`, String(process.pid));
   const printVersion = () => process.stdout.write(`${scenario.version ?? "2.1.330"} (Claude Code)\n`);
+  if (scenario.versionStubborn) process.on("SIGTERM", () => {}); // only SIGKILL ends it
   if (scenario.versionDelayMs) setTimeout(printVersion, scenario.versionDelayMs);
   else printVersion();
 } else {
@@ -23,7 +24,7 @@ if (process.argv[2] === "--version") {
   process.stdin.on("data", (d) => (stdin += d));
   process.stdin.on("end", () => {
     const last = { argv: process.argv.slice(2),
-    envKeys: Object.keys(process.env).sort(), stdin, cwd: process.cwd(), pid: process.pid };
+    envKeys: Object.keys(process.env).sort(), maxOutputTokens: process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS ?? null, stdin, cwd: process.cwd(), pid: process.pid };
     fs.writeFileSync(lastFile, JSON.stringify(last));
     switch (scenario.name) {
       case "success":
@@ -57,6 +58,10 @@ if (process.argv[2] === "--version") {
         sleep60();
         break;
       }
+      case "script": // writes scenario.stdout exactly as given (no newline added), then exits with scenario.exitCode
+        process.stdout.write(scenario.stdout ?? "");
+        process.exitCode = scenario.exitCode ?? 0;
+        break;
       case "exit1":
         process.stderr.write("boom\n");
         process.exitCode = 1;
