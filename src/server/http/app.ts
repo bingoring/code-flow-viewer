@@ -3,6 +3,7 @@ import type { Socket } from "node:net";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import type { HealthResponse, OpenTokenResponse, ProbeResult, StatusResponse, StopResponse } from "../../shared/api";
 import { ProbeBusyError } from "../analyzer/probe";
+import { registerAnalysisRoutes, type AnalysisRouteDeps } from "./analysisRoutes";
 import type { OpenTokens, WebSessions } from "./openTokens";
 import { isAllowedHost, isAllowedOrigin, keysEqual, readCookie, SECURITY_HEADERS } from "./security";
 import type { WebAsset } from "./webAssets";
@@ -20,6 +21,7 @@ export interface AppDeps {
   onStopRequested: () => void;
   log: (line: string) => void;
   workspaces?: WorkspaceRouteDeps; // 2-2: absent in tests that do not need the workspace API
+  analyses?: AnalysisRouteDeps; // 2-3: absent in tests that do not need the analysis API
 }
 
 const COOKIE_NAME = "cfv_session";
@@ -209,6 +211,7 @@ export function buildApp(deps: AppDeps): App {
   });
 
   if (deps.workspaces) registerWorkspaceRoutes(app, deps.workspaces);
+  if (deps.analyses) registerAnalysisRoutes(app, deps.analyses);
 
   // R33, R34: screen files; unknown paths are 404 (no client-side routing in 2-1).
   app.get("/*", async (request, reply) => {
