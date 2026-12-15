@@ -304,6 +304,37 @@ describe("AnalysisRunner", () => {
     expect(readFakeAnalyzerCalls(x.t).filter((c) => c.key === "batch-0" && c.event === "start")).toHaveLength(1);
   });
 
+  it("R100/R101: when the completing write fails, the run is still failed with process_exit and the log has only the error code", async () => {
+    const x = await setup({ name: "analyzer" });
+    await x.runner.shutdown();
+    // The same database, except that the first completing UPDATE throws.
+    let thrown = false;
+    const db = new Proxy(x.db, {
+      get(target, prop) {
+        if (prop === "prepare") {
+          return (sql: string) => {
+            if (!thrown && sql.includes("status = 'completed'")) {
+              thrown = true;
+              throw Object.assign(new Error("disk is full /secret/path"), { code: "ERR_SQLITE_ERROR" });
+            }
+            return target.prepare(sql);
+          };
+        }
+        const v = Reflect.get(target, prop, target) as unknown;
+        return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(target) : v;
+      },
+    });
+    const logs: string[] = [];
+    runner = new AnalysisRunner({ home: x.t.home, sessionIndex: new SessionIndex(x.db), db, dataDir: x.dataDir, registry: x.registry, env: x.t.env, claudeFallbacks: [], log: (l) => logs.push(l) });
+    const sessionId = writeSession(x, 1);
+    const r = await runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!r.ok) throw new Error(r.error);
+    await settle(runner);
+    expect(thrown).toBe(true);
+    expect(runner.get(r.run.id)).toMatchObject({ status: "failed", failureCode: "process_exit", output: null, sessionSnapshot: null, pgids: [] });
+    expect(logs).toEqual(["analysis run final write failed ERR_SQLITE_ERROR"]);
+  });
+
   it("R91/R92/R103: cleans up runs/ and temp worktrees, and cancel()/shutdown() await full cleanup and cancelled DB state", async () => {
     const x = await setup({ name: "analyzer" });
     // The session wrote src/app.ts on branch "feature"; the main checkout lacks it, so a temp worktree is made.

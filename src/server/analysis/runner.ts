@@ -308,6 +308,12 @@ export class AnalysisRunner {
       }
     } catch (e) {
       this.log(`analysis run final write failed ${errCode(e)}`);
+      // One more try with the smallest write, so the row does not stay unfinished until the next restart.
+      try {
+        failAnalysisRun(db, ctx.runId, { failureCode: "process_exit", failureDetail: `분석 결과를 저장하지 못했습니다(${errCode(e)}).`, ...timing });
+      } catch (e2) {
+        this.log(`analysis run final write failed again ${errCode(e2)}`);
+      }
     }
     this.active = null;
   }
