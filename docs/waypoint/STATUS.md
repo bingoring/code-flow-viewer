@@ -11,7 +11,7 @@
 | 1-3 | Architecture Decision ⚠️ | MERGED | | | | [1-3](01-inception/1-3-architecture-decision.md) · [PR #9](https://github.com/bingoring/code-flow-viewer/pull/9) |
 | 2-1 | Walking Skeleton | MERGED | | | | [2-1](02-construction/2-1-walking-skeleton.md) · [PR #17](https://github.com/bingoring/code-flow-viewer/pull/17) |
 | 2-2 | Session Reader | MERGED | | | | [2-2](02-construction/2-2-session-reader.md) · [PR #18](https://github.com/bingoring/code-flow-viewer/pull/18) |
-| 2-3 | Analysis Run | AI_PROPOSED | | 계획 검토: 정할 것 6개와 구현 방식 | | [PR #19](https://github.com/bingoring/code-flow-viewer/pull/19) |
+| 2-3 | Analysis Run | IN_PROGRESS | | 구현: 작업 1~9 서브에이전트 방식 | | [PR #19](https://github.com/bingoring/code-flow-viewer/pull/19) |
 | 2-4 | Verifier and Map | PENDING | | | | |
 | 2-5 | Flow Screen | PENDING | | | | |
 | 2-6 | Session List and Settings | PENDING | | | | |
