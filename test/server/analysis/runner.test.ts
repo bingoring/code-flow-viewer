@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scratch } from "../../helpers/scratch";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
@@ -313,6 +313,10 @@ describe("AnalysisRunner", () => {
     const flowPid = x.runner.get(c.run.id)!.pgids[0]!;
     expect(readdirSync(x.dataDir.worktrees)).toHaveLength(1);
     expect(x.runner.get(c.run.id)!.status).toBe("analyzing");
+    // The session's edit path sits under the base copy, not the temp worktree: file-edits.json still names the repo.
+    const apiKey = x.registry.repos(x.workspaceId)!.find((r) => r.defaultCopyPath === x.shop.api)!.key;
+    const fileEdits = JSON.parse(readFileSync(join(x.dataDir.runs, c.run.id, "file-edits.json"), "utf8")) as { path: string; repoKey: string | null; repoPath: string | null }[];
+    expect(fileEdits.find((e) => e.path === join(x.shop.api, API_FILE))).toMatchObject({ repoKey: apiKey, repoPath: API_FILE });
     const cancelled = await x.runner.cancel(c.run.id);
     expect(cancelled.ok).toBe(true);
     expect(readdirSync(x.dataDir.worktrees)).toEqual([]);

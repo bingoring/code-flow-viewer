@@ -86,6 +86,16 @@ describe("validateFlowOutput", () => {
     expect(f.debug!.symptom.stackFiles![0]!.repo).toBe("shop");
     expect(f.debug!.causes[0]!.line.repo).toBe("shop");
   });
+
+  it("R96: normalizes a temp worktree's baseCopyPath to the repoKey (flow and batch outputs)", () => {
+    const wtRepos = [{ repoKey: "shop", copyPath: "/data/worktrees/run-0", baseCopyPath: "/copies/shop" }];
+    const r = validateFlowOutput([flow({ steps: [node("a", "/copies/shop/"), node("b", "/data/worktrees/run-0")] })], wtRepos);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.value[0]!.steps.map((st) => st.node!.repo)).toEqual(["shop", "shop"]);
+    const b = validateBatchOutput({ activities: [act(1, { targets: [{ repo: "/copies/shop", path: "a.ts" }] })] }, [1], [], wtRepos);
+    if (!b.ok) throw new Error(b.error);
+    expect(b.value.activities[0]!.targets[0]!.repo).toBe("shop");
+  });
 });
 
 const act = (seq: number, over: Partial<ActivityBatchOutput["activities"][number]> = {}) => ({

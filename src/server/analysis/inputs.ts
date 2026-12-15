@@ -12,6 +12,8 @@ export interface RunInputRepo {
   repoKey: string;
   displayName: string;
   copyPath: string;
+  /** The copy the session ran in, when copyPath is a temp worktree made from it (R89); session edit paths live here. */
+  baseCopyPath?: string;
 }
 
 export interface ActivitySummaryRow {
@@ -73,14 +75,17 @@ async function writePrivate(file: string, text: string): Promise<void> {
 }
 
 function describeEdit(edit: FileEdit, repos: RunInputRepo[]) {
-  let best: RunInputRepo | null = null;
+  // The longest matching root wins; a repo matches through its copyPath or its baseCopyPath.
+  let best: { repoKey: string; root: string } | null = null;
   for (const r of repos) {
-    if (isInsideOrEqual(edit.path, r.copyPath) && (best === null || r.copyPath.length > best.copyPath.length)) best = r;
+    for (const root of [r.copyPath, r.baseCopyPath]) {
+      if (root !== undefined && isInsideOrEqual(edit.path, root) && (best === null || root.length > best.root.length)) best = { repoKey: r.repoKey, root };
+    }
   }
   return {
     path: edit.path,
     repoKey: best?.repoKey ?? null,
-    repoPath: best ? relative(best.copyPath, edit.path) : null,
+    repoPath: best ? relative(best.root, edit.path) : null,
     activitySeqs: edit.activitySeqs,
     source: edit.source,
     hunks: edit.hunks,

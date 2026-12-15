@@ -87,6 +87,19 @@ describe("analysis inputs", () => {
     expect(batch.evidenceHints[0]).toMatchObject({ seq: 1, flowIndex: 0, stepRef: "a" });
   });
 
+  it("R93: file-edits.json maps an edit under a temp worktree's baseCopyPath to that repo (repoPath relative to the matched root)", async () => {
+    const runDir = join(s.realDir("cfv-in-"), "run2");
+    await writeRunInputs(runDir, {
+      repos: [{ repoKey: "shop", displayName: "shop", copyPath: "/data/worktrees/run-0", baseCopyPath: "/r" }],
+      session,
+      resultTexts: new Map(),
+    });
+    expect(JSON.parse(readFileSync(join(runDir, "repos.json"), "utf8"))).toEqual([{ repoKey: "shop", displayName: "shop", copyPath: "/data/worktrees/run-0" }]);
+    const edits = JSON.parse(readFileSync(join(runDir, "file-edits.json"), "utf8"));
+    expect(edits[0]).toMatchObject({ path: "/r/a.ts", repoKey: "shop", repoPath: "a.ts" });
+    expect(edits[1]).toMatchObject({ repoKey: null, repoPath: null });
+  });
+
   it("R94: prompts restrict the analyzer to reading and name the input files", () => {
     expect(ANALYZER_VERSION).toBe("2.3.0-v1");
     const p = buildFlowPrompt("/run/x", "/work");

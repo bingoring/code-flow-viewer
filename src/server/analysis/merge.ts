@@ -8,6 +8,8 @@ import { isInsideOrEqual, realPathOrSelf } from "../paths";
 export interface AllowedRepo {
   repoKey: string;
   copyPath: string;
+  /** The copy a temp worktree was made from (R89); accepted as another name of the repo. */
+  baseCopyPath?: string;
 }
 
 export interface MergeRepoCopy extends AllowedRepo {
@@ -27,12 +29,12 @@ export class MergeError extends Error {}
 
 const trimSlash = (p: string): string => (p.length > 1 ? p.replace(/\/+$/, "") : p);
 
-/** repoKey, or a copyPath (trailing slash ignored), to the repoKey; null when not in the table. */
+/** repoKey, or a copyPath / baseCopyPath (trailing slash ignored), to the repoKey; null when not in the table. */
 function normalizeRepo(repo: string, allowed: AllowedRepo[]): string | null {
   const byKey = allowed.find((r) => r.repoKey === repo);
   if (byKey) return byKey.repoKey;
   const p = trimSlash(repo);
-  return allowed.find((r) => trimSlash(r.copyPath) === p)?.repoKey ?? null;
+  return allowed.find((r) => trimSlash(r.copyPath) === p || (r.baseCopyPath !== undefined && trimSlash(r.baseCopyPath) === p))?.repoKey ?? null;
 }
 
 function hasDotDot(path: string): boolean {
