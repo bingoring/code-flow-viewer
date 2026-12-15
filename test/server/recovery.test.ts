@@ -45,9 +45,17 @@ it("does not fail because of one inbox file, nor because the inbox cannot be rea
   expect(lines).toEqual(["recovery could not read the inbox: ENOENT"]);
 });
 
+/** A detached stand-in for claude: a script named claude, so its command line contains "claude". */
+function spawnFakeClaude(): ReturnType<typeof spawn> {
+  const fake = join(s.realDir("cfv-rcf-"), "claude");
+  writeFileSync(fake, "#!/bin/sh\nwhile :; do sleep 1; done\n");
+  chmodSync(fake, 0o755);
+  return spawn(fake, [], { detached: true, stdio: "ignore" });
+}
+
 it("R102: marks unfinished analysis_runs as failed(server_restart), kills recorded live pgids (ignoring pid<=1/self), removes leftover worktrees/ and runs git worktree prune", async () => {
   const t = makeTestHome();
-  const child = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+  const child = spawnFakeClaude();
   try {
     const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
     const db = s.db(openDatabase(d.db)); migrate(db);
@@ -95,6 +103,28 @@ it("R102: marks unfinished analysis_runs as failed(server_restart), kills record
     expect(lines.join("\n")).not.toContain("could not");
   } finally {
     try { process.kill(-child.pid!, "SIGKILL"); } catch { /* already gone */ }
+    t.cleanup();
+  }
+});
+
+it("R102: does not kill a recorded pid whose live process is not claude (pid reuse) and logs one line without its command", async () => {
+  const t = makeTestHome();
+  const other = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+  try {
+    const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
+    const db = s.db(openDatabase(d.db)); migrate(db);
+    const wsId = insertWorkspace(db, { root: s.realDir("cfv-rcw-"), name: "w", registeredAt: "2026-12-10T00:00:00Z" });
+    insertAnalysisRun(db, { id: "run1", workspaceId: wsId, sessionId: "11111111-1111-4111-8111-111111111111", sessionFile: "/s.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: "2026-12-10T00:00:00Z" });
+    updateAnalysisPhase(db, "run1", "analyzing");
+    setAnalysisPgids(db, "run1", [other.pid!]);
+    const lines: string[] = [];
+    await recoverOnStart(d, db, (l) => lines.push(l), undefined, t.env);
+    expect(getAnalysisRun(db, "run1")).toMatchObject({ status: "failed", failureCode: "server_restart", pgids: [] });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(() => process.kill(other.pid!, 0)).not.toThrow(); // still alive
+    expect(lines).toEqual(["recovery skipped a recorded process that is not claude"]);
+  } finally {
+    try { process.kill(-other.pid!, "SIGKILL"); } catch { /* already gone */ }
     t.cleanup();
   }
 });

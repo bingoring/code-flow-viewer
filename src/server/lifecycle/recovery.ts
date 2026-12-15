@@ -1,7 +1,9 @@
+import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { DataDir } from "../dataDir";
+import { allowlistedEnv } from "../env";
 import { errorCodeOf, ingestInbox, type IngestResult } from "../inbox";
 import { killProcessGroup } from "../analyzer/runClaude";
 import { pruneWorktrees, removeTempWorktree } from "../analysis/worktree";
@@ -20,6 +22,17 @@ function ownerRepoOf(wtDir: string): string | null {
   }
 }
 
+/** R102: what a recorded pid runs now. A pid reused by another program, or a failed ps, is "other": never ours to kill. */
+function processKind(pid: number, env: NodeJS.ProcessEnv): Promise<"claude" | "other" | "gone"> {
+  return new Promise((resolve) => {
+    execFile("ps", ["-ww", "-o", "command=", "-p", String(pid)], { env: allowlistedEnv(env), timeout: 5000 }, (err, stdout) => {
+      const out = String(stdout).trim();
+      if (err) return resolve(out === "" && (err as { code?: unknown }).code === 1 ? "gone" : "other");
+      resolve(out.includes("claude") ? "claude" : out === "" ? "gone" : "other");
+    });
+  });
+}
+
 /** Start-time recovery (R13, R102): fail unfinished analyses, kill their groups, clean worktrees/ and runs/, then ingest the inbox. */
 export async function recoverOnStart(
   d: DataDir,
@@ -33,7 +46,16 @@ export async function recoverOnStart(
   try {
     const restarted = markUnfinishedRunsRestarted(db, new Date().toISOString());
     restartedRuns = restarted.length;
-    for (const run of restarted) for (const pid of run.pgids) killProcessGroup(pid);
+    for (const run of restarted) {
+      for (const pid of run.pgids) {
+        if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) continue;
+        const kind = await processKind(pid, env);
+        // The command line itself is never logged.
+        if (kind === "other") log("recovery skipped a recorded process that is not claude");
+        // With the leader gone, its pid cannot be reused while group members live, so the group is still ours.
+        if (kind !== "other") killProcessGroup(pid);
+      }
+    }
   } catch (err) {
     log(`recovery could not mark unfinished analyses: ${errorCodeOf(err)}`);
   }
