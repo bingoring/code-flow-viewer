@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { AnalysisRunStatus, CodeBasis, CodeState, FailureCode, SessionRead } from "../../shared/api";
+import type { AnalysisRunStatus, AnalysisRunSummary, CodeBasis, CodeState, FailureCode, SessionRead } from "../../shared/api";
 
 /** Server-side analysis run record (domain-entities §2.4). Includes sessionFile, which never leaves the server (2-2 R64). */
 export interface AnalysisRunRow {
@@ -185,6 +185,37 @@ export function getAnalysisRun(db: DatabaseSync, id: string): AnalysisRunRow | n
 /** Newest first. Rows carry the full snapshot and output; callers map to summaries. */
 export function listAnalysisRuns(db: DatabaseSync, workspaceId: number): AnalysisRunRow[] {
   return (db.prepare("SELECT * FROM analysis_runs WHERE workspace_id = ? ORDER BY started_at DESC, id DESC").all(workspaceId) as Raw[]).map(toRow);
+}
+
+const SUMMARY_COLUMNS =
+  "id, workspace_id, session_id, status, code_basis, warnings_json, analyzer_version, model, batch_size, concurrency, " +
+  "total_calls, completed_calls, tool_calls, failure_code, failure_detail, started_at, finished_at, duration_ms";
+
+/** R104: the list route's rows; never reads the large snapshot and output columns. */
+export function listAnalysisRunSummaries(db: DatabaseSync, workspaceId: number): AnalysisRunSummary[] {
+  const rows = db
+    .prepare(`SELECT ${SUMMARY_COLUMNS} FROM analysis_runs WHERE workspace_id = ? ORDER BY started_at DESC, id DESC`)
+    .all(workspaceId) as Omit<Raw, "session_file" | "code_state_json" | "claude_path" | "claude_version" | "pgids_json" | "session_snapshot_json" | "output_json">[];
+  return rows.map((r) => ({
+    id: r.id,
+    workspaceId: r.workspace_id,
+    sessionId: r.session_id,
+    status: r.status as AnalysisRunStatus,
+    codeBasis: r.code_basis as CodeBasis | null,
+    warnings: JSON.parse(r.warnings_json) as string[],
+    analyzerVersion: r.analyzer_version,
+    model: r.model,
+    batchSize: r.batch_size,
+    concurrency: r.concurrency,
+    totalCalls: r.total_calls,
+    completedCalls: r.completed_calls,
+    toolCalls: r.tool_calls,
+    failureCode: r.failure_code as FailureCode | null,
+    failureDetail: r.failure_detail,
+    startedAt: r.started_at,
+    finishedAt: r.finished_at,
+    durationMs: r.duration_ms,
+  }));
 }
 
 export function listUnfinishedRuns(db: DatabaseSync): AnalysisRunRow[] {

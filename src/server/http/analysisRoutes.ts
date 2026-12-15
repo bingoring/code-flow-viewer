@@ -121,7 +121,7 @@ export function registerAnalysisRoutes(app: FastifyInstance, deps: AnalysisRoute
     if (id === null) return reply;
     // An unknown workspace is a 404 even though its list would be empty.
     if (!registry.list().some((w) => w.id === id)) return reply.code(404).send({ error: "workspace_not_found" });
-    const res: AnalysisListResponse = { analyses: runner.listByWorkspace(id).map(toSummary) };
+    const res: AnalysisListResponse = { analyses: runner.listSummariesByWorkspace(id) };
     return res;
   }));
 

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { Activity, AnalysisEstimate, FailureCode, SessionRead, SessionSummary } from "../../shared/api";
+import type { Activity, AnalysisEstimate, AnalysisRunSummary, FailureCode, SessionRead, SessionSummary } from "../../shared/api";
 import {
   ACTIVITY_BATCH_JSON_SCHEMA,
   FLOW_CALL_JSON_SCHEMA,
@@ -27,6 +27,7 @@ import {
   getAnalysisRun,
   insertAnalysisRun,
   listAnalysisRuns,
+  listAnalysisRunSummaries,
   setAnalysisPgids,
   updateAnalysisPhase,
   updateAnalysisProgress,
@@ -154,6 +155,11 @@ export class AnalysisRunner {
 
   listByWorkspace(workspaceId: number): AnalysisRunRow[] {
     return listAnalysisRuns(this.deps.db, workspaceId);
+  }
+
+  /** R104: list rows without the snapshot and output. */
+  listSummariesByWorkspace(workspaceId: number): AnalysisRunSummary[] {
+    return listAnalysisRunSummaries(this.deps.db, workspaceId);
   }
 
   /** W1. The lock is taken before the first await (R99). */

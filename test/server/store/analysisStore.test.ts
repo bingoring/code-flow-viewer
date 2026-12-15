@@ -13,9 +13,11 @@ import {
   cancelAnalysisRun,
   getAnalysisRun,
   listAnalysisRuns,
+  listAnalysisRunSummaries,
   listUnfinishedRuns,
   markUnfinishedRunsRestarted,
 } from "../../../src/server/store/analysisStore";
+import { toSummary } from "../../../src/server/http/analysisRoutes";
 import type { CodeState, SessionRead } from "../../../src/shared/api";
 
 const s = scratch();
@@ -63,6 +65,24 @@ describe("analysisStore", () => {
 
     expect(listAnalysisRuns(db, workspaceId).map((r) => r.id)).toEqual(["b", "a"]);
     expect(listAnalysisRuns(db, workspaceId + 1)).toEqual([]);
+  });
+
+  it("R104: the list summaries equal the full rows' summaries without reading the snapshot or output columns", () => {
+    const { db, workspaceId } = setup();
+    insertAnalysisRun(db, base(workspaceId, "a", "2026-12-10T00:00:01Z"));
+    insertAnalysisRun(db, base(workspaceId, "b", "2026-12-10T00:00:05Z"));
+    insertAnalysisRun(db, { ...base(workspaceId, "c", "2026-12-10T00:00:03Z"), model: "sonnet" });
+    updateAnalysisPhase(db, "a", "analyzing", { codeState, warnings: ["w1"], totalCalls: 3 });
+    updateAnalysisProgress(db, "a", { completedCalls: 2, toolCalls: 7 });
+    const snapshot = { summary: {}, instructions: [], activities: [], fileEdits: [], info: {} } as unknown as SessionRead;
+    completeAnalysisRun(db, "a", { sessionSnapshot: snapshot, output: { flows: [] }, finishedAt: "2026-12-10T00:00:09Z", durationMs: 8000 });
+    failAnalysisRun(db, "b", { failureCode: "timeout", failureDetail: "d", finishedAt: "2026-12-10T00:00:06Z", durationMs: 1000 });
+    expect(listAnalysisRunSummaries(db, workspaceId)).toEqual(listAnalysisRuns(db, workspaceId).map(toSummary));
+    expect(listAnalysisRunSummaries(db, workspaceId).map((r) => r.id)).toEqual(["b", "c", "a"]);
+    expect(listAnalysisRunSummaries(db, workspaceId + 1)).toEqual([]);
+    // Unreadable large columns do not matter to the list.
+    db.prepare("UPDATE analysis_runs SET session_snapshot_json = 'x', output_json = 'x' WHERE id = 'a'").run();
+    expect(listAnalysisRunSummaries(db, workspaceId).find((r) => r.id === "a")).toMatchObject({ status: "completed", warnings: ["w1"], completedCalls: 2 });
   });
 
   it("R100: failAnalysisRun keeps output_json null", () => {

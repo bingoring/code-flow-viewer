@@ -196,5 +196,8 @@ describe("analysis routes", () => {
     const d = (await x.get(`/api/analyses/${id}`)).json().analysis;
     expect(d).toMatchObject({ status: "completed", summary: { flowCount: 0, activityCount: 2, fileEditCount: 0, truncatedFieldCount: 0 } });
     expect(d.codeState.basis).toBe("session_copy");
+    // The list carries the same summary fields as the detail, and nothing more.
+    const { claudePath: _p, claudeVersion: _v, codeState: _c, summary: _s, ...summaryFields } = d;
+    expect((await x.get(`/api/workspaces/${x.workspaceId}/analyses`)).json()).toEqual({ analyses: [summaryFields] });
   });
 });
