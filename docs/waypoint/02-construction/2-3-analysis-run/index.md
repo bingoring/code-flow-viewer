@@ -121,3 +121,5 @@ updated: 2026-12-14
 1. **R72(`shellMentionAfterLastEdit`)의 사본 판단 활용:** architecture §4.4 2번은 "셸 명령으로만 고친 파일은 수정 뒤 내용을 모르므로 판단에서 뺀다"고만 적었으나, 2-2에서 추가한 `shellMentionAfterLastEdit === true`인 파일(도구 수정 뒤 셸 명령이 같은 파일 이름을 언급한 경우)도 사본과 다를 수 있으므로 사본 일치 판단 대상에서 제외하고 경고만 남긴다(스테이지 문서 「정해야 할 것」 1번).
 2. **`AnalysisRun.status`의 2-3 범위 값:** domain-model §8은 `대기, 세션 읽는 중, 분석 중, 검증 중, 끝남, 실패, 취소`를 정의한다. 2-3은 검증기(2-4) 전 단계이므로 상태는 `queued`, `reading_session`, `preparing_code`, `analyzing`, `completed`, `failed`, `cancelled`를 쓰며, 2-4가 붙을 때 `verifying` 전이를 추가한다.
 3. **`AnalyzerCall.maxOutputTokens`에 대한 R4 예외:** 2-1 Build Spec §0이 예고한 대로, `AnalyzerCall`이 `maxOutputTokens`를 지정하면 2-1 R4의 환경 변수 허용 목록 위에 `CLAUDE_CODE_MAX_OUTPUT_TOKENS`만 예외로 전달한다.
+4. **구현 중 고친 규칙 (R83, R98):** R83은 `system/init` 없는 성공 모양 결과를 `start_check_failed`로 두고, 오류 없는 `assistant` 메시지가 오면 앞선 오류 신호를 지운다. R98은 사본 밖 절대 경로·레포 뿌리·다른 사본 안 경로인 수정 대상을 실패 없이 버린다. 근거는 스테이지 문서 「구현 중 판정」 2~5.
+5. **CLI용 JSON Schema의 `$schema` 제거:** Claude Code 2.1.330이 draft 2020-12 `$schema`가 든 `--json-schema`를 거부해, `FLOW_CALL_JSON_SCHEMA`·`ACTIVITY_BATCH_JSON_SCHEMA`에서 이 항목을 뺀다(「구현 중 판정」 11).
