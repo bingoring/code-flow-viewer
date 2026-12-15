@@ -187,15 +187,19 @@ describe("analysis routes", () => {
     expect([twice.statusCode, twice.json()]).toEqual([409, { error: "analysis_not_running" }]);
   });
 
-  it("R104: a completed run's detail carries counts in summary", async () => {
+  it("R104: a completed run's detail carries counts in summary; upper-case ids are found", async () => {
     const x = await setup({ name: "analyzer" });
     const sessionId = x.writeSession(2);
-    const started = await x.post(`/api/workspaces/${x.workspaceId}/analyses`, { sessionId });
+    const started = await x.post(`/api/workspaces/${x.workspaceId}/analyses`, { sessionId: sessionId.toUpperCase() });
+    expect(started.statusCode).toBe(202);
     const id = started.json().analysis.id as string;
     expect(await waitFor(() => !x.runner.running, 20_000, 20)).toBe(true);
     const d = (await x.get(`/api/analyses/${id}`)).json().analysis;
     expect(d).toMatchObject({ status: "completed", summary: { flowCount: 0, activityCount: 2, fileEditCount: 0, truncatedFieldCount: 0 } });
     expect(d.codeState.basis).toBe("session_copy");
+    // R104: ids are matched case-insensitively (stored lowercase).
+    const upper = await x.get(`/api/analyses/${id.toUpperCase()}`);
+    expect([upper.statusCode, upper.json().analysis.id]).toEqual([200, id]);
     // The list carries the same summary fields as the detail, and nothing more.
     const { claudePath: _p, claudeVersion: _v, codeState: _c, summary: _s, ...summaryFields } = d;
     expect((await x.get(`/api/workspaces/${x.workspaceId}/analyses`)).json()).toEqual({ analyses: [summaryFields] });
