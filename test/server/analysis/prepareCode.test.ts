@@ -1,0 +1,251 @@
+import { describe, it, expect, afterEach } from "vitest";
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { scratch } from "../../helpers/scratch";
+import { makeTestHome, type TestHome } from "../../helpers/testHome";
+import { materializeShop } from "../../helpers/exampleRepos";
+import { dataDirPaths, ensureDataDir } from "../../../src/server/dataDir";
+import { identifyRepoAt } from "../../../src/server/repos/repoKey";
+import { prepareCode, PrepareCodeError } from "../../../src/server/analysis/prepareCode";
+import type { FileEdit, ScanResult, SessionRead, Workspace } from "../../../src/shared/api";
+
+const s = scratch();
+let t: TestHome | null = null;
+afterEach(() => {
+  t?.cleanup();
+  t = null;
+  s.cleanup();
+});
+
+const git = (cwd: string, env: NodeJS.ProcessEnv, ...args: string[]): string =>
+  execFileSync("git", ["-C", cwd, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args], {
+    env: {
+      ...env,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_AUTHOR_NAME: "Example",
+      GIT_AUTHOR_EMAIL: "example@example.com",
+      GIT_COMMITTER_NAME: "Example",
+      GIT_COMMITTER_EMAIL: "example@example.com",
+    },
+    encoding: "utf8",
+    stdio: "pipe",
+  });
+
+const API_FILE = "src/app.ts";
+
+async function setup() {
+  t = makeTestHome();
+  const base = s.realDir("cfv-prep-");
+  const shop = materializeShop(base, t.env);
+  const dataDir = dataDirPaths(t.home);
+  ensureDataDir(dataDir);
+  const mk = async (displayName: string, path: string): Promise<ScanResult["repos"][number]> => {
+    const id = await identifyRepoAt(path, t!.env);
+    if (!id.ok) throw new Error("not a repo");
+    return { key: id.key, displayName, defaultCopyPath: path, defaultCopyBy: "auto", copies: [{ path, kind: "checkout", branch: "main" }] };
+  };
+  const repos = [await mk("web", shop.web), await mk("api", shop.api), await mk("worker", shop.worker)];
+  const workspace: Workspace = { id: 1, root: base, name: "shop", registeredAt: "2026-01-01T00:00:00Z", scannedAt: null };
+  return { env: t.env, base, shop, dataDir, repos, workspace, home: t.home };
+}
+
+function edit(path: string, after: string | null | "unknown", extra: Partial<FileEdit> = {}): FileEdit {
+  return {
+    path,
+    activitySeqs: [1],
+    before: { state: "unknown", reason: "no_base" },
+    after: after === "unknown" ? { state: "unknown", reason: "no_base" } : { state: "known", text: after },
+    source: "none",
+    hunks: null,
+    afterRanges: null,
+    shellMentionAfterLastEdit: false,
+    diffTimedOut: false,
+    ...extra,
+  };
+}
+
+function session(cwds: string[], fileEdits: FileEdit[], branches: string[] = ["main"]): SessionRead {
+  return {
+    summary: {
+      id: "sess-1",
+      file: "/x.jsonl",
+      title: "t",
+      firstPrompt: "p",
+      startedAt: null,
+      endedAt: null,
+      cwds,
+      branches,
+      cliVersions: [],
+      instructionCount: 1,
+      hasSubagents: false,
+      sizeBytes: 1,
+      unknownRecords: 0,
+      badLines: 0,
+    },
+    instructions: [],
+    activities: [],
+    fileEdits,
+    info: { cliVersions: [], unknownRecords: 0, unknownTypes: {}, badLines: 0, oversizedLines: 0, subagentFiles: 0, unusableBackups: 0, droppedOriginalFiles: 0 },
+  };
+}
+
+describe("prepareCode", () => {
+  it("R87: fails with start_check_failed error when workspace has 0 repos, and succeeds for read-only session when repos exist", async () => {
+    const x = await setup();
+    const common = { runId: "run1", workspace: x.workspace, outsideCopies: [], dataDir: x.dataDir, env: x.env };
+    const err = await prepareCode({ ...common, repos: [], session: session([x.base], []) }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PrepareCodeError);
+    expect((err as PrepareCodeError).failureCode).toBe("start_check_failed");
+    expect((err as PrepareCodeError).message).toBe("등록된 레포가 없습니다. 먼저 작업 폴더 레포를 찾으세요.");
+
+    const p = await prepareCode({ ...common, repos: x.repos, session: session([x.base], []) });
+    expect(p.codeState.basis).toBe("session_copy");
+    expect(p.repoCopies.map((r) => r.copyPath)).toEqual([x.shop.web, x.shop.api, x.shop.worker]);
+    expect(p.addDirs).toEqual([]);
+    expect(p.tempWorktrees).toEqual([]);
+    expect(p.warnings).toEqual([]);
+    expect(p.codeState.repos[1]).toMatchObject({ repoKey: x.repos[1]!.key, copyPath: x.shop.api, baseCopyPath: x.shop.api, usedTempWorktree: false, branch: "main", targetBranch: null, dirty: false });
+    expect(p.codeState.repos[1]!.commit).toMatch(/^[0-9a-f]{40,64}$/);
+  });
+
+  it("R87: selects session copy for edited/cwd repos and default copy for others, computing relative path per edit topLevel", async () => {
+    const x = await setup();
+    // A second checkout of api outside the workspace, where the session worked.
+    const copy2 = join(s.realDir("cfv-prep-out-"), "api2");
+    git(x.shop.api, x.env, "worktree", "add", "--detach", copy2, "HEAD");
+    const text = "// edited in copy two\n";
+    writeFileSync(join(copy2, API_FILE), text);
+    // The default copy keeps the committed text, so only copy2 matches.
+    const p = await prepareCode({
+      runId: "run2",
+      workspace: x.workspace,
+      repos: x.repos,
+      outsideCopies: [copy2],
+      session: session([copy2], [edit(join(copy2, API_FILE), text)]),
+      dataDir: x.dataDir,
+      env: x.env,
+    });
+    expect(p.codeState.basis).toBe("session_copy");
+    const api = p.repoCopies.find((r) => r.repoKey === x.repos[1]!.key)!;
+    expect(api.copyPath).toBe(copy2);
+    expect(api.baseCopyPath).toBe(copy2);
+    expect(p.repoCopies.find((r) => r.repoKey === x.repos[0]!.key)!.copyPath).toBe(x.shop.web);
+    expect(p.addDirs).toEqual([copy2]);
+  });
+
+  it("R88: matches modified files (including deletion after=null) on disk and skips unknown/shellMentionAfterLastEdit files -> session_copy", async () => {
+    const x = await setup();
+    const text = "export const changed = 1;\n";
+    writeFileSync(join(x.shop.api, API_FILE), text);
+    rmSync(join(x.shop.api, "src/queue/client.ts"));
+    const p = await prepareCode({
+      runId: "run3",
+      workspace: x.workspace,
+      repos: x.repos,
+      outsideCopies: [],
+      session: session(
+        [x.shop.api],
+        [
+          edit(join(x.shop.api, API_FILE), text),
+          edit(join(x.shop.api, "src/queue/client.ts"), null),
+          edit(join(x.shop.api, "src/orders/service.ts"), "unknown"),
+          edit(join(x.shop.api, "src/queue/messages.ts"), "never on disk\n", { shellMentionAfterLastEdit: true }),
+        ],
+      ),
+      dataDir: x.dataDir,
+      env: x.env,
+    });
+    expect(p.codeState.basis).toBe("session_copy");
+    expect(p.codeState.missingEditFiles).toEqual([]);
+    expect(p.codeState.skippedEditFiles).toEqual([join(x.shop.api, "src/orders/service.ts"), join(x.shop.api, "src/queue/messages.ts")]);
+    expect(p.codeState.repos.find((r) => r.repoKey === x.repos[1]!.key)!.dirty).toBe(true);
+  });
+
+  it("R89/R90: creates temp worktree on last session branch when copy lacks edits -> temp_worktree with wtDir in addDirs", async () => {
+    const x = await setup();
+    const text = "export const onFeature = true;\n";
+    git(x.shop.api, x.env, "checkout", "-q", "-b", "feature");
+    writeFileSync(join(x.shop.api, API_FILE), text);
+    git(x.shop.api, x.env, "commit", "-q", "-am", "feature work");
+    git(x.shop.api, x.env, "checkout", "-q", "main");
+    const p = await prepareCode({
+      runId: "run4",
+      workspace: x.workspace,
+      repos: x.repos,
+      outsideCopies: [],
+      session: session([x.shop.api], [edit(join(x.shop.api, API_FILE), text)], ["", "feature"]),
+      dataDir: x.dataDir,
+      env: x.env,
+    });
+    const wtDir = join(x.dataDir.worktrees, "run4-0");
+    expect(p.codeState.basis).toBe("temp_worktree");
+    expect(p.warnings).toEqual(["세션 브랜치의 임시 worktree에서 분석합니다."]);
+    expect(p.tempWorktrees).toEqual([{ baseCopy: x.shop.api, wtDir }]);
+    expect(p.addDirs).toEqual([wtDir]);
+    expect(readFileSync(join(wtDir, API_FILE), "utf8")).toBe(text);
+    const api = p.codeState.repos.find((r) => r.repoKey === x.repos[1]!.key)!;
+    expect(api).toMatchObject({ copyPath: wtDir, baseCopyPath: x.shop.api, usedTempWorktree: true, targetBranch: "feature", branch: null });
+    expect(p.repoCopies.find((r) => r.repoKey === x.repos[1]!.key)).toMatchObject({ copyPath: wtDir, baseCopyPath: x.shop.api, usedTempWorktree: true });
+    expect(p.codeState.missingEditFiles).toEqual([]);
+  });
+
+  describe("R89 fallbacks", () => {
+    it("R89: cleans temp worktree and falls back with warning when branch lacks edits, unmapped file exists, or signal aborts", async () => {
+      const x = await setup();
+      const text = "export const onFeature = true;\n";
+      git(x.shop.api, x.env, "checkout", "-q", "-b", "feature");
+      writeFileSync(join(x.shop.api, API_FILE), text);
+      git(x.shop.api, x.env, "commit", "-q", "-am", "feature work");
+      git(x.shop.api, x.env, "checkout", "-q", "main");
+      const common = { workspace: x.workspace, repos: x.repos, outsideCopies: [], dataDir: x.dataDir, env: x.env };
+      const apiFile = join(x.shop.api, API_FILE);
+      const wtDir = (id: string) => join(x.dataDir.worktrees, `${id}-0`);
+
+      // (1) the branch does not hold the edit either.
+      const a = await prepareCode({ ...common, runId: "runA", session: session([x.shop.api], [edit(apiFile, "nowhere\n")], ["feature"]) });
+      expect(a.codeState.basis).toBe("current_fallback");
+      expect(a.codeState.missingEditFiles).toEqual([apiFile]);
+      expect(a.warnings).toEqual([`세션의 수정이 이 코드에 없음: ${apiFile}`]);
+      expect(a.tempWorktrees).toEqual([]);
+      expect(existsSync(wtDir("runA"))).toBe(false);
+      expect(a.addDirs).toEqual([]);
+      expect(a.repoCopies.find((r) => r.repoKey === x.repos[1]!.key)).toMatchObject({ copyPath: x.shop.api, usedTempWorktree: false });
+
+      // (2) the branch would match, but another edit maps to no registered repo.
+      const stray = join(s.realDir("cfv-stray-"), "stray.txt");
+      writeFileSync(stray, "x");
+      const b = await prepareCode({ ...common, runId: "runB", session: session([x.shop.api], [edit(apiFile, text), edit(stray, "x")], ["feature"]) });
+      expect(b.codeState.basis).toBe("current_fallback");
+      expect(b.codeState.missingEditFiles.sort()).toEqual([apiFile, stray].sort());
+      expect(existsSync(wtDir("runB"))).toBe(false);
+      expect(b.tempWorktrees).toEqual([]);
+
+      // (3) aborted while the worktree exists.
+      const ac = new AbortController();
+      ac.abort();
+      const c = await prepareCode({ ...common, runId: "runC", session: session([x.shop.api], [edit(apiFile, text)], ["feature"]), signal: ac.signal });
+      expect(c.codeState.basis).toBe("current_fallback");
+      expect(existsSync(wtDir("runC"))).toBe(false);
+      expect(c.tempWorktrees).toEqual([]);
+      expect(git(x.shop.api, x.env, "worktree", "list", "--porcelain")).not.toContain("worktrees");
+    });
+
+    it("R89: falls back without creating a worktree when the session branch does not exist locally", async () => {
+      const x = await setup();
+      const apiFile = join(x.shop.api, API_FILE);
+      const p = await prepareCode({
+        runId: "runD",
+        workspace: x.workspace,
+        repos: x.repos,
+        outsideCopies: [],
+        session: session([x.shop.api], [edit(apiFile, "nowhere\n")], ["no-such-branch"]),
+        dataDir: x.dataDir,
+        env: x.env,
+      });
+      expect(p.codeState.basis).toBe("current_fallback");
+      expect(p.tempWorktrees).toEqual([]);
+      expect(existsSync(join(x.dataDir.worktrees, "runD-0"))).toBe(false);
+    });
+  });
+});
