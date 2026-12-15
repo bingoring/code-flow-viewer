@@ -16,9 +16,11 @@ export async function readRepoGitState(copyPath: string, env: NodeJS.ProcessEnv)
   const br = await runGit(copyPath, ["symbolic-ref", "--quiet", "--short", "HEAD"], { env });
   // exit 1 means detached HEAD; anything else is a read failure.
   if (!br.ok && !(br.reason === "exit" && br.code === 1)) return null;
+  const branch = br.ok ? br.stdout.trim() || null : null;
   const st = await runGit(copyPath, ["status", "--porcelain"], { env });
-  if (!st.ok) return null;
-  return { commit, branch: br.ok ? br.stdout.trim() || null : null, dirty: st.stdout.trim() !== "" };
+  // A listing too long to hold is certainly not empty.
+  if (!st.ok) return st.reason === "output_limit" ? { commit, branch, dirty: true } : null;
+  return { commit, branch, dirty: st.stdout.trim() !== "" };
 }
 
 /** R87: every worktree path git lists for a repo, prunable ones (folder gone) included; [] when git fails. */

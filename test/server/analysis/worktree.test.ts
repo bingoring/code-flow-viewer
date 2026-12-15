@@ -48,6 +48,14 @@ describe("worktree helpers", () => {
     expect(await hasLocalBranch(repo, "nope", env)).toBe(false);
   });
 
+  it("R90: a status listing over the output limit still reports commit and branch, as dirty", async () => {
+    const { env, repo } = setup();
+    // About 1.2 MiB of `?? <name>` lines, above git.ts's 1 MiB output limit.
+    for (let i = 0; i < 5000; i++) writeFileSync(join(repo, `${String(i).padStart(5, "0")}${"x".repeat(235)}`), "");
+    const head = git(repo, env, "rev-parse", "HEAD").trim();
+    expect(await readRepoGitState(repo, env)).toEqual({ commit: head, branch: "main", dirty: true });
+  });
+
   it("R89/R90: creates a detached worktree with -c core.hooksPath=/dev/null before worktree and removes + prunes it cleanly", async () => {
     const { env, base, repo } = setup();
     // A post-checkout hook that would leave a marker if hooks ran during `worktree add`.
