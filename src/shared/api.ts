@@ -193,3 +193,99 @@ export interface SessionRead {
   fileEdits: FileEdit[];
   info: ReadInfo;
 }
+
+// Analysis runs (2-3, domain-entities §2.1, §2.2, §2.6).
+export type AnalysisRunStatus =
+  | "queued"
+  | "reading_session"
+  | "preparing_code"
+  | "analyzing"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+export type CodeBasis = "session_copy" | "temp_worktree" | "current_fallback";
+
+export interface RepoCodeState {
+  repoKey: string;
+  displayName: string;
+  copyPath: string;
+  baseCopyPath: string;
+  usedTempWorktree: boolean;
+  commit: string;
+  branch: string | null;
+  targetBranch: string | null;
+  dirty: boolean;
+}
+
+export interface CodeState {
+  basis: CodeBasis;
+  repos: RepoCodeState[];
+  missingEditFiles: string[];
+  skippedEditFiles: string[];
+}
+
+export interface AnalysisEstimate {
+  sessionId: string;
+  activityCount: number;
+  batchSize: number;
+  estimatedBatches: number;
+  estimatedCalls: number;
+  confirmThreshold: number;
+  requiresConfirmation: boolean;
+}
+
+export interface AnalysisRunSummary {
+  id: string;
+  workspaceId: number;
+  sessionId: string;
+  status: AnalysisRunStatus;
+  codeBasis: CodeBasis | null;
+  warnings: string[];
+  analyzerVersion: string;
+  model: string | null;
+  batchSize: number;
+  concurrency: number;
+  totalCalls: number;
+  completedCalls: number;
+  toolCalls: number;
+  failureCode: FailureCode | null;
+  failureDetail: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  durationMs: number | null;
+}
+
+export interface AnalysisRunDetail extends AnalysisRunSummary {
+  claudePath: string | null;
+  claudeVersion: string | null;
+  codeState: CodeState | null;
+  summary: {
+    flowCount: number;
+    activityCount: number;
+    fileEditCount: number;
+    truncatedFieldCount: number;
+  } | null;
+}
+
+export interface StartAnalysisRequest {
+  sessionId: string;
+  model?: string;
+  confirm?: boolean;
+}
+
+export interface StartAnalysisResponse {
+  analysis: AnalysisRunSummary;
+}
+
+export interface AnalysisListResponse {
+  analyses: AnalysisRunSummary[];
+}
+
+export interface AnalysisDetailResponse {
+  analysis: AnalysisRunDetail;
+}
+
+export interface CancelAnalysisResponse {
+  analysis: AnalysisRunSummary;
+}
