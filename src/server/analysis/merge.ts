@@ -1,7 +1,7 @@
 import { basename, dirname, isAbsolute, join, normalize, relative } from "node:path";
 import type { FileEdit } from "../../shared/api";
 import type { ActivityBatchOutput, FlowCallOutput, TruncatedField } from "../../shared/analyzerSchema";
-import { isInsideOrEqual, realPathOrSelf } from "../paths";
+import { isInsideOrEqual, realPathOrSelf, realPathWithMissingTail } from "../paths";
 
 // R96, R97, R98: validation of the two analyzer call outputs, merging, and the shell-edit supplement.
 
@@ -253,8 +253,10 @@ export async function mergeAnalysisResults(args: {
       const abs = resolveEditTarget(t.path, repo);
       if (abs === null) continue;
       const path = join(await realPathOrSelf(dirname(abs)), basename(abs));
-      // A symlinked folder inside the copy can lead outside it: dropped like any other out-of-copy target.
-      if (!(await rootsOf(repo)).some((root) => path !== root && isInsideOrEqual(path, root))) continue;
+      // A symlinked folder inside the copy can lead outside it, even below folders that do not exist yet:
+      // dropped like any other out-of-copy target.
+      const resolved = await realPathWithMissingTail(abs);
+      if (!(await rootsOf(repo)).some((root) => resolved !== root && isInsideOrEqual(resolved, root))) continue;
       kept.push(t);
       if (known.has(path)) continue;
       const prior = added.get(path);

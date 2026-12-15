@@ -221,7 +221,7 @@ describe("mergeAnalysisResults", () => {
     symlinkSync(outside, join(base, "src/out"));
     const r = await mergeAnalysisResults({
       flows: [],
-      batches: [{ activities: [act(1, { kind: "edit", targets: [{ repo: "shop", path: "src/out/x.ts" }, { repo: "shop", path: "src/in.ts" }] })] }],
+      batches: [{ activities: [act(1, { kind: "edit", targets: [{ repo: "shop", path: "src/out/x.ts" }, { repo: "shop", path: "src/out/newdir/y.ts" }, { repo: "shop", path: "src/in.ts" }] })] }],
       sessionFileEdits: [],
       repoCopies: [{ repoKey: "shop", copyPath: base, baseCopyPath: base }],
       truncatedFields: [],
