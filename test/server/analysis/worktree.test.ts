@@ -76,4 +76,15 @@ describe("worktree helpers", () => {
     expect(await pruneWorktrees(repo, env)).toBe(true);
     expect(git(repo, env, "worktree", "list", "--porcelain")).not.toContain(wt2);
   });
+
+  it("R91: removes a locked worktree registration too (double --force), not only its folder", async () => {
+    const { env, base, repo } = setup();
+    const wt = join(base, "wt-locked");
+    expect(await addDetachedWorktree(repo, wt, "main", env)).toBe(true);
+    // A `worktree add` that dies midway leaves a lock like this ("initializing").
+    git(repo, env, "worktree", "lock", "--reason", "initializing", wt);
+    expect(await removeTempWorktree(repo, wt, env)).toBe(true);
+    expect(existsSync(wt)).toBe(false);
+    expect(git(repo, env, "worktree", "list", "--porcelain")).not.toContain(wt);
+  });
 });

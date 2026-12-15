@@ -166,11 +166,17 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
       if (branch !== null && mismatches.length > 0) {
         const mismatchSet = new Set(mismatches);
         const wanted = [...new Set(mapped.filter((m) => mismatchSet.has(m.edit.path)).map((m) => m.repoKey))];
+        // Folder names never repeat within a run, even after a failed add.
+        let nextWt = 0;
         for (const repoKey of wanted) {
           const baseCopy = copyOf.get(repoKey)!;
           if (!(await hasLocalBranch(baseCopy, branch, env))) continue;
-          const wtDir = join(dataDir.worktrees, `${runId}-${created.length}`);
-          if (!(await addDetachedWorktree(baseCopy, wtDir, branch, env))) continue;
+          const wtDir = join(dataDir.worktrees, `${runId}-${nextWt++}`);
+          if (!(await addDetachedWorktree(baseCopy, wtDir, branch, env))) {
+            // A failed or timed-out add can leave a partial folder and a locked registration behind.
+            await removeTempWorktree(baseCopy, wtDir, env);
+            continue;
+          }
           created.push({ repoKey, baseCopy, wtDir, branch });
           copyOf.set(repoKey, wtDir);
           if (signal?.aborted) break;

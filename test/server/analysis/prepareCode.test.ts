@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scratch } from "../../helpers/scratch";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
@@ -229,6 +229,41 @@ describe("prepareCode", () => {
       expect(existsSync(wtDir("runC"))).toBe(false);
       expect(c.tempWorktrees).toEqual([]);
       expect(git(x.shop.api, x.env, "worktree", "list", "--porcelain")).not.toContain("worktrees");
+    });
+
+    it("R89: cleans up after a failed worktree add and gives the next repo a fresh folder name", async () => {
+      const x = await setup();
+      // Both api and worker hold the session's edit only on branch "feature".
+      const text = "export const onFeature = true;\n";
+      const workerFile = join(x.shop.worker, "src/worker.ts");
+      for (const [repo, file] of [[x.shop.api, join(x.shop.api, API_FILE)], [x.shop.worker, workerFile]] as const) {
+        git(repo, x.env, "checkout", "-q", "-b", "feature");
+        writeFileSync(file, text);
+        git(repo, x.env, "commit", "-q", "-am", "feature work");
+        git(repo, x.env, "checkout", "-q", "main");
+      }
+      // A leftover folder at the first name makes the api `worktree add` fail.
+      const first = join(x.dataDir.worktrees, "runE-0");
+      mkdirSync(first, { recursive: true });
+      writeFileSync(join(first, "debris"), "x");
+      // Record every git command line the server runs (trace2 is read from the global config under HOME).
+      const trace = join(x.home, "git-trace.log");
+      writeFileSync(join(x.home, ".gitconfig"), `[trace2]\n\tnormalTarget = ${trace}\n`);
+
+      const p = await prepareCode({
+        runId: "runE",
+        workspace: x.workspace,
+        repos: x.repos,
+        outsideCopies: [],
+        session: session([x.shop.api], [edit(join(x.shop.api, API_FILE), text), edit(workerFile, text)], ["feature"]),
+        dataDir: x.dataDir,
+        env: x.env,
+      });
+      expect(p.codeState.basis).toBe("current_fallback");
+      const adds = readFileSync(trace, "utf8").split("\n").filter((l) => / start .*worktree add /.test(l)).map((l) => /(runE-\d+)/.exec(l)?.[1]);
+      expect(adds).toEqual(["runE-0", "runE-1"]);
+      expect(readdirSync(x.dataDir.worktrees)).toEqual([]);
+      for (const repo of [x.shop.api, x.shop.worker]) expect(git(repo, x.env, "worktree", "list", "--porcelain")).not.toContain("runE-");
     });
 
     it("R89: falls back without creating a worktree when the session branch does not exist locally", async () => {

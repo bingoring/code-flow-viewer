@@ -43,9 +43,12 @@ export async function pruneWorktrees(repoPath: string, env: NodeJS.ProcessEnv): 
   return r.ok;
 }
 
-/** R91: removes the worktree (forced folder delete if git refuses), then prunes. True when the folder is gone. */
+/**
+ * R91: removes the worktree (forced folder delete if git refuses), then prunes. True when the folder is gone.
+ * --force twice also removes a locked registration, such as the "initializing" lock an interrupted `worktree add` leaves.
+ */
 export async function removeTempWorktree(repoPath: string, wtDir: string, env: NodeJS.ProcessEnv): Promise<boolean> {
-  const r = await runGitWrite(repoPath, ["worktree", "remove", "--force", "--", wtDir], { env });
+  const r = await runGitWrite(repoPath, ["worktree", "remove", "--force", "--force", "--", wtDir], { env });
   if (!r.ok || existsSync(wtDir)) {
     try {
       rmSync(wtDir, { recursive: true, force: true });
