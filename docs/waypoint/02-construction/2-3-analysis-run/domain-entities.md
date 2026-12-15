@@ -18,7 +18,7 @@ updated: 2026-12-14
 | `AnalysisEstimate` | 시작 전 예상 호출 수와 확인 필요 여부 | HTTP 응답/메모리 | architecture §4.5 |
 | `FlowCallOutput` | 흐름 호출 1회의 출력(`flows[]`) | 메모리 → `analysis_runs.output_json` | domain-model §9, architecture §4.2 |
 | `ActivityBatchOutput` | 작업 묶음 호출 1회의 출력(`activities[]`) | 메모리 → 합쳐서 `output_json` | domain-model §9, architecture §4.2 |
-| `MergedAnalysisOutput` | 합치고 40자/80자 보정 및 셸 수정 보완을 마친 분석기 출력 + 보완된 `FileEdit[]` | `analysis_runs.output_json` | domain-model §9, architecture §4.2~4.3 |
+| `MergedAnalysisOutput` | 합치고 40자/80자/10개 보정을 마친 분석기 출력 | `analysis_runs.output_json` | domain-model §9, architecture §4.2~4.3 |
 
 ## 2. 개체 상세
 
@@ -57,14 +57,14 @@ export interface RepoCodeState {
 export interface CodeState {
   basis: CodeBasis;
   repos: RepoCodeState[];
-  missingEditFiles: string[];      // current_fallback 시 사본에서 찾지 못한 수정 파일 경로(상대 또는 키)
+  missingEditFiles: string[];      // current_fallback 시 사본에서 찾지 못하거나 다른 수정 파일
   skippedEditFiles: string[];      // after unknown 또는 shellMentionAfterLastEdit로 비교에서 뺀 파일
 }
 ```
 
 ### 2.3 분석기 출력 스키마 (`src/shared/analyzerSchema.ts`)
 
-`domain-model §9`의 타입을 Zod 4로 정의한다. CLI용 `--json-schema`에는 길이/개수 제한(`.max`)을 빼고 설명만 남긴 변형을 쓰고, 서버 검증 시 아래 규격대로 잘라(`truncatedCount` 카운트) 받는다.
+`domain-model §9`의 타입을 Zod 4로 정의한다. CLI용 `--json-schema`에는 길이/개수 제한(`.max`)을 빼고 설명만 남긴 변형을 쓰고, 서버 검증 시 아래 규격대로 잘라(`truncatedFields`) 받는다.
 
 ```ts
 export type NodeKind =
@@ -76,38 +76,43 @@ export type LinkKind = "call" | "register" | "contain" | "boundary";
 export type LinkKey = { type: "action" | "http" | "socket"; value: string };
 export type EntryBasis = "error_request" | "message" | "stack" | "session_activity" | "none";
 export type ActivityKind = "read" | "run" | "edit" | "search" | "external";
+
+export interface TruncatedField {
+  path: string;          // 예: "flows[0].steps[2].node.name"
+  originalLength: number; // 코드 포인트(문자열) 또는 원소(배열) 수
+}
 ```
 
 1. **흐름 호출 출력 (`FlowCallOutput`):**
    - `flows`: 배열 (세션에 작업 흐름이 없으면 빈 배열 가능)
-     - `title`: string (서버 40자 자름)
+     - `title`: string (서버 40 코드 포인트 자름)
      - `sessionTaskIndex`: integer >= 0 (해당 흐름을 시작한 사용자 지시 순번, 없으면 0)
      - `steps`: 배열
        - `ref`: string (비어 있지 않음, 전체 `flows`를 통틀어 고유)
-       - `node?`: `{ repo: string, kind: NodeKind, locator: string, name: string (40자), path: string, lineStart: int >= 1, lineEnd: int >= lineStart, inputs: string[] (원소당 40자), outputs: string[] (원소당 40자) }`
-       - `group?`: `{ name: string (40자), ownerRef: string }`
+       - `node?`: `{ repo: string, kind: NodeKind, locator: string, name: string (40), path: string, lineStart: int >= 1, lineEnd: int >= lineStart, inputs: string[] (원소당 40), outputs: string[] (원소당 40) }`
+       - `group?`: `{ name: string (40), ownerRef: string }`
        - `child?`: `{ groupRef: string, order: int >= 0 }`
        - `isError?`: boolean
-       - 불변식: `group`이면 `node`가 없고 `child`가 없어야 하며, `node`와 `group` 중 정확히 하나가 있어야 한다.
+       - 불변식: `group`이면 `node`가 없고 `child`가 없어야 하며, `node`와 `group` 중 정확히 하나가 있어야 한다. `child`가 있으면 `node`가 있어야 한다.
      - `links`: `{ from: string, to: string, kind: LinkKind, evidence: { repo: string, path: string, line: int >= 1 }[], linkKey?: LinkKey }[]`
-     - `entries`: `{ step: string, basis: EntryBasis, basisActivitySeq?: int >= 1 }[]` (최소 1개 이상이거나 `steps`가 비어 있을 때만 0개)
+     - `entries`: `{ step: string, basis: EntryBasis, basisActivitySeq?: int >= 1 }[]` (`steps.length > 0`이면 최소 1개)
      - `debug?`:
-       - `symptom`: `{ source: string (40자), errorType: string (40자), message: string (80자), count?: int >= 1, requestPath?: string, messageAction?: string, stackFiles?: { repo: string, path: string }[] (10개 자름), activitySeq?: int >= 1 }`
+       - `symptom`: `{ source: string (40), errorType: string (40), message: string (80), count?: int >= 1, requestPath?: string, messageAction?: string, stackFiles?: { repo: string, path: string }[] (10개 자름), activitySeq?: int >= 1 }`
        - `errorStep`: string
-       - `causes`: `{ step: string, line: { repo: string, path: string, line: int >= 1 } | { repo: string, path: string, beforeLine: int >= 1 }, name: string (40자), activitySeqs: int[] }[]`
+       - `causes`: `{ step: string, line: { repo: string, path: string, line: int >= 1 } | { repo: string, path: string, beforeLine: int >= 1 }, name: string (40), activitySeqs: int[] }[]`
 
 2. **작업 묶음 호출 출력 (`ActivityBatchOutput`):**
    - `activities`: 배열
      - `seq`: int >= 1
      - `kind`: `ActivityKind`
      - `targets`: `{ repo: string, path: string, lineStart?: int >= 1, lineEnd?: int >= 1 }[]`
-     - `summary`: string (40자 자름)
-     - `mapping`: `{ flow: int >= 0, step: string | null }[]` (`flow`는 `flows` 배열 인덱스, `step`이 `null`이면 그 흐름 밖)
+     - `summary`: string (40 코드 포인트 자름)
+     - `mapping`: `{ flow: int >= 0, step: string | null }[]` (`flow`는 `flows` 배열 인덱스, `step`이 `null`이면 그 흐름 밖; `flows.length === 0`이면 빈 배열 `[]`)
 
 3. **합쳐진 분석 출력 (`MergedAnalysisOutput`):**
-   - `flows`: 정규화·잘림 적용된 `FlowCallOutput.flows` (원인 줄 `beforeLine`에 연결 가능한 `fileEditIndex` 포함 가능 또는 2-4가 path로 매칭)
+   - `flows`: 정규화·잘림 적용된 `FlowCallOutput["flows"]`
    - `activities`: `seq` 순 정렬·정규화된 전체 작업 분석 목록
-   - `truncatedFields`: `{ path: string; originalLength: number }[]` (또는 `truncatedCount: number`) — 40자/80자 자름 발생 기록 (`domain-model §1` 5번)
+   - `truncatedFields`: `TruncatedField[]` (`domain-model §1` 5번)
 
 ### 2.4 마이그레이션 3 (`src/server/store/migrations.ts`)
 
@@ -142,8 +147,8 @@ CREATE TABLE analysis_runs (
 CREATE INDEX idx_analysis_runs_workspace ON analysis_runs(workspace_id, started_at DESC);
 ```
 
-- `workspaces`를 삭제하면 `ON DELETE CASCADE`로 해당 `analysis_runs`도 함께 삭제된다(단, 실행 중인 워크스페이스 삭제는 2-6에서 막거나 취소한다).
-- `session_snapshot_json`에는 `SessionRead` 전체(`summary`, `instructions`, `activities`, `fileEdits`, `info`)를 JSON으로 저장한다(`domain-model §1` 4번: 30일 뒤 Claude Code가 원본 세션을 삭제해도 흐름 화면이 열리게 하기 위함).
+- `workspaces`를 삭제하면 `ON DELETE CASCADE`로 해당 `analysis_runs`도 함께 삭제된다(실행 중 삭제 보호는 2-6에서 다룬다).
+- `session_snapshot_json`에는 `SessionRead` 전체(`summary`, `instructions`, `activities`, `fileEdits`, `info`)를 JSON으로 저장한다(`domain-model §1` 4번). `duration_ms`는 `Math.trunc` 정수로 저장한다.
 
 ### 2.5 분석기 입력 폴더 (`~/.code-flow-viewer/runs/<runId>/`)
 
@@ -151,17 +156,86 @@ CREATE INDEX idx_analysis_runs_workspace ON analysis_runs(workspace_id, started_
 |---|---|---|
 | `repos.json` | `{ repoKey, displayName, copyPath }[]` | 흐름, 묶음 |
 | `instructions.json` | `Instruction[]` (`index, at, source, text`) | 흐름 |
-| `activities-summary.jsonl` | 한 줄에 작업 하나: `{ seq, at, actor, toolName, inputPreview, result, instructionIndex }` | 흐름 |
-| `activities-full.jsonl` | 한 줄에 작업 하나: `{ seq, toolName, input, result }` (Grep/Read 탐색용) | 흐름 |
+| `activities-summary.jsonl` | 한 줄에 작업 하나: `{ seq, at, actor, cwd, toolName, inputPreview, result, resultHead, instructionIndex }` | 흐름 |
+| `activities-full.jsonl` | 한 줄에 작업 하나: `{ seq, toolName, cwd, input, result, resultText }` (`resultText`는 32KiB 상한 절단, Grep/Read 탐색용) | 흐름 |
 | `file-edits.json` | `{ path, repoKey, repoPath, activitySeqs, source, hunks, afterRanges, shellMentionAfterLastEdit }[]` | 흐름 |
-| `flows-summary.json` | 흐름 호출에서 만든 `{ flowIndex, title, steps: [{ ref, name, repo, path, lineStart, lineEnd }] }[]` | 묶음 |
-| `batch-<k>.json` | 해당 묶음 작업들의 요약 + 흐름 호출 근거 작업 힌트 `{ seq, flowIndex, stepRef, reason }[]` | 묶음 `k` |
+| `flows-summary.json` | 흐름 호출 뒤 1회 생성: `{ flowIndex, title, steps: [{ ref, kind, name, repo, path, lineStart, lineEnd }] }[]` (`node`가 있는 단계만 포함) | 묶음 |
+| `batch-<k>.json` | 해당 묶음 작업 요약(`cwd`, `resultHead` 포함) + 흐름 호출 근거 작업 힌트 `{ seq, flowIndex, stepRef, reason }[]` | 묶음 `k` |
 
 ### 2.6 HTTP API 요청·응답 (`src/shared/api.ts`)
 
-| 경로 | 요청 / 응답 |
+`AnalysisRunSummary`·`AnalysisRunDetail`에는 서버 내부 파일 경로인 `sessionFile`을 노출하지 않는다(2-2 R64와 동일).
+
+```ts
+export interface AnalysisEstimate {
+  sessionId: string;
+  activityCount: number;
+  batchSize: number;
+  estimatedBatches: number;
+  estimatedCalls: number;
+  confirmThreshold: number;
+  requiresConfirmation: boolean;
+}
+
+export interface AnalysisRunSummary {
+  id: string;
+  workspaceId: number;
+  sessionId: string;
+  status: AnalysisRunStatus;
+  codeBasis: CodeBasis | null;
+  warnings: string[];
+  analyzerVersion: string;
+  model: string | null;
+  batchSize: number;
+  concurrency: number;
+  totalCalls: number;
+  completedCalls: number;
+  toolCalls: number;
+  failureCode: FailureCode | null;
+  failureDetail: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+  durationMs: number | null;
+}
+
+export interface AnalysisRunDetail extends AnalysisRunSummary {
+  claudePath: string | null;
+  claudeVersion: string | null;
+  codeState: CodeState | null;
+  summary: {
+    flowCount: number;
+    activityCount: number;
+    fileEditCount: number;
+    truncatedFieldCount: number;
+  } | null;
+}
+
+export interface StartAnalysisRequest {
+  sessionId: string;
+  model?: string;
+  confirm?: boolean;
+}
+
+export interface StartAnalysisResponse {
+  analysis: AnalysisRunSummary;
+}
+
+export interface AnalysisListResponse {
+  analyses: AnalysisRunSummary[];
+}
+
+export interface AnalysisDetailResponse {
+  analysis: AnalysisRunDetail;
+}
+
+export interface CancelAnalysisResponse {
+  analysis: AnalysisRunSummary;
+}
+```
+
+| 경로 | 응답 / 오류 |
 |---|---|
-| `GET /api/workspaces/:id/analyses` | 응답 200: `{ analyses: AnalysisRunSummary[] }` |
-| `POST /api/workspaces/:id/analyses` | 요청: `{ sessionId: string, model?: string, confirm?: boolean }`<br>응답 202: `{ analysis: AnalysisRunSummary }`<br>예상 호출 초과 미확인 409: `{ error: "confirmation_required", estimate: AnalysisEstimate }`<br>실행 중 409: `{ error: "analysis_running", activeRunId: string }` |
-| `GET /api/analyses/:id` | 응답 200: `{ analysis: AnalysisRunDetail }` (코드 상태·경고·진행률·실패 정보·완료 시 흐름 수/작업 수 요약 포함) |
-| `POST /api/analyses/:id/cancel` | 응답 200: `{ analysis: AnalysisRunSummary }` (종료됨이면 409 `analysis_not_running`) |
+| `GET /api/workspaces/:id/analyses` | 200 `AnalysisListResponse` / 400 `invalid_id`, 404 `workspace_not_found` |
+| `POST /api/workspaces/:id/analyses` | 202 `StartAnalysisResponse` / 400 `invalid_id`·`invalid_body`, 404 `workspace_not_found`·`session_not_found`, 409 `analysis_running`(`activeRunId: string \| null`)·`confirmation_required`(`estimate: AnalysisEstimate`) |
+| `GET /api/analyses/:id` | 200 `AnalysisDetailResponse` / 400 `invalid_id`, 404 `analysis_not_found` |
+| `POST /api/analyses/:id/cancel` | 200 `CancelAnalysisResponse` / 400 `invalid_id`, 404 `analysis_not_found`, 409 `analysis_not_running` |

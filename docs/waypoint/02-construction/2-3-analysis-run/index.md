@@ -16,7 +16,7 @@ updated: 2026-12-14
 
 - **목표:** 등록된 작업 폴더의 세션 하나를 골라 분석을 요청하면, 코드 사본·임시 worktree를 준비하고 분석기 입력 파일을 만들어 헤드리스 `claude -p`를 흐름 호출 1회 + 작업 묶음 호출 N회로 나눠 부른 뒤, 결과를 Zod 4 검증·합치기·완전성 검사해 `analysis_runs` 표에 저장한다. 실행 취소, 서버 시작 복구, 인증 실패·사용량 한도 구별, 2-1·2-2에서 넘긴 선결 수정을 포함한다.
 - **SoT:** architecture §3.2, §4.1~§4.5, §6, §7, §12. prd §3.2, §6.3, §7.3, §10, §11, §12. domain-model §1, §4, §6.1~§6.2, §7.1~§7.5, §8, §9, §11, §12. 2-1 스테이지 문서(기한이 있는 미룬 항목: 2-3 전). 2-2 스테이지 문서(구현 중 판정 6·14, 다음 스테이지에 넘기는 것).
-- **규모와 제약:** 오너 혼자 쓰는 macOS. 한 번에 하나의 분석 실행만 돈다(동시 실행 시 409). 작업이 1,500개 이상인 큰 세션에서도 출력 한도에 걸리지 않게 묶음 크기(기본 100)로 나눠 동시성 제한(기본 2)으로 호출한다. 검증(`확인됨`/`확인 안 됨`)과 서비스 지도 합치기는 2-4, 진행 화면(SSE 포함)·세션 목록 화면은 2-5·2-6에서 만든다.
+- **규모와 제약:** 오너 혼자 쓰는 macOS. 한 번에 하나의 분석 실행만 돈다(동시 실행 시 409). 작업이 1,500개 이상인 큰 세션에서도 출력 한도에 걸리지 않게 묶음 크기(기본 100)로 나눠 동시성 제한(기본 2)으로 호출한다. 호출별 기본 시간 제한은 흐름 호출 `600_000ms`(10분), 작업 묶음 호출 `300_000ms`(5분)다(테스트용 주입 옵션 제공). 검증(`확인됨`/`확인 안 됨`)과 서비스 지도 합치기는 2-4, 진행 화면(SSE 포함)·세션 목록 화면은 2-5·2-6에서 만든다.
 - **깊이 티어:** `standard`. `domain-entities`, `business-rules`, `business-logic-model`을 쓴다. 2-3은 HTTP API까지만 만들고 화면이 없으므로 `frontend-components`는 N/A다.
 
 ### 계획 중에 확인한 것 (실험, 2026-12-14, Claude Code CLI 2.1.330, Agent SDK 0.3.337 타입 정의)
@@ -47,15 +47,16 @@ updated: 2026-12-14
 
 ### 2-1 · 2-2에서 넘긴 항목의 배정
 
-| 출처 | 항목 | 2-3 규칙 |
+| 출처 | 항목 | 2-3 처리 |
 |---|---|---|
 | 2-1 리뷰 6 · 2-2 이월 | `runClaude.ts`의 `node:readline`을 바이트 `\n` 줄 읽기와 줄 길이 상한으로 교체(`U+2028`/`U+2029` 방지 + 300MB 줄 메모리 폭발 방지) | R82 |
 | 2-1 기한 미룸 | `onProgress` 콜백 예외 가드, `claude --version`의 SIGKILL 승격·프로세스 그룹 종료 | R82 |
 | 2-1 Build Spec §0 | `AnalyzerCall` 출력 한도 환경 변수(`CLAUDE_CODE_MAX_OUTPUT_TOKENS`)와 R4 예외 명시 | R83 |
 | 2-2 판정 14 | `R71` 열린 규칙 문제: 앞선 작업의 결과 시각이 없을 때 기준점 창 시작 `Math.max(prev.doneAt, op.at)` | R84 |
-| 2-2 넘김 | `identifyRepoAt` 반환 경로(`topLevel`)를 `realPathOrSelf`로 정규화 | R85 |
+| 2-2 넘김 | `identifyRepoAt` 반환 경로(`topLevel`)를 `realPathOrSelf`로 정규화 및 없는 경로 조상 탐색 | R85 |
 | 2-2 넘김 | 같은 `sessionId`가 여러 프로젝트 폴더에 있을 때 선택 규칙 고정(목록·분석 공유) | R86 |
-| 2-2 판정 6 · 넘김 | `readSession`을 서버 경로에 연결할 때 동기 `diff` 영향 및 `server.mjs`의 `diff` 번들링 재확인 | 작업 10 검증 |
+| 2-2 넘김 | `Edit` 재생의 따옴표 정규화·CRLF·`userModified` 미재현 | **남는 위험으로 유지:** 실제 파일과 달라지면 R89가 안전하게 `current_fallback`으로 처리 |
+| 2-2 판정 6 · 넘김 | `readSession`을 서버 경로에 연결할 때 동기 `diff` 영향(HTTP 요청 W1은 `scanSession`만 사용) 및 `server.mjs`의 `diff` 번들링 재확인 | W1 + 작업 9 검증 |
 
 ### 의존성
 
@@ -65,14 +66,14 @@ updated: 2026-12-14
 
 | 단위 | 파일 | 책임 | 의존 |
 |---|---|---|---|
-| 선결 이월 수정 | `src/server/analyzer/runClaude.ts`, `claudeBinary.ts`, `src/server/sessions/fileEdits.ts`, `listSessions.ts`, `src/server/repos/repoKey.ts` | 줄 읽기·길이 상한·`onProgress` 가드·`auth_failed`/`usage_limit`·출력 한도 env, `--version` 그룹 종료, R71 창 수정, `identifyRepoAt` 정규화, 중복 세션 선택 | `env`, `paths` |
-| 출력 스키마·API 타입 | `src/shared/analyzerSchema.ts`, `src/shared/api.ts` | Zod 4 `flows`/`activities` 스키마, CLI용 JSON Schema 변환, 40자/80자 자르기 검증기, 분석 API 타입 | `zod` |
+| 선결 이월 수정 | `src/server/analyzer/runClaude.ts`, `claudeBinary.ts`, `src/server/sessions/fileEdits.ts`, `readSession.ts`, `listSessions.ts`, `src/server/repos/repoKey.ts` | 줄 읽기·길이 상한·`onProgress` 가드·`auth_failed`/`usage_limit`·출력 한도 env, `--version` 그룹 종료, R71 창 수정, full `tool_result` 수집 옵션, `identifyRepoAt` 정규화, 중복 세션 선택 | `env`, `paths` |
+| 출력 스키마·API 타입 | `src/shared/analyzerSchema.ts`, `src/shared/api.ts` | Zod 4 `flows`/`activities` 스키마, CLI용 JSON Schema 변환, 40자/80자/10개 자르기 검증기, 분석 API 타입 | `zod` |
 | git 쓰기/상태 호출 | `src/server/git/git.ts`, `src/server/analysis/worktree.ts` | 임시 worktree 생성(`--detach`, 훅/LFS 끄기)·제거·`prune`, 레포 커밋/브랜치/`dirty` 읽기 | `runGit`, `env` |
-| 코드 준비 | `src/server/analysis/prepareCode.ts` | 사본 정하기(R87), 수정 비교(R88), 임시 worktree 시도·폴백(R89), `CodeState`(R90) | `repoKey`, `worktree`, `readSession` |
-| 분석기 입력·프롬프트 | `src/server/analysis/inputs.ts`, `src/server/analysis/prompts.ts` | `runs/<id>/` 입력 파일 쓰기, 흐름 호출/작업 묶음 호출 프롬프트 | `shared/analyzerSchema` |
-| 나눠 부르기·합치기 | `src/server/analysis/merge.ts`, `src/server/analysis/runner.ts` | 흐름 호출 1회, 작업 묶음 호출 N회(동시성·1회 재시도), 완전성/DAG 검사, 셸 수정 보완, 실행 수명주기·취소 | `runClaude`, `prepareCode`, `inputs`, `store` |
+| 코드 준비 | `src/server/analysis/prepareCode.ts` | 사본 정하기(R87), 수정 비교(R88), 임시 worktree 시도·폴백(R89), `CodeState`(R90), 최종 `outsideAddDirs` | `repoKey`, `worktree`, `readSession` |
+| 분석기 입력·프롬프트 | `src/server/analysis/inputs.ts`, `src/server/analysis/prompts.ts` | `runs/<id>/` 입력 파일 쓰기(원문 `tool_result` 및 `cwd` 포함), 흐름 호출/작업 묶음 호출 프롬프트 | `shared/analyzerSchema` |
+| 나눠 부르기·합치기 | `src/server/analysis/merge.ts`, `src/server/analysis/runner.ts` | 흐름 호출 1회, 작업 묶음 호출 N회(동시성·1회 재시도), 완전성/DAG 검사, 셸 수정 보완, 실행 수명주기·취소·대기 | `runClaude`, `prepareCode`, `inputs`, `store` |
 | 저장소·복구 | `src/server/store/migrations.ts`(마이그레이션 3), `src/server/store/analysisStore.ts`, `src/server/lifecycle/recovery.ts` | `analysis_runs` 표 CRUD, 활성 pgid 추적, 시작 시 미완료 실행 실패 처리·pgid 종료·`worktrees/` 정리 | `db`, `worktree` |
-| HTTP 라우트·서버 조립 | `src/server/http/analysisRoutes.ts`, `src/server/http/app.ts`, `src/server/serve.ts` | 분석 시작(예상/확인 포함)·목록·조회·취소 API, `busy` 상태 연동, 서버 종료 시 취소 | `runner`, `workspaceRoutes` |
+| HTTP 라우트·서버 조립 | `src/server/http/analysisRoutes.ts`, `src/server/http/app.ts`, `src/server/serve.ts` | 분석 시작(예상/확인 포함)·목록·조회·취소 API, `SessionIndex` 공유, `busy` 상태 연동, 서버 종료 시 취소·대기 | `runner`, `workspaceRoutes` |
 
 ## §2. 아티팩트 인덱스 (Manifest)
 
@@ -91,14 +92,14 @@ updated: 2026-12-14
 
 구현 단위는 [plan.md](plan.md)의 작업 1~9다. 작업을 마칠 때마다 여기에 표시한다.
 
-- [ ] 작업 1: 2-1·2-2 선결 이월 수정 (`runClaude`, `claudeBinary`, `fileEdits`, `repoKey`, `listSessions`)
-- [ ] 작업 2: Zod 4 분석기 스키마, 40자 자르기 검증, API 타입 확장
+- [ ] 작업 1: 2-1·2-2 선결 이월 수정 (`runClaude`, `claudeBinary`, `fileEdits`, `readSession`, `repoKey`, `listSessions`)
+- [ ] 작업 2: Zod 4 분석기 스키마, 40자/80자 자르기 검증, API 타입 확장
 - [ ] 작업 3: 마이그레이션 3 (`analysis_runs`)과 분석 실행 저장소
 - [ ] 작업 4: git 상태 조회, 임시 worktree 관리, 시작 복구 확장
 - [ ] 작업 5: 코드 준비 (`prepareCode`) — 사본 정하기, 수정 비교, 임시 worktree, 폴백
 - [ ] 작업 6: 분석기 입력 파일 생성기, 프롬프트, 합치기·완전성·DAG 검사기
 - [ ] 작업 7: 분석 실행 오케스트레이터 (`AnalysisRunner`) — 나눠 부르기, 재시도, 취소, 동시성 제어
-- [ ] 작업 8: HTTP 분석 API 라우트와 서버 조립(`serve.ts` `busy`/`stop`/복구 연결)
+- [ ] 작업 8: HTTP 분석 API 라우트와 서버 조립(`serve.ts` `SessionIndex` 공유·`busy`·`stop`·복구 연결)
 - [ ] 작업 9: 통합 테스트, 전체 검사(`scripts/check`), 실제 세션 1회 이상 측정 및 문서 정리
 
 ## §5. 검증 계획
@@ -106,14 +107,14 @@ updated: 2026-12-14
 - [ ] `sh scripts/check`가 통과한다(타입 검사, `vitest run`, `build`로 묶인 `server.mjs`에 `diff`와 새 모듈 포함 확인, `claude plugin validate`).
 - [ ] PR 브랜치에 base merge 커밋이 없다: `git log --merges origin/main..HEAD`가 비어 있다.
 - [ ] 단위·통합 테스트: R82~R105의 규칙마다 plan.md의 테스트가 있다. 자동 테스트는 `makeTestHome()`/`scratch()`, `examples/shop` 임시 git 레포, 가짜 `claude`만 쓰며 진짜 `~/.claude`나 진짜 `claude`를 부르지 않는다(R105).
-- [ ] 스테이지 마무리 실측(오너/실행 환경): 실제 로컬 세션 1개 이상(직접 만든 예제 세션 또는 로컬 세션)으로 시간·사용량·묶음 크기(100)·동시 호출 수(2)·모델 기본값을 측정하고 집계 수치만 스테이지 문서에 적는다(내용·경로·세션 ID 비공개).
+- [ ] 스테이지 마무리 실측(오너/실행 환경): 실제 로컬 세션 1개 이상으로 시간·사용량·묶음 크기(100)·동시 호출 수(2)·모델 기본값을 측정하고 집계 수치만 스테이지 문서에 적는다(내용·경로·세션 ID 비공개).
 
 ## §6. NFR · 성능
 
 - `runClaude.ts` stdout 버퍼는 줄당 `64 MiB` 상한으로 제한해 개행 없는 대용량 출력으로 RSS가 폭증하지 않게 한다(R82).
 - 작업 묶음 호출은 `batchSize = 100`, `concurrency = 2`를 기본값으로 하여 응답 1회의 출력 한도 초과와 오너 구독 사용량 급증을 막는다.
 - 분석기 입력(`activities-full.jsonl`, `file-edits.json` 등)은 프롬프트에 인라인하지 않고 `runs/<runId>/` 파일로 주어 큰 세션도 `Read`/`Grep`으로 필요한 부분만 읽게 한다.
-- 분석 실행은 서버당 한 번에 1건만 실행한다(409 `analysis_running`).
+- 분석 실행은 서버당 한 번에 1건만 실행한다(409 `analysis_running`). `POST /api/workspaces/:id/analyses` 요청 핸들러에서는 동기 `diff` 계산을 하지 않는다.
 
 ## §7. 편차 로그 (Deviations)
 

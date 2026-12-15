@@ -12,19 +12,19 @@ stage: 2-3-analysis-run
 - **선택지와 추천:**
   1. 셸 명령 언급 파일(`shellMentionAfterLastEdit`)을 사본 일치 판단에서 빼고 경고만 남기기(추천: 뺌, 다른 안과 이유 아래 표)
   2. 시작 전 확인 임계값: 총 호출 `6`회 초과(작업 `500`개 초과) 시 확인 요청
-  3. 작업 묶음 크기 `100` · 동시 호출 수 `2` · 흐름/묶음 `maxOutputTokens = 64000` (실제 세션 실측 후 2-3 결과 검토에서 확정)
+  3. 작업 묶음 크기 `100` · 동시 호출 수 `2` · 흐름/묶음 `maxOutputTokens = 64000` · 타임아웃 `10분`/`5분` (실제 세션 실측 후 2-3 결과 검토에서 확정)
   4. 흐름 호출 `schema_mismatch` 시 재시도 없이 실패(묶음 호출만 1회 재시도)
   5. 동일 `sessionId` 중복 처리: `listSessions`와 분석 시작 모두 `endedAt` 최신 → `mtimeMs` → 파일 경로 순으로 1개만 선택
   6. 2-3 상태 완료 명칭(`completed`, 2-4 연결 시 `verifying` 추가)
 - **계획 중 확인한 것:** Claude Code CLI 2.1.330 직접 실행으로 인증 실패 시 `assistant.error = "authentication_failed"`와 `result` (`subtype: "success"`, `is_error: true`)가 함께 옴을 확인했고, Agent SDK 0.3.337 타입 정의에서 `rate_limit`·`rate_limit_event`·`startup_failure_reason`·`terminal_reason`을 확인했다.
-- **독립 리뷰:** 계획 1차·수정 반영 완료(아래 「독립 리뷰」 표 참조).
+- **독립 리뷰:** 계획 1차(a139b1f) 지적 20건(높음 7, 중간 7, 낮음 4, 사소 2)을 모두 반영해 수정했다(아래 「독립 리뷰」 표).
 - **근거:** [Build Spec](2-3-analysis-run/index.md), [구현 계획](2-3-analysis-run/plan.md), PR https://github.com/bingoring/code-flow-viewer/pull/19
 
 ## 목적
 
 2-2가 만든 세션 읽기 결과와 레포·사본 표를 바탕으로, 코드 준비(사본 선택·임시 worktree), 분석기 입력 파일 생성, 헤드리스 `claude -p` 나눠 부르기(흐름 호출 1회 + 작업 묶음 호출 N회), 결과 합치기·완전성 검사·Zod 검증, 분석 실행 저장·취소·시작 복구, 실패 이유 구별을 구현한다. 검증과 서비스 지도 합치기는 2-4, 화면은 2-5·2-6에서 만든다.
 
-산출물은 2-1·2-2 선결 이월 수정(`runClaude`·`claudeVersion`·`fileEdits` R71·`identifyRepoAt`·`listSessions`), Zod 4 스키마(`src/shared/analyzerSchema.ts`), 마이그레이션 3(`analysis_runs`), 임시 worktree 관리와 시작 복구 확장, 코드 준비(`prepareCode`), 입력·프롬프트·합치기·오케스트레이터, 분석 HTTP API 4개다. 마칠 때 실제 세션으로 시간과 사용량·묶음 크기·동시 호출 수·기본 모델을 측정한다.
+산출물은 2-1·2-2 선결 이월 수정(`runClaude`·`claudeVersion`·`fileEdits` R71·`readSession`·`identifyRepoAt`·`listSessions`), Zod 4 스키마(`src/shared/analyzerSchema.ts`), 마이그레이션 3(`analysis_runs`), 임시 worktree 관리와 시작 복구 확장, 코드 준비(`prepareCode`), 입력·프롬프트·합치기·오케스트레이터, 분석 HTTP API 4개다. 마칠 때 실제 세션으로 시간과 사용량·묶음 크기·동시 호출 수·기본 모델을 측정한다.
 
 ## 입력 (Inputs)
 
@@ -48,7 +48,7 @@ stage: 2-3-analysis-run
 |---|---|---|---|---|
 | 1 | R72의 `shellMentionAfterLastEdit`가 참인 파일을 코드 준비(사본 일치 판단)에서 어떻게 다룰지 | 사본 일치 비교에서 **제외**하고 `skippedEditFiles`에 남긴다(Build Spec §7 편차 1) | 그대로 비교: 2-2 실험 3·4에서 도구 수정 뒤 셸 명령이 파일을 다시 고친 경우가 불일치의 대부분이었다. 그대로 비교하면 실제 사본을 두고도 불필요한 임시 worktree를 만들거나 `current_fallback` 경고가 난다 | R88, 2-2 실험 3·4 |
 | 2 | 시작 전 확인 임계값 (architecture §4.5) | 총 예상 호출 **`6`회 초과**(`batchSize = 100` 기준 작업 500개 초과)이면 `confirm: true` 없이 409 `confirmation_required` | 매번 확인: 작은 세션(중앙값 125회 = 3호출)도 두 번 클릭해야 한다. 너무 큰 값(예: 20회): 2,000회 세션이 확인 없이 바로 돈다 | R99, architecture §4.2·§4.5 |
-| 3 | 기본 `batchSize`, `concurrency`, `maxOutputTokens`, 기본 `model` | `batchSize = 100`, `concurrency = 2`, `maxOutputTokens = 64000`, `model = undefined`(CLI 기본 모델)로 두고 2-3 마칠 때 실제 세션으로 실측해 확정 | 처음부터 임의로 줄이거나 고정: 1-3 승인 결과 5가 첫 실제 시험/2-3 말 측정으로 정한다고 했다 | R83, R97, 2-1 배정 표 |
+| 3 | 기본 `batchSize`, `concurrency`, `maxOutputTokens`, `timeoutMs`, 기본 `model` | `batchSize = 100`, `concurrency = 2`, `maxOutputTokens = 64000`, `timeoutMs = 600_000 / 300_000`, `model = undefined`(CLI 기본 모델)로 두고 2-3 마칠 때 실제 세션으로 실측해 확정 | 처음부터 임의로 줄이거나 고정: 1-3 승인 결과 5가 첫 실제 시험/2-3 말 측정으로 정한다고 했다 | R83, R97, 2-1 배정 표 |
 | 4 | 흐름 호출 실패 시 재시도 여부 | 흐름 호출은 재시도하지 않고 즉시 실패(`schema_mismatch` 등) 처리하며, **작업 묶음 호출만 1회 재시도**한다 | 흐름 호출도 재시도: 비용이 큰 전체 흐름 호출이 반복된다. architecture §4.2도 "어긋난 묶음은 그 묶음만 한 번 다시 부른다"고 정했다 | R96, R97, architecture §4.2 |
 | 5 | 같은 `sessionId`가 두 프로젝트 폴더에 있을 때(2-2 이월) | `listSessions`와 분석 시작 모두 `endedAt` 최신 → `mtimeMs` → 파일 경로 사전순으로 **1개만 선택**해 중복을 없앤다 | 목록에 두 줄 두고 분석 시에만 고르기: 사용자가 같은 세션을 두 줄로 보고 어느 쪽이 분석되는지 헷갈린다 | R86, 2-2 남는 위험 |
 | 6 | 2-3 완료 상태 명칭(Build Spec §7 편차 2) | 2-3에서는 `completed`로 완료하고 `output_json`을 저장한다. 2-4가 검증기를 붙일 때 `analyzing → verifying → completed`로 전이를 확장한다 | `ready_for_verify` 같은 임시 상태: 2-4와 API 상태 열거형을 다시 뜯어야 한다 | domain-model §8 |
@@ -66,8 +66,8 @@ stage: 2-3-analysis-run
 - [x] 계획 중 실험: CLI 인증 실패·사용량 한도 메시지, 출력 줄/토큰 한도 및 `runClaude`·`readSession` 이월 조건 확인
 - [x] Build Spec 작성
 - [x] 구현 계획 작성
-- [ ] 계획 독립 리뷰와 반영
-- [ ] 계획 검토 요청
+- [x] 계획 독립 리뷰와 반영
+- [x] 계획 검토 요청
 
 ## AI 제안 (AI Proposal)
 
@@ -78,6 +78,26 @@ stage: 2-3-analysis-run
 
 | 회차(head) | # | 심각도 | 지적 | 처리(수정·반박) | 근거·커밋 |
 |-----------|---|--------|------|----------------|-----------|
+| 계획 1차(a139b1f) | 1 | 높음 | `activities-full.jsonl`·`activities-summary.jsonl`에 `cwd`와 `tool_result` 텍스트 본문(`resultHead`, `resultText`)이 빠져 에러 조회·증상 추출이 불가 | 수정: `scanSession`에 `resultTextLimitBytes` 옵션을 더하고 입력 파일에 `cwd`, `resultHead`, `resultText`(32KiB/32MiB 상한) 포함(R93, §2.5) | 반영 |
+| 계획 1차(a139b1f) | 2 | 높음 | `W1`이 `refreshOutsideCopies`·`scanSession` `await` 뒤 실행을 등록해 동시 시작 요청이 모두 통과 | 수정: `AnalysisRunner.start()` 첫 `await` 전 동기 잠금 `starting` 추가(R99, W1) | 반영 |
+| 계획 1차(a139b1f) | 3 | 높음 | `W3`에서 `outsideAddDirs`를 임시 worktree 생성 전에 모아 `wtDir`가 `--add-dir`에서 빠지고 도중 실패 시 미정리 | 수정: W3 최종 단계에서 `outsideAddDirs` 계산, `signal` 전달 및 `catch` 정리 추가(R89, R90) | 반영 |
+| 계획 1차(a139b1f) | 4 | 높음 | `identifyRepoAt`이 `ENOENT` 경로를 `not_a_repo`로 버리고, 두 사본을 거친 수정의 상대 경로가 어긋남 | 수정: 최장 조상 폴더로 `topLevel` 탐색 + `realPathWithMissingTail`, 수정별 `topLevel` 기준 상대 경로 계산, 미매핑 파일 `current_fallback` 강제(R85, R87) | 반영 |
+| 계획 1차(a139b1f) | 5 | 높음 | `shutdown()`/`cancel()`이 `activePromise` 종료를 기다리지 않아 `db.close()` 레이스, 배치 실패가 `cancelled`로 오분류 | 수정: `shutdown`/`cancel`이 프로미스 종료 대기, `runController`와 `batchController` 분리(R103, W2) | 반영 |
+| 계획 1차(a139b1f) | 6 | 높음 | `serve.ts`에서 `sessionsLister`와 `AnalysisRunner`가 `SessionIndex`를 따로 만들면 SQLite 중첩 트랜잭션 충돌 | 수정: `serve.ts`가 단일 `SessionIndex` 인스턴스를 공유 주입(Task 7, 8) | 반영 |
+| 계획 1차(a139b1f) | 7 | 높음 | `R98` 셸 수정 보완 시 `FileEdit.path`(절대)와 `target.path`(상대) 비교 불일치 및 `repoCopies` 인자 누락 | 수정: `mergeAnalysisResults`가 `repoCopies`를 받아 절대·정규화 경로로 변환(`..` 차단) 후 대조(R98) | 반영 |
+| 계획 1차(a139b1f) | 8 | 중간 | `R83` 판정 순서에서 `!sawInit`이 `startup_failure_reason`을 가림, `rate_limit_event` 복구·개행 없는 EOF 처리 누락 | 수정: `auth_failed`·`usage_limit`을 `!sawInit`보다 앞서 검사, `allowed` 시 해제, EOF 버퍼 플러시(R82, R83) | 반영 |
+| 계획 1차(a139b1f) | 9 | 중간 | `R96`에 `group.ownerRef`, `node`-대상 타입, `steps.length > 0 => entries.length >= 1` 검증 누락 | 수정: R96 ③·④ 보강 | 반영 |
+| 계획 1차(a139b1f) | 10 | 중간 | `flows = []`일 때 `mapping` 규약 충돌, `flows-summary.json`의 `group` 처리·동시 쓰기 경합 | 수정: `flows.length === 0 => mapping: []`(R97), `flows-summary.json`은 배치 풀 전 `node` 단계만 1회 작성(W2) | 반영 |
+| 계획 1차(a139b1f) | 11 | 중간 | `R86` `dedupeSessionSummaries`의 `mtimeMs` 출처·비동기 여부·`Date.parse` 비교·필터 순서 모호 | 수정: `getMtimeMs` 주입 가능한 비동기 시그니처, `Date.parse` 수치 비교, 필터 후 중복 제거(R86) | 반영 |
+| 계획 1차(a139b1f) | 12 | 중간 | `domain-entities.md` §2.6 HTTP 요청·응답 상세 타입 미정의 및 `truncatedFields` 명칭 모호 | 수정: 8개 타입 전체 정의, `sessionFile` 비노출, `truncatedFields: TruncatedField[]` 단일화(§2.3, §2.6) | 반영 |
+| 계획 1차(a139b1f) | 13 | 중간 | `recoverOnStart` `async`·`env` 전환 시 `serve.ts` 반영이 Task 8로 밀림, `killProcessGroup` PID 가드 누락 | 수정: Task 4에서 `serve.ts`와 `recovery.test.ts` 함께 갱신, `pid <= 1 \|\| pid === process.pid` 가드 추가(R82, R102) | 반영 |
+| 계획 1차(a139b1f) | 14 | 중간 | 호출 `timeoutMs` 기본값 누락 및 `R87` 실패 코드·읽기 전용 세션 허용 불명확 | 수정: 흐름 `600_000ms`/묶음 `300_000ms` 기본값, `repos.length === 0`만 `start_check_failed` 실패, 읽기 전용 세션 정상 진행(R87) | 반영 |
+| 계획 1차(a139b1f) | 15 | 낮음 | `-c core.hooksPath=/dev/null` 위치(`worktree` 앞) 및 `--` 구분자 누락 | 수정: R90·Task 4에 정확한 git 인자 순서 명시 | 반영 |
+| 계획 1차(a139b1f) | 16 | 낮음 | `Edit` CRLF/따옴표/userModified 처리 결정, `작업 10` 오타, `W1` 동기 `diff` 방지 | 수정: `Edit` 미재현을 남는 위험으로 명시, `작업 9`로 수정, W1은 `scanSession`만 사용(W1, `index.md`) | 반영 |
+| 계획 1차(a139b1f) | 17 | 낮음 | `StartAnalysisRequest`의 `sessionId`·`model` 문자열 검증 미명세 | 수정: UUID·허용 모델 문자열 패턴 검증(R104) | 반영 |
+| 계획 1차(a139b1f) | 18 | 낮음 | `store.test.ts` 테이블 단언과 `R83` 테스트 커버리지 보강 필요 | 수정: Task 1·3 Step 1 테스트 케이스 추가 | 반영 |
+| 계획 1차(a139b1f) | 19 | 사소 | `R95` 코드 포인트 단위 통일 및 `stackFiles` 10개 절단 테스트 누락 | 수정: R95·Task 2 코드 포인트 기준 통일 및 테스트 추가 | 반영 |
+| 계획 1차(a139b1f) | 20 | 사소 | `R102` `pgids_json = '[]'` 및 `duration_ms` 정수(`Math.trunc`) 누락 | 수정: R101·R102·W4에 명시 | 반영 |
 
 ## 검토 게이트 (Human Gate)
 
@@ -100,3 +120,5 @@ stage: 2-3-analysis-run
 ## 진행 기록
 
 - 2026-12-14 스테이지 시작, 스테이지 문서와 초안 PR #19 (2406d2e) / 다음: 계획 중 실험 및 Build Spec
+- 2026-12-14 계획 중 실험(CLI 인증 실패·SDK 오류 코드·출력 토큰 env) 및 Build Spec·구현 계획(작업 1~9) 초안 작성 (a139b1f) / 다음: 계획 독립 리뷰
+- 2026-12-15 계획 독립 리뷰 지적 20건 반영, 계획 검토 요청 / 다음: 오너 계획 승인
