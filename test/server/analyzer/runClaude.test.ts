@@ -202,6 +202,18 @@ describe("runClaude", () => {
       expect(ok).toMatchObject({ ok: true });
     });
 
+    it("R83: a later assistant message without error clears earlier api_retry / assistant error signals", async () => {
+      const noStructured = j({ type: "result", subtype: "success", is_error: false, num_turns: 1 });
+      // api_retry rate_limit/429, then a clean assistant turn, then a non-success result: not usage_limit
+      expect(await run([j({ type: "system", subtype: "api_retry", error: "rate_limit", error_status: 429 }), asst({}), noStructured], 0)).toMatchObject({ failure: "schema_mismatch" });
+      expect(await run([asst({ error: "rate_limit" }), asst({}), noStructured], 0)).toMatchObject({ failure: "schema_mismatch" });
+      expect(await run([j({ type: "system", subtype: "api_retry", error: "authentication_failed", error_status: 401 }), asst({}), errResult({ result: "other" })])).toMatchObject({ failure: "schema_mismatch" });
+      // a clean assistant turn followed by an exit without result: process_exit, not a stale 429
+      expect(await run([j({ type: "system", subtype: "api_retry", error: "rate_limit", error_status: 429 }), asst({})])).toMatchObject({ failure: "process_exit" });
+      // the same message's own api_error_status still counts
+      expect(await run([j({ type: "system", subtype: "api_retry", error: "rate_limit", error_status: 429 }), asst({ api_error_status: 401 }), errResult()])).toMatchObject({ failure: "auth_failed" });
+    });
+
     it("R83: classifies auth_failed/usage_limit even when process exits before result, and keeps no-init as start_check_failed", async () => {
       expect(await run([asst({ error: "authentication_failed" })])).toMatchObject({ failure: "auth_failed" });
       expect(await run([j({ type: "rate_limit_event", status: "rejected" })])).toMatchObject({ failure: "usage_limit" });

@@ -223,7 +223,14 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
             // a progress callback must not break the run (R82)
           }
         }
-        if (typeof msg.error === "string") lastAssistantError = msg.error;
+        if (typeof msg.error === "string") {
+          lastAssistantError = msg.error;
+        } else {
+          // R83: a turn that came back without an error clears the earlier retry and error signals.
+          lastAssistantError = null;
+          lastRetryError = null;
+          lastApiStatus = null;
+        }
         if (typeof msg.api_error_status === "number") lastApiStatus = msg.api_error_status;
       } else if (msg.type === "rate_limit_event") {
         const info = msg.rate_limit_info !== null && typeof msg.rate_limit_info === "object" ? (msg.rate_limit_info as Record<string, unknown>) : msg;
