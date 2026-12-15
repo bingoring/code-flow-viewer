@@ -51,7 +51,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
   try {
     migrate(db);
     const reported = new Set<string>(); // R42: unprocessable inbox files are logged once per name
-    recoverOnStart(d, db, log, reported);
+    await recoverOnStart(d, db, log, reported, opts.env);
     const assets = loadWebAssets(opts.webDir);
 
     // R47: the workspaces file is a copy of the table; a failed rewrite is logged and the server goes on.
