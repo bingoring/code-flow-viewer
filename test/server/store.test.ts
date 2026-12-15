@@ -21,19 +21,20 @@ describe("store", () => {
 
   it("applies migrations once and records them", () => {
     const db = fresh();
-    expect(migrate(db)).toBe(2);
-    expect(migrate(db)).toBe(2);
+    expect(migrate(db)).toBe(3);
+    expect(migrate(db)).toBe(3);
     expect(db.prepare("SELECT version, name FROM schema_migrations").all()).toEqual([
       { version: 1, name: "session_start_events" },
       { version: 2, name: "workspaces_repos_sessions" },
+      { version: 3, name: "analysis_runs" },
     ]);
-    expect(currentSchemaVersion(db)).toBe(2);
+    expect(currentSchemaVersion(db)).toBe(3);
   });
 
   it("rolls back a failing migration", () => {
     const db = fresh();
-    expect(() => migrate(db, [...MIGRATIONS, { version: 3, name: "broken", sql: "CREATE TABLE x (; " }])).toThrow();
-    expect(currentSchemaVersion(db)).toBe(2);
+    expect(() => migrate(db, [...MIGRATIONS, { version: 4, name: "broken", sql: "CREATE TABLE x (; " }])).toThrow();
+    expect(currentSchemaVersion(db)).toBe(3);
   });
 
   it("keeps the first session start event per session", () => {
@@ -45,11 +46,11 @@ describe("store", () => {
     expect(db.prepare("SELECT workspace FROM session_start_events").get()).toEqual({ workspace: "/first" });
   });
 
-  it("migration 2 creates the five tables and cascades repos, copies and outside copies with the workspace", () => {
+  it("migration 2 creates its tables and cascades repos, copies and outside copies with the workspace", () => {
     const db = fresh();
-    expect(migrate(db)).toBe(2);
+    expect(migrate(db)).toBe(3);
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
-    expect(tables.map((t) => (t as { name: string }).name)).toEqual(["outside_copies", "repo_copies", "repos", "schema_migrations", "session_index", "session_start_events", "workspaces"]);
+    expect(tables.map((t) => (t as { name: string }).name)).toEqual(["analysis_runs", "outside_copies", "repo_copies", "repos", "schema_migrations", "session_index", "session_start_events", "workspaces"]);
     db.exec(`INSERT INTO workspaces (id, root, name, registered_at) VALUES (1, '/w', 'w', 't');
 INSERT INTO repos VALUES (1, 'k', 'k', '/w/a', 'auto');
 INSERT INTO repo_copies VALUES (1, '/w/a', 'k', 'checkout', 'main', 't');

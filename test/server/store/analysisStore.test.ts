@@ -1,0 +1,103 @@
+import { describe, it, expect, afterEach } from "vitest";
+import { join } from "node:path";
+import { scratch } from "../../helpers/scratch";
+import { openDatabase, migrate } from "../../../src/server/store/db";
+import { insertWorkspace } from "../../../src/server/store/workspaceStore";
+import {
+  insertAnalysisRun,
+  updateAnalysisPhase,
+  updateAnalysisProgress,
+  setAnalysisPgids,
+  completeAnalysisRun,
+  failAnalysisRun,
+  cancelAnalysisRun,
+  getAnalysisRun,
+  listAnalysisRuns,
+  listUnfinishedRuns,
+  markUnfinishedRunsRestarted,
+} from "../../../src/server/store/analysisStore";
+import type { CodeState, SessionRead } from "../../../src/shared/api";
+
+const s = scratch();
+afterEach(() => s.cleanup());
+
+function setup() {
+  const db = s.db(openDatabase(join(s.dir("cfv-an-"), "cfv.db")));
+  migrate(db);
+  const workspaceId = insertWorkspace(db, { root: "/w", name: "w", registeredAt: "2026-12-10T00:00:00Z" });
+  return { db, workspaceId };
+}
+const base = (workspaceId: number, id: string, startedAt: string) => ({
+  id,
+  workspaceId,
+  sessionId: "11111111-1111-4111-8111-111111111111",
+  sessionFile: "/h/.claude/projects/p/s.jsonl",
+  analyzerVersion: "1",
+  model: null,
+  batchSize: 20,
+  concurrency: 2,
+  startedAt,
+});
+const codeState: CodeState = { basis: "session_copy", repos: [], missingEditFiles: [], skippedEditFiles: [] };
+
+describe("analysisStore", () => {
+  it("R101: creates, updates progress/pgids, completes with snapshot, integer durationMs, and output, lists in descending started_at order", () => {
+    const { db, workspaceId } = setup();
+    insertAnalysisRun(db, base(workspaceId, "a", "2026-12-10T00:00:01Z"));
+    insertAnalysisRun(db, base(workspaceId, "b", "2026-12-10T00:00:05Z"));
+    expect(getAnalysisRun(db, "a")).toMatchObject({ status: "queued", warnings: [], totalCalls: 0, completedCalls: 0, toolCalls: 0, pgids: [], output: null, sessionSnapshot: null, codeState: null, finishedAt: null, durationMs: null });
+    expect(getAnalysisRun(db, "zzz")).toBeNull();
+
+    updateAnalysisPhase(db, "a", "preparing_code");
+    updateAnalysisPhase(db, "a", "analyzing", { codeState, warnings: ["w1"], totalCalls: 3, claudePath: "/bin/claude", claudeVersion: "2.0.0" });
+    updateAnalysisProgress(db, "a", { completedCalls: 2, toolCalls: 7 });
+    setAnalysisPgids(db, "a", [101, 102]);
+    expect(getAnalysisRun(db, "a")).toMatchObject({ status: "analyzing", codeBasis: "session_copy", codeState, warnings: ["w1"], totalCalls: 3, completedCalls: 2, toolCalls: 7, pgids: [101, 102], claudePath: "/bin/claude", claudeVersion: "2.0.0" });
+
+    const snapshot = { summary: { sessionId: "x" }, instructions: [], activities: [], fileEdits: [], info: {} } as unknown as SessionRead;
+    const output = { flows: [], activities: [], truncatedFields: [] };
+    completeAnalysisRun(db, "a", { sessionSnapshot: snapshot, output, finishedAt: "2026-12-10T00:00:09Z", durationMs: 8123.9 });
+    const done = getAnalysisRun(db, "a")!;
+    expect(done).toMatchObject({ status: "completed", sessionSnapshot: snapshot, output, finishedAt: "2026-12-10T00:00:09Z", durationMs: 8123, pgids: [], failureCode: null });
+    expect(db.prepare("SELECT typeof(duration_ms) AS t FROM analysis_runs WHERE id = 'a'").get()).toEqual({ t: "integer" });
+
+    expect(listAnalysisRuns(db, workspaceId).map((r) => r.id)).toEqual(["b", "a"]);
+    expect(listAnalysisRuns(db, workspaceId + 1)).toEqual([]);
+  });
+
+  it("R100: failAnalysisRun keeps output_json null", () => {
+    const { db, workspaceId } = setup();
+    insertAnalysisRun(db, base(workspaceId, "f", "2026-12-10T00:00:01Z"));
+    insertAnalysisRun(db, base(workspaceId, "c", "2026-12-10T00:00:02Z"));
+    setAnalysisPgids(db, "f", [5]);
+    failAnalysisRun(db, "f", { failureCode: "timeout", failureDetail: "too slow", finishedAt: "2026-12-10T00:01:00Z", durationMs: 59000.5 });
+    cancelAnalysisRun(db, "c", { finishedAt: "2026-12-10T00:01:00Z", durationMs: 10 });
+    expect(getAnalysisRun(db, "f")).toMatchObject({ status: "failed", failureCode: "timeout", failureDetail: "too slow", output: null, pgids: [], durationMs: 59000 });
+    expect(getAnalysisRun(db, "c")).toMatchObject({ status: "cancelled", failureCode: "cancelled", output: null });
+    expect(db.prepare("SELECT output_json FROM analysis_runs WHERE id IN ('f','c')").all()).toEqual([{ output_json: null }, { output_json: null }]);
+  });
+
+  it("R102: markUnfinishedRunsRestarted marks queued/reading_session/preparing_code/analyzing rows as server_restart with pgids_json='[]' and returns their old pgids", () => {
+    const { db, workspaceId } = setup();
+    const statuses = ["queued", "reading_session", "preparing_code", "analyzing"] as const;
+    statuses.forEach((st, i) => {
+      insertAnalysisRun(db, base(workspaceId, st, `2026-12-10T00:00:0${i}Z`));
+      if (st !== "queued") updateAnalysisPhase(db, st, st);
+      setAnalysisPgids(db, st, [100 + i]);
+    });
+    insertAnalysisRun(db, base(workspaceId, "done", "2026-12-10T00:00:09Z"));
+    completeAnalysisRun(db, "done", { sessionSnapshot: {} as SessionRead, output: {}, finishedAt: "2026-12-10T00:00:10Z", durationMs: 1 });
+
+    expect(listUnfinishedRuns(db).map((r) => r.id).sort()).toEqual([...statuses].sort());
+    const old = markUnfinishedRunsRestarted(db, "2026-12-11T00:00:00Z");
+    expect(old.flatMap((r) => r.pgids).sort()).toEqual([100, 101, 102, 103]);
+    expect(old.map((r) => r.id).sort()).toEqual([...statuses].sort());
+    for (const st of statuses) {
+      expect(getAnalysisRun(db, st)).toMatchObject({ status: "failed", failureCode: "server_restart", failureDetail: "서버가 다시 시작되어 분석이 중단되었습니다.", pgids: [], finishedAt: "2026-12-11T00:00:00Z", durationMs: null });
+    }
+    expect(db.prepare("SELECT pgids_json FROM analysis_runs WHERE id = 'queued'").get()).toEqual({ pgids_json: "[]" });
+    expect(getAnalysisRun(db, "done")!.status).toBe("completed");
+    expect(listUnfinishedRuns(db)).toEqual([]);
+    expect(markUnfinishedRunsRestarted(db, "2026-12-11T00:00:01Z")).toEqual([]);
+  });
+});
