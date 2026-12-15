@@ -229,19 +229,33 @@ export async function mergeAnalysisResults(args: {
   repoCopies: MergeRepoCopy[];
   truncatedFields: TruncatedField[];
 }): Promise<{ output: MergedAnalysisOutput; fileEdits: FileEdit[] }> {
-  const activities = args.batches.flatMap((b) => b.activities).sort((a, b) => a.seq - b.seq);
+  // Shallow copies: out-of-copy edit targets are taken out below without touching the callers' batches.
+  const activities = args.batches.flatMap((b) => b.activities.map((a) => ({ ...a }))).sort((a, b) => a.seq - b.seq);
   const fileEdits = [...args.sessionFileEdits];
   const known = new Map(fileEdits.map((e) => [e.path, e]));
   const added = new Map<string, FileEdit>();
+  const realRoots = new Map<string, string[]>();
+  const rootsOf = async (repo: MergeRepoCopy): Promise<string[]> => {
+    let roots = realRoots.get(repo.repoKey);
+    if (!roots) realRoots.set(repo.repoKey, (roots = await Promise.all([repo.baseCopyPath, repo.copyPath].map((p) => realPathOrSelf(trimSlash(p))))));
+    return roots;
+  };
 
   for (const a of activities) {
     if (a.kind !== "edit") continue;
+    const kept: typeof a.targets = [];
     for (const t of a.targets) {
       const repo = args.repoCopies.find((r) => r.repoKey === t.repo);
-      if (!repo) continue;
+      if (!repo) {
+        kept.push(t);
+        continue;
+      }
       const abs = resolveEditTarget(t.path, repo);
       if (abs === null) continue;
       const path = join(await realPathOrSelf(dirname(abs)), basename(abs));
+      // A symlinked folder inside the copy can lead outside it: dropped like any other out-of-copy target.
+      if (!(await rootsOf(repo)).some((root) => path !== root && isInsideOrEqual(path, root))) continue;
+      kept.push(t);
       if (known.has(path)) continue;
       const prior = added.get(path);
       if (prior) {
@@ -262,6 +276,7 @@ export async function mergeAnalysisResults(args: {
       added.set(path, edit);
       fileEdits.push(edit);
     }
+    a.targets = kept;
   }
   return { output: { flows: args.flows, activities, truncatedFields: args.truncatedFields }, fileEdits };
 }

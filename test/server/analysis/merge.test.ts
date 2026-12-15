@@ -211,4 +211,22 @@ describe("mergeAnalysisResults", () => {
       expect((await run([[edit(1, p)]])).fileEdits).toHaveLength(1);
     }
   });
+
+  it("R98: drops an edit target whose folder is a symlink inside the copy that points outside it", async () => {
+    const root = s.realDir("cfv-merge-");
+    const base = join(root, "base");
+    const outside = join(root, "outside");
+    mkdirSync(join(base, "src"), { recursive: true });
+    mkdirSync(outside);
+    symlinkSync(outside, join(base, "src/out"));
+    const r = await mergeAnalysisResults({
+      flows: [],
+      batches: [{ activities: [act(1, { kind: "edit", targets: [{ repo: "shop", path: "src/out/x.ts" }, { repo: "shop", path: "src/in.ts" }] })] }],
+      sessionFileEdits: [],
+      repoCopies: [{ repoKey: "shop", copyPath: base, baseCopyPath: base }],
+      truncatedFields: [],
+    });
+    expect(r.fileEdits.map((e) => e.path)).toEqual([join(base, "src/in.ts")]);
+    expect(r.output.activities[0]!.targets).toEqual([{ repo: "shop", path: "src/in.ts" }]);
+  });
 });
