@@ -100,7 +100,7 @@ describe("analysis inputs", () => {
     expect(edits[1]).toMatchObject({ repoKey: null, repoPath: null });
   });
 
-  it("R94: prompts restrict the analyzer to reading and name the input files", () => {
+  it("R94/R97: prompts restrict the analyzer to reading, name the input files, and keep out-of-copy files out of batch targets", () => {
     expect(ANALYZER_VERSION).toBe("2.3.0-v1");
     const p = buildFlowPrompt("/run/x", "/work");
     for (const w of ["Read", "Grep", "Glob", "StructuredOutput", "repos.json", "activities-summary.jsonl", "/run/x"]) expect(p).toContain(w);
@@ -108,5 +108,6 @@ describe("analysis inputs", () => {
     expect(b).toContain("/run/x/batch-2.json");
     expect(b).toContain("flows-summary.json");
     expect(b).toContain("7");
+    expect(b).toContain("Do not put files outside the repo copies in repos.json into targets.");
   });
 });

@@ -19,6 +19,8 @@ export type FakeScenario = {
   flows?: unknown[];
   /** With name "analyzer": each batch call waits this long before answering. */
   batchDelayMs?: number;
+  /** With name "analyzer": fields that replace the default batch answer item of a seq (e.g. kind "edit" with targets). */
+  batchActivities?: Record<number, Record<string, unknown>>;
 };
 
 export interface FakeAnalyzerCall {

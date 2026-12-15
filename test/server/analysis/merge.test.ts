@@ -128,6 +128,30 @@ describe("validateBatchOutput", () => {
     expect(r.value.activities[0]!.targets[0]!.repo).toBe("shop");
     expect(v([act(1, { kind: "edit", targets: [{ repo: "shop", path: "../x" }] })], [1])).toMatchObject({ ok: false });
   });
+
+  it("R97: drops edit targets outside the repo copy or at the repo root (no failure), keeps in-copy targets, and still rejects relative .. paths", () => {
+    const wtRepos = [{ repoKey: "shop", copyPath: "/data/worktrees/run-0", baseCopyPath: "/copies/shop" }];
+    const edit = (path: string, kind: "edit" | "read" = "edit") => act(1, { kind, targets: [{ repo: "shop", path }] });
+    const targets = (path: string, kind: "edit" | "read" = "edit") => {
+      const r = validateBatchOutput({ activities: [edit(path, kind)] }, [1], [], wtRepos);
+      if (!r.ok) throw new Error(r.error);
+      return r.value.activities[0]!.targets.map((t) => t.path);
+    };
+    // dropped: absolute outside every copy, traversal out of the copy, the repo root itself
+    expect(targets("/etc/passwd")).toEqual([]);
+    expect(targets("/copies/shop/../other/a.ts")).toEqual([]);
+    expect(targets("/copies/shop")).toEqual([]);
+    expect(targets("/data/worktrees/run-0/")).toEqual([]);
+    expect(targets(".")).toEqual([]);
+    // kept: in the base copy, in the worktree, relative
+    expect(targets("/copies/shop/src/a.ts")).toEqual(["/copies/shop/src/a.ts"]);
+    expect(targets("/data/worktrees/run-0/src/a.ts")).toEqual(["/data/worktrees/run-0/src/a.ts"]);
+    expect(targets("src/a.ts")).toEqual(["src/a.ts"]);
+    // non-edit activities are not filtered
+    expect(targets("/etc/passwd", "read")).toEqual(["/etc/passwd"]);
+    // relative .. stays a (retryable) rejection
+    expect(validateBatchOutput({ activities: [edit("src/../../x.ts")] }, [1], [], wtRepos)).toMatchObject({ ok: false });
+  });
 });
 
 const baseEdit = (path: string): FileEdit => ({
@@ -182,5 +206,9 @@ describe("mergeAnalysisResults", () => {
 
     await expect(run([[edit(1, "../outside.ts")]])).rejects.toBeInstanceOf(MergeError);
     await expect(run([[edit(1, "src/../../outside.ts")]])).rejects.toBeInstanceOf(MergeError);
+    // targets the validation drops are skipped by merge too, not thrown
+    for (const p of ["/elsewhere/outside.ts", join(base, "..", "outside.ts"), base, join(root, "wt"), "."]) {
+      expect((await run([[edit(1, p)]])).fileEdits).toHaveLength(1);
+    }
   });
 });

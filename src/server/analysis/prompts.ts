@@ -43,6 +43,7 @@ export function buildBatchPrompt(runDir: string, batchIndex: number, count: numb
     `Produce \`activities\` with exactly one item for each of the ${count} seq values in batch-${batchIndex}.json: no missing, duplicate or extra seq.`,
     "- kind: read, run, edit, search or external.",
     "- targets: the files the call touched ({ repo, path, lineStart?, lineEnd? }), path relative to the repo copy. For an edit made through a shell command, list the edited files here too. Empty when the call touched no file.",
+    "- Do not put files outside the repo copies in repos.json into targets.",
     "- summary: what the call did, in about 40 characters.",
     "- mapping: which flow steps the call relates to, as { flow, step } where flow is the flowIndex from flows-summary.json and step is a step ref of that flow, or null when the call is outside that flow. Use an empty array when flows-summary.json has no flows.",
   ].join("\n");

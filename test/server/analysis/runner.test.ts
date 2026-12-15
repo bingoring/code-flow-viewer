@@ -206,6 +206,29 @@ describe("AnalysisRunner", () => {
     expect(existsSync(join(x.dataDir.runs, b.run.id))).toBe(false);
   });
 
+  it("R97/R98: drops an edit target outside every repo copy (no retry, run completes) and keeps an in-copy target", async () => {
+    const x = await setup({ name: "analyzer" });
+    const outside = join(s.realDir("cfv-outside-"), "notes.txt");
+    resetFake(x, {
+      name: "analyzer",
+      batchActivities: {
+        1: { kind: "edit", targets: [{ repo: x.shop.api, path: outside }] },
+        2: { kind: "edit", targets: [{ repo: x.shop.api, path: "src/added.ts" }] },
+      },
+    });
+    const sessionId = writeSession(x, 2);
+    const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!r.ok) throw new Error(r.error);
+    await settle(x.runner);
+    const row = x.runner.get(r.run.id)!;
+    expect(row).toMatchObject({ status: "completed", failureCode: null });
+    const apiKey = x.registry.repos(x.workspaceId)!.find((rp) => rp.defaultCopyPath === x.shop.api)!.key;
+    const output = row.output as { activities: { seq: number; targets: { repo: string; path: string }[] }[] };
+    expect(output.activities.map((a) => a.targets)).toEqual([[], [{ repo: apiKey, path: "src/added.ts" }]]);
+    expect(row.sessionSnapshot!.fileEdits.map((e) => e.path)).toEqual([join(x.shop.api, "src/added.ts")]);
+    expect(readFakeAnalyzerCalls(x.t).filter((c) => c.key === "batch-0" && c.event === "start")).toHaveLength(1);
+  });
+
   it("R97: skips batch calls for 0-activity session", async () => {
     const x = await setup({ name: "analyzer" });
     const sessionId = writeSession(x, 0);

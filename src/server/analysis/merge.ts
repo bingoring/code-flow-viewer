@@ -1,4 +1,4 @@
-import { basename, dirname, isAbsolute, join, relative } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, relative } from "node:path";
 import type { FileEdit } from "../../shared/api";
 import type { ActivityBatchOutput, FlowCallOutput, TruncatedField } from "../../shared/analyzerSchema";
 import { isInsideOrEqual, realPathOrSelf } from "../paths";
@@ -39,6 +39,26 @@ function normalizeRepo(repo: string, allowed: AllowedRepo[]): string | null {
 
 function hasDotDot(path: string): boolean {
   return path.split(/[\\/]/).includes("..");
+}
+
+type EditTarget = { kind: "inside"; relPath: string } | { kind: "drop" } | { kind: "escape" };
+
+/**
+ * R97, R98: where an edit target lands in its repo. An absolute path outside the repo's copy and base copy, or any
+ * path naming the repo root itself, is "drop" (left out of the targets); a relative path with ".." is "escape" (rejected).
+ */
+function classifyEditTarget(path: string, repo: AllowedRepo): EditTarget {
+  if (isAbsolute(path)) {
+    const p = trimSlash(normalize(path));
+    const roots = [repo.baseCopyPath, repo.copyPath].filter((r): r is string => r !== undefined).map(trimSlash);
+    for (const root of roots) {
+      if (isInsideOrEqual(p, root)) return p === root ? { kind: "drop" } : { kind: "inside", relPath: relative(root, p) };
+    }
+    return { kind: "drop" };
+  }
+  if (hasDotDot(path)) return { kind: "escape" };
+  const relPath = normalize(path).replace(/\/+$/, "");
+  return relPath === "" || relPath === "." ? { kind: "drop" } : { kind: "inside", relPath };
 }
 
 /** R96: cross references, repo normalization, and the cycle check. */
@@ -181,7 +201,11 @@ export function validateBatchOutput(
     for (const t of a.targets) {
       const key = normalizeRepo(t.repo, allowedRepos);
       if (key === null) return fail(`seq ${a.seq}: unknown repo ${t.repo}`);
-      if (a.kind === "edit" && !isAbsolute(t.path) && hasDotDot(t.path)) return fail(`seq ${a.seq}: path escapes the repo: ${t.path}`);
+      if (a.kind === "edit") {
+        const where = classifyEditTarget(t.path, allowedRepos.find((r) => r.repoKey === key)!);
+        if (where.kind === "escape") return fail(`seq ${a.seq}: path escapes the repo: ${t.path}`);
+        if (where.kind === "drop") continue; // outside the copies or the repo root itself: not a file edit we can show
+      }
       targets.push({ ...t, repo: key });
     }
     activities.push({ ...a, targets });
@@ -189,19 +213,12 @@ export function validateBatchOutput(
   return { ok: true, value: { activities } };
 }
 
-// R98: absolute path of an edit target, or throws MergeError on traversal / outside the copy.
-function resolveEditTarget(path: string, repo: MergeRepoCopy): string {
-  const base = trimSlash(repo.baseCopyPath);
-  if (isAbsolute(path)) {
-    for (const root of [base, trimSlash(repo.copyPath)]) {
-      if (isInsideOrEqual(path, root) && !hasDotDot(relative(root, path))) return join(base, relative(root, path));
-    }
-    throw new MergeError(`edit target outside the repo copy: ${path}`);
-  }
-  if (hasDotDot(path)) throw new MergeError(`edit target escapes the repo copy: ${path}`);
-  const abs = join(base, path);
-  if (!isInsideOrEqual(abs, base) || abs === base) throw new MergeError(`edit target escapes the repo copy: ${path}`);
-  return abs;
+// R98: absolute path of an edit target under the base copy; null for targets the validation drops; throws on ".." traversal.
+function resolveEditTarget(path: string, repo: MergeRepoCopy): string | null {
+  const where = classifyEditTarget(path, repo);
+  if (where.kind === "escape") throw new MergeError(`edit target escapes the repo copy: ${path}`);
+  if (where.kind === "drop") return null;
+  return join(trimSlash(repo.baseCopyPath), where.relPath);
 }
 
 /** R96~R98: sorts the batches' activities by seq and appends none-source FileEdits for shell edits. */
@@ -223,6 +240,7 @@ export async function mergeAnalysisResults(args: {
       const repo = args.repoCopies.find((r) => r.repoKey === t.repo);
       if (!repo) continue;
       const abs = resolveEditTarget(t.path, repo);
+      if (abs === null) continue;
       const path = join(await realPathOrSelf(dirname(abs)), basename(abs));
       if (known.has(path)) continue;
       const prior = added.get(path);
