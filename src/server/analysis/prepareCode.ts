@@ -1,5 +1,5 @@
 import { existsSync, promises as fs } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import type { CodeBasis, CodeState, FileEdit, RepoCodeState, ScanResult, SessionRead, Workspace } from "../../shared/api";
 import type { DataDir } from "../dataDir";
 import { isInsideOrEqual, realPathWithMissingTail } from "../paths";
@@ -71,6 +71,16 @@ async function findMismatches(mapped: Mapped[], copyOf: Map<string, string>): Pr
   return out;
 }
 
+const CLAUDE_WORKTREES = join(".claude", "worktrees");
+
+/** R85, R87: the folder `<top>/.claude/worktrees/<name>` when `real` lies in it and the folder no longer exists; else null. */
+function goneClaudeWorktree(topLevel: string, real: string): string | null {
+  const parts = relative(topLevel, real).split(sep);
+  if (parts.length < 3 || join(parts[0]!, parts[1]!) !== CLAUDE_WORKTREES || parts[2] === "") return null;
+  const dir = join(topLevel, CLAUDE_WORKTREES, parts[2]!);
+  return existsSync(dir) ? null : dir;
+}
+
 /** W3, R87~R90. Throws PrepareCodeError for a workspace without repos; other thrown errors have already cleaned up temp worktrees. */
 export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode> {
   const { runId, workspace, repos, session, dataDir, env, signal } = input;
@@ -123,7 +133,12 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
     if (best !== null && (!id.ok || (best.path !== id.topLevel && isInsideOrEqual(best.path, id.topLevel)))) {
       return { repoKey: best.repoKey, topLevel: best.path, base: existsSync(best.path) ? best.path : defaultOf.get(best.repoKey)! };
     }
-    if (id.ok && registered.has(id.key)) return { repoKey: id.key, topLevel: id.topLevel, base: id.topLevel };
+    if (id.ok && registered.has(id.key)) {
+      // Claude Code convention: a gone `<top>/.claude/worktrees/<name>` keeps its own folder as root, so relPath is repo-relative.
+      const gone = goneClaudeWorktree(id.topLevel, real);
+      if (gone !== null) return { repoKey: id.key, topLevel: gone, base: id.topLevel };
+      return { repoKey: id.key, topLevel: id.topLevel, base: id.topLevel };
+    }
     return null;
   };
 

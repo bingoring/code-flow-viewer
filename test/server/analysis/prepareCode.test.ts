@@ -219,6 +219,74 @@ describe("prepareCode", () => {
     expect(existsSync(api.copyPath)).toBe(true);
   });
 
+  describe("R85/R87 gone .claude/worktrees folder not in repo_copies", () => {
+    it("R85/R87: edit under a gone <repo>/.claude/worktrees/w maps to the repo-relative path -> temp_worktree on the session branch, nothing missing", async () => {
+      const x = await setup();
+      const text = "export const onBranchB = true;\n";
+      git(x.shop.api, x.env, "checkout", "-q", "-b", "branch-b");
+      writeFileSync(join(x.shop.api, API_FILE), text);
+      git(x.shop.api, x.env, "commit", "-q", "-am", "branch b work");
+      git(x.shop.api, x.env, "checkout", "-q", "main");
+      const gone = join(x.shop.api, ".claude/worktrees/w");
+      const p = await prepareCode({
+        runId: "runG1",
+        workspace: x.workspace,
+        repos: x.repos,
+        outsideCopies: [],
+        session: session([gone], [edit(join(gone, API_FILE), text)], ["branch-b"]),
+        dataDir: x.dataDir,
+        env: x.env,
+      });
+      const wtDir = join(x.dataDir.worktrees, "runG1-0");
+      expect(p.codeState.basis).toBe("temp_worktree");
+      expect(p.codeState.missingEditFiles).toEqual([]);
+      expect(p.tempWorktrees).toEqual([{ baseCopy: x.shop.api, wtDir }]);
+      expect(readFileSync(join(wtDir, API_FILE), "utf8")).toBe(text);
+    });
+
+    it("R85/R87: branch absent but the default copy already holds the session's after-content -> session_copy, no false missing", async () => {
+      const x = await setup();
+      const text = "export const onMain = true;\n";
+      writeFileSync(join(x.shop.api, API_FILE), text);
+      const gone = join(x.shop.api, ".claude/worktrees/w");
+      const p = await prepareCode({
+        runId: "runG2",
+        workspace: x.workspace,
+        repos: x.repos,
+        outsideCopies: [],
+        session: session([gone], [edit(join(gone, API_FILE), text)], ["no-such-branch"]),
+        dataDir: x.dataDir,
+        env: x.env,
+      });
+      expect(p.codeState.basis).toBe("session_copy");
+      expect(p.codeState.missingEditFiles).toEqual([]);
+      expect(p.tempWorktrees).toEqual([]);
+    });
+
+    it("R85/R87: a registered worktree that still exists keeps its own path", async () => {
+      const x = await setup();
+      const wt = join(x.shop.api, ".claude/worktrees/live");
+      git(x.shop.api, x.env, "worktree", "add", "-q", "-b", "wt-live", wt);
+      const text = "export const live = true;\n";
+      writeFileSync(join(wt, API_FILE), text);
+      git(wt, x.env, "commit", "-q", "-am", "live work");
+      const repos = x.repos.map((r) => (r.defaultCopyPath === x.shop.api ? { ...r, copies: [...r.copies, { path: wt, kind: "worktree" as const, branch: "wt-live" }] } : r));
+      const p = await prepareCode({
+        runId: "runG3",
+        workspace: x.workspace,
+        repos,
+        outsideCopies: [],
+        session: session([wt], [edit(join(wt, API_FILE), text)], ["wt-live"]),
+        dataDir: x.dataDir,
+        env: x.env,
+      });
+      expect(p.codeState.basis).toBe("session_copy");
+      expect(p.codeState.missingEditFiles).toEqual([]);
+      const api = p.codeState.repos.find((r) => r.repoKey === x.repos[1]!.key)!;
+      expect(api.copyPath).toBe(wt);
+    });
+  });
+
   it("R85/R87/R89: a session copy outside the root that was later deleted falls back to the default copy as base", async () => {
     const x = await setup();
     const copy2 = join(s.realDir("cfv-prep-out-"), "api2");
