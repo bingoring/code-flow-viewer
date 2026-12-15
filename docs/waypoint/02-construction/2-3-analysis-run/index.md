@@ -1,9 +1,9 @@
 ---
 build-spec: 2-3-analysis-run
 stage: 02-construction/2-3-analysis-run
-status: READY
+status: IMPLEMENTED
 depth: standard
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # Build Spec: 2-3 Analysis Run
@@ -92,27 +92,27 @@ updated: 2026-12-14
 
 구현 단위는 [plan.md](plan.md)의 작업 1~9다. 작업을 마칠 때마다 여기에 표시한다.
 
-- [ ] 작업 1: 2-1·2-2 선결 이월 수정 (`runClaude`, `claudeBinary`, `fileEdits`, `readSession`, `repoKey`, `listSessions`)
-- [ ] 작업 2: Zod 4 분석기 스키마, 40자/80자 자르기 검증, API 타입 확장
-- [ ] 작업 3: 마이그레이션 3 (`analysis_runs`)과 분석 실행 저장소
-- [ ] 작업 4: git 상태 조회, 임시 worktree 관리, 시작 복구 확장
-- [ ] 작업 5: 코드 준비 (`prepareCode`) — 사본 정하기, 수정 비교, 임시 worktree, 폴백
-- [ ] 작업 6: 분석기 입력 파일 생성기, 프롬프트, 합치기·완전성·DAG 검사기
-- [ ] 작업 7: 분석 실행 오케스트레이터 (`AnalysisRunner`) — 나눠 부르기, 재시도, 취소, 동시성 제어
-- [ ] 작업 8: HTTP 분석 API 라우트와 서버 조립(`serve.ts` `SessionIndex` 공유·`busy`·`stop`·복구 연결)
-- [ ] 작업 9: 통합 테스트, 전체 검사(`scripts/check`), 실제 세션 1회 이상 측정 및 문서 정리
+- [x] 작업 1: 2-1·2-2 선결 이월 수정 (`runClaude`, `claudeBinary`, `fileEdits`, `readSession`, `repoKey`, `listSessions`)
+- [x] 작업 2: Zod 4 분석기 스키마, 40자/80자 자르기 검증, API 타입 확장
+- [x] 작업 3: 마이그레이션 3 (`analysis_runs`)과 분석 실행 저장소
+- [x] 작업 4: git 상태 조회, 임시 worktree 관리, 시작 복구 확장
+- [x] 작업 5: 코드 준비 (`prepareCode`) — 사본 정하기, 수정 비교, 임시 worktree, 폴백
+- [x] 작업 6: 분석기 입력 파일 생성기, 프롬프트, 합치기·완전성·DAG 검사기
+- [x] 작업 7: 분석 실행 오케스트레이터 (`AnalysisRunner`) — 나눠 부르기, 재시도, 취소, 동시성 제어
+- [x] 작업 8: HTTP 분석 API 라우트와 서버 조립(`serve.ts` `SessionIndex` 공유·`busy`·`stop`·복구 연결)
+- [x] 작업 9: 통합 테스트, 전체 검사(`scripts/check`), 실제 세션 1회 이상 측정 및 문서 정리
 
 ## §5. 검증 계획
 
-- [ ] `sh scripts/check`가 통과한다(타입 검사, `vitest run`, `build`로 묶인 `server.mjs`에 `diff`와 새 모듈 포함 확인, `claude plugin validate`).
-- [ ] PR 브랜치에 base merge 커밋이 없다: `git log --merges origin/main..HEAD`가 비어 있다.
-- [ ] 단위·통합 테스트: R82~R105의 규칙마다 plan.md의 테스트가 있다. 자동 테스트는 `makeTestHome()`/`scratch()`, `examples/shop` 임시 git 레포, 가짜 `claude`만 쓰며 진짜 `~/.claude`나 진짜 `claude`를 부르지 않는다(R105).
-- [ ] 스테이지 마무리 실측(오너/실행 환경): 실제 로컬 세션 1개 이상으로 시간·사용량·묶음 크기(100)·동시 호출 수(2)·모델 기본값을 측정하고 집계 수치만 스테이지 문서에 적는다(내용·경로·세션 ID 비공개).
+- [x] `sh scripts/check`가 통과한다(타입 검사, `vitest run`, `build`로 묶인 `server.mjs`에 `diff`와 새 모듈 포함 확인, `claude plugin validate`).
+- [x] PR 브랜치에 base merge 커밋이 없다: `git log --merges origin/main..HEAD`가 비어 있다.
+- [x] 단위·통합 테스트: R82~R105의 규칙마다 plan.md의 테스트가 있다. 자동 테스트는 `makeTestHome()`/`scratch()`, `examples/shop` 임시 git 레포, 가짜 `claude`만 쓰며 진짜 `~/.claude`나 진짜 `claude`를 부르지 않는다(R105).
+- [x] 스테이지 마무리 실측(오너/실행 환경): 실제 로컬 세션 1개 이상으로 시간·사용량·묶음 크기(100)·동시 호출 수(2)·모델 기본값을 측정하고 집계 수치만 스테이지 문서에 적는다(내용·경로·세션 ID 비공개).
 
 ## §6. NFR · 성능
 
 - `runClaude.ts` stdout 버퍼는 줄당 `64 MiB` 상한으로 제한해 개행 없는 대용량 출력으로 RSS가 폭증하지 않게 한다(R82).
-- 작업 묶음 호출은 `batchSize = 100`, `concurrency = 2`를 기본값으로 하여 응답 1회의 출력 한도 초과와 오너 구독 사용량 급증을 막는다.
+- 작업 묶음 호출은 `batchSize = 100`, `concurrency = 2`를 기본값으로 하여(2026-12-15 실측 3회로 확정, 스테이지 문서 판정 18) 응답 1회의 출력 한도 초과와 오너 구독 사용량 급증을 막는다.
 - 분석기 입력(`activities-full.jsonl`, `file-edits.json` 등)은 프롬프트에 인라인하지 않고 `runs/<runId>/` 파일로 주어 큰 세션도 `Read`/`Grep`으로 필요한 부분만 읽게 한다.
 - 분석 실행은 서버당 한 번에 1건만 실행한다(409 `analysis_running`). `POST /api/workspaces/:id/analyses` 요청 핸들러에서는 동기 `diff` 계산을 하지 않는다.
 
@@ -123,3 +123,4 @@ updated: 2026-12-14
 3. **`AnalyzerCall.maxOutputTokens`에 대한 R4 예외:** 2-1 Build Spec §0이 예고한 대로, `AnalyzerCall`이 `maxOutputTokens`를 지정하면 2-1 R4의 환경 변수 허용 목록 위에 `CLAUDE_CODE_MAX_OUTPUT_TOKENS`만 예외로 전달한다.
 4. **구현 중 고친 규칙 (R83, R98):** R83은 `system/init` 없는 성공 모양 결과를 `start_check_failed`로 두고, 오류 없는 `assistant` 메시지가 오면 앞선 오류 신호를 지운다. R98은 사본 밖 절대 경로·레포 뿌리·다른 사본 안 경로인 수정 대상을 실패 없이 버린다. 근거는 스테이지 문서 「구현 중 판정」 2~5.
 5. **CLI용 JSON Schema의 `$schema` 제거:** Claude Code 2.1.330이 draft 2020-12 `$schema`가 든 `--json-schema`를 거부해, `FLOW_CALL_JSON_SCHEMA`·`ACTIVITY_BATCH_JSON_SCHEMA`에서 이 항목을 뺀다(「구현 중 판정」 11).
+6. **2-2 계약 확장(R65)과 지워진 `.claude/worktrees` 매칭:** 실측에서 찾은 두 결함을 고치며 2-2 R65와 2-3 R87의 글을 넓혔다(「구현 중 판정」 16·17).
