@@ -1,10 +1,10 @@
-import { promises as fs } from "node:fs";
+import { existsSync, promises as fs } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import type { CodeBasis, CodeState, FileEdit, RepoCodeState, ScanResult, SessionRead, Workspace } from "../../shared/api";
 import type { DataDir } from "../dataDir";
 import { isInsideOrEqual, realPathWithMissingTail } from "../paths";
 import { identifyRepoAt, type IdentifyResult } from "../repos/repoKey";
-import { addDetachedWorktree, hasLocalBranch, readRepoGitState, removeTempWorktree } from "./worktree";
+import { addDetachedWorktree, hasLocalBranch, listWorktreePaths, readRepoGitState, removeTempWorktree } from "./worktree";
 
 export class PrepareCodeError extends Error {
   readonly failureCode = "start_check_failed" as const;
@@ -84,26 +84,47 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
     return r;
   };
 
-  // Known copy paths -> repo key, for the longest-prefix fallback.
+  // Known copy paths -> repo key, for the longest-prefix match.
   const known: { path: string; repoKey: string }[] = [];
+  const defaultOf = new Map<string, string>();
   for (const r of repos) {
+    defaultOf.set(r.key, r.defaultCopyPath);
     for (const p of [r.defaultCopyPath, ...r.copies.map((c) => c.path)]) known.push({ path: p, repoKey: r.key });
   }
+  // An outside copy is tied to a repo by its own top level; a deleted one only by the worktree list of a repo that still names it.
+  const goneOutside: string[] = [];
   for (const p of input.outsideCopies) {
+    if (!existsSync(p)) {
+      goneOutside.push(p);
+      continue;
+    }
     const id = await identify(p);
-    if (id.ok && registered.has(id.key)) known.push({ path: p, repoKey: id.key });
+    if (id.ok && id.topLevel === p && registered.has(id.key)) known.push({ path: p, repoKey: id.key });
+  }
+  if (goneOutside.length > 0) {
+    for (const r of repos) {
+      if (!existsSync(r.defaultCopyPath)) continue;
+      const listed = new Set(await listWorktreePaths(r.defaultCopyPath, env));
+      for (const p of goneOutside) if (listed.has(p)) known.push({ path: p, repoKey: r.key });
+    }
   }
 
-  /** R87: (repoKey, topLevel) of a path; null when it belongs to no registered repo. */
-  const locate = async (path: string, isFile: boolean): Promise<{ repoKey: string; topLevel: string; real: string } | null> => {
-    const real = await realPathWithMissingTail(path);
+  /**
+   * R85, R87: repo key, the edit's own root (for relPath) and the copy to use as base; null when it belongs to no registered repo.
+   * A registered copy deeper than the identified top level is a copy whose folder is gone: identify climbed past it.
+   * A gone copy keeps its path as root, and the repo's default copy becomes the base.
+   */
+  const locate = async (real: string, isFile: boolean): Promise<{ repoKey: string; topLevel: string; base: string } | null> => {
     const id = await identify(isFile ? dirname(real) : real);
-    if (id.ok) return registered.has(id.key) ? { repoKey: id.key, topLevel: id.topLevel, real } : null;
     let best: { path: string; repoKey: string } | null = null;
     for (const k of known) {
       if (isInsideOrEqual(real, k.path) && (best === null || k.path.length > best.path.length)) best = k;
     }
-    return best ? { repoKey: best.repoKey, topLevel: best.path, real } : null;
+    if (best !== null && (!id.ok || (best.path !== id.topLevel && isInsideOrEqual(best.path, id.topLevel)))) {
+      return { repoKey: best.repoKey, topLevel: best.path, base: existsSync(best.path) ? best.path : defaultOf.get(best.repoKey)! };
+    }
+    if (id.ok && registered.has(id.key)) return { repoKey: id.key, topLevel: id.topLevel, base: id.topLevel };
+    return null;
   };
 
   // Count references per (repo, topLevel); ties go to the latest reference.
@@ -116,8 +137,8 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
     per.set(topLevel, { count: cur.count + 1, last: ++tick });
   };
   for (const cwd of session.summary.cwds) {
-    const loc = await locate(cwd, false);
-    if (loc) note(loc.repoKey, loc.topLevel);
+    const loc = await locate(await realPathWithMissingTail(cwd), false);
+    if (loc) note(loc.repoKey, loc.base);
   }
 
   const mapped: Mapped[] = [];
@@ -125,12 +146,13 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
   const skipped: string[] = [];
   for (const edit of session.fileEdits) {
     const isTarget = edit.after.state === "known" && !edit.shellMentionAfterLastEdit;
-    const loc = await locate(edit.path, true);
-    if (loc) note(loc.repoKey, loc.topLevel);
+    const real = await realPathWithMissingTail(edit.path);
+    const loc = await locate(real, true);
+    if (loc) note(loc.repoKey, loc.base);
     if (!isTarget) {
       skipped.push(edit.path);
     } else if (loc) {
-      mapped.push({ edit, repoKey: loc.repoKey, relPath: relative(loc.topLevel, loc.real) });
+      mapped.push({ edit, repoKey: loc.repoKey, relPath: relative(loc.topLevel, real) });
     } else {
       unmapped.push(edit.path);
     }

@@ -21,6 +21,16 @@ export async function readRepoGitState(copyPath: string, env: NodeJS.ProcessEnv)
   return { commit, branch: br.ok ? br.stdout.trim() || null : null, dirty: st.stdout.trim() !== "" };
 }
 
+/** R87: every worktree path git lists for a repo, prunable ones (folder gone) included; [] when git fails. */
+export async function listWorktreePaths(repoPath: string, env: NodeJS.ProcessEnv): Promise<string[]> {
+  const r = await runGit(repoPath, ["worktree", "list", "--porcelain"], { env });
+  if (!r.ok) return [];
+  return r.stdout
+    .split("\n")
+    .filter((l) => l.startsWith("worktree "))
+    .map((l) => l.slice("worktree ".length));
+}
+
 /** R89: whether refs/heads/<branch> exists. */
 export async function hasLocalBranch(repoPath: string, branch: string, env: NodeJS.ProcessEnv): Promise<boolean> {
   const r = await runGit(repoPath, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], { env });

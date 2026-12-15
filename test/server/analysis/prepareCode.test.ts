@@ -190,6 +190,62 @@ describe("prepareCode", () => {
     expect(p.codeState.missingEditFiles).toEqual([]);
   });
 
+  it("R85/R87/R89: a session worktree inside the root that was later removed maps to its own root, not the ancestor repo -> temp_worktree on the default copy", async () => {
+    const x = await setup();
+    const wt = join(x.shop.api, ".claude/worktrees/x");
+    git(x.shop.api, x.env, "worktree", "add", "-q", "-b", "wt-x", wt);
+    const text = "export const inWorktree = true;\n";
+    writeFileSync(join(wt, API_FILE), text);
+    git(wt, x.env, "commit", "-q", "-am", "worktree work");
+    // The scan registered the worktree as a copy of api; the folder is removed afterwards, the branch stays.
+    const repos = x.repos.map((r) => (r.defaultCopyPath === x.shop.api ? { ...r, copies: [...r.copies, { path: wt, kind: "worktree" as const, branch: "wt-x" }] } : r));
+    git(x.shop.api, x.env, "worktree", "remove", wt);
+    const p = await prepareCode({
+      runId: "runW",
+      workspace: x.workspace,
+      repos,
+      outsideCopies: [],
+      session: session([wt], [edit(join(wt, API_FILE), text)], ["wt-x"]),
+      dataDir: x.dataDir,
+      env: x.env,
+    });
+    const wtDir = join(x.dataDir.worktrees, "runW-0");
+    expect(p.codeState.basis).toBe("temp_worktree");
+    expect(p.warnings).toEqual(["세션 브랜치의 임시 worktree에서 분석합니다."]);
+    expect(p.codeState.missingEditFiles).toEqual([]);
+    expect(p.tempWorktrees).toEqual([{ baseCopy: x.shop.api, wtDir }]);
+    const api = p.codeState.repos.find((r) => r.repoKey === x.repos[1]!.key)!;
+    expect(api).toMatchObject({ copyPath: wtDir, baseCopyPath: x.shop.api, usedTempWorktree: true, targetBranch: "wt-x" });
+    expect(existsSync(api.copyPath)).toBe(true);
+  });
+
+  it("R85/R87/R89: a session copy outside the root that was later deleted falls back to the default copy as base", async () => {
+    const x = await setup();
+    const copy2 = join(s.realDir("cfv-prep-out-"), "api2");
+    git(x.shop.api, x.env, "worktree", "add", "-q", "-b", "feature2", copy2);
+    const text = "export const inCopyTwo = true;\n";
+    writeFileSync(join(copy2, API_FILE), text);
+    git(copy2, x.env, "commit", "-q", "-am", "copy two work");
+    rmSync(copy2, { recursive: true, force: true });
+    const p = await prepareCode({
+      runId: "runO",
+      workspace: x.workspace,
+      repos: x.repos,
+      outsideCopies: [copy2],
+      session: session([copy2], [edit(join(copy2, API_FILE), text)], ["feature2"]),
+      dataDir: x.dataDir,
+      env: x.env,
+    });
+    const wtDir = join(x.dataDir.worktrees, "runO-0");
+    expect(p.codeState.basis).toBe("temp_worktree");
+    expect(p.warnings).toEqual(["세션 브랜치의 임시 worktree에서 분석합니다."]);
+    expect(p.tempWorktrees).toEqual([{ baseCopy: x.shop.api, wtDir }]);
+    const api = p.codeState.repos.find((r) => r.repoKey === x.repos[1]!.key)!;
+    expect(api).toMatchObject({ copyPath: wtDir, baseCopyPath: x.shop.api, usedTempWorktree: true });
+    expect(existsSync(api.copyPath)).toBe(true);
+    expect(p.addDirs).toEqual([wtDir]);
+  });
+
   describe("R89 fallbacks", () => {
     it("R89: cleans temp worktree and falls back with warning when branch lacks edits, unmapped file exists, or signal aborts", async () => {
       const x = await setup();
