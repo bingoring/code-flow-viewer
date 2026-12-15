@@ -304,6 +304,33 @@ describe("AnalysisRunner", () => {
     expect(readFakeAnalyzerCalls(x.t).filter((c) => c.key === "batch-0" && c.event === "start")).toHaveLength(1);
   });
 
+  it("R97: a flow call with a wrong-shaped answer fails schema_mismatch at once, without a retry", async () => {
+    const x = await setup({ name: "analyzer", steps: { flow: ["bad"] } });
+    const sessionId = writeSession(x, 1);
+    const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!r.ok) throw new Error(r.error);
+    await settle(x.runner);
+    expect(x.runner.get(r.run.id)).toMatchObject({ status: "failed", failureCode: "schema_mismatch", output: null, pgids: [] });
+    expect(readFakeAnalyzerCalls(x.t).filter((c) => c.event === "start").map((c) => c.key)).toEqual(["flow"]);
+  });
+
+  it("R97: a batch call that times out or exits is not retried (timeout / process_exit)", async () => {
+    const x = await setup({ name: "analyzer", steps: { "batch-0": ["hang"] } }, { timeouts: { batchMs: 1500 } });
+    const sessionId = writeSession(x, 1);
+    const a = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!a.ok) throw new Error(a.error);
+    await settle(x.runner);
+    expect(x.runner.get(a.run.id)).toMatchObject({ status: "failed", failureCode: "timeout", output: null, pgids: [] });
+    expect(readFakeAnalyzerCalls(x.t).filter((c) => c.key === "batch-0" && c.event === "start")).toHaveLength(1);
+
+    resetFake(x, { name: "analyzer", steps: { "batch-0": ["exit"] } });
+    const b = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!b.ok) throw new Error(b.error);
+    await settle(x.runner);
+    expect(x.runner.get(b.run.id)).toMatchObject({ status: "failed", failureCode: "process_exit", output: null, pgids: [] });
+    expect(readFakeAnalyzerCalls(x.t).filter((c) => c.key === "batch-0" && c.event === "start")).toHaveLength(1);
+  });
+
   it("R100/R101: when the completing write fails, the run is still failed with process_exit and the log has only the error code", async () => {
     const x = await setup({ name: "analyzer" });
     await x.runner.shutdown();

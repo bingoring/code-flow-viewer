@@ -81,7 +81,8 @@ if (process.argv[2] === "--version") {
 }
 
 // Scenario "analyzer" (2-3 runner): the flow call and each batch call (keyed "flow" / "batch-<k>" from the prompt)
-// follow scenario.steps[key][attempt] (default "ok"): "ok", "mismatch" (drops one seq), "hang", "auth", "usage".
+// follow scenario.steps[key][attempt] (default "ok"): "ok", "mismatch" (drops one seq), "hang", "auth", "usage",
+// "bad" (a structured answer of the wrong shape), "exit" (exits 1 with no result).
 // scenario.batchActivities[seq] replaces fields of that seq's batch answer item.
 // Every call appends {key, attempt, pid, event:"start"|"end", at} lines to $HOME/.fake-claude-calls.jsonl.
 function analyzer(prompt, out, initOk, sleep60) {
@@ -120,6 +121,16 @@ function analyzer(prompt, out, initOk, sleep60) {
   if (step === "usage") {
     finish(initOk, '{"type":"result","subtype":"error_during_execution","is_error":true,"api_error_status":429,"result":"rate limit"}');
     process.exitCode = 1;
+    return;
+  }
+  if (step === "exit") {
+    out(initOk);
+    log("end");
+    process.exitCode = 1;
+    return;
+  }
+  if (step === "bad") {
+    finish(initOk, progress, result({ unexpected: true }));
     return;
   }
   const respond = () => {
