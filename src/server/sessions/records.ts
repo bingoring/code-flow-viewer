@@ -182,6 +182,11 @@ function userInstruction(r: Record<string, unknown>, lastSeenAt: string | null):
   } else {
     return null;
   }
+  const stripped = stripLeadingReminders(text);
+  if (stripped !== text) {
+    text = stripped;
+    if (startsWithMarker(text)) return null;
+  }
   if (text.trim() === "") {
     if (!hasImage) return null;
     return { at: readTimestamp(r) ?? lastSeenAt, source: "user", text: "", preview: "(이미지)" };
@@ -194,9 +199,27 @@ function queuedInstruction(r: Record<string, unknown>, lastSeenAt: string | null
   const a = r.attachment;
   if (!isObject(a) || a.type !== "queued_command" || a.commandMode !== "prompt") return null;
   if (r.isMeta === true || a.isMeta === true) return null;
-  const prompt = a.prompt;
-  if (typeof prompt !== "string" || prompt.trim() === "" || startsWithSystemTag(prompt)) return null;
+  if (typeof a.prompt !== "string") return null;
+  const prompt = stripLeadingReminders(a.prompt);
+  if (prompt.trim() === "" || startsWithSystemTag(prompt)) return null;
   return { at: readTimestamp(r) ?? lastSeenAt, source: "queued", text: prompt, preview: previewOf(prompt) };
+}
+
+const REMINDER_OPEN = "<system-reminder>";
+const REMINDER_CLOSE = "</system-reminder>";
+
+// R65: desktop-app and `--worktree` sessions open with complete <system-reminder> blocks before the
+// real task text. Drops those leading blocks (and the whitespace around them); an unclosed block is
+// left in place so the prefix check still rejects it.
+function stripLeadingReminders(text: string): string {
+  let t = text.trimStart();
+  if (!t.startsWith(REMINDER_OPEN)) return text;
+  while (t.startsWith(REMINDER_OPEN)) {
+    const end = t.indexOf(REMINDER_CLOSE, REMINDER_OPEN.length);
+    if (end === -1) return t;
+    t = t.slice(end + REMINDER_CLOSE.length).trimStart();
+  }
+  return t;
 }
 
 function startsWithSystemTag(text: string): boolean {
