@@ -144,6 +144,8 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
   const mapped: Mapped[] = [];
   const unmapped: string[] = [];
   const skipped: string[] = [];
+  // 2-3 ruling: a target edit outside the workspace root that maps to no repo (a plan or settings file) is skipped, not missing.
+  let skippedOutside = 0;
   for (const edit of session.fileEdits) {
     const isTarget = edit.after.state === "known" && !edit.shellMentionAfterLastEdit;
     const real = await realPathWithMissingTail(edit.path);
@@ -153,6 +155,9 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
       skipped.push(edit.path);
     } else if (loc) {
       mapped.push({ edit, repoKey: loc.repoKey, relPath: relative(loc.topLevel, real) });
+    } else if (!isInsideOrEqual(real, workspace.root)) {
+      skipped.push(edit.path);
+      skippedOutside++;
     } else {
       unmapped.push(edit.path);
     }
@@ -174,7 +179,8 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
     for (const [k, v] of baseOf) copyOf.set(k, v);
   };
 
-  const warnings: string[] = [];
+  // Only a count: these paths are often under the home folder.
+  const warnings: string[] = skippedOutside > 0 ? [`등록된 레포 밖 파일 ${skippedOutside}개는 수정 일치 확인에서 뺐습니다.`] : [];
   let basis: CodeBasis;
   let missing: string[] = [];
   let targetBranch: string | null = null;

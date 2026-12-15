@@ -246,6 +246,29 @@ describe("prepareCode", () => {
     expect(p.addDirs).toEqual([wtDir]);
   });
 
+  it("R87/R88: an edit outside the workspace root that belongs to no repo is skipped (counted in warnings, no path) and does not force current_fallback", async () => {
+    const x = await setup();
+    const text = "export const changed = 1;\n";
+    writeFileSync(join(x.shop.api, API_FILE), text);
+    const plan = join(x.home, ".claude/plans/x.md");
+    mkdirSync(join(x.home, ".claude/plans"), { recursive: true });
+    writeFileSync(plan, "# plan\n");
+    const p = await prepareCode({
+      runId: "runP",
+      workspace: x.workspace,
+      repos: x.repos,
+      outsideCopies: [],
+      session: session([x.shop.api], [edit(join(x.shop.api, API_FILE), text), edit(plan, "# plan\n")]),
+      dataDir: x.dataDir,
+      env: x.env,
+    });
+    expect(p.codeState.basis).toBe("session_copy");
+    expect(p.codeState.missingEditFiles).toEqual([]);
+    expect(p.codeState.skippedEditFiles).toEqual([plan]);
+    expect(p.warnings).toEqual(["등록된 레포 밖 파일 1개는 수정 일치 확인에서 뺐습니다."]);
+    expect(p.warnings.join("\n")).not.toContain(x.home);
+  });
+
   describe("R89 fallbacks", () => {
     it("R89: cleans temp worktree and falls back with warning when branch lacks edits, unmapped file exists, or signal aborts", async () => {
       const x = await setup();
@@ -268,8 +291,8 @@ describe("prepareCode", () => {
       expect(a.addDirs).toEqual([]);
       expect(a.repoCopies.find((r) => r.repoKey === x.repos[1]!.key)).toMatchObject({ copyPath: x.shop.api, usedTempWorktree: false });
 
-      // (2) the branch would match, but another edit maps to no registered repo.
-      const stray = join(s.realDir("cfv-stray-"), "stray.txt");
+      // (2) the branch would match, but another edit inside the workspace root maps to no registered repo.
+      const stray = join(x.base, "stray.txt");
       writeFileSync(stray, "x");
       const b = await prepareCode({ ...common, runId: "runB", session: session([x.shop.api], [edit(apiFile, text), edit(stray, "x")], ["feature"]) });
       expect(b.codeState.basis).toBe("current_fallback");
