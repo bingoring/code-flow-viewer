@@ -1,6 +1,5 @@
 import { describe, it, expect, afterEach, beforeAll, afterAll } from "vitest";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { makeTestHome, type TestHome } from "../helpers/testHome";
@@ -114,15 +113,15 @@ describe("analysis run end to end", () => {
 });
 
 describe("server bundle", () => {
-  let dir: string;
+  // Its own scratch: the file-level one is emptied after every test, but the bundle is built once for the block.
+  const bundleScratch = scratch();
   let code: string;
   beforeAll(async () => {
-    dir = mkdtempSync(join(tmpdir(), "cfv-bundle-"));
-    code = readFileSync(await buildServerBundle(dir, "20261215000001"), "utf8");
+    code = readFileSync(await buildServerBundle(bundleScratch.dir("cfv-bundle-"), "20261215000001"), "utf8");
   });
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  afterAll(() => bundleScratch.cleanup());
 
-  it("R96: inlines the diff package and imports only node: builtins", () => {
+  it("R105/build: server bundle inlines the diff package and imports only node: builtins", () => {
     expect(code).toMatch(/\bdiffLines\b/); // the diff package's own API is in the bundle
     // Static imports sit at line start in an esbuild ESM bundle; dynamic imports are matched by their literal.
     const specs = [
