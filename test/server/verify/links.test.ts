@@ -213,6 +213,12 @@ describe("verifyLink", () => {
       const yes = ok(at("api", "src/a.ts", 1));
       expect(await oneLine("const pay = (id) => gateway.pay(id);")).toEqual(yes);
       expect(await oneLine("const pay = (id) => gateway.charge(id);")).toEqual(no("string_missing", 1));
+      // The name of an assigned function is a definition too.
+      expect(await oneLine("exports.pay = async function pay(id) {")).toEqual(no("string_missing", 1));
+      expect(await oneLine("exports.pay = function* pay(id) {")).toEqual(no("string_missing", 1));
+      expect(await oneLine("exports.pay = function *pay(id) {")).toEqual(no("string_missing", 1));
+      expect(await oneLine("exports.pay = function pay(id) { return gateway.pay(id); }")).toEqual(yes);
+      expect(await oneLine("exports.pay = wrap(function (id) { return gateway.pay(id); })")).toEqual(yes);
       // The definition is found by identifier boundaries: `payload` is not it.
       expect(await oneLine("const payload = 1, pay = (id) => send(payload);")).toEqual(no("string_missing", 1));
       // Only the from node's own name is taken out.
@@ -262,6 +268,14 @@ describe("verifyLink", () => {
       expect(await judge(link("call", [line(5)]), from, stats)).toEqual(no("string_missing", 5));
       expect(await judge(link("call", [line(8)]), from, await node("w", "screen", "screen:/checkout", "src/c.tsx", 1))).toEqual(ok(line(8)));
       expect(await judge(link("call", [line(11)]), from, await node("w", "screen", "screen:CheckoutPage", "src/c.tsx", 1))).toEqual(ok(line(11)));
+    });
+
+    it("R118: a call to a cron start point looks for the job name", async () => {
+      useRepos({ w: { "src/a.ts": ["function a() {", "  scheduler.trigger('nightlyClean');", "  x();", "  x();", "  x();", "}"] } });
+      const from = await node("w", "function", "src/a.ts#a", "src/a.ts", 1, 6);
+      const cron = await node("w", "cron", "cron:nightlyClean", "src/jobs.ts", 1);
+      expect(await judge(link("call", [at("w", "src/a.ts", 2)]), from, cron)).toEqual(ok(at("w", "src/a.ts", 2)));
+      expect(await judge(link("call", [at("w", "src/a.ts", 5)]), from, cron)).toEqual(no("string_missing", 5));
     });
 
     it("R114: nothing to look for is string_missing, after the place check", async () => {
@@ -427,6 +441,53 @@ describe("verifyLink", () => {
       expect(await judge(link("register", [at("w", "src/r.ts", 1)]), from, await node("w", "filter", "src/auth.ts#guard", "src/auth.ts", 1))).toEqual(no("registration_misplaced", 1));
     });
 
+    it("R115: the next one-line route is not part of the statement", async () => {
+      const routes = ["r.post('/:id/pay', requireUser, pay);", "r.delete('/:id', requireAdmin, cancel);", "r.get('/:id', show);"];
+      for (const lines of [routes, routes.map((l) => l.slice(0, -1))]) {
+        useRepos({ w: { "src/r.ts": lines } });
+        const from = await node("w", "endpoint", "POST /orders/:id/pay", "src/r.ts", 1, 3);
+        expect(from).toMatchObject({ verdict: { confirmed: true }, registrationEnd: 1 });
+        for (const n of [1, 2]) {
+          expect(await judge(link("register", [at("w", "src/r.ts", n)]), from, await node("w", "filter", "src/auth.ts#requireAdmin", "src/auth.ts", 1))).toEqual(no("string_missing", n));
+        }
+        expect(await judge(link("register", [at("w", "src/r.ts", 1)]), from, await node("w", "filter", "src/auth.ts#requireUser", "src/auth.ts", 1))).toEqual(ok(at("w", "src/r.ts", 1)));
+        expect(await judge(link("register"), from, await node("w", "function", "src/h.ts#cancel", "src/h.ts", 1))).toEqual(no("not_in_registration", null));
+      }
+    });
+
+    it("R118: a .use( line in the same function covers the route, one in another function does not", async () => {
+      const guard = () => node("w", "filter", "src/auth.ts#guard", "src/auth.ts", 1);
+      const judged = async (lines: string[], use: number, route: number) => {
+        useRepos({ w: { "src/r.ts": lines } });
+        const from = await node("w", "endpoint", "GET /x", "src/r.ts", route, route + 1);
+        expect(from.verdict.confirmed).toBe(true);
+        return judge(link("register", [at("w", "src/r.ts", use)]), from, await guard());
+      };
+      const open = "function publicRoutes(router) {";
+      const route = ["  router.get('/x', async (req, res) => {", "  });", "}"];
+      expect(await judged([open, "  router.use(guard);", "", "    // deeper", "  x();", ...route], 2, 6)).toEqual(ok(at("w", "src/r.ts", 2)));
+      expect(await judged(["function adminRoutes(router) {", "  router.use(guard);", "}", open, ...route], 2, 5)).toEqual(no("registration_misplaced", 2));
+      // Indentation is read from the code as written: an import line counts although it is never searched.
+      expect(await judged([open, "  router.use(guard);", "const y = require('./y');", "", ...route], 2, 5)).toEqual(no("registration_misplaced", 2));
+    });
+
+    it("R118: the .use( path is compared with the first argument of the registration only", async () => {
+      const verdictOf = async (args: string, use = "'/reports', guard") => {
+        useRepos({ w: { "src/r.ts": [`r.use(${use});`, "", "", `r.get${args}, async (req, res) => {`, "});"] } });
+        const from = await node("w", "endpoint", "GET /x/:id", "src/r.ts", 4, 5);
+        return judge(link("register", [at("w", "src/r.ts", 1)]), from, await node("w", "filter", "src/auth.ts#guard", "src/auth.ts", 1));
+      };
+      const yes = ok(at("w", "src/r.ts", 1));
+      const misplaced = no("registration_misplaced", 1);
+      expect(await verdictOf("(ROUTES.daily, can('/reports')")).toEqual(misplaced);
+      expect(await verdictOf("(ROUTES.daily, can('/reports')", "guard")).toEqual(yes);
+      expect(await verdictOf("('/reports/:id', can('/other')")).toEqual(yes);
+      expect(await verdictOf("(/* list */ '/reports/:id'")).toEqual(yes);
+      // A string in the type arguments is not the path.
+      expect(await verdictOf("<{ kind: '/reports' }>('/other/:id'")).toEqual(misplaced);
+      expect(await verdictOf("<{ kind: '/other' }>('/reports/:id'")).toEqual(yes);
+    });
+
     it("R118: the .use( line must start its line and come before the statement", async () => {
       useRepos({
         w: { "src/r.ts": ["if (strict) router.use(guard);", "", "", "router.get('/a', async (req, res) => {", "  a();", "  b();", "});", "router.use(guard);", "  router.use(late);"] },
@@ -490,6 +551,51 @@ describe("verifyLink", () => {
       expect(await judge(link("register"), await deleteRoute(), await cancelFn())).toEqual(no("not_in_registration", null));
     });
 
+    it("R118: in a table only the value of the own key is the handler", async () => {
+      const refundHandler = () => node("worker", "function", "src/actions/payment.ts#handleRefundRequested", "src/actions/payment.ts", 10, 12);
+      const missing = no("not_in_registration", null);
+      expect(await judge(link("register"), await payAction(), await payHandler())).toEqual(ok(null));
+      expect(await judge(link("register"), await payAction(), await refundHandler())).toEqual(missing);
+      expect(await judge(link("register"), await refundAction(), await refundHandler())).toEqual(ok(null));
+      expect(await judge(link("register"), await refundAction(), await payHandler())).toEqual(missing);
+    });
+
+    it("R118: the own key and the next key may be plain, quoted or computed", async () => {
+      const handled = async (line: string, handler: string, locator = "action:pay", kind: NodeKind = "queue_action") => {
+        const lines = line.split("\n");
+        useRepos({ w: { "src/t.ts": lines } });
+        const from = await node("w", kind, locator, "src/t.ts", 1, lines.length);
+        expect(from.verdict.confirmed).toBe(true);
+        return (await judge(link("register"), from, await node("w", "function", `src/h.ts#${handler}`, "src/h.ts", 1))).verdict.confirmed;
+      };
+      for (const own of ["pay", "'pay'", '"pay"', "`pay`", "['pay']", "[`pay`]"]) {
+        expect([own, await handled(`const t = { ship: onShip, ${own}: onPay, refund: onRefund };`, "onPay")]).toEqual([own, true]);
+        expect([own, await handled(`const t = { ship: onShip, ${own}: onPay, refund: onRefund };`, "onShip")]).toEqual([own, false]);
+        expect([own, await handled(`const t = { ship: onShip, ${own}: onPay, refund: onRefund };`, "onRefund")]).toEqual([own, false]);
+      }
+      for (const next of ["'refund'", '"refund"', "`refund`", "[REFUND]", "['refund']", "/* r */ refund", "404"]) {
+        expect([next, await handled(`const t = { pay: onPay, ${next}: onRefund };`, "onRefund")]).toEqual([next, false]);
+      }
+      expect(await handled("pay: onPay, // money\nrefund: onRefund,", "onRefund")).toBe(false);
+      // The key itself is not the handler.
+      expect(await handled("const t = { pay: other.handle };", "pay")).toBe(false);
+      // A key that only contains the name is another key.
+      expect(await handled("const t = { 'pay:late': onLate, pay: onPay };", "onLate")).toBe(false);
+      expect(await handled("const t = { 'pay:late': onLate, pay: onPay };", "onPay")).toBe(true);
+      // Every kind that registers by name.
+      expect(await handled("const t = { ship: onShip, 'order.paid': onPaid };", "onShip", "socket:order.paid", "socket_event")).toBe(false);
+      expect(await handled("const t = { ship: onShip, nightly: onNight };", "onShip", "cron:nightly", "cron")).toBe(false);
+      // Not a key: the whole statement is searched.
+      expect(await handled("socket.on('pay', onPay);", "onPay", "socket:pay", "socket_event")).toBe(true);
+      expect(await handled("add({ handler: onPay, name: 'pay' });", "onPay")).toBe(true);
+      expect(await handled("add({ name: 'pay', handler: onPay });", "onPay")).toBe(true);
+    });
+
+    it("R118: the handler may be on a later line of the statement", async () => {
+      useRepos({ w: { "src/r.ts": ["r.post(", "  '/:id/pay',", "  requireUser,", "  create,", ");"] } });
+      expect(await judge(link("register"), await node("w", "endpoint", "POST /:id/pay", "src/r.ts", 1, 5), await node("w", "function", "src/h.ts#create", "src/h.ts", 1))).toEqual(ok(null));
+    });
+
     it("R113: a handler named like a path piece is not in the statement", async () => {
       useRepos({ w: { "src/r.ts": ["r.post('/:id/pay', create, async (req, res) => {", "});", "r.post('/:id/pay', pay);"] } });
       const pay = await node("w", "function", "src/h.ts#pay", "src/h.ts", 1);
@@ -536,6 +642,16 @@ describe("verifyLink", () => {
       expect(await judge(link("contain"), from, await send("one", "src/a.ts"))).toEqual(ok(null));
       expect(await judge(link("contain"), from, await send("one", "src/b.ts"))).toEqual(no("evidence_outside_from", null));
       expect(await judge(link("contain"), from, await send("two", "src/a.ts"))).toEqual(no("evidence_outside_from", null));
+    });
+
+    it("R118: the send locator must name the from file", async () => {
+      const send = (file: string) => node("api", "send", `send:action:paymentRequested@${file}#OrderService.pay`, SERVICE, 6);
+      expect(await judge(link("contain"), await payFn(), await send(SERVICE))).toEqual(ok(null));
+      expect(await judge(link("contain"), await payFn(), await send(`./${SERVICE}`))).toEqual(ok(null));
+      expect(await judge(link("contain"), await payFn(), await send("src/subscriptions/service.ts"))).toEqual(no("evidence_outside_from", null));
+      // And the other way round: the locator names the file, the send was claimed in another one.
+      const elsewhere = await node("api", "send", `send:action:paymentRequested@${SERVICE}#OrderService.pay`, "src/subscriptions/service.ts", 6);
+      expect(await judge(link("contain"), await payFn(), elsewhere)).toEqual(no("evidence_outside_from", null));
     });
 
     it("R118: the symbol slot must be the from symbol", async () => {

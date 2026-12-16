@@ -110,7 +110,12 @@ async function readStatement(node: VerifiedNode, reader: CodeReader): Promise<st
 
 /** Group 1: the router variable. Group 2: the arguments, without leading spaces and block comments. */
 const USE_LINE = /^\s*([A-Za-z_$][\w$]*)\.use\((?:\s|\/\*.*?\*\/)*(.*)$/;
-const STRING_LITERAL = /(["'`])((?:\\.|(?!\1)[^\\\n])*)\1/;
+/** Spaces and comments between two tokens. */
+const GAP = /(?:\s|\/\*(?:[^*]|\*(?!\/))*\*\/|\/\/[^\n]*(?:\n|$))*/.source;
+/** Group 1: the arguments of the first call of a registration statement. */
+const FIRST_CALL = new RegExp(String.raw`^[^(]*\(${GAP}([\s\S]*)$`);
+/** A string literal at the start of a text. */
+const LEADING_LITERAL = /^(["'`])((?:\\.|(?!\1)[^\\\n])*)\1/;
 /** A regex, or an array whose first element is a string or a regex: a path that cannot be compared. */
 const OPAQUE_PATH = /^(?:\/|\[(?:\s|\/\*.*?\*\/)*["'`/])/;
 
@@ -118,28 +123,60 @@ function pathSegments(path: string): string[] {
   return path.split("/").filter((seg) => seg.length > 0);
 }
 
-/** A `<router>.use(` line that covers the statement: same router variable, and its path (if any) leads the route string. */
+/** A `<router>.use(` line that covers the statement: same router variable, and its path (if any) leads the route path. */
 function isRouterUse(line: string, statement: string): boolean {
   const m = USE_LINE.exec(line);
   if (m === null || !statement.split("\n")[0]!.trimStart().startsWith(`${m[1]}.`)) return false;
   const firstArg = m[2]!;
   if (OPAQUE_PATH.test(firstArg)) return false;
   if (!/^["'`]/.test(firstArg)) return true; // not a string literal: no path to compare
-  const mount = STRING_LITERAL.exec(firstArg);
-  const route = STRING_LITERAL.exec(statement);
+  const mount = LEADING_LITERAL.exec(firstArg);
+  const route = LEADING_LITERAL.exec(FIRST_CALL.exec(statement)?.[1] ?? "");
   if (mount === null || route === null) return false;
   if (mount[1] === "`" && mount[2]!.includes("${")) return false;
   const routeSegs = pathSegments(route[2]!);
   return pathSegments(mount[2]!).every((seg, i) => seg === routeSegs[i]);
 }
 
-/** Contain row: the send sits in the from range of the same file and its symbol slot names the from node. */
+function indentOf(line: string): number {
+  return line.length - line.trimStart().length;
+}
+
+/** No line between the `.use(` line and the statement leaves its block: another function may reuse the variable name. */
+function staysInBlock(originalLines: string[], useLine: number, statementStart: number): boolean {
+  const depth = indentOf(originalLines[useLine - 1]!);
+  return originalLines.slice(useLine, statementStart - 1).every((l) => l.trim() === "" || indentOf(l) >= depth);
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&");
+}
+
+/** Start points registered by name: in a table, their handler is the value of their own key. */
+const NAMED_KINDS: readonly NodeKind[] = ["queue_action", "socket_event", "cron"];
+/** A comma and the next object key: plain, quoted or computed. */
+const NEXT_KEY = new RegExp(String.raw`,${GAP}(?:[\w$]+|(["'\`])(?:\\.|(?!\1)[^\\\n])*\1|\[[^\]]*\]+)${GAP}:`);
+
+/** Handler row: the part of the registration statement that can name the handler. */
+function handlerText(from: VerifiedNode, statement: string): string {
+  const name = NAMED_KINDS.includes(from.kind) ? locatorStrings(from, "receive")[0]?.text : undefined;
+  if (name === undefined) return statement;
+  const n = escapeRegExp(name);
+  const key = new RegExp(String.raw`(?:(?<![\w$./'"\`-])${n}|(["'\`])${n}\1\s*\]?)\s*:`).exec(statement);
+  if (key === null) return statement;
+  const value = statement.slice(key.index + key[0].length);
+  const next = NEXT_KEY.exec(value);
+  return next === null ? value : value.slice(0, next.index);
+}
+
+/** Contain row: the send sits in the from range of the same file, and its locator names that file and the from node. */
 function containsSend(from: VerifiedNode, to: VerifiedNode): boolean {
   const send = parseLocator(to.kind, to.locator);
   const owner = parseLocator(from.kind, from.locator);
   if (send === null || send.kind !== "send" || owner === null) return false;
   const ownerSymbol = "symbol" in owner ? owner.symbol : normalizeLocator(from.kind, from.locator);
-  return sameFile(from, to.repoKey, to.path) && send.symbol === ownerSymbol && to.lineStart >= rangeStart(from) && to.lineEnd <= from.lineEnd;
+  const inFile = sameFile(from, to.repoKey, to.path) && sameFile(from, to.repoKey, send.file);
+  return inFile && send.symbol === ownerSymbol && to.lineStart >= rangeStart(from) && to.lineEnd <= from.lineEnd;
 }
 
 /** Steps 5 and 6: where the evidence line may be and what to look for there. `lines` are the masked lines of the from file. */
@@ -157,28 +194,32 @@ function rangeSearch(from: VerifiedNode, lines: string[], needles: Needle[]): Se
   };
 }
 
-/** Call row: on the first line of the range the from node's own name is its definition, not a call, so it is taken out. */
+/** The text without the from node's definition of itself: its first own name, and one right after `function`. */
+function withoutDefinition(text: string, own: Needle): string {
+  const i = needleIndex(text, own);
+  const rest = i === -1 ? text : text.slice(0, i) + text.slice(i + own.text.length);
+  return rest.replace(new RegExp(String.raw`(?<![\w$])function(?:\s*\*\s*|\s+)${escapeRegExp(own.text)}(?![\w$])`), "function ");
+}
+
+/** Call row: on the first line of the range the from node's own name is its definition, not a call. */
 function callSearch(from: VerifiedNode, to: VerifiedNode, lines: string[]): Search {
   const search = rangeSearch(from, lines, START_KINDS.includes(to.kind) ? locatorStrings(to, "receive") : symbolName(to));
   const own = symbolName(from)[0];
   if (own === undefined) return search;
-  const textAt = (j: number): string => {
-    const text = search.textAt(j);
-    const i = j === rangeStart(from) ? needleIndex(text, own) : -1;
-    return i === -1 ? text : text.slice(0, i) + text.slice(i + own.text.length);
-  };
-  return { ...search, textAt };
+  return { ...search, textAt: (j) => (j === rangeStart(from) ? withoutDefinition(search.textAt(j), own) : search.textAt(j)) };
 }
 
-function filterSearch(from: VerifiedNode, to: VerifiedNode, lines: string[]): Search {
+function filterSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], originalLines: string[]): Search {
   const statement = statementOf(from, lines);
   const inStatement = (j: number): boolean => from.registrationEnd !== null && j >= from.lineStart && j <= from.registrationEnd;
   const filterName = symbolName(to);
   const own = locatorStrings(from, "receive");
   // A missing half must not leave the other half to confirm the link alone (R114).
   const both = filterName.length > 0 && own.length > 0 ? [...filterName, ...own] : [];
+  const isUse = (j: number): boolean =>
+    statement !== null && j < from.lineStart && isRouterUse(lines[j - 1]!, statement) && staysInBlock(originalLines, j, from.lineStart);
   return {
-    placeOk: (j) => statement !== null && (inStatement(j) || (j < from.lineStart && isRouterUse(lines[j - 1]!, statement))),
+    placeOk: (j) => inStatement(j) || isUse(j),
     textAt: (j) => (inStatement(j) ? statement! : lines[j - 1]!),
     needles: (j) => (inStatement(j) ? both : filterName),
   };
@@ -217,7 +258,7 @@ export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: Verifi
     if (statement === null) return fail("not_in_registration");
     const handlerName = symbolName(to);
     if (handlerName.length === 0) return fail("string_missing"); // R114: an empty list never passes
-    return allIn(statement, handlerName) ? confirmed(null) : fail("not_in_registration");
+    return allIn(handlerText(from, statement), handlerName) ? confirmed(null) : fail("not_in_registration");
   }
 
   // 5, 6. place and search (R117). Evidence outside the from file is judged without reading it.
@@ -230,7 +271,7 @@ export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: Verifi
   const lines = maskImports(read.lines);
   const search =
     row === "filter"
-      ? filterSearch(from, to, lines)
+      ? filterSearch(from, to, lines, read.lines)
       : row === "boundary"
         ? rangeSearch(from, lines, locatorStrings(from, "send"))
         : callSearch(from, to, lines);

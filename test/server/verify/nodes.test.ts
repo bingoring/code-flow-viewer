@@ -26,6 +26,18 @@ describe("findRegistrationEnd", () => {
     expect(findRegistrationEnd(["app.on('x', function () {", "a"], 1, 2)).toBe(1);
     expect(findRegistrationEnd(["a(  ", "b {  ", "c"], 1, 3)).toBe(2);
   });
+  it("R115: a line that ends in ); ends the statement", () => {
+    expect(findRegistrationEnd(["r.post('/a', h);  ", "s.get('/b', k);", "s.get('/c', m);"], 1, 3)).toBe(1);
+    expect(findRegistrationEnd(["r.post(", "  '/a',", "  h", ");", "s.get('/b', k);"], 1, 5)).toBe(4);
+    // ")," closes an argument, not the statement.
+    expect(findRegistrationEnd(["r.post(", "  validate(x),", "  h);"], 1, 3)).toBe(3);
+  });
+  it("R115: a next line that starts with the same variable ends the statement", () => {
+    expect(findRegistrationEnd(["r.post('/a', h)", "r.get('/b', k)", "r.get('/c', m)"], 1, 3)).toBe(1);
+    expect(findRegistrationEnd(["  r.post('/a',", "    h)", "  r.get('/b', k)"], 1, 3)).toBe(2);
+    // Another variable, also one that only begins with the same letters, is an argument on its own line.
+    expect(findRegistrationEnd(["r.post(", "  reports.guard,", "  s.h)"], 1, 3)).toBe(3);
+  });
   it("R115: at most 5 lines and never past the range", () => {
     const lines = ["a(", "b,", "c,", "d,", "e,", "f,", "g => {"];
     expect(findRegistrationEnd(lines, 1, 7)).toBe(5);

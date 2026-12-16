@@ -25,12 +25,16 @@ const MAX_REGISTRATION_LINES = 5;
 
 /** R115: last line of the registration statement that begins at lineStart (1-based, inclusive range). */
 export function findRegistrationEnd(lines: string[], lineStart: number, lineEnd: number): number {
+  // "router." when the statement starts with a variable: a later line that starts the same way is the next registration.
+  const receiver = /^\s*([A-Za-z_$][\w$]*\.)/.exec(lines[lineStart - 1] ?? "")?.[1];
   let end = lineStart;
   const last = Math.min(lineEnd, lineStart + MAX_REGISTRATION_LINES - 1, lines.length);
   for (let i = lineStart; i <= last; i++) {
     end = i;
     const line = lines[i - 1]!;
-    if (line.includes("=>") || line.includes("function") || line.trimEnd().endsWith("{")) break;
+    const tail = line.trimEnd();
+    if (line.includes("=>") || line.includes("function") || tail.endsWith("{") || tail.endsWith(");")) break;
+    if (receiver !== undefined && lines[i]?.trimStart().startsWith(receiver)) break;
   }
   return end;
 }
