@@ -63,7 +63,8 @@ updated: 2026-12-16
 end = lineStart
 for i in lineStart .. min(lineEnd, lineStart + 4):
   end = i
-  if line[i] contains "=>" or "function" or rtrim(line[i]) ends with "{": break
+  if line[i] contains "=>" or "function" or rtrim(line[i]) ends with "{" or ");": break
+  if line[i + 1] starts with the same "<variable>." as line[lineStart]: break
 registration = lines[lineStart .. end]; registrationEnd = end
 ```
 
