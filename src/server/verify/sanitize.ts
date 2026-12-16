@@ -31,7 +31,7 @@ export interface SanitizeResult {
 }
 
 /** A path with its leading "./" segments removed. */
-function stripDot(path: string): string {
+export function stripDot(path: string): string {
   let p = path;
   while (p.startsWith("./")) p = p.slice(2);
   return p;

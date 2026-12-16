@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { closeSync, constants, openSync } from "node:fs";
 import { CodeReader, blobSha1File, splitLines } from "../../../src/server/verify/codeReader";
 import { scratch } from "../../helpers/scratch";
 
@@ -48,6 +49,43 @@ describe("blobSha1File", () => {
       expect(await blobSha1File(join(dir, name))).toBe(gitHash(dir, name));
     }
   });
+});
+
+/** Settles with "hung" if p does not settle in ms; in that case opens the FIFO's write end to release the stuck thread. */
+async function settleOrRelease<T>(p: Promise<T>, fifo: string, ms = 1500): Promise<{ v: T } | { err: unknown } | "hung"> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<"hung">((res) => {
+    timer = setTimeout(() => res("hung"), ms);
+  });
+  const settled = p.then(
+    (v) => ({ v }),
+    (err: unknown) => ({ err }),
+  );
+  const first = await Promise.race([settled, timeout]);
+  clearTimeout(timer);
+  if (first === "hung") {
+    try {
+      closeSync(openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK));
+    } catch {
+      // no reader yet; the stuck open will see EOF once a writer appears
+    }
+    await Promise.race([settled, new Promise((r) => setTimeout(r, 1000))]);
+  }
+  return first;
+}
+
+describe("special files", () => {
+  it("R111: a FIFO is file_unreadable and does not block (CodeReader and blobSha1File)", async () => {
+    const root = s.realDir("cr-fifo-");
+    const fifo = join(root, "pipe");
+    execFileSync("mkfifo", [fifo]);
+    const r = new CodeReader(new Map([["repo", root]]));
+    const viaReader = await settleOrRelease(r.read("repo", "pipe"), fifo);
+    expect(viaReader).toEqual({ v: { ok: false, reason: "file_unreadable" } });
+    expect(r.fileStates()).toEqual([{ repoKey: "repo", path: "pipe", state: "unreadable", blobSha1: null }]);
+    const viaHash = await settleOrRelease(blobSha1File(fifo), fifo);
+    expect(viaHash).toHaveProperty("err");
+  }, 8000);
 });
 
 describe("CodeReader", () => {
@@ -130,5 +168,35 @@ describe("CodeReader", () => {
     await Promise.all([r.read("repo", "a.ts"), r.read("repo", "a.ts")]);
     expect(reads).toHaveLength(2);
     expect(r.fileStates()).toHaveLength(2);
+  });
+
+  it("R108/R112: a.ts and ./a.ts share one disk read and one row with the normalized path", async () => {
+    const { root, reads } = setup();
+    writeFileSync(join(root, "a.ts"), "a\n");
+    const r = new CodeReader(new Map([["repo", root]]), { onDiskRead: (p) => reads.push(p) });
+    expect(await r.read("repo", "a.ts")).toEqual({ ok: true, lines: ["a"] });
+    expect(await r.read("repo", "./a.ts")).toEqual({ ok: true, lines: ["a"] });
+    expect(reads).toHaveLength(1);
+    expect(r.fileStates().map((f) => f.path)).toEqual(["a.ts"]);
+  });
+
+  it("R111: a NUL byte after the first 1 MiB chunk is file_unreadable with state ok and a hash", async () => {
+    const { root } = setup();
+    const bytes = Buffer.alloc(2 * MIB + 10, 0x61);
+    bytes[MIB + 5] = 0;
+    writeFileSync(join(root, "late-nul.bin"), bytes);
+    const r = new CodeReader(new Map([["repo", root]]));
+    expect(await r.read("repo", "late-nul.bin")).toEqual({ ok: false, reason: "file_unreadable" });
+    expect(r.fileStates()).toEqual([
+      { repoKey: "repo", path: "late-nul.bin", state: "ok", blobSha1: await blobSha1File(join(root, "late-nul.bin")) },
+    ]);
+  });
+
+  it("R111: a file used as a directory is file_missing with state missing", async () => {
+    const { root } = setup();
+    writeFileSync(join(root, "a.ts"), "a\n");
+    const r = new CodeReader(new Map([["repo", root]]));
+    expect(await r.read("repo", "a.ts/x")).toEqual({ ok: false, reason: "file_missing" });
+    expect(r.fileStates()).toEqual([{ repoKey: "repo", path: "a.ts/x", state: "missing", blobSha1: null }]);
   });
 });

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
+import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import type { FileStateRow } from "./types";
-import { resolveInCopy } from "./sanitize";
+import { resolveInCopy, stripDot } from "./sanitize";
 
 // R111, R112, R113: reads files of the code copy once, hashes them as git blobs and splits them into lines.
 
@@ -40,7 +41,8 @@ export function splitLines(text: string): string[] {
 
 /** Streams the file once: git blob sha1 of its bytes (R112), and the bytes when they are fit for line content (R111). */
 async function readBlob(absPath: string): Promise<BlobRead> {
-  const fh = await open(absPath, "r");
+  // O_NONBLOCK: opening a FIFO must not wait for a writer; the isFile check below then rejects it.
+  const fh = await open(absPath, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const st = await fh.stat();
     if (!st.isFile()) throw Object.assign(new Error("not a regular file"), { code: "EISDIR" });
@@ -78,7 +80,8 @@ export class CodeReader {
     private readonly options: CodeReaderOptions = {},
   ) {}
 
-  async read(repoKey: string, relPath: string): Promise<ReadFile> {
+  async read(repoKey: string, rawPath: string): Promise<ReadFile> {
+    const relPath = stripDot(rawPath);
     const root = this.copyRoots.get(repoKey);
     if (root === undefined) return { ok: false, reason: "repo_missing" };
     const key = `${repoKey}\0${relPath}`;
