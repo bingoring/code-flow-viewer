@@ -199,6 +199,31 @@ describe("sanitizeFlows R109", () => {
     expect(f.entries[0]!.basisActivitySeq).toBe(99);
   });
 
+  it("R109: rejection follows the surviving duplicate entry, not the step ref", async () => {
+    const { root } = env();
+    const mk = (entries: Flow["entries"]) => flow({ steps: [node("a")], entries });
+    const good = { step: "a", basis: "session_activity" as const, basisActivitySeq: 1 };
+    const bad = { step: "a", basis: "session_activity" as const, basisActivitySeq: 99 };
+    const r1 = await sanitizeFlows([mk([good, bad])], [], ctxOf(root));
+    expect(r1.rejectedEntries.size).toBe(0);
+    const r2 = await sanitizeFlows([mk([bad, good])], [], ctxOf(root));
+    expect(r2.rejectedEntries).toEqual(new Set(["0\0a"]));
+  });
+
+  it("R109: a rejected entry removed by R110 (incoming link) is not in rejectedEntries", async () => {
+    const { root } = env();
+    const f = flow({
+      steps: [node("a"), node("b")],
+      links: [{ from: "a", to: "b", kind: "call", evidence: [] }],
+      entries: [
+        { step: "b", basis: "session_activity", basisActivitySeq: 99 },
+        { step: "a", basis: "none" },
+      ],
+    });
+    const r = await sanitizeFlows([f], [], ctxOf(root));
+    expect(r.rejectedEntries.size).toBe(0);
+  });
+
   it("R109: sessionTaskIndex not among instruction indexes becomes null", async () => {
     const { root } = env();
     const mk = (i: number) => flow({ sessionTaskIndex: i, steps: [node(`a${i}`)], entries: [{ step: `a${i}`, basis: "none" }] });

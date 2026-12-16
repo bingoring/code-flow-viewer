@@ -155,12 +155,12 @@ export async function sanitizeFlows(flows: Flows, activities: Activities, ctx: S
     }
 
     // R109: entry basis seqs.
-    const rejectedHere = new Set<string>();
+    const rejectedObjs = new Set<object>();
     let entries = flow.entries.map((e) => {
       if (e.basisActivitySeq === undefined || ctx.seqs.has(e.basisActivitySeq)) return { ...e };
       const { basisActivitySeq: _removed, ...rest } = e;
       counts.seqs++;
-      rejectedHere.add(e.step);
+      rejectedObjs.add(rest);
       return rest;
     });
 
@@ -213,7 +213,7 @@ export async function sanitizeFlows(flows: Flows, activities: Activities, ctx: S
         }
       }
     }
-    for (const e of entries) if (rejectedHere.has(e.step)) rejectedEntries.add(`${fi}\0${e.step}`);
+    for (const e of entries) if (rejectedObjs.has(e)) rejectedEntries.add(`${fi}\0${e.step}`);
 
     let sessionTaskIndex: number | null = flow.sessionTaskIndex;
     if (!ctx.instructionIndexes.has(sessionTaskIndex)) {
