@@ -111,6 +111,39 @@ describe("R127: computeStepVerdicts", () => {
     expect(r.stepVerdicts[4]).toBe(false);
   });
 
+  it("R127: a child without a link from the owner is in scope, unconfirmed and counted", () => {
+    // Filters written as a chain: 1 -> 3, and 3 -> 4 was removed, so nothing reaches child 4. Step 6 hangs on child 4 only.
+    const flow: Flow = {
+      steps: [node(1), group(2, 1), kid(3, 2), kid(4, 2), node(5), node(6)],
+      links: [link(1, 3), link(1, 5), link(4, 6)],
+      entries: [entry(1, "main"), entry(5, "other")],
+    };
+    const r = computeStepVerdicts(flow);
+    expect(r.stepVerdicts).toEqual({ 1: true, 2: false, 3: true, 4: false, 5: true });
+    expect([r.confirmedSteps, r.countedSteps]).toEqual([3, 4]);
+    // The group of a step that is out of scope stays out with its children.
+    expect(computeStepVerdicts(flow, 5).stepVerdicts).toEqual({ 5: true });
+  });
+
+  it("R127: the group of a child without a link is in scope too, whatever the order of the steps", () => {
+    const flow: Flow = { steps: [group(5, 3), kid(6, 5), node(1), group(2, 1), kid(3, 2)], links: [], entries: [entry(1, "main")] };
+    const r = computeStepVerdicts(flow);
+    expect(r.stepVerdicts).toEqual({ 1: true, 2: false, 3: false, 5: false, 6: false });
+    expect([r.confirmedSteps, r.countedSteps]).toEqual([1, 3]);
+  });
+
+  it("R127: without a main path the scope is the whole flow, also the steps no entry reaches", () => {
+    const flow: Flow = { steps: [node(1), node(2), node(3), node(4)], links: [link(1, 2), link(3, 4)], entries: [entry(1, "other")] };
+    const r = computeStepVerdicts(flow);
+    expect(r.scope).toBe("all");
+    expect(r.stepVerdicts).toEqual({ 1: true, 2: true, 3: false, 4: true });
+    expect([r.confirmedSteps, r.countedSteps]).toEqual([3, 4]);
+    // With a main path the steps it does not reach stay out.
+    const main = computeStepVerdicts({ ...flow, entries: [entry(1, "main")] });
+    expect(main.stepVerdicts).toEqual({ 1: true, 2: true });
+    expect([main.confirmedSteps, main.countedSteps]).toEqual([2, 2]);
+  });
+
   it("R127: a group without children is unconfirmed and not counted", () => {
     const flow: Flow = { steps: [node(1), group(2, 1)], links: [], entries: [entry(1, "main")] };
     const r = computeStepVerdicts(flow);

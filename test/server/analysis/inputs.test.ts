@@ -100,6 +100,13 @@ describe("analysis inputs", () => {
     expect(edits[1]).toMatchObject({ repoKey: null, repoPath: null });
   });
 
+  it("R121: file-edits.json gives an edit in a Claude Code worktree the repo's own path", async () => {
+    const runDir = join(s.realDir("cfv-in-"), "run3");
+    const edited = { ...session, fileEdits: [{ ...session.fileEdits[0]!, path: "/r/.claude/worktrees/w1/src/cart.ts" }] };
+    await writeRunInputs(runDir, { repos: [{ repoKey: "shop", displayName: "shop", copyPath: "/r", baseCopyPath: "/r" }], session: edited, resultTexts: new Map() });
+    expect(JSON.parse(readFileSync(join(runDir, "file-edits.json"), "utf8"))).toMatchObject([{ path: "/r/.claude/worktrees/w1/src/cart.ts", repoKey: "shop", repoPath: "src/cart.ts" }]);
+  });
+
   it("R94/R97: prompts restrict the analyzer to reading, name the input files, and keep out-of-copy files out of batch targets", () => {
     expect(ANALYZER_VERSION).toBe("2.4.0-v1");
     const p = buildFlowPrompt("/run/x", "/work");

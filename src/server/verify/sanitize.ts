@@ -38,7 +38,7 @@ export function stripDot(path: string): string {
 }
 
 function relativeOk(rel: string): boolean {
-  if (rel === "" || rel === ".") return false;
+  if (rel === "" || rel === "." || rel.includes("\0")) return false;
   if (isAbsolute(rel) || /^[A-Za-z]:/.test(rel)) return false;
   return !rel.split(/[\\/]/).includes("..");
 }
@@ -50,6 +50,20 @@ export async function resolveInCopy(copyRoot: string, relPath: string): Promise<
   const real = await realPathWithMissingTail(join(copyRoot, rel));
   const root = await realPathOrSelf(copyRoot);
   return isInsideOrEqual(real, root) ? real : null;
+}
+
+/** Everything reachable from `starts` along link direction, `starts` included. */
+export function reach(starts: Iterable<string>, links: readonly { from: string; to: string }[]): Set<string> {
+  const next = new Map<string, string[]>();
+  for (const l of links) {
+    const list = next.get(l.from);
+    if (list === undefined) next.set(l.from, [l.to]);
+    else list.push(l.to);
+  }
+  const seen = new Set(starts);
+  // A Set loop also visits what is added on the way.
+  for (const ref of seen) for (const to of next.get(ref) ?? []) seen.add(to);
+  return seen;
 }
 
 /** The file slot of a locator, for the kinds that have one. */
@@ -82,6 +96,7 @@ export async function sanitizeFlows(flows: Flows, activities: Activities, ctx: S
     childLinks: 0,
     entriesRemoved: 0,
     entriesAdded: 0,
+    unreached: 0,
   };
 
   const memo = new Map<string, Promise<boolean>>();
@@ -213,6 +228,9 @@ export async function sanitizeFlows(flows: Flows, activities: Activities, ctx: S
         }
       }
     }
+    // R110 (5): steps that no entry reaches stay, but the user is told about them.
+    const reached = reach(entries.map((e) => e.step), links);
+    counts.unreached += steps.filter((st) => st.node !== undefined && st.child === undefined && !reached.has(st.ref)).length;
     for (const e of entries) if (rejectedObjs.has(e)) rejectedEntries.add(`${fi}\0${e.step}`);
 
     let sessionTaskIndex: number | null = flow.sessionTaskIndex;
@@ -247,6 +265,7 @@ export async function sanitizeFlows(flows: Flows, activities: Activities, ctx: S
   add(counts.childLinks, "하위 단계로 들어오는 연결 #개를 지웠습니다.");
   add(counts.entriesRemoved, "진입 경로 #개를 지웠습니다.");
   add(counts.entriesAdded, "진입 경로 #개를 만들었습니다.");
+  add(counts.unreached, "어느 진입 경로에서도 도달하지 않는 단계가 #개 있습니다.");
 
   return { flows: outFlows, activities: outActivities, pathIssues, rejectedEntries, warnings };
 }

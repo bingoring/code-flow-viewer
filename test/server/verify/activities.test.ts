@@ -95,6 +95,20 @@ describe("verifyActivities (R120)", () => {
     expect(other[0]!.targets[0]!.path).toBe("/work/web/src/a.ts");
     expect(other[0]!.mappings[0]!.verdict).toBe("guess");
   });
+  it("R120: a target in a Claude Code worktree of the repo counts for the repo's own path", () => {
+    for (const path of ["/work/app/.claude/worktrees/w1/src/a.ts", "/work/app-copy/.claude/worktrees/w1/src/a.ts", ".claude/worktrees/w1/src/a.ts", "./.claude/worktrees/w1/src/a.ts"]) {
+      const out = run([act({ path, lineStart: 12, lineEnd: 14 })], { file_path: path });
+      expect([path, out[0]!.targets[0]]).toEqual([path, { repoKey: "app", path: "src/a.ts", lineStart: 12, lineEnd: 14, mentioned: true }]);
+      expect([path, out[0]!.mappings[0]!.verdict]).toEqual([path, "match"]);
+    }
+    // Another file of the worktree, and another repo's worktree, are still no match.
+    expect(verdictOf(run([act({ path: "/work/app/.claude/worktrees/w1/src/b.ts" })], { f: "src/b.ts" }))).toBe("guess");
+    expect(verdictOf(run([act({ path: "/work/web/.claude/worktrees/w1/src/a.ts", repo: "web" })], { f: "src/a.ts" }))).toBe("guess");
+    // A copy that is itself a worktree folder is the longer root.
+    const inside = [{ repoKey: "app", copyPath: "/work/app/.claude/worktrees/w1", baseCopyPath: "/work/app" }];
+    const out = verifyActivities({ activities: [act({ path: "/work/app/.claude/worktrees/w1/src/a.ts" })], flows, sessionActivities: sessionActivities({ f: "a.ts" }), repos: inside });
+    expect([out[0]!.targets[0]!.path, out[0]!.mappings[0]!.verdict]).toEqual(["src/a.ts", "match"]);
+  });
   it("R120: an absolute path outside both roots stays as it is and never matches", () => {
     const out = run([act({ path: "/elsewhere/src/a.ts" })], { f: "a.ts" });
     expect(out[0]!.targets[0]).toMatchObject({ path: "/elsewhere/src/a.ts", mentioned: true });

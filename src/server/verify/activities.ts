@@ -1,6 +1,6 @@
 import { isAbsolute, relative } from "node:path";
 import type { Activity } from "../../shared/api";
-import { isInsideOrEqual } from "../paths";
+import { isInsideOrEqual, stripClaudeWorktree } from "../paths";
 import { stripDot, type SanitizedFlow, type SanitizeResult } from "./sanitize";
 import type { VerifiedActivity } from "./types";
 
@@ -28,10 +28,10 @@ function safeRelative(path: string): boolean {
   return path !== "" && !isAbsolute(path) && !/^[A-Za-z]:/.test(path) && !path.split(/[\\/]/).includes("..");
 }
 
-/** R120: "./" removed; an absolute path becomes relative to the longest of the repo's own roots that holds it. */
+/** R120: "./" removed; an absolute path becomes relative to the longest of the repo's own roots that holds it; the folder of a Claude Code worktree is not part of the path. */
 function normalizeTarget(repos: ActivityRepo[], repoKey: string, rawPath: string): string {
   const path = stripDot(rawPath);
-  if (!isAbsolute(path)) return path;
+  if (!isAbsolute(path)) return stripClaudeWorktree(path);
   let best: string | null = null;
   for (const r of repos) {
     if (r.repoKey !== repoKey) continue;
@@ -39,7 +39,7 @@ function normalizeTarget(repos: ActivityRepo[], repoKey: string, rawPath: string
       if (root !== undefined && isInsideOrEqual(path, root) && (best === null || root.length > best.length)) best = root;
     }
   }
-  return best === null ? path : relative(best, path);
+  return best === null ? path : stripClaudeWorktree(relative(best, path));
 }
 
 /** The file name (last path segment) as written in the JSON text of the input; JSON escaping is applied to the name. */

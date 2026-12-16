@@ -19,7 +19,17 @@ export function computeStepVerdicts(flow: Flow, entryStepId?: number): StepVerdi
     else outgoing.set(l.fromStepId, [l.toStepId]);
   }
 
-  // Steps reachable from the given starts over flow links, plus group steps whose owner is in scope.
+  const groupsOf = Map.groupBy(
+    flow.steps.filter((s) => s.group),
+    (s) => s.group!.ownerStepId,
+  );
+  const childrenOf = Map.groupBy(
+    flow.steps.filter((s) => s.child),
+    (s) => s.child!.groupStepId,
+  );
+
+  // Steps reachable from the given starts over flow links, plus the group steps of owners in scope with all their
+  // children: a child without a link from the owner is unconfirmed, not missing.
   const scopeOf = (starts: number[]): Set<number> => {
     const seen = new Set<number>();
     const queue: number[] = [];
@@ -37,8 +47,12 @@ export function computeStepVerdicts(flow: Flow, entryStepId?: number): StepVerdi
         }
       }
     }
-    for (const s of flow.steps) {
-      if (s.group && seen.has(s.group.ownerStepId)) seen.add(s.id);
+    // A Set loop also visits what is added on the way: a child may own a group too.
+    for (const id of seen) {
+      for (const g of groupsOf.get(id) ?? []) {
+        seen.add(g.id);
+        for (const k of childrenOf.get(g.id) ?? []) seen.add(k.id);
+      }
     }
     return seen;
   };
@@ -60,7 +74,7 @@ export function computeStepVerdicts(flow: Flow, entryStepId?: number): StepVerdi
     for (const id of scope) {
       const step = stepById.get(id);
       if (!step?.group) continue;
-      const kids = flow.steps.filter((k) => k.child?.groupStepId === id && scope.has(k.id));
+      const kids = childrenOf.get(id) ?? [];
       v.set(id, kids.length > 0 && kids.every((k) => v.get(k.id) === true));
     }
     return v;
@@ -68,7 +82,8 @@ export function computeStepVerdicts(flow: Flow, entryStepId?: number): StepVerdi
 
   const mainEntry = flow.entries.find((e) => e.role === "main");
   const entryIds = mainEntry ? [mainEntry.stepId] : flow.entries.map((e) => e.stepId);
-  const mainScope = scopeOf(entryIds);
+  // Without a main path the whole flow is the scope, also steps that no entry reaches.
+  const mainScope = mainEntry ? scopeOf(entryIds) : new Set(stepById.keys());
   let scope = mainScope;
   let verdicts = verdictIn(mainScope, new Set(entryIds));
   let kind: StepVerdicts["scope"] = mainEntry ? "main" : "all";

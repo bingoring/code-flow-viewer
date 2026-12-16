@@ -1,6 +1,6 @@
 import { isParam, parseLocator } from "../../shared/locator";
 import type { EntryBasis } from "../../shared/analyzerSchema";
-import { stripDot, type SanitizedFlow } from "./sanitize";
+import { reach, stripDot, type SanitizedFlow } from "./sanitize";
 import type { VerifiedActivity, VerifiedFlow } from "./types";
 
 // R119: which entry path of a flow is the main one, judged by the basis the analyzer named for each entry.
@@ -22,26 +22,20 @@ type Step = SanitizedFlow["steps"][number];
 /** Higher wins: error request path > message > stack > session activity (R119). */
 const PRIORITY: Record<Exclude<EntryBasis, "none">, number> = { error_request: 4, message: 3, stack: 2, session_activity: 1 };
 
-/** Everything reachable from `start` along link direction, `start` included. */
-function reach(start: string, next: Map<string, string[]>): Set<string> {
-  const seen = new Set([start]);
-  const queue = [start];
-  for (let head = 0; head < queue.length; head++) {
-    for (const to of next.get(queue[head]!) ?? []) {
-      if (!seen.has(to)) {
-        seen.add(to);
-        queue.push(to);
-      }
-    }
-  }
-  return seen;
+function withoutEndSlash(path: string): string {
+  return path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
 }
 
-/** The request path without its query string, split on "/" and compared with the endpoint pattern's segments. */
-function requestMatches(requestPath: string, pattern: string): boolean {
-  const q = requestPath.indexOf("?");
-  const want = (q < 0 ? requestPath : requestPath.slice(0, q)).split("/");
-  const have = pattern.split("/");
+/** R119: the path of a request as an analyzer may write it: without a method, scheme and host in front, query string, fragment or a slash at the end. */
+function pathOfRequest(request: string): string {
+  const target = request.trim().replace(/^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+/i, "").replace(/^https?:\/\/[^/?#]*/i, "");
+  return withoutEndSlash(target.split(/[?#]/, 1)[0]!) || "/";
+}
+
+/** The path of the request, split on "/" and compared with the endpoint pattern's segments. */
+function requestMatches(request: string, pattern: string): boolean {
+  const want = pathOfRequest(request).split("/");
+  const have = withoutEndSlash(pattern).split("/");
   if (want.length !== have.length) return false;
   return have.every((seg, i) => (isParam(seg) ? want[i]!.length > 0 : seg === want[i]));
 }
@@ -66,6 +60,10 @@ function basisHolds(entry: Entry, set: Step[], flow: SanitizedFlow, flowIndex: n
       const action = symptom?.messageAction;
       if (action === undefined) return false;
       const refs = new Set(set.map((st) => st.ref));
+      // A flow that starts at the worker has no sender: its entry step is the consumer of the action.
+      const start = set.find((st) => st.ref === entry.step)?.node;
+      const consumed = start?.kind === "queue_action" ? parseLocator("queue_action", start.locator) : null;
+      if (consumed?.kind === "queue_action" && consumed.action === action) return true;
       return flow.links.some((l) => l.kind === "boundary" && l.linkKey?.type === "action" && l.linkKey.value === action && refs.has(l.from) && refs.has(l.to));
     }
     case "stack": {
@@ -84,11 +82,9 @@ function basisHolds(entry: Entry, set: Step[], flow: SanitizedFlow, flowIndex: n
 
 export function verifyEntries(args: VerifyEntriesArgs): VerifiedFlow["entries"] {
   const { flow, flowIndex, activities, rejectedEntries } = args;
-  const next = new Map<string, string[]>();
-  for (const l of flow.links) next.set(l.from, [...(next.get(l.from) ?? []), l.to]);
   const stepByRef = new Map(flow.steps.map((st) => [st.ref, st]));
   const reachOf = new Map<string, Set<string>>();
-  for (const e of flow.entries) if (!reachOf.has(e.step)) reachOf.set(e.step, reach(e.step, next));
+  for (const e of flow.entries) if (!reachOf.has(e.step)) reachOf.set(e.step, reach([e.step], flow.links));
 
   const judged = flow.entries.map((e) => {
     if (e.basis === "none") return { e, accepted: null as boolean | null };

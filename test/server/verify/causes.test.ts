@@ -164,6 +164,25 @@ describe("verifyCauses before shape (R121)", () => {
       { kind: "unresolved", repoKey: "app", path: "src/a.ts", beforeLine: 99 },
     ]);
   });
+  it("R121: an edit in a Claude Code worktree of the repo counts for the repo's own path", async () => {
+    const e = await setup();
+    // The worktree is gone, so the run judges the repo root: both roots are the same folder.
+    const repos = [{ repoKey: "app", copyPath: e.root, baseCopyPath: e.root }];
+    const causeLines = async (edits: FileEdit[], ...lines: number[]) =>
+      (await verifyCauses({ flow: flowOf(lines.map((n) => before(n))), session: { fileEdits: edits }, repos, reader: e.reader, pathIssues: new Set() }))!.causes.map((c) => [c.line, c.verdict.confirmed]);
+    const other = edit(join(e.root, "src/b.ts"), [hunk([" a", "-b"], 7)]);
+    const inWorktree = edit(join(e.root, ".claude/worktrees/w1/src/a.ts"), [hunk([" a", "-b"], 7)]);
+    expect(await causeLines([other, inWorktree], 8, 9)).toEqual([
+      [{ kind: "edit", fileEditIndex: 1, beforeLine: 8 }, true],
+      [{ kind: "unresolved", repoKey: "app", path: "src/a.ts", beforeLine: 9 }, false],
+    ]);
+    // The same file edited in the main copy as well: the edit that holds the line is taken, in session order.
+    const inMain = edit(join(e.root, "src/a.ts"), [hunk([" a"], 2)]);
+    expect(await causeLines([inMain, inWorktree], 8, 2)).toEqual([
+      [{ kind: "edit", fileEditIndex: 1, beforeLine: 8 }, true],
+      [{ kind: "edit", fileEditIndex: 0, beforeLine: 2 }, true],
+    ]);
+  });
   it("R121: hunks that are null, or have no such line, are unresolved with edit_not_found", async () => {
     const e = await setup();
     const out = await run(flowOf([before(1)]), [edit(join(e.root, "src/a.ts"), null)]);
@@ -194,6 +213,14 @@ describe("mapFileEditToRepo (R121)", () => {
     expect(mapFileEditToRepo("/w/tmp-1/src/a.ts", repos)).toEqual({ repoKey: "inner", repoPath: "src/a.ts" });
     expect(mapFileEditToRepo("/w/other/a.ts", repos)).toEqual({ repoKey: "outer", repoPath: "other/a.ts" });
     expect(mapFileEditToRepo("/x/a.ts", repos)).toBeNull();
+    // A Claude Code worktree below the root is a root of its own, also when the copy is that worktree.
+    const root = [{ repoKey: "app", copyPath: "/w/app", baseCopyPath: "/w/app" }];
+    expect(mapFileEditToRepo("/w/app/.claude/worktrees/w1/src/a.ts", root)).toEqual({ repoKey: "app", repoPath: "src/a.ts" });
+    expect(mapFileEditToRepo("/w/app/.claude/worktrees/w1/src/a.ts", [{ repoKey: "app", copyPath: "/w/app/.claude/worktrees/w1" }])).toEqual({ repoKey: "app", repoPath: "src/a.ts" });
+    expect(mapFileEditToRepo("/w/app/.claude/worktrees/w1", root)).toEqual({ repoKey: "app", repoPath: ".claude/worktrees/w1" });
+    for (const rel of [".claude/settings.json", "packages/.claude/worktrees/w1/a.ts", ".claude/worktrees-old/w1/a.ts"]) {
+      expect(mapFileEditToRepo(`/w/app/${rel}`, root)).toEqual({ repoKey: "app", repoPath: rel });
+    }
     // A sibling folder that only shares a name prefix is not inside the root.
     expect(mapFileEditToRepo("/w/inner-two/a.ts", [{ repoKey: "inner", copyPath: "/w/inner" }])).toBeNull();
   });

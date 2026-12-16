@@ -57,6 +57,14 @@ export function isInsideOrEqual(child: string, parent: string): boolean {
   return child === parent || child.startsWith(parent.endsWith("/") ? parent : parent + "/");
 }
 
+/**
+ * R120, R121: a repo-relative path without the folder of a Claude Code worktree (`.claude/worktrees/<name>/`) in front.
+ * That folder is the root of a copy of the same repo; once the worktree is gone its files are known by the repo root only.
+ */
+export function stripClaudeWorktree(relPath: string): string {
+  return relPath.replace(/^\.claude\/worktrees\/[^/]+\/(?=.)/, "");
+}
+
 /** R45: one path equals or contains the other. */
 export function pathsOverlap(a: string, b: string): boolean {
   return isInsideOrEqual(a, b) || isInsideOrEqual(b, a);

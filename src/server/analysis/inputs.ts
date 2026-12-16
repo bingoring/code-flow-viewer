@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import { join, relative } from "node:path";
 import type { Actor, FileEdit, SessionRead } from "../../shared/api";
 import type { FlowCallOutput } from "../../shared/analyzerSchema";
-import { isInsideOrEqual } from "../paths";
+import { isInsideOrEqual, stripClaudeWorktree } from "../paths";
 
 // R92, R93: the analyzer input files under runs/<runId>/ (domain-entities §2.5).
 
@@ -74,7 +74,7 @@ async function writePrivate(file: string, text: string): Promise<void> {
   await fs.writeFile(file, text, { mode: 0o600 });
 }
 
-/** R121: the repo and repo-relative path of an absolute edit path; the longest matching root wins and a repo matches through its copyPath or its baseCopyPath. */
+/** R121: the repo and repo-relative path of an absolute edit path; the longest matching root wins and a repo matches through its copyPath or its baseCopyPath. An edit in a Claude Code worktree below that root has the path inside the worktree. */
 export function mapFileEditToRepo(
   editPath: string,
   repos: Pick<RunInputRepo, "repoKey" | "copyPath" | "baseCopyPath">[],
@@ -85,7 +85,7 @@ export function mapFileEditToRepo(
       if (root !== undefined && isInsideOrEqual(editPath, root) && (best === null || root.length > best.root.length)) best = { repoKey: r.repoKey, root };
     }
   }
-  return best === null ? null : { repoKey: best.repoKey, repoPath: relative(best.root, editPath) };
+  return best === null ? null : { repoKey: best.repoKey, repoPath: stripClaudeWorktree(relative(best.root, editPath)) };
 }
 
 function describeEdit(edit: FileEdit, repos: RunInputRepo[]) {

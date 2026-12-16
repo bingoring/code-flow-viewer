@@ -75,6 +75,22 @@ describe("verifyEntries error_request (R119)", () => {
     expect(byStep(run(flow("/orders/42?")), "a").basisVerdict).toBe("accepted");
     expect(byStep(run(flow("/orders?id=42")), "a").basisVerdict).toBe("rejected");
   });
+  it("R119: a method, scheme and host in front, a fragment and a slash at the end are cut off as well", () => {
+    for (const path of ["GET /orders/42", "post  /orders/42", "https://shop.example.com/orders/42", "HTTP://localhost:3000/orders/42?x=1", "PUT https://shop.example.com/orders/42/#pay", "/orders/42#top", "/orders/42/", " /orders/42/?next=/pay/ ", "/orders/42#a?b"]) {
+      expect([path, byStep(run(flow(path)), "a").basisVerdict]).toEqual([path, "accepted"]);
+    }
+    // A slash at the end of the endpoint's own path is no difference either.
+    expect(byStep(run(flow("/orders/42/", "GET /orders/:id/")), "a").basisVerdict).toBe("accepted");
+    for (const path of ["https://shop.example.com", "https://shop.example.com/invoices/42", "GET /orders", "https://orders/42", "FETCH /orders/42", "/orders/#42", "/orders//"]) {
+      expect([path, byStep(run(flow(path)), "a").basisVerdict]).toEqual([path, "rejected"]);
+    }
+  });
+  it("R119: the root path stays /", () => {
+    for (const path of ["/", "GET /", "https://shop.example.com", "https://shop.example.com/?x=1"]) {
+      expect([path, byStep(run(flow(path, "GET /")), "a").basisVerdict]).toEqual([path, "accepted"]);
+      expect([path, byStep(run(flow(path, "GET /:page")), "a").basisVerdict]).toEqual([path, "rejected"]);
+    }
+  });
   it("R119: a different static segment, a different segment count or an empty parameter segment is rejected", () => {
     expect(byStep(run(flow("/invoices/42")), "a").basisVerdict).toBe("rejected");
     expect(byStep(run(flow("/orders/42/pay")), "a").basisVerdict).toBe("rejected");
@@ -119,6 +135,17 @@ describe("verifyEntries message (R119)", () => {
     expect(byStep(run(mk({ ...boundary("send", "q", "paymentRequested"), linkKey: { type: "socket", value: "paymentRequested" } }, "paymentRequested")), "a").basisVerdict).toBe("rejected");
     expect(byStep(run(mk({ ...boundary("send", "q", "paymentRequested"), kind: "call" }, "paymentRequested")), "a").basisVerdict).toBe("rejected");
     expect(byStep(run(mk(boundary("send", "q", "paymentRequested"))), "a").basisVerdict).toBe("rejected");
+  });
+  it("R119: a flow that starts at the worker: the entry step itself consumes the action", () => {
+    const worker = (entryStep: string, locator = "action:paymentRequested", kind: NodeKind = "queue_action") =>
+      byStep(run(flowOf([step("q", kind, locator), fn("handler")], [{ from: "q", to: "handler", kind: "register", evidence: [] }], [entry(entryStep, "message")], { messageAction: "paymentRequested" })), entryStep);
+    expect(worker("q")).toMatchObject({ basisVerdict: "accepted", role: "main" });
+    expect(worker("q", "action:refundRequested").basisVerdict).toBe("rejected");
+    expect(worker("q", "socket:paymentRequested", "socket_event").basisVerdict).toBe("rejected");
+    expect(worker("handler").basisVerdict).toBe("rejected");
+    // A consumer further down the flow is not the entry: there the boundary link decides.
+    const later = flowOf([fn("a"), step("q", "queue_action", "action:paymentRequested")], [call("a", "q")], [entry("a", "message")], { messageAction: "paymentRequested" });
+    expect(byStep(run(later), "a").basisVerdict).toBe("rejected");
   });
   it("R119: a boundary link with an end outside the unique set does not count", () => {
     // q is also reached from the second entry, so it is not unique to the first.

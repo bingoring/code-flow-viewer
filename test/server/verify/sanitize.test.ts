@@ -67,6 +67,10 @@ describe("resolveInCopy (R108)", () => {
     expect(await resolveInCopy(root, "")).toBeNull();
     expect(await resolveInCopy(root, "./")).toBeNull();
   });
+  it("R108: a path with a NUL character is null", async () => {
+    const { root } = env();
+    for (const path of ["src/a.ts\0", "src\0/a.ts", "\0"]) expect(await resolveInCopy(root, path)).toBeNull();
+  });
   it("R108: a symlink pointing outside the copy is null", async () => {
     const { root, outside } = env();
     symlinkSync(outside, join(root, "link"));
@@ -137,6 +141,23 @@ describe("sanitizeFlows R108", () => {
       new Set([`app\0${abs}`, "app\0x/../y.ts", "app\0link/nope/z.ts", "app\0../e.ts", "app\0/etc/passwd"]),
     );
     expect(r.warnings.some((w) => /스택 파일/.test(w))).toBe(true);
+  });
+
+  it("R108: a path with a NUL character is a path issue in every place", async () => {
+    const { root } = env();
+    const f = flow({
+      steps: [node("a"), node("b", { kind: "endpoint", locator: "GET /x", path: "src/b\0.ts" })],
+      links: [{ from: "a", to: "b", kind: "call", evidence: [{ repo: "app", path: "src/ev\0.ts", line: 1 }] }],
+      entries: [{ step: "a", basis: "none" }],
+      debug: {
+        symptom: { source: "s", errorType: "e", message: "m", stackFiles: [{ repo: "app", path: "src/st\0.ts" }] },
+        errorStep: "a",
+        causes: [{ step: "a", line: { repo: "app", path: "src/c\0.ts", line: 1 }, name: "c", activitySeqs: [] }],
+      },
+    });
+    const r = await sanitizeFlows([f], [], ctxOf(root));
+    expect(r.pathIssues).toEqual(new Set(["app\0src/b\0.ts", "app\0src/ev\0.ts", "app\0src/c\0.ts"]));
+    expect(r.flows[0]!.debug!.symptom.stackFiles).toEqual([]);
   });
 
   it("R108: a locator file slot that escapes through a symlink is a path issue, even when node.path is fine", async () => {
@@ -348,6 +369,33 @@ describe("sanitizeFlows R110", () => {
       { step: "d", basis: "none" },
     ]);
     expect(r.warnings).toContain("진입 경로 2개를 만들었습니다.");
+  });
+
+  it("R110: the steps that no entry reaches are counted in a warning, without groups and children, and kept", async () => {
+    const { root } = env();
+    const f = flow({
+      steps: [
+        node("a"),
+        node("b"),
+        node("lost1"),
+        node("lost2"),
+        { ref: "grp", group: { name: "g", ownerRef: "a" } },
+        node("c1", { child: { groupRef: "grp", order: 0 } }),
+        { ref: "lostGrp", group: { name: "g", ownerRef: "lost1" } },
+        node("c2", { child: { groupRef: "lostGrp", order: 0 } }),
+      ],
+      links: [
+        { from: "a", to: "b", kind: "call", evidence: [] },
+        { from: "lost1", to: "lost2", kind: "call", evidence: [] },
+      ],
+      entries: [{ step: "a", basis: "none" }],
+    });
+    const r = await sanitizeFlows([f, { ...f, entries: [{ step: "a", basis: "none" }, { step: "lost1", basis: "none" }] }], [], ctxOf(root));
+    expect(r.warnings).toEqual(["어느 진입 경로에서도 도달하지 않는 단계가 2개 있습니다."]);
+    expect(r.flows[0]!.steps).toHaveLength(8);
+    // Entries that are made when none is left reach every step, so nothing is missed.
+    const made = await sanitizeFlows([{ ...f, entries: [{ step: "b", basis: "none" }] }], [], ctxOf(root));
+    expect(made.warnings).toEqual(["진입 경로 1개를 지웠습니다.", "진입 경로 2개를 만들었습니다."]);
   });
 
   it("R110: a clean flow gives no warnings", async () => {
