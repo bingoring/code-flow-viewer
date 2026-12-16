@@ -116,12 +116,13 @@ describe("analysis routes", () => {
     const started = await x.post(url, { sessionId, model: "claude-sonnet-4-5" });
     expect(started.statusCode).toBe(202);
     const id = started.json().analysis.id as string;
-    expect(started.json().analysis).toMatchObject({ id, workspaceId: x.workspaceId, sessionId, status: "queued", model: "claude-sonnet-4-5" });
+    expect(started.json().analysis).toMatchObject({ id, workspaceId: x.workspaceId, sessionId, status: "queued", model: "claude-sonnet-4-5", verified: false });
     const list = await x.get(url);
     const detail = await x.get(`/api/analyses/${id}`);
     expect(list.json().analyses.map((a: { id: string }) => a.id)).toEqual([id]);
+    expect(list.json().analyses[0]).toMatchObject({ verified: false });
     expect(detail.statusCode).toBe(200);
-    expect(detail.json().analysis).toMatchObject({ id, summary: null, codeState: null });
+    expect(detail.json().analysis).toMatchObject({ id, summary: null, codeState: null, verified: false });
     for (const body of [started.body, list.body, detail.body]) {
       expect(body).not.toContain("sessionFile");
       expect(body).not.toContain(".jsonl");

@@ -79,8 +79,8 @@ describe("analysis run end to end", () => {
         return ["completed", "failed", "cancelled"].includes(status);
       }, 30_000, 50),
     ).toBe(true);
-    const shown = ((await (await call("GET", `/api/analyses/${id}`)).json()) as { analysis: { failureCode: string | null; failureDetail: string | null } }).analysis;
-    expect([status, shown.failureCode, shown.failureDetail]).toEqual(["completed", null, null]);
+    const shown = ((await (await call("GET", `/api/analyses/${id}`)).json()) as { analysis: { failureCode: string | null; failureDetail: string | null; verified: boolean } }).analysis;
+    expect([status, shown.failureCode, shown.failureDetail, shown.verified]).toEqual(["completed", null, null, true]);
     const detail = ((await (await call("GET", `/api/analyses/${id}`)).json()) as { analysis: { summary: unknown } }).analysis;
     expect(detail.summary).toMatchObject({ flowCount: 1, activityCount: 3 });
 

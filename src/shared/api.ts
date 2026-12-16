@@ -257,6 +257,8 @@ export interface AnalysisRunSummary {
   toolCalls: number;
   failureCode: FailureCode | null;
   failureDetail: string | null;
+  /** R124: true only for runs whose verification result was stored. */
+  verified: boolean;
   startedAt: string;
   finishedAt: string | null;
   durationMs: number | null;

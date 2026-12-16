@@ -22,7 +22,6 @@ import { scanSession, type ScanResult } from "../sessions/readSession";
 import type { SessionIndex } from "../sessions/sessionIndex";
 import {
   cancelAnalysisRun,
-  completeAnalysisRun,
   failAnalysisRun,
   getAnalysisRun,
   insertAnalysisRun,
@@ -33,10 +32,13 @@ import {
   updateAnalysisProgress,
   type AnalysisRunRow,
 } from "../store/analysisStore";
+import { saveVerifiedRun } from "../store/mapStore";
 import { getWorkspace, listOutsideCopies } from "../store/workspaceStore";
+import { verifyRun } from "../verify/verifier";
+import type { VerifiedRun } from "../verify/types";
 import type { WorkspaceRegistry } from "../workspaces/registry";
 import { deriveEvidenceHints, writeBatchInput, writeFlowsSummary, writeRunInputs } from "./inputs";
-import { MergeError, mergeAnalysisResults, validateBatchOutput, validateFlowOutput, type Flows } from "./merge";
+import { MergeError, mergeAnalysisResults, type MergedAnalysisOutput, validateBatchOutput, validateFlowOutput, type Flows } from "./merge";
 import { prepareCode, PrepareCodeError, type PreparedCode } from "./prepareCode";
 import { ANALYZER_VERSION, buildBatchPrompt, buildFlowPrompt } from "./prompts";
 import { removeTempWorktree } from "./worktree";
@@ -70,6 +72,10 @@ export interface AnalysisRunnerDeps {
   claudeFallbacks?: string[];
   maxOutputTokens?: number;
   log?: (line: string) => void;
+  /** Test hook: runs after the status becomes `verifying` and before verification (R124). */
+  beforeVerify?: () => Promise<void>;
+  /** Replaces the verified save, to make it fail in tests (R122). */
+  saveVerifiedRun?: typeof saveVerifiedRun;
 }
 
 export interface StartAnalysisInput {
@@ -107,7 +113,7 @@ interface RunContext {
 }
 
 type Outcome =
-  | { kind: "completed"; sessionSnapshot: SessionRead; output: unknown }
+  | { kind: "completed"; sessionSnapshot: SessionRead; output: MergedAnalysisOutput; verified: VerifiedRun }
   | { kind: "failed"; code: FailureCode; detail: string }
   | { kind: "cancelled" };
 
@@ -302,7 +308,14 @@ export class AnalysisRunner {
       if (controller.signal.aborted || outcome.kind === "cancelled") {
         cancelAnalysisRun(db, ctx.runId, timing);
       } else if (outcome.kind === "completed") {
-        completeAnalysisRun(db, ctx.runId, { sessionSnapshot: outcome.sessionSnapshot, output: outcome.output, ...timing });
+        // R122: the map tables and the completed row are written in one transaction.
+        (this.deps.saveVerifiedRun ?? saveVerifiedRun)(db, {
+          runId: ctx.runId,
+          workspaceId: ctx.workspaceId,
+          sessionId: ctx.scan.summary.id,
+          verified: outcome.verified,
+          complete: { sessionSnapshot: outcome.sessionSnapshot, output: outcome.output, ...timing },
+        });
       } else {
         failAnalysisRun(db, ctx.runId, { failureCode: outcome.code, failureDetail: clip(outcome.detail), ...timing });
       }
@@ -562,6 +575,21 @@ export class AnalysisRunner {
       })),
     );
     const output = { ...merged.output, truncatedFields: [...merged.output.truncatedFields, ...batchTruncated] };
-    return { kind: "completed", sessionSnapshot: { ...session, fileEdits: merged.fileEdits }, output };
+
+    // W1 steps 3~5 (R124): the stored snapshot is the session verification judges against (fileEditIndex points into it).
+    const sessionSnapshot: SessionRead = { ...session, fileEdits: merged.fileEdits };
+    updateAnalysisPhase(db, ctx.runId, "verifying");
+    await this.deps.beforeVerify?.();
+    if (signal.aborted) return CANCELLED;
+    let verified: VerifiedRun;
+    try {
+      // The temporary worktrees still exist here; execute removes them afterwards (R111).
+      verified = await verifyRun({ output, session: sessionSnapshot, repos: prepared.codeState.repos, signal });
+    } catch (e) {
+      if (signal.aborted) return CANCELLED;
+      throw e;
+    }
+    if (signal.aborted) return CANCELLED;
+    return { kind: "completed", sessionSnapshot, output, verified };
   }
 }

@@ -214,13 +214,13 @@ export function listAnalysisRuns(db: DatabaseSync, workspaceId: number): Analysi
 
 const SUMMARY_COLUMNS =
   "id, workspace_id, session_id, status, code_basis, warnings_json, analyzer_version, model, batch_size, concurrency, " +
-  "total_calls, completed_calls, tool_calls, failure_code, failure_detail, started_at, finished_at, duration_ms";
+  "total_calls, completed_calls, tool_calls, failure_code, failure_detail, verified, started_at, finished_at, duration_ms";
 
 /** R104: the list route's rows; never reads the large snapshot and output columns. */
 export function listAnalysisRunSummaries(db: DatabaseSync, workspaceId: number): AnalysisRunSummary[] {
   const rows = db
     .prepare(`SELECT ${SUMMARY_COLUMNS} FROM analysis_runs WHERE workspace_id = ? ORDER BY started_at DESC, id DESC`)
-    .all(workspaceId) as Omit<Raw, "session_file" | "code_state_json" | "claude_path" | "claude_version" | "pgids_json" | "session_snapshot_json" | "output_json" | "verified">[];
+    .all(workspaceId) as Omit<Raw, "session_file" | "code_state_json" | "claude_path" | "claude_version" | "pgids_json" | "session_snapshot_json" | "output_json">[];
   return rows.map((r) => ({
     id: r.id,
     workspaceId: r.workspace_id,
@@ -237,6 +237,7 @@ export function listAnalysisRunSummaries(db: DatabaseSync, workspaceId: number):
     toolCalls: r.tool_calls,
     failureCode: r.failure_code as FailureCode | null,
     failureDetail: r.failure_detail,
+    verified: r.verified === 1,
     startedAt: r.started_at,
     finishedAt: r.finished_at,
     durationMs: r.duration_ms,
