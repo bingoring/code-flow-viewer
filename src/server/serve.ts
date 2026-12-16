@@ -130,6 +130,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
       log,
       workspaces: { registry, log, sessions: sessionsLister({ home: opts.home, db, registry, index: sessionIndex }) },
       analyses: { runner: analysisRunner, registry, log },
+      flows: { db, log },
     });
 
     // R8: preferred port first, then any free port.
