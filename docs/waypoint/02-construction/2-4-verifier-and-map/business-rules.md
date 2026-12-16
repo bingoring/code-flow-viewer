@@ -98,5 +98,5 @@ updated: 2026-12-16
   - 등록 문장 안의 다른 호출이 메서드 이름과 같을 때(`r.post('/:id', cache.delete(KEY), …)`와 `DELETE` 노드).
 - 다음은 실제로 있는 연결인데 「확인 안 됨」이 된다. 첫 시험에서 자주 나오면 규칙을 더한다.
   - `fetch(url, {` 다음 줄에 `method: 'POST'`가 있는 송신(찾을 문자열은 모두 한 줄에 있어야 한다, domain-model §5.3).
-  - 핸들러가 한 줄인 등록(`r.get('/x', (req, res) => svc.list())`)과 `case 'x': await handle(msg)`의 호출(줄 전체가 등록 문장이다).
+  - 핸들러가 한 줄인 등록(`r.get('/x', (req, res) => svc.list())`)과 `case 'x': await handle(msg)`의 호출(줄 전체가 등록 문장이다). 블록 없이 `case 'x':` 다음 줄에 쓴 호출도 같다(`);`로 끝나는 첫 줄까지가 등록 문장이고, 그 뒤의 줄은 본문으로 보지 않는다).
   - `this.router.use(…)`, `app.use('*', …)`, 등록 문장이 다섯 줄을 넘거나 `validate({`처럼 `{`로 끝나는 줄 뒤에 있는 필터.
