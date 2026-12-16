@@ -96,6 +96,16 @@ stage: 2-4-verifier-and-map
 - [Build Spec](2-4-verifier-and-map/index.md): [domain-entities](2-4-verifier-and-map/domain-entities.md), [business-rules](2-4-verifier-and-map/business-rules.md)(R106~R128), [business-logic-model](2-4-verifier-and-map/business-logic-model.md)
 - [구현 계획](2-4-verifier-and-map/plan.md): 작업 1~11
 
+
+## 구현 중 판정
+
+구현하면서 규칙이 비었거나 서로 어긋난 곳을 정하고, 규칙 문서를 먼저 고친 뒤 코드를 맞췄다. 오너가 결과 검토에서 확인할 목록이다.
+
+| # | 정한 것 | 까닭 | 틀렸을 때 비용 |
+|---|---|---|---|
+| 1 | R113: 모듈을 가져오는 문장(`import`, `export … from`, `require` 대입)의 줄은 어느 판정에서도 찾지 않는다 | 작업 5 리뷰에서, 화면 범위가 1번 줄부터면 `import … from '../api/orders'` 줄 때문에 `screen:/orders`가 「확인됨」이 되는 것을 재현했다. 틀린 「확인됨」이 틀린 「확인 안 됨」보다 해롭다 | 다른 모듈의 함수를 다시 내보내기만 하는 줄을 위치로 댄 노드가 「확인 안 됨」이 된다 |
+| 2 | R116: 보내기 노드에 찾을 문자열이 하나도 없으면(`GET /:id`) `string_missing`이다 | R114와 R116의 이유 코드가 달랐다. 더 구체적인 R114를 따른다 | 이유 문구만 달라진다 |
+
 ## 구현 중 판정
 
 | # | 판정 | 근거 | 틀렸을 때 드는 비용 |
