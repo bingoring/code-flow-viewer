@@ -1,6 +1,9 @@
 import { z } from "zod";
 import type { ActivityKind, EntryBasis, FlowCallOutput, LinkKey, LinkKind, NodeKind } from "./analyzerSchema";
+import type { StepVerdicts } from "./flowVerdicts";
 import type { Verdict } from "./verdicts";
+
+export type { StepVerdicts };
 
 // Allowed failure reasons of an analyzer call (architecture §4.5).
 export const FailureCodeSchema = z.enum([
@@ -376,14 +379,6 @@ export interface FlowGraph {
     causes: { stepId: number; line: CauseLine; name: string; activitySeqs: number[]; verdict: Verdict }[];
   } | null;
   activities: { seq: number; kind: ActivityKind; summary: string; stepId: number | null; verdict: "match" | "guess" | null }[];
-}
-
-// Result of the step verdict computation (Task 2 adds computeStepVerdicts).
-export interface StepVerdicts {
-  scope: "main" | "all" | "entry";
-  stepVerdicts: Record<number, boolean>;
-  confirmedSteps: number;
-  countedSteps: number;
 }
 
 export interface FlowGraphResponse {
