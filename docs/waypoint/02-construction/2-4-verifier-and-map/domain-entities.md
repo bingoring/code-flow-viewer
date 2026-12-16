@@ -40,6 +40,7 @@ export const REASON_CODES = [
   "path_outside_copy",     // 경로가 사본 밖 (2-4 추가)
   "file_unreadable",       // 파일을 읽지 못함 (2-4 추가)
   "edit_not_found",        // 수정 기록에 없음 (2-4 추가)
+  "link_kind_mismatch",    // 연결 종류와 노드 종류가 맞지 않음 (2-4 추가)
 ] as const;
 export type ReasonCode = (typeof REASON_CODES)[number];
 export type Verdict = { confirmed: true } | { confirmed: false; reason: ReasonCode };
@@ -62,13 +63,16 @@ export type ParsedLocator =
   | { kind: "function" | "filter"; file: string; symbol: string }     // "src/a.ts#A.b"
   | { kind: "db_query" | "external_call"; file: string; symbol: string; target: string }; // "src/a.ts#A.b@db:orders"
 export function parseLocator(kind: NodeKind, locator: string): ParsedLocator | null;
-export function nodeKey(repoKey: string, kind: NodeKind, locator: string): string; // `${repoKey}\u0000${kind}\u0000${locator.trim()}`
+export function normalizeLocator(kind: NodeKind, locator: string): string; // 해석 성공: 정규화(메서드 대문자, 공백 한 칸), 실패: trim
+export function nodeKey(repoKey: string, kind: NodeKind, locator: string): string; // `${repoKey}\u0000${kind}\u0000${normalizeLocator(kind, locator)}`
 export function lastName(symbol: string): string;                    // "OrderService.pay" -> "pay"
-export function registrationStrings(p: ParsedLocator | LinkKey): string[]; // §5.5 등록 문자열
+export type Needle = { text: string; kind: "name" | "method" | "path" }; // 찾기 경계 규칙(R113)
+export function registrationStrings(p: ParsedLocator | LinkKey, side: "receive" | "send"): Needle[]; // R114
+export function containsNeedle(text: string, n: Needle): boolean; // R113 식별자 경계 찾기
 ```
 
 - `send`의 연결 고리 부분은 `action:<값>`, `http:<메서드> <경로>`, `socket:<값>`이다. 심볼 자리에는 이름 없는 핸들러를 대신하는 시작점의 위치자(예: `POST /orders/:id/pay`)도 온다(§5.1).
-- 해석은 공백을 앞뒤로 지운 뒤 한다. 해석에 실패하면 `null`이고, 노드 키는 원래 위치자로 만든다(R107).
+- 해석은 공백을 앞뒤로 지운 뒤 한다. 해석에 실패하면 `null`이고, 노드 키는 공백을 지운 원문으로 만든다(R107). `@`와 `#`로 나누는 자리는 R107이 정한다.
 
 ### 2.3 검증 결과 (`src/server/verify/types.ts`, 저장 전)
 
@@ -103,7 +107,7 @@ type CauseLine = { kind: "state"; repoKey: string; path: string; line: number }
 interface VerifiedActivity { seq: number; kind: ActivityKind; summary: string;
   targets: { repoKey: string; path: string; lineStart?: number; lineEnd?: number; mentioned: boolean }[];
   mappings: { flowIndex: number; stepRef: string | null; verdict: "match" | "guess" | null }[]; }
-interface FileStateRow { repoKey: string; path: string; blobSha1: string | null } // null: 검증 때 파일 없음
+interface FileStateRow { repoKey: string; path: string; state: "ok" | "missing" | "unreadable"; blobSha1: string | null } // R112
 interface VerifiedRun { nodes: VerifiedNode[]; links: VerifiedLink[]; flows: VerifiedFlow[];
   activities: VerifiedActivity[]; fileStates: FileStateRow[]; warnings: string[]; }
 ```
@@ -112,64 +116,65 @@ interface VerifiedRun { nodes: VerifiedNode[]; links: VerifiedLink[]; flows: Ver
 
 ```sql
 CREATE TABLE map_nodes (
-  id INTEGER PRIMARY KEY, workspace_id INTEGER NOT NULL REFERENCES workspaces(id),
+  id INTEGER PRIMARY KEY, workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   node_key TEXT NOT NULL, repo_key TEXT NOT NULL, kind TEXT NOT NULL, locator TEXT NOT NULL,
   name TEXT NOT NULL, first_run_id TEXT NOT NULL, last_run_id TEXT NOT NULL,
-  UNIQUE (workspace_id, node_key));
+  UNIQUE (workspace_id, node_key)) STRICT;
 CREATE TABLE node_observations (
-  node_id INTEGER NOT NULL REFERENCES map_nodes(id), run_id TEXT NOT NULL REFERENCES analysis_runs(id),
+  node_id INTEGER NOT NULL REFERENCES map_nodes(id) ON DELETE CASCADE, run_id TEXT NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE,
   repo_key TEXT NOT NULL, path TEXT NOT NULL, line_start INTEGER NOT NULL, line_end INTEGER NOT NULL,
   registration_end INTEGER, inputs_json TEXT NOT NULL, outputs_json TEXT NOT NULL,
   verdict TEXT NOT NULL CHECK (verdict IN ('confirmed','unconfirmed')), reason TEXT,
-  PRIMARY KEY (node_id, run_id));
+  PRIMARY KEY (node_id, run_id)) STRICT;
 CREATE TABLE map_links (
-  id INTEGER PRIMARY KEY, workspace_id INTEGER NOT NULL REFERENCES workspaces(id),
-  from_node_id INTEGER NOT NULL REFERENCES map_nodes(id), to_node_id INTEGER NOT NULL REFERENCES map_nodes(id),
-  kind TEXT NOT NULL, UNIQUE (workspace_id, from_node_id, to_node_id, kind));
+  id INTEGER PRIMARY KEY, workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  from_node_id INTEGER NOT NULL REFERENCES map_nodes(id) ON DELETE CASCADE, to_node_id INTEGER NOT NULL REFERENCES map_nodes(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, UNIQUE (workspace_id, from_node_id, to_node_id, kind)) STRICT;
 CREATE TABLE link_observations (
-  link_id INTEGER NOT NULL REFERENCES map_links(id), run_id TEXT NOT NULL REFERENCES analysis_runs(id),
+  link_id INTEGER NOT NULL REFERENCES map_links(id) ON DELETE CASCADE, run_id TEXT NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE,
   evidence_json TEXT, claimed_line INTEGER, link_key_json TEXT,
   verdict TEXT NOT NULL CHECK (verdict IN ('confirmed','unconfirmed')), reason TEXT,
-  PRIMARY KEY (link_id, run_id));
+  PRIMARY KEY (link_id, run_id)) STRICT;
 CREATE TABLE flows (
-  id INTEGER PRIMARY KEY, workspace_id INTEGER NOT NULL REFERENCES workspaces(id),
-  run_id TEXT NOT NULL REFERENCES analysis_runs(id), session_id TEXT NOT NULL, flow_index INTEGER NOT NULL,
+  id INTEGER PRIMARY KEY, workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  run_id TEXT NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE, session_id TEXT NOT NULL, flow_index INTEGER NOT NULL,
   title TEXT NOT NULL, session_task_index INTEGER,
-  status TEXT NOT NULL CHECK (status IN ('latest','superseded')), UNIQUE (run_id, flow_index));
+  status TEXT NOT NULL CHECK (status IN ('latest','superseded')), UNIQUE (run_id, flow_index)) STRICT;
 CREATE INDEX flows_by_session ON flows (workspace_id, session_id, status);
 CREATE TABLE flow_steps (
-  id INTEGER PRIMARY KEY, flow_id INTEGER NOT NULL REFERENCES flows(id), ref TEXT NOT NULL,
-  node_id INTEGER REFERENCES map_nodes(id), group_name TEXT, owner_step_id INTEGER REFERENCES flow_steps(id),
-  group_step_id INTEGER REFERENCES flow_steps(id), child_order INTEGER, is_error INTEGER NOT NULL DEFAULT 0,
-  UNIQUE (flow_id, ref));
+  id INTEGER PRIMARY KEY, flow_id INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE, ref TEXT NOT NULL,
+  node_id INTEGER REFERENCES map_nodes(id) ON DELETE CASCADE, group_name TEXT, owner_step_id INTEGER REFERENCES flow_steps(id) ON DELETE CASCADE,
+  group_step_id INTEGER REFERENCES flow_steps(id) ON DELETE CASCADE, child_order INTEGER, is_error INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (flow_id, ref)) STRICT;
 CREATE TABLE flow_links (
-  flow_id INTEGER NOT NULL REFERENCES flows(id), from_step_id INTEGER NOT NULL REFERENCES flow_steps(id),
-  to_step_id INTEGER NOT NULL REFERENCES flow_steps(id), map_link_id INTEGER NOT NULL REFERENCES map_links(id),
-  PRIMARY KEY (from_step_id, to_step_id, map_link_id));
+  flow_id INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE, from_step_id INTEGER NOT NULL REFERENCES flow_steps(id) ON DELETE CASCADE,
+  to_step_id INTEGER NOT NULL REFERENCES flow_steps(id) ON DELETE CASCADE, map_link_id INTEGER NOT NULL REFERENCES map_links(id) ON DELETE CASCADE,
+  PRIMARY KEY (from_step_id, to_step_id, map_link_id)) STRICT;
 CREATE TABLE flow_entries (
-  id INTEGER PRIMARY KEY, flow_id INTEGER NOT NULL REFERENCES flows(id),
-  step_id INTEGER NOT NULL REFERENCES flow_steps(id), role TEXT NOT NULL CHECK (role IN ('main','other')),
+  id INTEGER PRIMARY KEY, flow_id INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE,
+  step_id INTEGER NOT NULL REFERENCES flow_steps(id) ON DELETE CASCADE, role TEXT NOT NULL CHECK (role IN ('main','other')),
   basis TEXT NOT NULL, basis_activity_seq INTEGER,
-  basis_verdict TEXT CHECK (basis_verdict IN ('accepted','rejected')));
+  basis_verdict TEXT CHECK (basis_verdict IN ('accepted','rejected'))) STRICT;
 CREATE TABLE debug_paths (
-  flow_id INTEGER PRIMARY KEY REFERENCES flows(id), symptom_json TEXT NOT NULL,
-  error_step_id INTEGER NOT NULL REFERENCES flow_steps(id));
+  flow_id INTEGER PRIMARY KEY REFERENCES flows(id) ON DELETE CASCADE, symptom_json TEXT NOT NULL,
+  error_step_id INTEGER NOT NULL REFERENCES flow_steps(id) ON DELETE CASCADE) STRICT;
 CREATE TABLE debug_causes (
-  id INTEGER PRIMARY KEY, flow_id INTEGER NOT NULL REFERENCES flows(id),
-  step_id INTEGER NOT NULL REFERENCES flow_steps(id), line_json TEXT NOT NULL, name TEXT NOT NULL,
-  activity_seqs_json TEXT NOT NULL, verdict TEXT NOT NULL CHECK (verdict IN ('confirmed','unconfirmed')), reason TEXT);
+  id INTEGER PRIMARY KEY, flow_id INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE,
+  step_id INTEGER NOT NULL REFERENCES flow_steps(id) ON DELETE CASCADE, line_json TEXT NOT NULL, name TEXT NOT NULL,
+  activity_seqs_json TEXT NOT NULL, verdict TEXT NOT NULL CHECK (verdict IN ('confirmed','unconfirmed')), reason TEXT) STRICT;
 CREATE TABLE run_activities (
-  run_id TEXT NOT NULL REFERENCES analysis_runs(id), seq INTEGER NOT NULL, kind TEXT NOT NULL,
-  summary TEXT NOT NULL, targets_json TEXT NOT NULL, PRIMARY KEY (run_id, seq));
+  run_id TEXT NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE, seq INTEGER NOT NULL, kind TEXT NOT NULL,
+  summary TEXT NOT NULL, targets_json TEXT NOT NULL, PRIMARY KEY (run_id, seq)) STRICT;
 CREATE TABLE activity_mappings (
-  flow_id INTEGER NOT NULL REFERENCES flows(id), seq INTEGER NOT NULL, step_id INTEGER REFERENCES flow_steps(id),
-  verdict TEXT CHECK (verdict IN ('match','guess')), PRIMARY KEY (flow_id, seq));
+  flow_id INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE, seq INTEGER NOT NULL, step_id INTEGER REFERENCES flow_steps(id) ON DELETE CASCADE,
+  verdict TEXT CHECK (verdict IN ('match','guess')), PRIMARY KEY (flow_id, seq)) STRICT;
 CREATE TABLE file_states (
-  run_id TEXT NOT NULL REFERENCES analysis_runs(id), repo_key TEXT NOT NULL, path TEXT NOT NULL,
-  blob_sha1 TEXT, PRIMARY KEY (run_id, repo_key, path));
+  run_id TEXT NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE, repo_key TEXT NOT NULL, path TEXT NOT NULL,
+  blob_sha1 TEXT, PRIMARY KEY (run_id, repo_key, path)) STRICT;
 ALTER TABLE analysis_runs ADD COLUMN verified INTEGER NOT NULL DEFAULT 0;
 ```
 
+- 중복 제거(R110)를 거친 뒤 저장하므로 `flow_links`의 기본 키와 `activity_mappings`의 기본 키는 분석기 출력의 중복으로 깨지지 않는다.
 - `analysis_runs.status`에는 CHECK 제약이 없다(마이그레이션 3). `verifying` 값을 더하는 데 표 변경이 필요 없다.
 - 세션 정보(작업 원문, 파일 수정의 diff)는 마이그레이션 3의 `session_snapshot_json`에 이미 있다(불변 조건 8). 원인 줄의 `fileEditIndex`는 그 스냅숏의 `fileEdits` 배열 색인이다.
 
@@ -178,11 +183,11 @@ ALTER TABLE analysis_runs ADD COLUMN verified INTEGER NOT NULL DEFAULT 0;
 ```ts
 export type AnalysisRunStatus = "queued" | "reading_session" | "preparing_code" | "analyzing" | "verifying"
   | "completed" | "failed" | "cancelled";
-// AnalysisRunSummary에 verified: boolean 추가(R123)
+// AnalysisRunSummary에 verified: boolean 추가(R124)
 
 export interface FlowListItem { id: number; runId: string; sessionId: string; title: string;
   sessionTaskIndex: number | null; status: "latest" | "superseded"; stepCount: number;
-  confirmedSteps: number; countedSteps: number; }            // 확인 비율(R126)
+  confirmedSteps: number; countedSteps: number; }            // 확인 비율(R127)
 export interface FlowListResponse { flows: FlowListItem[] }
 
 export interface FlowGraphNode { key: string; repoKey: string; kind: NodeKind; locator: string; name: string;
@@ -204,7 +209,7 @@ export interface FlowGraph { id: number; runId: string; sessionId: string; title
 export interface FlowGraphResponse { flow: FlowGraph; verdicts: StepVerdicts }
 
 export interface CodeStatusFile { repoKey: string; path: string;
-  state: "same" | "changed" | "missing" | "repo_missing"; }
+  state: "same" | "changed" | "missing" | "unknown" | "repo_missing"; } // R126
 export interface CodeStatusResponse { comparedWithDefault: boolean; files: CodeStatusFile[] }
 ```
 
@@ -213,7 +218,7 @@ export interface CodeStatusResponse { comparedWithDefault: boolean; files: CodeS
 ```ts
 export interface StepVerdicts {
   scope: "main" | "all";                      // 주 경로가 있으면 main
-  stepVerdicts: Record<number, boolean>;     // 계산 범위의 단계 id → 확인됨
+  stepVerdicts: Record<number, boolean>;     // 계산 범위의 단계 id → 확인됨(묶음 단계 포함)
   confirmedSteps: number; countedSteps: number; // 확인 비율의 분자·분모(묶음 자체는 빼고 하위 단계는 넣음)
 }
 export function computeStepVerdicts(flow: Pick<FlowGraph, "steps" | "links" | "entries">, entryStepId?: number): StepVerdicts;
