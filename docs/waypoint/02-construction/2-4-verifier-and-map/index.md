@@ -64,11 +64,11 @@ updated: 2026-12-16
 
 | 아티팩트 | 파일 | 상태 |
 |---|---|---|
-| domain-entities | [domain-entities.md](domain-entities.md) | DRAFT |
-| business-rules | [business-rules.md](business-rules.md) | DRAFT |
-| business-logic-model | [business-logic-model.md](business-logic-model.md) | DRAFT |
+| domain-entities | [domain-entities.md](domain-entities.md) | READY |
+| business-rules | [business-rules.md](business-rules.md) | READY |
+| business-logic-model | [business-logic-model.md](business-logic-model.md) | READY |
 | frontend-components | N/A: 화면은 2-5에서 만든다. 2-4는 화면이 쓸 API와 공유 계산 함수만 만든다 | N/A |
-| 구현 계획 | [plan.md](plan.md) | DRAFT |
+| 구현 계획 | [plan.md](plan.md) | READY |
 
 ## §3. 미해결 질문 (Open Questions)
 

@@ -17,7 +17,7 @@ updated: 2026-12-16
 2. `signal.aborted`면 취소한다.
 3. 상태를 `verifying`으로 바꾼다(`updateAnalysisPhase`).
 4. `deps.beforeVerify?.()`를 부른다(테스트 훅, 운영에서는 없음).
-5. `verifyRun({ output, session, repos, signal })`가 `VerifiedRun`을 만든다. `verifyRun`은 먼저 `sanitizeFlows`(R108~R110)로 경로·순번·중복·모양을 정리하고(경로 문제는 표시만 하고 지우지 않는다, 판정 단계에서 `path_outside_copy`), 그 결과(`pathIssues`, `rejectedEntries`, 경고)와 자기가 만든 `CodeReader`로 W2를 진행한다. 판정 사이마다 `signal.aborted`를 본다.
+5. `verifyRun({ output, session, repos, signal })`가 `VerifiedRun`을 만든다. `verifyRun`은 먼저 `sanitizeFlows`(R108~R110)로 경로·순번·중복·모양을 정리하고(경로 문제는 표시만 하고 지우지 않는다, 판정 단계에서 `path_outside_copy`), 그 결과(`pathIssues`, `rejectedEntries`, 경고)와 자기가 만든 `CodeReader`로 W2를 진행한다. 판정 사이마다 `signal.aborted`를 본다. 노드와 연결을 하나 판정할 때마다 이벤트 루프에 한 번 양보해서(`setImmediate`) 판정 중에도 취소 요청이 들어올 수 있게 한다. 찾기용 줄(모듈을 가져오는 줄을 가린 것)은 파일마다 한 번만 만든다.
 6. `pipeline`은 `{ kind: "completed", sessionSnapshot, output, verified }`를 돌려준다. 임시 worktree는 아직 남아 있다.
 7. `execute`가 정리(프로세스 그룹, 임시 worktree, 실행 폴더)를 한다. 취소가 먼저 왔으면 `cancelled`를 쓰고 끝낸다(2-3 동작).
 8. 마지막 쓰기에서 `saveVerifiedRun`을 부른다. 이 함수가 한 트랜잭션 안에서 지도·흐름 표와 `completed` 칸(2-3 `completeAnalysisRun`과 같은 칸, `verified = 1`, 경고 덧붙임)을 모두 쓴다(R122, R123). 테스트는 `deps.saveVerifiedRun`을 바꿔 실패를 일으킨다.
@@ -90,7 +90,8 @@ return { fail: "string_missing" }
 
 ```text
 scopeOf(entries) = BFS from entries over flow links
-mainScope = main ? scopeOf([main]) : scopeOf(all entries)
+  + 범위 안 주인의 묶음 단계와 그 묶음의 하위 단계 전부(연결이 없어도)
+mainScope = main ? scopeOf([main]) : all steps
 verdictIn(scope, entrySet):
   for step in scope (node steps):
     v[step] = entrySet has step ? node verdict
