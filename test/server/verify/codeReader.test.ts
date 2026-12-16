@@ -157,6 +157,27 @@ describe("CodeReader", () => {
     expect(r.fileStates()).toEqual([]);
   });
 
+  it("R108: a path with a NUL character is outside the copy: nothing is read and no row is left", async () => {
+    const { root, reads } = setup();
+    writeFileSync(join(root, "a.ts"), "a\n");
+    const r = new CodeReader(new Map([["repo", root]]), { onDiskRead: (p) => reads.push(p) });
+    for (const path of ["a.ts\0", "a\0.ts"]) expect(await r.read("repo", path)).toEqual({ ok: false, reason: "path_outside_copy" });
+    expect(reads).toEqual([]);
+    expect(r.fileStates()).toEqual([]);
+  });
+
+  it("R113: the lines without module imports are built once per file and leave the content as it is", async () => {
+    const { root } = setup();
+    writeFileSync(join(root, "a.ts"), "import { b } from './b';\nb();\n");
+    const r = new CodeReader(new Map([["repo", root]]));
+    const first = await r.read("repo", "a.ts");
+    const second = await r.read("repo", "./a.ts");
+    if (!first.ok || !second.ok) throw new Error("unreadable");
+    expect(first.masked).toEqual(["", "b();"]);
+    expect(first.lines).toEqual(["import { b } from './b';", "b();"]);
+    expect(second.masked).toBe(first.masked);
+  });
+
   it("R111: reads each file from disk once, failures included", async () => {
     const { root, reads } = setup();
     writeFileSync(join(root, "a.ts"), "a\n");

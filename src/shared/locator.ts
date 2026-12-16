@@ -19,9 +19,9 @@ function noSpace(s: string): boolean {
   return s.length > 0 && !HAS_SPACE.test(s);
 }
 
-// R107 + R108: a file slot is a space-free relative path without `..` segments.
+// R107 + R108: a file slot is a space-free relative path without `..` segments or NUL characters.
 function validFile(file: string): boolean {
-  if (!noSpace(file) || file.startsWith("/") || /^[A-Za-z]:/.test(file) || file.includes("\\")) return false;
+  if (!noSpace(file) || file.includes("\0") || file.startsWith("/") || /^[A-Za-z]:/.test(file) || file.includes("\\")) return false;
   return !file.split("/").includes("..");
 }
 
@@ -160,30 +160,33 @@ export function lastName(symbol: string): string {
   return name.length > 0 ? name : symbol;
 }
 
-export type Needle = { text: string; kind: "name" | "method" | "path" };
+export interface Needle {
+  text: string;
+  kind: "name" | "method" | "path";
+  /** A path piece with a parameter right after it in the locator: in code a `/` and another piece may follow it. */
+  beforeParam?: true;
+}
 
 export function isParam(segment: string): boolean {
   return /^:./.test(segment) || /^\{.*\}$/.test(segment) || /^\$\{.*\}$/.test(segment) || /^\[.*\]$/.test(segment);
 }
 
-// R114: path fragment of a route pattern, or null when nothing static is left to look for.
-function pathFragment(path: string, side: "receive" | "send", method: string | null): string | null {
+function pathPiece(segments: string[], beforeParam: boolean): Needle | null {
+  if (segments.length === 0) return null;
+  return { text: `/${segments.join("/")}`, kind: "path", ...(beforeParam ? { beforeParam } : {}) };
+}
+
+// R114: the path piece of a route pattern, or null when nothing static is left to look for.
+function routePiece(path: string, side: "receive" | "send"): Needle | null {
   const segs = path.split("/").filter((s) => s.length > 0);
-  let lastParam = -1;
-  segs.forEach((s, i) => {
-    if (isParam(s)) lastParam = i;
-  });
-  if (lastParam === -1) return segs.length > 0 ? `/${segs[segs.length - 1]}` : null;
-  const after = segs.slice(lastParam + 1);
-  if (after.length > 0) return `/${after.join("/")}`;
-  if (side === "send" && method === "GET") {
-    // The static run just before the last parameter ("/orders" in "/orders/:id").
-    let start = lastParam;
-    while (start > 0 && !isParam(segs[start - 1]!)) start--;
-    const before = segs.slice(start, lastParam);
-    return before.length > 0 ? `/${before.join("/")}` : null;
-  }
-  return null;
+  const lastParam = segs.findLastIndex(isParam);
+  if (lastParam === -1) return pathPiece(segs.slice(-1), false);
+  if (lastParam < segs.length - 1) return pathPiece(segs.slice(lastParam + 1), false);
+  if (side === "receive") return null;
+  // The static run before the parameters at the end ("/orders" in "/orders/:id"): the method alone would also pass on
+  // a line like `selected.delete(id)`.
+  const end = segs.findLastIndex((s) => !isParam(s)) + 1;
+  return pathPiece(segs.slice(segs.slice(0, end).findLastIndex(isParam) + 1, end), true);
 }
 
 function routeStrings(method: string, path: string, side: "receive" | "send"): Needle[] {
@@ -191,8 +194,8 @@ function routeStrings(method: string, path: string, side: "receive" | "send"): N
   const m = method.toUpperCase();
   // On the sending side GET has no text in the code (fetch(url)), so it is not searched.
   if (!(side === "send" && m === "GET")) out.push({ text: m.toLowerCase(), kind: "method" });
-  const frag = pathFragment(path, side, m);
-  if (frag !== null) out.push({ text: frag, kind: "path" });
+  const piece = routePiece(path, side);
+  if (piece !== null) out.push(piece);
   return out;
 }
 
@@ -216,9 +219,10 @@ export function registrationStrings(p: ParsedLocator | LinkKey, side: "receive" 
       return [{ text: p.job, kind: "name" }];
     case "screen": {
       if (p.component !== null) return [{ text: p.component, kind: "name" }];
-      const segs = (p.route ?? "").split("/").filter((s) => s.length > 0 && !isParam(s));
-      const last = segs[segs.length - 1];
-      return last === undefined ? [] : [{ text: `/${last}`, kind: "path" }];
+      const segs = (p.route ?? "").split("/").filter((s) => s.length > 0);
+      const last = segs.findLastIndex((s) => !isParam(s));
+      const piece = last === -1 ? null : pathPiece([segs[last]!], last < segs.length - 1);
+      return piece === null ? [] : [piece];
     }
     case "send":
       return registrationStrings(p.linkKey, side);
@@ -231,20 +235,30 @@ export function registrationStrings(p: ParsedLocator | LinkKey, side: "receive" 
 }
 
 const IDENT = /[A-Za-z0-9_$]/;
+/** What may stand after the `/` that ends a path; anything else is another piece of it. */
+const AFTER_PATH = /[\s"'`?#),;<>}\]|&]/;
+
+/** R113: whether the path piece that ends at `end` is a whole piece there. */
+function endsPiece(text: string, end: number, n: Needle): boolean {
+  const next = text.charAt(end);
+  if (next !== "/") return next === "" || !(IDENT.test(next) || next === "-");
+  const after = text.charAt(end + 1);
+  return n.beforeParam === true || after === "" || AFTER_PATH.test(after);
+}
 
 // R113: identifier-boundary search; the index of the first match or -1. Names and methods need non-identifier chars on
 // both sides and no `/` right before (that is a path piece); methods ignore case. Path pieces need a char after that is
-// neither an identifier char nor `-`.
+// neither an identifier char nor `-`, and no `/` with another piece unless a parameter follows them in the locator.
 export function needleIndex(text: string, n: Needle): number {
   if (n.text.length === 0) return -1;
   const hay = n.kind === "method" ? text.toLowerCase() : text;
   const needle = n.kind === "method" ? n.text.toLowerCase() : n.text;
   for (let i = hay.indexOf(needle); i !== -1; i = hay.indexOf(needle, i + 1)) {
     const end = i + needle.length;
-    const next = end < hay.length ? hay[end]! : "";
     if (n.kind === "path") {
-      if (next === "" || !(IDENT.test(next) || next === "-")) return i;
+      if (endsPiece(hay, end, n)) return i;
     } else {
+      const next = hay.charAt(end);
       const prev = i > 0 ? hay[i - 1]! : "";
       if ((prev === "" || !(IDENT.test(prev) || prev === "/")) && (next === "" || !IDENT.test(next))) return i;
     }

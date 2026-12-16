@@ -1,7 +1,8 @@
 import type { NodeKind } from "../../shared/analyzerSchema";
-import { containsNeedle, isParam, maskImports, parseLocator, registrationStrings, type Needle } from "../../shared/locator";
+import { containsNeedle, isParam, parseLocator, registrationStrings, type Needle, type ParsedLocator } from "../../shared/locator";
 import type { Verdict } from "../../shared/verdicts";
 import type { CodeReader } from "./codeReader";
+import { methodCalls, receiverOf } from "./codeText";
 import { stripDot } from "./sanitize";
 
 // R115, R116: judges where a flow step claims to live against the real code copy.
@@ -25,15 +26,15 @@ const MAX_REGISTRATION_LINES = 5;
 
 /**
  * R115, R118: whether the registration statement that begins at lineStart closes on `line` (1-based): the line ends in
- * `);`, or the next line starts with the same `<variable>.`, which makes it the next registration. A line that ends in
- * `{` opens a body, so what follows still belongs to the statement's start point.
+ * `);`, or the next line starts with the same `<variable>.` (`this.<variable>.` inside a class), which makes it the next
+ * registration. A line that ends in `{` opens a body, so what follows still belongs to the statement's start point.
  */
 export function closesStatement(lines: string[], lineStart: number, line: number): boolean {
   const tail = lines[line - 1]!.trimEnd();
   if (tail.endsWith(");")) return true;
   if (tail.endsWith("{")) return false;
-  const receiver = /^\s*([A-Za-z_$][\w$]*\.)/.exec(lines[lineStart - 1]!)?.[1];
-  return receiver !== undefined && (lines[line] ?? "").trimStart().startsWith(receiver);
+  const receiver = receiverOf(lines[lineStart - 1]!);
+  return receiver !== null && (lines[line] ?? "").trimStart().startsWith(`${receiver}.`);
 }
 
 /** R115: last line of the registration statement that begins at lineStart (1-based, inclusive range). */
@@ -61,27 +62,79 @@ function fail(reason: Extract<Verdict, { confirmed: false }>["reason"], registra
 
 const OK: Verdict = { confirmed: true };
 
-/** R116: a route screen without a route string in code is matched against its file path (file-based routing). */
-function matchesFileRoute(filePath: string, route: string): boolean {
+interface RouteFile {
+  /** The routing folder: the last `pages` or `app` of the path. */
+  root: string;
+  /** The folders below it, without `(group)` folders. */
+  dirs: string[];
+  /** The file name without its extension. */
+  name: string;
+}
+
+/** A file below a `pages` or `app` folder, where the path of the file is the route (file-based routing). */
+function routeFile(filePath: string): RouteFile | null {
   const segs = stripDot(filePath).split("/").filter((s) => s.length > 0);
-  const dirs = segs.slice(0, -1);
-  let root = -1;
-  dirs.forEach((s, i) => {
-    if (s === "pages" || s === "app") root = i;
-  });
-  if (root === -1) return false;
-  const rest = segs.slice(root + 1);
-  const name = rest[rest.length - 1]!;
-  const dot = name.lastIndexOf(".");
-  rest[rest.length - 1] = dot > 0 ? name.slice(0, dot) : name;
-  const last = rest.length - 1;
-  const fileSegs = rest.filter((s, i) => !(i === last && (s === "index" || s === "page")) && !/^\(.*\)$/.test(s));
+  const file = segs.pop() ?? "";
+  const root = segs.findLastIndex((s) => s === "pages" || s === "app");
+  if (root === -1) return null;
+  const dot = file.lastIndexOf(".");
+  return { root: segs[root]!, dirs: segs.slice(root + 1).filter((s) => !isGroup(s)), name: dot > 0 ? file.slice(0, dot) : file };
+}
+
+function isGroup(segment: string): boolean {
+  return /^\(.*\)$/.test(segment);
+}
+
+/** R116: the same number of pieces; static ones are equal and a parameter stands against a parameter. */
+function sameRoute(fileSegs: string[], route: string): boolean {
   const routeSegs = route.split("/").filter((s) => s.length > 0);
   if (fileSegs.length !== routeSegs.length) return false;
   return fileSegs.every((f, i) => {
     const r = routeSegs[i]!;
     return isParam(f) || isParam(r) ? isParam(f) && isParam(r) : f === r;
   });
+}
+
+/** R116: a route screen without a route string in code is matched against its file path. */
+function matchesScreenFile(filePath: string, route: string): boolean {
+  const file = routeFile(filePath);
+  if (file === null) return false;
+  const named = file.name !== "index" && file.name !== "page" && !isGroup(file.name);
+  return sameRoute(named ? [...file.dirs, file.name] : file.dirs, route);
+}
+
+type Endpoint = Extract<ParsedLocator, { kind: "endpoint" }>;
+
+/**
+ * R116: an endpoint whose statement does not hold its path, because the router or the controller is mounted with it.
+ * A root registration (`router.get('/')`, `@Get()`) is confirmed by the method alone when the claimed path has no
+ * parameter. A decorator path may leave the leading slash out; a plain call may not: `cache.get('daily')` is no route.
+ */
+function matchesCallPath(endpoint: Endpoint, statement: string): boolean {
+  const piece = registrationStrings(endpoint, "receive").find((n) => n.kind === "path");
+  return methodCalls(statement, endpoint.method).some(({ decorator, path }) => {
+    if (path === null) return false;
+    if (path === "" || path === "/") return !endpoint.path.split("/").some(isParam);
+    return decorator && !path.startsWith("/") && piece !== undefined && containsNeedle(`/${path}`, piece);
+  });
+}
+
+/**
+ * R116: an endpoint whose path is its file path: a `route` file below `app/` whose statement exports the method, or a file
+ * below `pages/api/` that names the method in the range (GET needs no name there). Next.js has the method in capitals, so
+ * `db.draft.delete(` is not DELETE.
+ */
+function matchesEndpointFile(endpoint: Endpoint, filePath: string, statement: string, range: string[]): boolean {
+  const file = routeFile(filePath);
+  if (file === null) return false;
+  const method: Needle = { text: endpoint.method, kind: "name" };
+  if (file.root === "app") {
+    const exported = statement.search(/^\s*export\b/m);
+    return file.name === "route" && exported !== -1 && containsNeedle(statement.slice(exported), method) && sameRoute(file.dirs, endpoint.path);
+  }
+  if (file.dirs[0] !== "api") return false;
+  if (endpoint.method !== "GET" && !containsNeedle(range.join("\n"), method)) return false;
+  return sameRoute(file.name === "index" ? file.dirs : [...file.dirs, file.name], endpoint.path);
 }
 
 /** R116: the location verdict of one node plus the end of its registration statement. */
@@ -104,7 +157,7 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
   // 5. range
   if (!(lineStart >= 1 && lineStart <= lineEnd && lineEnd <= lines.length)) return fail("line_out_of_range");
   // R113: import lines are never searched; the original lines still decide counts and the registration end.
-  const searched = maskImports(lines);
+  const searched = read.masked;
   const range = searched.slice(lineStart - 1, lineEnd);
 
   // 6. kind specific search
@@ -132,7 +185,7 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
       const registrationEnd = findRegistrationEnd(lines, lineStart, lineEnd);
       const statement = searched.slice(lineStart - 1, registrationEnd).join("\n");
       if (allIn(statement, registrationStrings(p, "receive"))) return { verdict: OK, registrationEnd };
-      return matchesFileRoute(path, p.route ?? "") ? { verdict: OK, registrationEnd: null } : fail("not_in_registration");
+      return matchesScreenFile(path, p.route ?? "") ? { verdict: OK, registrationEnd: null } : fail("not_in_registration");
     }
     case "endpoint":
     case "socket_event":
@@ -140,7 +193,10 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
     case "cron": {
       const registrationEnd = findRegistrationEnd(lines, lineStart, lineEnd);
       const statement = searched.slice(lineStart - 1, registrationEnd).join("\n");
-      return allIn(statement, registrationStrings(p, "receive")) ? { verdict: OK, registrationEnd } : fail("not_in_registration", registrationEnd);
+      const registered =
+        allIn(statement, registrationStrings(p, "receive")) ||
+        (p.kind === "endpoint" && (matchesCallPath(p, statement) || matchesEndpointFile(p, path, statement, range)));
+      return registered ? { verdict: OK, registrationEnd } : fail("not_in_registration", registrationEnd);
     }
   }
 }

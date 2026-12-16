@@ -75,6 +75,7 @@ describe("R107: parseLocator", () => {
     expect(parseLocator("function", "/abs/a.ts#f")).toBeNull();
     expect(parseLocator("function", "../a.ts#f")).toBeNull();
     expect(parseLocator("function", "src/../a.ts#f")).toBeNull();
+    expect(parseLocator("function", "src/a\0.ts#f")).toBeNull();
     expect(parseLocator("db_query", "src/a.ts#Repo.find@orders")).toBeNull();
     expect(parseLocator("db_query", "src/a.ts#Repo.find@ftp:orders")).toBeNull();
     expect(parseLocator("db_query", "src/a.ts#Repo.find")).toBeNull();
@@ -148,9 +149,21 @@ describe("R114: registrationStrings", () => {
     expect(texts(registrationStrings(ep("GET /health"), "send"))).toEqual(["/health"]);
     expect(texts(registrationStrings(ep("POST /orders/:id/pay"), "send"))).toEqual(["post", "/pay"]);
     expect(texts(registrationStrings(ep("GET /orders/:id"), "send"))).toEqual(["/orders"]);
-    expect(texts(registrationStrings(ep("DELETE /orders/:id"), "send"))).toEqual(["delete"]);
     expect(registrationStrings(ep("GET /:id"), "send")).toEqual([]);
     expect(texts(registrationStrings(ep("GET /:id"), "receive"))).toEqual(["get"]);
+  });
+
+  it("R114: on the send side a path that ends in a parameter uses the static run before it, for every method", () => {
+    expect(registrationStrings(ep("DELETE /orders/:id"), "send")).toEqual([
+      { text: "delete", kind: "method" },
+      { text: "/orders", kind: "path", beforeParam: true },
+    ]);
+    expect(texts(registrationStrings(ep("PATCH /api/carts/{cartId}"), "send"))).toEqual(["patch", "/api/carts"]);
+    expect(texts(registrationStrings(ep("PUT /shops/:shopId/items/:id"), "send"))).toEqual(["put", "/items"]);
+    // Two parameters at the end: the static run before both.
+    expect(texts(registrationStrings(ep("GET /orders/:id/:line"), "send"))).toEqual(["/orders"]);
+    // The receiving side still looks for the method only.
+    expect(texts(registrationStrings(ep("DELETE /orders/:id"), "receive"))).toEqual(["delete"]);
   });
 
   it("R114: a send locator uses its link key", () => {
@@ -196,5 +209,29 @@ describe("R113: containsNeedle", () => {
     expect(containsNeedle("router.post('/:id/pay')", n)).toBe(true);
     expect(containsNeedle("/pay", n)).toBe(true);
     expect(containsNeedle("'/pay-later' '/pay'", n)).toBe(true);
+  });
+
+  it("R113: a path piece does not match when a slash and another piece follow", () => {
+    const pay = { text: "/pay", kind: "path" as const };
+    for (const after of ["cancel", ":step", "{step}", "[step]", "${step}", "*", "-x", "(.*)", "/cancel"]) {
+      expect([after, containsNeedle(`router.post('/:id/pay/${after}', h)`, pay)]).toEqual([after, false]);
+    }
+    expect(containsNeedle("router.get('/orders/:id', show)", { text: "/orders", kind: "path" })).toBe(false);
+    // One slash at the end of the path is fine.
+    for (const text of ["'/:id/pay/'", '"/pay/"', "`/pay/`", "/pay/", "'/pay/?x=1'", "'/pay/#top'", "'/pay'/x"]) expect([text, containsNeedle(text, pay)]).toEqual([text, true]);
+    // A later whole piece still counts.
+    expect(containsNeedle("['/pay/cancel', '/pay']", pay)).toBe(true);
+  });
+
+  it("R113: a piece that stands before a parameter in the locator may be followed by a slash", () => {
+    const [orders] = registrationStrings(ep("GET /orders/:id"), "send");
+    expect(containsNeedle("fetch(`/orders/${id}`)", orders!)).toBe(true);
+    expect(containsNeedle("fetch('/orders/' + id)", orders!)).toBe(true);
+    expect(containsNeedle("fetch(`/orders-archive/${id}`)", orders!)).toBe(false);
+    const screen = (route: string) => registrationStrings(parseLocator("screen", `screen:${route}`)!, "receive")[0]!;
+    expect(containsNeedle("{ path: '/orders/:id', element: <Order /> }", screen("/orders/:id"))).toBe(true);
+    expect(containsNeedle("{ path: '/orders/:id', element: <Order /> }", screen("/orders"))).toBe(false);
+    expect(containsNeedle("{ path: '/orders/:id/edit/:tab' }", screen("/orders/:id/edit"))).toBe(false);
+    expect(containsNeedle("{ path: '/orders/:id/edit/:tab' }", screen("/orders/:id/edit/:tab"))).toBe(true);
   });
 });

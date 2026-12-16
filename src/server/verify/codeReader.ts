@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
+import { maskImports } from "../../shared/locator";
 import type { FileStateRow } from "./types";
 import { resolveInCopy, stripDot } from "./sanitize";
 
@@ -9,8 +10,19 @@ import { resolveInCopy, stripDot } from "./sanitize";
 /** Files above this size get a hash but no line content (R111). */
 const MAX_LINE_BYTES = 8 * 1024 * 1024;
 
+/** The lines of a readable file. */
+class FileLines {
+  readonly ok = true;
+  #masked: string[] | undefined;
+  constructor(readonly lines: string[]) {}
+  /** R113: the lines to search, with module imports blanked. Built once per file, on first use. */
+  get masked(): string[] {
+    return (this.#masked ??= maskImports(this.lines));
+  }
+}
+
 export type ReadFile =
-  | { ok: true; lines: string[] }
+  | FileLines
   | { ok: false; reason: "file_missing" | "file_unreadable" | "path_outside_copy" | "repo_missing" };
 
 export interface CodeReaderOptions {
@@ -115,7 +127,7 @@ export class CodeReader {
       const blob = await readBlob(abs);
       if (blob.content === null) return { result: { ok: false, reason: "file_unreadable" }, state: "ok", blobSha1: blob.sha1 };
       const text = new TextDecoder("utf-8").decode(blob.content);
-      return { result: { ok: true, lines: splitLines(text) }, state: "ok", blobSha1: blob.sha1 };
+      return { result: new FileLines(splitLines(text)), state: "ok", blobSha1: blob.sha1 };
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
       if (code === "ENOENT" || code === "ENOTDIR") return { result: { ok: false, reason: "file_missing" }, state: "missing", blobSha1: null };

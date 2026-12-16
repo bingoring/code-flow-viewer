@@ -1,3 +1,4 @@
+import { setImmediate as nextTurn } from "node:timers/promises";
 import type { RepoCodeState, SessionRead } from "../../shared/api";
 import { nodeKey, normalizeLocator } from "../../shared/locator";
 import type { MergedAnalysisOutput } from "../analysis/merge";
@@ -79,6 +80,8 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
         verdict,
         registrationEnd,
       });
+      // W1 step 5: cached files make the checks run without a pause; let a cancel request in after each verdict.
+      await nextTurn();
     }
   }
   for (const [key, set] of otherPositions) {
@@ -103,6 +106,7 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
         idx = links.length;
         linkIndex.set(id, idx);
         links.push({ fromKey, toKey, kind: l.kind, evidence, claimedLine, linkKey: l.linkKey ?? null, verdict });
+        await nextTurn();
       }
       mine.push({ fromRef: l.from, toRef: l.to, linkIdx: idx });
     }

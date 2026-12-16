@@ -1,7 +1,8 @@
 import type { LinkKey, LinkKind, NodeKind } from "../../shared/analyzerSchema";
-import { lastName, maskImports, needleIndex, normalizeLocator, parseLocator, registrationStrings, type Needle } from "../../shared/locator";
+import { isParam, lastName, needleIndex, normalizeLocator, parseLocator, registrationStrings, type Needle } from "../../shared/locator";
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
 import type { CodeReader } from "./codeReader";
+import { GAP, leadingLiteral, receiverOf, skipBlockGap, skipGap } from "./codeText";
 import { allIn, closesStatement } from "./nodes";
 import { stripDot } from "./sanitize";
 import type { VerifiedNode } from "./types";
@@ -40,6 +41,8 @@ export function findNearLine(
 }
 
 const START_KINDS: readonly NodeKind[] = ["endpoint", "socket_event", "queue_action", "cron", "screen"];
+/** What a start point can register by name as its handler; a filter is the other thing it registers. */
+const HANDLER_KINDS: readonly NodeKind[] = ["function", "db_query", "external_call"];
 const LINK_KEY_TARGET: Record<LinkKey["type"], NodeKind> = { action: "queue_action", http: "endpoint", socket: "socket_event" };
 
 /** The rows of the R118 link-kind table. */
@@ -52,7 +55,7 @@ function rowOf(kind: LinkKind, from: NodeKind, to: NodeKind): Row | null {
       return "call";
     case "register":
       if (!START_KINDS.includes(from)) return null;
-      return to === "filter" ? "filter" : to === "function" ? "handler" : null;
+      return to === "filter" ? "filter" : HANDLER_KINDS.includes(to) ? "handler" : null;
     case "contain":
       return to === "send" ? "contain" : null;
     case "boundary":
@@ -65,13 +68,21 @@ function linkKeyTarget(key: LinkKey): string {
   return normalizeLocator(LINK_KEY_TARGET[key.type], key.type === "http" ? key.value : `${key.type}:${key.value.trim()}`);
 }
 
+/** An endpoint locator with every path parameter written the same way: two sides may name a parameter differently. */
+function withoutParamNames(locator: string): string {
+  return locator.split("/").map((seg) => (isParam(seg) ? ":" : seg)).join("/");
+}
+
 /** Step 3: the link key against the to kind, the send's own link key and the to locator. */
 function linkKeyProblem(key: LinkKey, from: VerifiedNode, to: VerifiedNode): ReasonCode | null {
   if (LINK_KEY_TARGET[key.type] !== to.kind) return "link_kind_mismatch";
   const send = parseLocator(from.kind, from.locator);
   if (send === null || send.kind !== "send") return null; // nothing to compare with: step 4 reports from_unconfirmed
-  const target = linkKeyTarget(key);
-  return linkKeyTarget(send.linkKey) === target && normalizeLocator(to.kind, to.locator) === target ? null : "not_in_registration";
+  // Event and action names have no parameters, so they must be equal letter for letter.
+  const comparable = key.type === "http" ? withoutParamNames : (locator: string) => locator;
+  const target = comparable(linkKeyTarget(key));
+  const same = [linkKeyTarget(send.linkKey), normalizeLocator(to.kind, to.locator)].every((other) => comparable(other) === target);
+  return same ? null : "not_in_registration";
 }
 
 /** The strings of a node's own locator (R114); none when it does not parse. */
@@ -93,6 +104,11 @@ function sameFile(node: VerifiedNode, repoKey: string, path: string): boolean {
   return node.repoKey === repoKey && stripDot(node.path) === stripDot(path);
 }
 
+/** Whether a node begins inside another one: a receiver there is the line that sends, not one that receives. */
+function startsInside(node: VerifiedNode, outer: VerifiedNode): boolean {
+  return sameFile(outer, node.repoKey, node.path) && node.lineStart >= outer.lineStart && node.lineStart <= outer.lineEnd;
+}
+
 /**
  * The from range: the node's range without its registration statement. It is empty (end before start) when that
  * statement closes itself, because the lines after it are not the start point's body.
@@ -110,19 +126,17 @@ function statementOf(node: VerifiedNode, lines: string[]): string | null {
 
 async function readStatement(node: VerifiedNode, reader: CodeReader): Promise<string | null> {
   const read = await reader.read(node.repoKey, node.path);
-  return read.ok ? statementOf(node, maskImports(read.lines)) : null;
+  return read.ok ? statementOf(node, read.masked) : null;
 }
 
-/** Group 1: the router variable. Group 2: the arguments, without leading spaces and block comments. */
-const USE_LINE = /^\s*([A-Za-z_$][\w$]*)\.use\((?:\s|\/\*.*?\*\/)*(.*)$/;
-/** Spaces and comments between two tokens. */
-const GAP = /(?:\s|\/\*(?:[^*]|\*(?!\/))*\*\/|\/\/[^\n]*(?:\n|$))*/.source;
-/** Group 1: the arguments of the first call of a registration statement. */
-const FIRST_CALL = new RegExp(String.raw`^[^(]*\(${GAP}([\s\S]*)$`);
-/** A string literal at the start of a text. */
-const LEADING_LITERAL = /^(["'`])((?:\\.|(?!\1)[^\\\n])*)\1/;
+/** Group 1: the router variable. The arguments follow the match. */
+const USE_CALL = /^\s*((?:this\.)?[A-Za-z_$][\w$]*)\.use\(/;
+const FIRST_PAREN = /^[^(]*\(/;
+
 /** A regex, or an array whose first element is a string or a regex: a path that cannot be compared. */
-const OPAQUE_PATH = /^(?:\/|\[(?:\s|\/\*.*?\*\/)*["'`/])/;
+function isOpaquePath(firstArg: string): boolean {
+  return firstArg.startsWith("/") || (firstArg.startsWith("[") && /^["'`/]/.test(skipBlockGap(firstArg.slice(1))));
+}
 
 function pathSegments(path: string): string[] {
   return path.split("/").filter((seg) => seg.length > 0);
@@ -130,17 +144,17 @@ function pathSegments(path: string): string[] {
 
 /** A `<router>.use(` line that covers the statement: same router variable, and its path (if any) leads the route path. */
 function isRouterUse(line: string, statement: string): boolean {
-  const m = USE_LINE.exec(line);
-  if (m === null || !statement.split("\n")[0]!.trimStart().startsWith(`${m[1]}.`)) return false;
-  const firstArg = m[2]!;
-  if (OPAQUE_PATH.test(firstArg)) return false;
+  const use = USE_CALL.exec(line);
+  if (use === null || receiverOf(statement.split("\n")[0]!) !== use[1]) return false;
+  const firstArg = skipBlockGap(line.slice(use[0].length));
+  if (isOpaquePath(firstArg)) return false;
   if (!/^["'`]/.test(firstArg)) return true; // not a string literal: no path to compare
-  const mount = LEADING_LITERAL.exec(firstArg);
-  const route = LEADING_LITERAL.exec(FIRST_CALL.exec(statement)?.[1] ?? "");
+  const mount = leadingLiteral(firstArg);
+  const route = leadingLiteral(skipGap(statement.slice(FIRST_PAREN.exec(statement)?.[0].length ?? statement.length)));
   if (mount === null || route === null) return false;
-  if (mount[1] === "`" && mount[2]!.includes("${")) return false;
-  const routeSegs = pathSegments(route[2]!);
-  return pathSegments(mount[2]!).every((seg, i) => seg === routeSegs[i]);
+  if (mount.quote === "`" && mount.value.includes("${")) return false;
+  const routeSegs = pathSegments(route.value);
+  return pathSegments(mount.value).every((seg, i) => seg === routeSegs[i]);
 }
 
 function indentOf(line: string): number {
@@ -219,16 +233,13 @@ function callSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], origi
 function filterSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], originalLines: string[]): Search {
   const statement = statementOf(from, lines);
   const inStatement = (j: number): boolean => from.registrationEnd !== null && j >= from.lineStart && j <= from.registrationEnd;
-  const filterName = symbolName(to);
-  const own = locatorStrings(from, "receive");
-  // A missing half must not leave the other half to confirm the link alone (R114).
-  const both = filterName.length > 0 && own.length > 0 ? [...filterName, ...own] : [];
   const isUse = (j: number): boolean =>
     statement !== null && j < from.lineStart && isRouterUse(lines[j - 1]!, statement) && staysInBlock(originalLines, j, from.lineStart);
   return {
     placeOk: (j) => inStatement(j) || isUse(j),
     textAt: (j) => (inStatement(j) ? statement! : lines[j - 1]!),
-    needles: (j) => (inStatement(j) ? both : filterName),
+    // The start point's own strings were searched when its place was confirmed (step 4).
+    needles: symbolName(to),
   };
 }
 
@@ -237,7 +248,7 @@ function filterSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], ori
  * `pathIssues` holds the "repoKey\0path" keys that failed R108 (from sanitizeFlows).
  */
 export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: VerifiedNode, reader: CodeReader, pathIssues: Set<string>): Promise<LinkVerdict> {
-  const ignoresEvidence = link.kind === "contain" || (link.kind === "register" && to.kind === "function");
+  const ignoresEvidence = link.kind === "contain" || (link.kind === "register" && HANDLER_KINDS.includes(to.kind));
   const claim = ignoresEvidence ? undefined : link.evidence[0];
   const claimedLine = claim?.line ?? null;
   const confirmed = (evidence: LinkVerdict["evidence"]): LinkVerdict => ({ verdict: { confirmed: true }, evidence, claimedLine });
@@ -278,7 +289,7 @@ export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: Verifi
   if (!sameFile(from, claim.repo, path)) return fail(placeFail);
   const read = await reader.read(claim.repo, path);
   if (!read.ok) return fail(read.reason);
-  const lines = maskImports(read.lines);
+  const lines = read.masked;
   const search =
     row === "filter"
       ? filterSearch(from, to, lines, read.lines)
@@ -289,10 +300,7 @@ export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: Verifi
   if ("fail" in near) return fail(near.fail === "place" ? placeFail : "string_missing");
   const evidence = { repoKey: claim.repo, path, line: near.line };
 
-  // 7. receiving side
-  if (row === "boundary") {
-    const statement = to.verdict.confirmed ? await readStatement(to, reader) : null;
-    if (statement === null || !allIn(statement, locatorStrings(from, "receive"))) return fail("not_in_registration", evidence);
-  }
+  // 7. receiving side: its strings were searched when its place was confirmed, and step 3 compared them with the key.
+  if (row === "boundary" && (!to.verdict.confirmed || startsInside(to, from))) return fail("not_in_registration", evidence);
   return confirmed(evidence);
 }

@@ -1,12 +1,31 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { insertAnalysisRun, updateAnalysisPhase } from "../../../src/server/store/analysisStore";
+import { migrate, openDatabase } from "../../../src/server/store/db";
+import { loadFlowGraph, saveVerifiedRun } from "../../../src/server/store/mapStore";
+import { insertWorkspace } from "../../../src/server/store/workspaceStore";
 import { verifyRun } from "../../../src/server/verify/verifier";
 import type { Flows } from "../../../src/server/analysis/merge";
 import type { FileEdit, Hunk, RepoCodeState, SessionRead } from "../../../src/shared/api";
+import { computeStepVerdicts } from "../../../src/shared/flowVerdicts";
+import type { VerifiedRun } from "../../../src/server/verify/types";
+import { materializeShop } from "../../helpers/exampleRepos";
 import { scratch } from "../../helpers/scratch";
 
+// The real node and link checks, with a hook that sees each call.
+const judged = vi.hoisted(() => ({ nodes: 0, links: 0, onNode: () => {}, onLink: () => {} }));
+vi.mock("../../../src/server/verify/nodes", async (original) => {
+  const real = await original<typeof import("../../../src/server/verify/nodes")>();
+  return { ...real, verifyNode: (...args: Parameters<typeof real.verifyNode>) => (judged.nodes++, judged.onNode(), real.verifyNode(...args)) };
+});
+vi.mock("../../../src/server/verify/links", async (original) => {
+  const real = await original<typeof import("../../../src/server/verify/links")>();
+  return { ...real, verifyLink: (...args: Parameters<typeof real.verifyLink>) => (judged.links++, judged.onLink(), real.verifyLink(...args)) };
+});
+
 const s = scratch();
+beforeEach(() => void Object.assign(judged, { nodes: 0, links: 0, onNode: () => {}, onLink: () => {} }));
 afterEach(() => s.cleanup());
 
 type Flow = Flows[number];
@@ -293,19 +312,122 @@ describe("verifyRun against stored nodes and links (R122)", () => {
     expect(out.flows[0]!.debug!.causes[0]!.verdict).toEqual({ confirmed: false, reason: "path_outside_copy" });
   });
 
-  it("R124: an abort is seen before the link verdict as well", async () => {
+  it("R124: later nodes and links are not judged after the abort", async () => {
     const { repos } = copy();
-    let reads = 0;
-    // Checks: entry (1), node s1 (2), node s2 (3), link (4): only the fourth one reports the abort.
-    const oneShot = { get aborted() { return ++reads === 4; } } as unknown as AbortSignal;
-    const f = flow({ steps: [step("s1", "alpha", 1), step("s2", "beta", 2)], links: [{ from: "s1", to: "s2", kind: "call", evidence: [{ repo: "app", path: "src/a.ts", line: 1 }] }] });
-    await expect(run([f], repos, session(), oneShot)).rejects.toThrow(/aborted/);
-    expect(reads).toBe(4);
+    const call = (from: string, to: string) => ({ from, to, kind: "call" as const, evidence: [{ repo: "app", path: "src/a.ts", line: 1 }] });
+    const f = flow({ steps: [step("s1", "alpha", 1), step("s2", "beta", 2), step("s3", "gamma", 3)], links: [call("s1", "s2"), call("s1", "s3"), call("s2", "s3")] });
+    const atNode = new AbortController();
+    judged.onNode = () => atNode.abort();
+    await expect(run([f], repos, session(), atNode.signal)).rejects.toThrow(/aborted/);
+    expect([judged.nodes, judged.links]).toEqual([1, 0]);
+    Object.assign(judged, { nodes: 0, onNode: () => {} });
+    const atLink = new AbortController();
+    judged.onLink = () => atLink.abort();
+    await expect(run([f], repos, session(), atLink.signal)).rejects.toThrow(/aborted/);
+    expect([judged.nodes, judged.links]).toEqual([3, 1]);
+  });
 
-    // A run that is not aborted checks once before each verdict: entry, 2 nodes, 1 link, activities, and entries and causes of the flow.
-    let checks = 0;
-    const counting = { get aborted() { checks++; return false; } } as unknown as AbortSignal;
-    await run([f], repos, session(), counting);
-    expect(checks).toBe(7);
+  it("R124: a timer that fires during the run can cancel it between two nodes and between two links", async () => {
+    const { repos } = copy();
+    const total = 2000;
+    const steps = Array.from({ length: total }, (_, i) => step(`s${i}`, `fn${i}`, 1));
+    const links = steps.slice(1).map((st) => ({ from: "s0", to: st.ref, kind: "call" as const, evidence: [{ repo: "app", path: "src/a.ts", line: 1 }] }));
+    // Every file is read by then, so only a pause of the run itself lets the timer fire.
+    for (const phase of ["nodes", "links"] as const) {
+      Object.assign(judged, { nodes: 0, links: 0, onNode: () => {}, onLink: () => {} });
+      const c = new AbortController();
+      const arm = () => void (judged[phase] === 2 && setTimeout(() => c.abort(), 0));
+      if (phase === "nodes") judged.onNode = arm;
+      else judged.onLink = arm;
+      await expect(run([flow({ steps, links })], repos, session(), c.signal)).rejects.toThrow(/aborted/);
+      expect(judged[phase]).toBeGreaterThanOrEqual(2);
+      expect(judged[phase]).toBeLessThan(total - 1);
+    }
+  });
+});
+
+describe("verifyRun on plausible output that breaks the prompt's rules", () => {
+  const RUN = "run-1";
+  /** What the screen gets: the run stored in a scratch database and read back, with the step verdicts. */
+  function stored(verified: VerifiedRun, sess: SessionRead) {
+    const db = s.db(openDatabase(join(s.dir("cfv-vr-db-"), "cfv.db")));
+    migrate(db);
+    const workspaceId = insertWorkspace(db, { root: "/w", name: "w", registeredAt: "2026-01-01T00:00:00Z" });
+    const sessionId = "11111111-1111-4111-8111-111111111111";
+    insertAnalysisRun(db, { id: RUN, workspaceId, sessionId, sessionFile: "/f.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: "2026-01-01T00:00:01Z" });
+    updateAnalysisPhase(db, RUN, "verifying", { warnings: [] });
+    saveVerifiedRun(db, { runId: RUN, workspaceId, sessionId, verified, complete: { sessionSnapshot: sess, output: { flows: [] }, finishedAt: "2026-01-01T00:00:09Z", durationMs: 1 } });
+    const { id } = db.prepare("SELECT id FROM flows").get() as { id: number };
+    const graph = loadFlowGraph(db, id)!;
+    return { graph, verdicts: computeStepVerdicts(graph) };
+  }
+
+  it("R110/R118/R127: a filter chain, an entry on the failing endpoint and a consumer at the sender's line", async () => {
+    const shop = materializeShop(s.realDir("cfv-vr-shop-"));
+    // The worker repo is not registered: only the web and the API repo can be read.
+    const repos = (["web", "api"] as const).map(
+      (key): RepoCodeState => ({ repoKey: key, displayName: key, copyPath: shop[key], baseCopyPath: shop[key], usedTempWorktree: false, commit: "c", branch: "main", targetBranch: null, dirty: false }),
+    );
+    const lineOf = (repo: "web" | "api", path: string, needle: string): number => {
+      const i = readFileSync(join(shop[repo], path), "utf8").split("\n").findIndex((l) => l.includes(needle));
+      expect([needle, i >= 0]).toEqual([needle, true]);
+      return i + 1;
+    };
+    const [CHECKOUT, ORDERS, SERVICE, AUTH, RATE] = ["src/pages/checkout.tsx", "src/routes/orders.ts", "src/orders/service.ts", "src/middleware/auth.ts", "src/middleware/rateLimit.ts"];
+    const at = (ref: string, repo: "web" | "api", kind: NonNullable<Step["node"]>["kind"], locator: string, path: string, needle: string, more = 0, extra: Partial<Step> = {}): Step => {
+      const lineStart = lineOf(repo, path, needle);
+      return { ref, node: { repo, kind, locator, name: ref, path, lineStart, lineEnd: lineStart + more, inputs: [], outputs: [] }, ...extra };
+    };
+    const evidence = (repo: "web" | "api", path: string, needle: string) => [{ repo, path, line: lineOf(repo, path, needle) }];
+    const f: Flow = {
+      title: "결제 요청",
+      sessionTaskIndex: 1,
+      steps: [
+        at("screen", "web", "screen", "screen:/checkout", CHECKOUT, "export default function CheckoutPage", 9),
+        at("sendWeb", "web", "send", `send:http:POST /orders/{orderId}/pay@${CHECKOUT}#submitPayment`, CHECKOUT, "async function submitPayment", 3),
+        at("epPay", "api", "endpoint", "POST /orders/:id/pay", ORDERS, "router.post('/:id/pay'", 3),
+        { ref: "filters", group: { name: "필터", ownerRef: "epPay" } },
+        at("requireUser", "api", "filter", `${AUTH}#requireUser`, AUTH, "export function requireUser", 0, { child: { groupRef: "filters", order: 0 } }),
+        at("rateLimit", "api", "filter", `${RATE}#rateLimit`, RATE, "export function rateLimit", 0, { child: { groupRef: "filters", order: 1 } }),
+        at("orderPay", "api", "function", `${SERVICE}#OrderService.pay`, SERVICE, "async pay(", 2),
+        at("sendPay", "api", "send", `send:action:paymentRequested@${SERVICE}#OrderService.pay`, SERVICE, "action: 'paymentRequested'"),
+        at("consumer", "api", "queue_action", "action:paymentRequested", SERVICE, "action: 'paymentRequested'"),
+      ],
+      links: [
+        { from: "screen", to: "sendWeb", kind: "call", evidence: evidence("web", CHECKOUT, "submitPayment(orderId)") },
+        { from: "sendWeb", to: "epPay", kind: "boundary", evidence: evidence("web", CHECKOUT, "method: 'POST'"), linkKey: { type: "http", value: "POST /orders/:id/pay" } },
+        // The filters and the handler body as one chain instead of links from the endpoint.
+        { from: "epPay", to: "requireUser", kind: "register", evidence: evidence("api", ORDERS, "router.post('/:id/pay'") },
+        { from: "requireUser", to: "rateLimit", kind: "call", evidence: evidence("api", ORDERS, "router.post('/:id/pay'") },
+        { from: "rateLimit", to: "orderPay", kind: "call", evidence: evidence("api", ORDERS, "orderService.pay(") },
+        { from: "orderPay", to: "sendPay", kind: "contain", evidence: [] },
+        { from: "sendPay", to: "consumer", kind: "boundary", evidence: evidence("api", SERVICE, "action: 'paymentRequested'"), linkKey: { type: "action", value: "paymentRequested" } },
+      ],
+      entries: [{ step: "epPay", basis: "error_request" }],
+      debug: { symptom: { source: "log", errorType: "Error", message: "m", requestPath: "POST /orders/42/pay" }, errorStep: "epPay", causes: [] },
+    };
+    const sess = session();
+    const out = await run([f], repos, sess);
+    const { graph, verdicts } = stored(out, sess);
+    const refOf = new Map(graph.steps.map((st) => [st.id, st.ref]));
+
+    // Every place exists in the code; what is wrong is how the steps are connected.
+    expect(graph.steps.filter((st) => st.node?.verdict.confirmed === false)).toEqual([]);
+    const reasons = graph.links.flatMap((l) => (l.verdict.confirmed ? [] : [`${refOf.get(l.fromStepId)}>${refOf.get(l.toStepId)}: ${l.verdict.reason}`]));
+    expect(reasons.sort()).toEqual(["rateLimit>orderPay: evidence_outside_from", "sendPay>consumer: not_in_registration"]);
+
+    // The unconfirmed steps and the ratio, over the whole flow because no entry is the main path.
+    const unconfirmed = Object.entries(verdicts.stepVerdicts).flatMap(([id, v]) => (v ? [] : [refOf.get(Number(id))]));
+    expect(unconfirmed.sort()).toEqual(["consumer", "filters", "orderPay", "rateLimit"]);
+    expect([verdicts.scope, verdicts.confirmedSteps, verdicts.countedSteps]).toEqual(["all", 5, 8]);
+
+    // The entry moved from the endpoint to the first step, without the basis that was written on the endpoint.
+    expect(graph.entries.map((e) => ({ ...e, stepId: refOf.get(e.stepId) }))).toEqual([{ stepId: "screen", role: "other", basis: "none", basisActivitySeq: null, basisVerdict: null }]);
+    expect(out.warnings).toEqual([
+      "하위 단계로 들어오는 연결 1개를 지웠습니다.",
+      "진입 경로 1개를 지웠습니다.",
+      "진입 경로 1개를 만들었습니다.",
+      "어느 진입 경로에서도 도달하지 않는 단계가 3개 있습니다.",
+    ]);
   });
 });
