@@ -156,6 +156,24 @@ describe("migration 4", () => {
   });
 });
 
+describe("foreign key indexes", () => {
+  it("R122: every foreign key column of the map and flow tables leads some index or primary key", () => {
+    const { db } = setup();
+    const missing: string[] = [];
+    for (const t of MAP_TABLES) {
+      const leads = new Set<string>();
+      const pk = (db.prepare(`PRAGMA table_info(${t})`).all() as { name: string; pk: number }[]).filter((c) => c.pk > 0).sort((a, b) => a.pk - b.pk);
+      if (pk[0]) leads.add(pk[0].name);
+      for (const ix of db.prepare(`PRAGMA index_list(${t})`).all() as { name: string }[]) {
+        const first = (db.prepare(`PRAGMA index_info(${ix.name})`).all() as { seqno: number; name: string }[]).find((c) => c.seqno === 0);
+        if (first) leads.add(first.name);
+      }
+      for (const fk of db.prepare(`PRAGMA foreign_key_list(${t})`).all() as { from: string }[]) if (!leads.has(fk.from)) missing.push(`${t}.${fk.from}`);
+    }
+    expect(missing).toEqual([]);
+  });
+});
+
 describe("saveVerifiedRun", () => {
   it("R122: completes the run, marks it verified and appends the warnings after the existing ones", () => {
     const { db, workspaceId } = setup();
@@ -406,6 +424,55 @@ describe("loadFlowGraph", () => {
       return q;
     };
     expect(countQueries(3)).toBe(countQueries(30));
+  });
+});
+
+describe("sharing", () => {
+  it("R123: nodes and links shared by steps and by flows of one run are stored once and every flow loads back whole", () => {
+    const { db, workspaceId } = setup();
+    addRun(db, workspaceId, "r1");
+    const run = simpleRun(0, [node("a"), node("b")]);
+    run.links = [{ fromKey: "a", toKey: "b", kind: "call", evidence: null, claimedLine: null, linkKey: null, verdict: OK }];
+    const step = (ref: string, nodeKey: string) => ({ ref, nodeKey, group: null, child: null, isError: false });
+    run.flows = [
+      {
+        index: 0,
+        title: "f0",
+        sessionTaskIndex: null,
+        steps: [step("p1", "a"), step("p2", "b"), step("q1", "a"), step("q2", "b")],
+        links: [
+          { fromRef: "p1", toRef: "p2", linkIdx: 0 },
+          { fromRef: "q1", toRef: "q2", linkIdx: 0 },
+        ],
+        entries: [],
+        debug: null,
+      },
+      { index: 1, title: "f1", sessionTaskIndex: null, steps: [step("x1", "a"), step("x2", "b")], links: [{ fromRef: "x1", toRef: "x2", linkIdx: 0 }], entries: [], debug: null },
+    ];
+    save(db, workspaceId, "r1", run);
+    expect([count(db, "map_nodes"), count(db, "node_observations"), count(db, "map_links"), count(db, "link_observations")]).toEqual([2, 2, 1, 1]);
+    const [f0, f1] = listFlowsByRun(db, "r1").map((i) => loadFlowGraph(db, i.id)!);
+    expect(f0!.steps.map((st) => [st.ref, st.node!.key])).toEqual([["p1", "a"], ["p2", "b"], ["q1", "a"], ["q2", "b"]]);
+    expect(f0!.links).toHaveLength(2);
+    expect(f1!.steps.map((st) => st.ref)).toEqual(["x1", "x2"]);
+    expect(f1!.links).toHaveLength(1);
+    expect(f1!.links[0]).toMatchObject({ kind: "call", verdict: OK });
+  });
+});
+
+describe("loadFlowGraph missing observations", () => {
+  it("R125: a node step or link without an observation for the flow's run throws", () => {
+    const { db, workspaceId } = setup();
+    addRun(db, workspaceId, "r1");
+    const run = simpleRun(1, [node("a"), node("b")]);
+    run.links = [{ fromKey: "a", toKey: "b", kind: "call", evidence: null, claimedLine: null, linkKey: null, verdict: OK }];
+    run.flows[0]!.links = [{ fromRef: "s0", toRef: "s1", linkIdx: 0 }];
+    save(db, workspaceId, "r1", run);
+    const id = listFlowsByRun(db, "r1")[0]!.id;
+    db.exec("DELETE FROM link_observations");
+    expect(() => loadFlowGraph(db, id)).toThrow(/link observation/);
+    db.exec("DELETE FROM node_observations");
+    expect(() => loadFlowGraph(db, id)).toThrow(/node observation/);
   });
 });
 

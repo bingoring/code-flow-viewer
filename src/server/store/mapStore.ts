@@ -128,7 +128,11 @@ ON CONFLICT (workspace_id, from_node_id, to_node_id, kind) DO UPDATE SET kind = 
     if (writeRunCompletion(db, runId, args.complete, { verified: true, appendWarnings: v.warnings }) !== 1) throw new Error(`analysis run not found: ${runId}`);
     db.exec("COMMIT");
   } catch (e) {
-    db.exec("ROLLBACK");
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // keep the original error; a failed rollback must not replace it
+    }
     throw e;
   }
 }
@@ -194,7 +198,7 @@ JOIN map_links ml ON ml.id = fl.map_link_id
 LEFT JOIN link_observations lo ON lo.link_id = fl.map_link_id AND lo.run_id = ?
 WHERE fl.flow_id = ? ORDER BY fl.rowid`,
     )
-    .all(f.run_id, flowId) as { from_step_id: number; to_step_id: number; kind: string; evidence_json: string | null; link_key_json: string | null; verdict: string; reason: string | null }[];
+    .all(f.run_id, flowId) as { from_step_id: number; to_step_id: number; kind: string; evidence_json: string | null; link_key_json: string | null; verdict: string | null; reason: string | null }[];
 
   const entryRows = db
     .prepare(`SELECT step_id, role, basis, basis_activity_seq, basis_verdict FROM flow_entries WHERE flow_id = ? ORDER BY id`)
@@ -216,22 +220,23 @@ WHERE m.flow_id = ? ORDER BY m.rowid`,
   const seen = new Set(activityRows.filter((a) => a.verdict === "match" && a.step_id !== null).map((a) => a.step_id));
 
   const steps: FlowGraphStep[] = stepRows.map((r) => {
+    if (r.node_key !== null && r.verdict === null) throw new Error(`no node observation for step ${r.id} in run ${f.run_id}`);
     const node: FlowGraphNode | null =
       r.node_key === null
         ? null
         : {
             key: r.node_key,
-            repoKey: r.node_repo_key!,
+            repoKey: r.node_repo_key as string,
             kind: r.kind as FlowGraphNode["kind"],
-            locator: r.locator!,
-            name: r.name!,
-            path: r.path!,
-            lineStart: r.line_start!,
-            lineEnd: r.line_end!,
+            locator: r.locator as string,
+            name: r.name as string,
+            path: r.path as string,
+            lineStart: r.line_start as number,
+            lineEnd: r.line_end as number,
             registrationEnd: r.registration_end,
-            inputs: JSON.parse(r.inputs_json!) as string[],
-            outputs: JSON.parse(r.outputs_json!) as string[],
-            verdict: fromColumns(r.verdict!, r.reason),
+            inputs: JSON.parse(r.inputs_json as string) as string[],
+            outputs: JSON.parse(r.outputs_json as string) as string[],
+            verdict: fromColumns(r.verdict as string, r.reason),
           };
     return {
       id: r.id,
@@ -244,14 +249,17 @@ WHERE m.flow_id = ? ORDER BY m.rowid`,
     };
   });
 
-  const links: FlowGraphLink[] = linkRows.map((r) => ({
+  const links: FlowGraphLink[] = linkRows.map((r) => {
+    if (r.verdict === null) throw new Error(`no link observation for step link ${r.from_step_id}->${r.to_step_id} in run ${f.run_id}`);
+    return {
     fromStepId: r.from_step_id,
     toStepId: r.to_step_id,
     kind: r.kind as FlowGraphLink["kind"],
     evidence: r.evidence_json === null ? null : (JSON.parse(r.evidence_json) as FlowGraphLink["evidence"]),
     linkKey: r.link_key_json === null ? null : (JSON.parse(r.link_key_json) as LinkKey),
     verdict: fromColumns(r.verdict, r.reason),
-  }));
+    };
+  });
 
   return {
     id: f.id,
