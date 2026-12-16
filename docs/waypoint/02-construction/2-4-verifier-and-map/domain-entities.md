@@ -170,7 +170,12 @@ CREATE TABLE activity_mappings (
   verdict TEXT CHECK (verdict IN ('match','guess')), PRIMARY KEY (flow_id, seq)) STRICT;
 CREATE TABLE file_states (
   run_id TEXT NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE, repo_key TEXT NOT NULL, path TEXT NOT NULL,
-  blob_sha1 TEXT, PRIMARY KEY (run_id, repo_key, path)) STRICT;
+  state TEXT NOT NULL CHECK (state IN ('ok','missing','unreadable')), blob_sha1 TEXT, -- R112: 8 MiB 초과는 해시가 있어도 ok
+  PRIMARY KEY (run_id, repo_key, path)) STRICT;
+CREATE INDEX flows_by_run ON flows (run_id);
+CREATE INDEX flow_links_by_flow ON flow_links (flow_id);
+CREATE INDEX flow_entries_by_flow ON flow_entries (flow_id);
+CREATE INDEX debug_causes_by_flow ON debug_causes (flow_id);
 ALTER TABLE analysis_runs ADD COLUMN verified INTEGER NOT NULL DEFAULT 0;
 ```
 
@@ -183,7 +188,7 @@ ALTER TABLE analysis_runs ADD COLUMN verified INTEGER NOT NULL DEFAULT 0;
 ```ts
 export type AnalysisRunStatus = "queued" | "reading_session" | "preparing_code" | "analyzing" | "verifying"
   | "completed" | "failed" | "cancelled";
-// AnalysisRunSummary에 verified: boolean 추가(R124)
+// AnalysisRunSummary에 verified: boolean 추가(R124, 작업 9)
 
 export interface FlowListItem { id: number; runId: string; sessionId: string; title: string;
   sessionTaskIndex: number | null; status: "latest" | "superseded"; stepCount: number;
@@ -217,7 +222,7 @@ export interface CodeStatusResponse { comparedWithDefault: boolean; files: CodeS
 
 ```ts
 export interface StepVerdicts {
-  scope: "main" | "all";                      // 주 경로가 있으면 main
+  scope: "main" | "all" | "entry";            // 주 경로가 있으면 main, 없으면 all, entryStepId를 주면 entry
   stepVerdicts: Record<number, boolean>;     // 계산 범위의 단계 id → 확인됨(묶음 단계 포함)
   confirmedSteps: number; countedSteps: number; // 확인 비율의 분자·분모(묶음 자체는 빼고 하위 단계는 넣음)
 }

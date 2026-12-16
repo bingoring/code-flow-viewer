@@ -120,6 +120,23 @@ stage: 2-4-verifier-and-map
 | 계획 1차(2241dd0) | 21 | LOW | 편집이 아닌 작업의 대상 경로를 정규화하지 않는다 | 수정: R120 | 638798f |
 | 계획 1차(2241dd0) | 22 | LOW | blob 해시 대조 테스트가 git 필터에 흔들릴 수 있다 | 수정: `--no-filters`와 격리한 git 설정(작업 4) | 638798f |
 | 계획 1차(2241dd0) | 23 | NIT | 저장 실패 문구, `verifying` 시점, `@`·`#` 나누기, 공백 이름 테스트가 서로 어긋난다 | 수정: R122 문구, R124, R107, 작업 1 테스트 | 638798f |
+| 계획 2차(1920f3e) | 1 | HIGH | 매개변수로 끝나는 GET 송신은 찾을 문자열이 0개가 되어 근거 없이 확인됨이 된다 | 수정: 앞쪽 정적 조각을 대신 찾고, 빈 목록은 `string_missing`(R114), 남는 위험에 적음 | COMMIT |
+| 계획 2차(1920f3e) | 2 | MEDIUM | `file_states` DDL에 `state` 칸이 없다(1차 11번 처리 누락) | 수정: `state` 칸 추가. 1차 반영 스크립트의 치환 순서 문제로 빠졌던 것 | COMMIT |
+| 계획 2차(1920f3e) | 3 | MEDIUM | 작업 1에서 `verified` 필수 칸을 더하면 기존 코드가 타입 오류로 검사를 깬다 | 수정: `verified` 타입 추가를 작업 9로 옮김 | COMMIT |
+| 계획 2차(1920f3e) | 4 | MEDIUM | 제네릭 인자 예제가 한 줄이라 R115 테스트 기대와 맞지 않는다 | 수정: 예제를 세 줄 모양으로 바꿈(작업 5) | COMMIT |
+| 계획 2차(1920f3e) | 5 | MEDIUM | `.use` 경로를 마운트 접두어가 든 전체 경로와 비교하고, 앞부분 단위와 파일 일치 조건이 없고, 예제 줄이 빠졌다 | 수정: 등록 문장의 경로 리터럴과 조각 단위로 비교, 두 갈래 모두 (레포, 파일) 일치(R118), 예제 줄과 마운트 추가 | COMMIT |
+| 계획 2차(1920f3e) | 6 | MEDIUM | R118 판정 순서와 조건별 실패 코드, 도착이 확인 안 됨일 때 받는 쪽 판정이 없다 | 수정: R118 ①~⑦ 순서와 코드 | COMMIT |
+| 계획 2차(1920f3e) | 7 | MEDIUM | 실행 하나로는 `requireAdmin` 세 경우를 낼 수 없는데 R128이 통합 테스트에서 확인한다고 한다 | 수정: 통합 테스트는 한 경우와 번지지 않음, 세 경우는 작업 6(R128) | COMMIT |
+| 계획 2차(1920f3e) | 8 | LOW | `verifyRun` 인자가 문서마다 다르고 `sanitizeFlows` 결과를 넘길 자리가 없다 | 수정: `verifyRun`이 sanitize를 부르고 reader를 만든다(W1, 작업 9) | COMMIT |
+| 계획 2차(1920f3e) | 9 | LOW | 없는 타입 이름(`SessionSnapshot`, `AnalysisOutput`), `SUMMARY_COLUMNS` 위치, `repoCopies` 모양이 틀리다 | 수정: `SessionRead`, `MergedAnalysisOutput`, `analysisStore.ts`, `RepoCopy[]` | COMMIT |
+| 계획 2차(1920f3e) | 10 | LOW | 「시작점 등록 문장 안 근거는 범위 밖」 테스트를 `orders.ts`로 만들면 허용 범위 때문에 통과한다 | 수정: `OrderService.cancel`과 claimed 10·16으로 기대값을 적음(작업 6) | COMMIT |
+| 계획 2차(1920f3e) | 11 | LOW | 매개변수 뒤 정적 조각이 여러 개일 때가 정해지지 않았다 | 수정: 뒤 정적 조각 전부(R114) | COMMIT |
+| 계획 2차(1920f3e) | 12 | LOW | 파일 기반 라우팅에서 비교할 라우트 조각이 정해지지 않았다 | 수정: 조각 단위 비교와 매개변수 대응(R116) | COMMIT |
+| 계획 2차(1920f3e) | 13 | LOW | 정규화가 노드 키에만 적용되고, 호출·경계 근거 파일 비교에 레포 키가 빠졌다 | 수정: 판정 비교도 정규화한 값(R107), (레포, 파일) 비교(R118) | COMMIT |
+| 계획 2차(1920f3e) | 14 | LOW | 같은 단계를 가리키는 진입 경로 둘은 서로의 도달 집합을 빼서 둘 다 탈락한다 | 수정: 단계마다 진입 경로 하나(R110 ④) | COMMIT |
+| 계획 2차(1920f3e) | 15 | LOW | `flow_links`, `flow_entries`, `debug_causes`에 `flow_id` 색인이 없다 | 수정: 색인 4개 추가(2와 같은 원인) | COMMIT |
+| 계획 2차(1920f3e) | 16 | NIT | 인덱스의 「작업 1~10」과 편차 로그 번호 순서 | 수정 | COMMIT |
+| 계획 2차(1920f3e) | 17 | NIT | `entryStepId`를 줄 때의 `scope` 값이 없다 | 수정: `scope: "entry"` | COMMIT |
 
 ## 검토 게이트 (Human Gate)
 

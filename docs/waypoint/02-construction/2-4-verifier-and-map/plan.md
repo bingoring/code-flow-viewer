@@ -33,13 +33,13 @@
 
 **Files:**
 - Create: `src/shared/verdicts.ts`, `src/shared/locator.ts`, `src/server/verify/types.ts`
-- Modify: `src/shared/api.ts`(`verifying`, `verified`, `FlowListItem`, `FlowGraph*`, `CodeStatus*`, `StepVerdicts` 타입만), `src/server/analysis/prompts.ts`
+- Modify: `src/shared/api.ts`(`verifying`, `FlowListItem`, `FlowGraph*`, `CodeStatus*`, `StepVerdicts` 타입만. `AnalysisRunSummary.verified`는 작업 9에서 더한다), `src/server/analysis/prompts.ts`
 - Test: `test/shared/locator.test.ts`, `test/shared/verdicts.test.ts`, 기존 프롬프트 테스트
 
 **Interfaces:** Produces domain-entities §2.1(`REASON_CODES` 15개, `REASON_LABELS`, `Verdict`), §2.2(`parseLocator`, `normalizeLocator`, `nodeKey`, `lastName`, `Needle`, `registrationStrings`, `containsNeedle`), §2.3(`VerifiedRun`과 하위 타입), §2.5·§2.6의 타입. 함수 본문이 없는 타입은 이 작업에서 모두 정의해 뒤 작업이 바로 쓴다.
 
 - [ ] R107 테스트: 종류마다 맞는 예(domain-model §5.1 표의 예 전부, 소문자 메서드, `send:http:GET /users/@me@src/a.ts#f`처럼 연결 고리에 `@`가 있는 예, 보내기 심볼 자리의 `POST /orders/:id/pay`)와 틀린 예(접두어 없음, `#` 없음, 공백 섞인 화면 이름, 절대 경로 파일 자리, `..` 파일 자리, 대상이 `db:`/`http:`가 아님). `normalizeLocator("endpoint", " post  /x ")`는 `"POST /x"`이고 노드 키가 같다.
-- [ ] R114 테스트: `POST /orders/:id/pay` → `post`(method), `/pay`(path). `DELETE /orders/:id` → `delete`만. `GET /health` → `get`, `/health`. `GET /users/[id]/posts` → `get`, `/posts`. 액션·소켓·예약은 이름 하나. `side: "send"`이고 GET이면 메서드가 빠진다.
+- [ ] R114 테스트: `POST /orders/:id/pay` → `post`(method), `/pay`(path). `DELETE /orders/:id` → `delete`만. `GET /health` → `get`, `/health`. `GET /users/[id]/posts` → `get`, `/posts`. 액션·소켓·예약은 이름 하나. `/orders/:id/items/details` → `/items/details`. `side: "send"`이고 GET이면 메서드가 빠지고, `GET /orders/:id`의 보내는 쪽은 `/orders`, `GET /:id`의 보내는 쪽은 빈 목록이다.
 - [ ] R113 테스트(`containsNeedle`): 이름 `pay`는 `payment`, `repay`에 맞지 않고 `.pay(`에 맞는다. 메서드 `get`은 `/budget`, `target`에 맞지 않고 `router.get(`, `GET`에 맞는다. 경로 `/pay`는 `/payment`, `/pay-later`에 맞지 않고 `'/:id/pay'`에 맞는다.
 - [ ] R106 테스트: `buildFlowPrompt` 결과에 §5.1 예 9개, 연결 근거 수, `linkKey` 필수와 연결 고리 일치, 테스트 코드 제외, 서버 액션 규칙, 이름 있는 핸들러 규칙, 위치자 파일 = `path` 문장이 있고 `ANALYZER_VERSION === "2.4.0-v1"`이다.
 - [ ] 구현하고 `sh scripts/check` 뒤 커밋한다.
@@ -91,9 +91,9 @@
 
 **Interfaces:** Consumes Task 1, 4. Produces `findRegistrationEnd(lines, lineStart, lineEnd): number`(business-logic-model §2.1), `verifyNode(step, reader, pathIssues): Promise<{ verdict: Verdict; registrationEnd: number | null }>`.
 
-- [ ] 예제 보강: `reports.ts`에 두 번째 라우터 변수(`reportsRouter`와 `const r = reportsRouter`), 경로 인자가 있는 `r.use('/daily', requireAdmin)`, 여러 줄 등록 문장(`r.get(\n  '/daily/:day',\n  async (req, res) => {`), 제네릭 인자가 있는 등록(`r.post<{ id: string }>('/:id/export', async (req, res) => {`)을 둔다. `reports/repo.ts`에 `class ReportRepo { find() { ... db.query('SELECT * FROM daily_reports') } }`를 둔다. 기존 §12 노드·연결의 줄 번호를 바꾸지 않는다. 다른 레포·스테이지 테스트가 예제 파일 목록에 기대는지 `grep -rln materializeShop test`로 확인하고 필요하면 함께 고친다.
-- [ ] R115 테스트: 한 줄 등록 문장, 여러 줄 등록 문장(3줄), 제네릭 인자 등록(첫 줄에서 끝나지 않음), 5줄 상한, 범위가 한 줄인 워커 액션 표 항목, 시작점이 아닌 노드는 `null`.
-- [ ] R116 테스트(`examples/shop`): `POST /orders/:id/pay`, `DELETE /orders/:id`, `action:paymentRequested`(액션 표 줄), `requireUser` 첫 줄, `OrderService.pay`, 보내기 노드(액션; http `POST /orders/:id/pay`는 `checkout.tsx`의 `fetch` 줄), `PaymentGateway.charge@http:…`, `ReportRepo.find@db:daily_reports`(같은 줄이 아니어도 됨)와 `@db:orders`(실패), 라우트 화면 `screen:/checkout` ↔ `src/pages/checkout.tsx`, 컴포넌트 화면 `screen:CheckoutPage`, 위치자 파일과 `node.path`가 다름 → `locator_invalid`, 나머지 실패 코드(`path_outside_copy`, `file_missing`, `file_unreadable`, `line_out_of_range`, `not_in_registration`, `symbol_missing`).
+- [ ] 예제 보강: `reports.ts`에 두 번째 라우터 변수(`reportsRouter`와 `const r = reportsRouter`), 경로 인자가 있는 `r.use('/daily', requireAdmin)`, 여러 줄 등록 문장(`r.get(` / `'/daily/:day',` / `async (req, res) => {` 세 줄), 제네릭 인자가 있는 여러 줄 등록(`r.post<{ id: string }>(` / `'/:id/export',` / `async (req, res) => {` 세 줄), 다른 라우터 변수의 `.use` 줄(`reportsRouter.use(requireUser)` 뒤의 `r.get(`), `app.ts`에 `app.use('/reports', reportsRouter)` 마운트를 둔다. `reports/repo.ts`에 `class ReportRepo { find() { ... db.query('SELECT * FROM daily_reports') } }`를 둔다. 기존 §12 노드·연결의 줄 번호를 바꾸지 않는다. 다른 레포·스테이지 테스트가 예제 파일 목록에 기대는지 `grep -rln materializeShop test`로 확인하고 필요하면 함께 고친다.
+- [ ] R115 테스트: 한 줄 등록 문장, 여러 줄 등록 문장(3줄), 제네릭 인자 등록(3줄 모양에서 첫 줄 `r.post<{ id: string }>(`에서 끝나지 않음), 5줄 상한, 범위가 한 줄인 워커 액션 표 항목, 시작점이 아닌 노드는 `null`.
+- [ ] R116 테스트(`examples/shop`): `POST /orders/:id/pay`, `DELETE /orders/:id`, `action:paymentRequested`(액션 표 줄), `requireUser` 첫 줄, `OrderService.pay`, 보내기 노드(액션; http `POST /orders/:id/pay`는 `checkout.tsx`의 `fetch` 줄), `PaymentGateway.charge@http:…`, `ReportRepo.find@db:daily_reports`(같은 줄이 아니어도 됨)와 `@db:orders`(실패), 라우트 화면 `screen:/checkout` ↔ `src/pages/checkout.tsx`(파일 기반 라우팅, 조각 비교), `screen:/checkout/extra`는 실패, 컴포넌트 화면 `screen:CheckoutPage`, 위치자 파일과 `node.path`가 다름 → `locator_invalid`, 나머지 실패 코드(`path_outside_copy`, `file_missing`, `file_unreadable`, `line_out_of_range`, `not_in_registration`, `symbol_missing`).
 - [ ] 구현하고 커밋한다.
 
 ### Task 6: 연결 판정
@@ -105,7 +105,7 @@
 **Interfaces:** Consumes Task 5의 노드 판정과 `registrationEnd`. Produces `findNearLine(lines, claimed, placeOk: (j) => boolean, textAt: (j) => string, needles: Needle[]): { line: number } | { fail: "place" | "string" }`(business-logic-model §2.2), `verifyLink(link, from: VerifiedNode, to: VerifiedNode, reader): Promise<{ verdict: Verdict; evidence: { repoKey; path; line } | null; claimedLine: number | null }>`.
 
 - [ ] R117 테스트: 거리 0·1·2 통과, 거리 3 실패, 같은 거리면 앞 줄, 자리 조건을 지키는 후보가 없으면 자리 실패 코드, 있는데 문자열이 없으면 `string_missing`.
-- [ ] R118 테스트(`examples/shop`, R118 연결 종류 표의 행마다): 호출(→함수 정상, →보내기는 심볼 이름 `submitPayment`로 `checkout.tsx`의 버튼 줄이 통과, 출발 확인 안 됨, 다른 파일, 시작점 등록 문장 안 근거는 범위 밖), 필터 등록(등록 문장 문장 단위, `router.use(requireAdmin)` 앞 줄, `r.use('/daily', requireAdmin)` 경로 일치와 불일치, 다른 라우터 변수, 다른 파일), 핸들러 등록(`action:paymentRequested` → `handlePaymentRequested` 정상, 이름 없음), 포함(정상, 다른 파일, 심볼 자리 다름, 범위 밖), 경계(액션·http 정상, `linkKey` 없음, `linkKey`와 보내기 위치자 연결 고리 다름, 도착 종류가 맞지 않음, 받는 쪽 등록 문장에 없음), `link_kind_mismatch`(포함인데 도착이 보내기 아님 등 표의 노드 종류 조건마다 하나), 근거 없음과 근거 둘 이상, 보내는 쪽 GET 예외.
+- [ ] R118 테스트(`examples/shop`, R118 연결 종류 표의 행마다): 호출(→함수 정상, →보내기는 심볼 이름 `submitPayment`로 `checkout.tsx`의 버튼 줄이 통과, 출발 확인 안 됨, 다른 파일, `POST /orders/:id/pay` → `OrderService.cancel`에 claimed 10을 주면 후보 11·12에 `cancel`이 없어 `string_missing`, claimed 16이면 후보가 모두 범위 밖이라 `evidence_outside_from`), 필터 등록(등록 문장 문장 단위, `router.use(requireAdmin)` 앞 줄, `r.use('/daily', requireAdmin)`과 `GET /reports/daily/:day`의 등록 문장 경로 `/daily/:day` 일치, `/:id/export`와 불일치, `reportsRouter.use(` 다른 라우터 변수, 다른 파일의 같은 줄 번호), 핸들러 등록(`action:paymentRequested` → `handlePaymentRequested` 정상, 이름 없음), 포함(정상, 다른 파일, 심볼 자리 다름, 범위 밖), 경계(액션·http 정상, `linkKey` 없음 `no_evidence`, `linkKey`와 보내기 위치자 연결 고리 다름 `not_in_registration`, `linkKey` 종류와 도착 종류가 맞지 않음 `link_kind_mismatch`, 대소문자만 다른 `http:post /x`는 같은 값, 도착이 확인 안 됨이거나 받는 쪽 등록 문장에 없음 `not_in_registration`, `GET /:id` 보내는 쪽은 `string_missing`), R118 판정 순서(근거 없고 출발도 확인 안 된 호출은 `no_evidence`), `link_kind_mismatch`(포함인데 도착이 보내기 아님 등 표의 노드 종류 조건마다 하나), 근거 없음과 근거 둘 이상, 보내는 쪽 GET 예외.
 - [ ] domain-model §12의 4(`requireAdmin` 세 경우: 등록 문장 `string_missing`, 다른 파일의 `.use(` `registration_misplaced`, 같은 파일 다른 라우트 줄 `registration_misplaced`)를 단위 테스트로 둔다.
 - [ ] 구현하고 커밋한다.
 
@@ -119,10 +119,10 @@
 **Interfaces:**
 - `verifyActivities(activities, flows, nodesByKey, repos): VerifiedActivity[]`(R120)
 - `verifyEntries(flow, linksByIdx, nodesByKey, activities, symptom, rejectedEntries): VerifiedFlow["entries"]`(R119)
-- `verifyCauses(flow, session: SessionSnapshot, repos: RepoCodeState[], reader): Promise<VerifiedFlow["debug"]>`(R121)
+- `verifyCauses(flow, session: SessionRead, repos: RepoCodeState[], reader): Promise<VerifiedFlow["debug"]>`(R121)
 - `mapFileEditToRepo(editPath, repos): { repoKey: string; repoPath: string } | null`(2-3 `inputs.ts`의 가장 긴 뿌리 규칙)
 
-- [ ] R119 테스트: 네 근거 각각 인정과 탈락, 고유 집합(공통 단계를 가리키는 근거는 탈락), 쿼리 문자열이 붙은 요청 경로, 우선순위로 주 경로 고르기, 같은 순위 둘이면 주 경로 없음, `rejectedEntries`의 진입은 탈락.
+- [ ] R119 테스트: 네 근거 각각 인정과 탈락, 같은 단계를 가리키는 진입 경로 둘은 작업 3에서 하나로 줄어 탈락하지 않음, 고유 집합(공통 단계를 가리키는 근거는 탈락), 쿼리 문자열이 붙은 요청 경로, 우선순위로 주 경로 고르기, 같은 순위 둘이면 주 경로 없음, `rejectedEntries`의 진입은 탈락.
 - [ ] R120 테스트: 셸 `sed -n` 입력에 파일 이름이 있음 → `match`, 줄 범위가 안 겹침 → `guess`, 다른 파일 → `guess`, 대상이 `./src/a.ts`나 사본 절대 경로여도 `match`, 묶음 단계 → `guess`, 흐름 밖 → NULL, 대상 `mentioned`.
 - [ ] R121 테스트: 상태 모양 정상·줄 범위 밖·경로 위반, 수정 전 모양을 `hunks`로 찾음(파일마다 하나인 `FileEdit`, 임시 worktree 실행이면 `baseCopyPath` 아래의 수정을 찾음), `hunks`가 null이거나 그 줄이 hunk에 없으면 `unresolved`와 `edit_not_found`.
 - [ ] 구현하고 커밋한다.
@@ -135,7 +135,7 @@
 - Test: `test/server/store/mapStore.test.ts`, `test/server/store.test.ts`(표 목록 단언 갱신)
 
 **Interfaces:** Consumes Task 1의 `VerifiedRun`, `FlowGraph`, Task 2의 `computeStepVerdicts`. Produces:
-- `type CompletePatch = { sessionSnapshot: SessionSnapshot; output: AnalysisOutput; finishedAt: string; durationMs: number }`(2-3 `completeAnalysisRun`의 patch와 같은 칸, 그 타입을 export해 재사용)
+- `type CompletePatch = { sessionSnapshot: SessionRead; output: unknown; finishedAt: string; durationMs: number }`(2-3 `completeAnalysisRun`의 세 번째 인자와 같은 모양, 그 타입을 이름 붙여 export하고 두 함수가 함께 쓴다)
 - `saveVerifiedRun(db, args: { runId: string; workspaceId: number; sessionId: string; verified: VerifiedRun; complete: CompletePatch }): void`(한 트랜잭션, W3)
 - `listFlowsByRun(db, runId): FlowListItem[]`, `listFlowsBySession(db, workspaceId, sessionId): FlowListItem[]`, `loadFlowGraph(db, flowId): FlowGraph | null`, `loadFlowFiles(db, flowId): { runId: string; files: FileStateRow[] } | null`
 
@@ -149,10 +149,10 @@
 
 **Files:**
 - Create: `src/server/verify/verifier.ts`
-- Modify: `src/server/analysis/runner.ts`, `src/server/http/analysisRoutes.ts`(`toSummary`, `SUMMARY_COLUMNS`에 `verified`)
+- Modify: `src/server/analysis/runner.ts`, `src/shared/api.ts`(`AnalysisRunSummary.verified`), `src/server/store/analysisStore.ts`(`SUMMARY_COLUMNS`, `listAnalysisRunSummaries`), `src/server/http/analysisRoutes.ts`(`toSummary`)
 - Test: `test/server/verify/verifier.test.ts`, `test/server/analysis/runner.test.ts`, `test/server/recovery.test.ts`, `test/server/http/analysisRoutes.test.ts`
 
-**Interfaces:** Produces `verifyRun(args: { flows; activities; session: SessionSnapshot; codeState: CodeState; repoCopies: Map<string, string>; signal: AbortSignal }): Promise<VerifiedRun>`(W2). `Outcome`의 `completed`에 `verified: VerifiedRun`을 더한다. 실행기 deps에 `beforeVerify?: () => Promise<void>`와 `saveVerifiedRun?: typeof saveVerifiedRun`(기본은 Task 8 함수)을 더한다.
+**Interfaces:** Produces `verifyRun(args: { output: MergedAnalysisOutput; session: SessionRead; repos: RepoCodeState[]; signal: AbortSignal }): Promise<VerifiedRun>`(W1 5단계: 안에서 `sanitizeFlows`를 부르고 `CodeReader`를 만든다. 사본 뿌리는 `repos`의 `copyPath`에서 만든다). `Outcome`의 `completed`에 `verified: VerifiedRun`을 더한다. 실행기 deps에 `beforeVerify?: () => Promise<void>`와 `saveVerifiedRun?: typeof saveVerifiedRun`(기본은 Task 8 함수)을 더한다.
 
 - [ ] R122 테스트(검증기): 같은 노드 키가 두 단계에 다른 위치로 나오면 노드 하나와 경고 하나, 같은 연결 키는 판정 한 번.
 - [ ] R124 테스트(실행기, 가짜 `claude`): 상태가 `verifying`을 거쳐 `completed`가 되고 지도 표에 행이 생기며 `verified: true`. `beforeVerify`에서 취소하면 `cancelled`이고 지도 표가 비어 있다. 임시 worktree 코드로 판정한 뒤 worktree가 지워진다.
@@ -179,7 +179,7 @@
 - Create: `test/integration/verifyShop.test.ts`
 - Modify: `docs/waypoint/domain-model.md` §5.3·§5.5·§5.6·§5.7·§12, `docs/waypoint/02-construction/2-4-verifier-and-map/index.md`
 
-- [ ] R128 통합 테스트: `materializeShop`으로 임시 레포를 만들고, 워커 사본의 `gateway-response.ts`에 세션의 수정(`parseGatewayResponse` 고침)을 실제로 적용한 뒤(커밋하지 않음, 코드 준비가 `session_copy`가 되게), 세션 빌더로 §12의 세션(에러 조회, `sed -n` 읽기, 그 수정의 `Edit`)을 만든다. 가짜 `claude` 시나리오 JSON(`fakeClaude.ts`의 `flows`, `batchActivities`)에 레포 키를 실행 때 채워 §12의 흐름을 낸다: 주 경로 `screen:/checkout` → (호출) 보내기 → (경계) `POST /orders/:id/pay` → … → `action:paymentRequested` → (핸들러 등록) `handlePaymentRequested` → (호출) `PaymentGateway.charge`, 구독 경로, 필터 묶음 `requireUser`·`rateLimit`·`requireAdmin`, 디버깅 경로. 분석 → 검증 → 지도 → 흐름 API → 코드 상태 API를 돌리고 §12의 1~6을 단언한다.
+- [ ] R128 통합 테스트: `materializeShop`으로 임시 레포를 만들고, 워커 사본의 `gateway-response.ts`에 세션의 수정(`parseGatewayResponse` 고침)을 실제로 적용한 뒤(커밋하지 않음, 코드 준비가 `session_copy`가 되게), 세션 빌더로 §12의 세션(에러 조회, `sed -n` 읽기, 그 수정의 `Edit`)을 만든다. 가짜 `claude` 시나리오 JSON(`fakeClaude.ts`의 `flows`, `batchActivities`)에 레포 키를 실행 때 채워 §12의 흐름을 낸다: 주 경로 `screen:/checkout` → (호출) 보내기 → (경계) `POST /orders/:id/pay` → … → `action:paymentRequested` → (핸들러 등록) `handlePaymentRequested` → (호출) `PaymentGateway.charge`, 구독 경로, 필터 묶음 `requireUser`·`rateLimit`·`requireAdmin`, 디버깅 경로. 분석 → 검증 → 지도 → 흐름 API → 코드 상태 API를 돌리고 §12의 1~6을 단언한다. `requireAdmin`은 한 경우(등록 문장 `string_missing`)만 내고 번지지 않음을 확인한다(세 경우는 작업 6).
 - [ ] domain-model §5.3·§5.5에서 「초안」을 떼고 R113~R118의 확정 내용(식별자 경계 찾기, 허용 범위 ±2줄, 등록 문장 끝, 정적 조각 규칙, 보내는 쪽 GET, 호출의 찾을 이름)을 반영한다. §5.6에 이유 코드 5개, §5.7에 business-rules §2의 남는 위험, §12에 핸들러 함수 단계를 더한다(계획 승인 뒤).
 - [ ] 실측(오너/실행 환경): 2-3 실측 3의 작은 세션을 다시 분석해 위치자 형식이 맞는 노드 수, 노드·연결 확인 수, 확인 비율을 집계만 스테이지 문서에 적는다.
 - [ ] `sh scripts/check` 뒤 커밋한다.

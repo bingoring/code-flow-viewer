@@ -17,12 +17,11 @@ updated: 2026-12-16
 2. `signal.aborted`면 취소한다.
 3. 상태를 `verifying`으로 바꾼다(`updateAnalysisPhase`).
 4. `deps.beforeVerify?.()`를 부른다(테스트 훅, 운영에서는 없음).
-5. `sanitizeFlows`(R108~R110)로 경로·순번·중복·모양을 정리한다. 경로 문제는 표시만 하고 지우지 않는다(판정 단계에서 `path_outside_copy`).
-6. `verifyRun({ flows, activities, session, codeState, repoCopies, reader })`가 `VerifiedRun`을 만든다(W2). 판정 사이마다 `signal.aborted`를 본다.
-7. `pipeline`은 `{ kind: "completed", sessionSnapshot, output, verified }`를 돌려준다. 임시 worktree는 아직 남아 있다.
-8. `execute`가 정리(프로세스 그룹, 임시 worktree, 실행 폴더)를 한다. 취소가 먼저 왔으면 `cancelled`를 쓰고 끝낸다(2-3 동작).
-9. 마지막 쓰기에서 `saveVerifiedRun`을 부른다. 이 함수가 한 트랜잭션 안에서 지도·흐름 표와 `completed` 칸(2-3 `completeAnalysisRun`과 같은 칸, `verified = 1`, 경고 덧붙임)을 모두 쓴다(R122, R123). 테스트는 `deps.saveVerifiedRun`을 바꿔 실패를 일으킨다.
-10. 저장이 실패하면 트랜잭션을 되돌리고 2-3의 마지막 쓰기 재시도대로 `failed(process_exit)`를 쓴다.
+5. `verifyRun({ output, session, repos, signal })`가 `VerifiedRun`을 만든다. `verifyRun`은 먼저 `sanitizeFlows`(R108~R110)로 경로·순번·중복·모양을 정리하고(경로 문제는 표시만 하고 지우지 않는다, 판정 단계에서 `path_outside_copy`), 그 결과(`pathIssues`, `rejectedEntries`, 경고)와 자기가 만든 `CodeReader`로 W2를 진행한다. 판정 사이마다 `signal.aborted`를 본다.
+6. `pipeline`은 `{ kind: "completed", sessionSnapshot, output, verified }`를 돌려준다. 임시 worktree는 아직 남아 있다.
+7. `execute`가 정리(프로세스 그룹, 임시 worktree, 실행 폴더)를 한다. 취소가 먼저 왔으면 `cancelled`를 쓰고 끝낸다(2-3 동작).
+8. 마지막 쓰기에서 `saveVerifiedRun`을 부른다. 이 함수가 한 트랜잭션 안에서 지도·흐름 표와 `completed` 칸(2-3 `completeAnalysisRun`과 같은 칸, `verified = 1`, 경고 덧붙임)을 모두 쓴다(R122, R123). 테스트는 `deps.saveVerifiedRun`을 바꿔 실패를 일으킨다.
+9. 저장이 실패하면 트랜잭션을 되돌리고 2-3의 마지막 쓰기 재시도대로 `failed(process_exit)`를 쓴다.
 
 ### W2. 검증 (`verifyRun`)
 
@@ -98,11 +97,11 @@ verdictIn(scope, entrySet):
   for group step whose owner in scope:
     kids = children of group in scope
     v[group] = kids nonempty && all v[kid]
-result = verdictIn(mainScope, main ? {main} : all entries)
+result = verdictIn(mainScope, main ? {main} : all entries); scope = main ? "main" : "all"
 if entryStepId given:
   other = verdictIn(scopeOf([entryStepId]), {entryStepId})
   for step in other: if step in mainScope: other[step] = result[step]
-  result = other
+  result = other; scope = "entry"
 counted = steps in scope except group steps; confirmed = counted with v = true
 ```
 
@@ -121,9 +120,9 @@ queued → reading_session → preparing_code → analyzing → verifying → co
 
 | 지점 | 2-4가 쓰는 것 | 2-4가 바꾸는 것 |
 |---|---|---|
-| 2-3 `runner.ts` | `pipeline`의 합친 출력, `PreparedCode.repoCopies`, 정리 순서, 마지막 쓰기 재시도 | `verifying` 단계, 테스트 훅(`beforeVerify`, `saveVerifiedRun`), 마지막 쓰기에서 저장 |
-| 2-3 `analysisStore.ts` | `completeAnalysisRun` 칸 | `verified` 칸 |
-| 2-3 `analysisRoutes.ts` | `toSummary`, `SUMMARY_COLUMNS` | `verified` 칸 |
+| 2-3 `runner.ts` | `pipeline`의 합친 출력(`MergedAnalysisOutput`), `PreparedCode.repoCopies`(`RepoCopy[]`), 정리 순서, 마지막 쓰기 재시도 | `verifying` 단계, 테스트 훅(`beforeVerify`, `saveVerifiedRun`), 마지막 쓰기에서 저장 |
+| 2-3 `analysisStore.ts` | `completeAnalysisRun` 칸, `SUMMARY_COLUMNS`, `listAnalysisRunSummaries` | `verified` 칸 |
+| 2-3 `analysisRoutes.ts` | `toSummary` | `verified` 칸 |
 | 2-3 `inputs.ts` | 파일 수정 → (레포 키, 레포 상대 경로) 계산 | 원인 줄 판정이 같은 함수를 쓰도록 꺼낸다 |
 | 2-3 `prompts.ts` | 흐름 프롬프트 | R106 문장, `ANALYZER_VERSION` |
 | 2-2 `realPathWithMissingTail`, `realPathOrSelf` | 경로 검사(R108) | 없음 |
