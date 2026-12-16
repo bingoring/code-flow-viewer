@@ -7,7 +7,7 @@ import { CodeReader } from "./codeReader";
 import { verifyEntries } from "./entries";
 import { verifyLink } from "./links";
 import { verifyNode } from "./nodes";
-import { sanitizeFlows, stripDot } from "./sanitize";
+import { sanitizeFlows, stripDot, type SanitizedFlow } from "./sanitize";
 import type { VerifiedFlow, VerifiedLink, VerifiedNode, VerifiedRun } from "./types";
 
 // W1 step 5 and W2 (R122, R124): judges the merged analyzer output against the run's code copies.
@@ -44,6 +44,7 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
   // W2 step 1: one verdict per node key, from the first step that has the key (R122).
   const nodes = new Map<string, VerifiedNode>();
   const otherPositions = new Map<string, Set<string>>();
+  const firstAt = new Map<string, string>(); // node key to "flows[i].steps[j]" of its first step
   const keyOfStep = new Map<string, string>(); // "flowIndex\0stepRef" to node key
   for (const [fi, flow] of flows.entries()) {
     for (const step of flow.steps) {
@@ -53,6 +54,7 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
       const key = nodeKey(n.repo, n.kind, n.locator);
       keyOfStep.set(`${fi}\0${step.ref}`, key);
       const first = nodes.get(key);
+      if (first === undefined) firstAt.set(key, `flows[${fi}].steps[${flow.steps.indexOf(step)}]`);
       if (first !== undefined) {
         if (position({ path, lineStart: n.lineStart, lineEnd: n.lineEnd }) !== position(first)) {
           const set = otherPositions.get(key) ?? new Set<string>();
@@ -80,7 +82,7 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
     }
   }
   for (const [key, set] of otherPositions) {
-    warnings.push(`verify: node ${JSON.stringify(key)} appears at ${set.size} other positions; used the first one`);
+    warnings.push(`같은 노드가 다른 위치 ${set.size}곳에도 나와 ${firstAt.get(key)}의 위치를 썼습니다.`);
   }
 
   // W2 step 2: one verdict per (from key, to key, kind), from the first link; every flow link points at that entry.
@@ -107,18 +109,33 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
     flowLinks.push(mine);
   }
 
+  // Steps 3 and 4 judge against what is stored: a repeated node key or link pair has the first occurrence's position and link key (R122).
+  const storedFlows: SanitizedFlow[] = flows.map((flow, fi) => ({
+    ...flow,
+    steps: flow.steps.map((st) => {
+      const key = keyOfStep.get(`${fi}\0${st.ref}`);
+      const vn = key === undefined ? undefined : nodes.get(key);
+      return st.node === undefined || vn === undefined ? st : { ...st, node: { ...st.node, locator: vn.locator, path: vn.path, lineStart: vn.lineStart, lineEnd: vn.lineEnd } };
+    }),
+    links: flow.links.map((l, li) => {
+      const { linkKey: _own, ...rest } = l;
+      const stored = links[flowLinks[fi]![li]!.linkIdx]!.linkKey;
+      return stored === null ? rest : { ...rest, linkKey: stored };
+    }),
+  }));
+
   // W2 step 3: activities.
   ensureLive(signal);
   const activities = verifyActivities({
     activities: sanitized.activities,
-    flows,
+    flows: storedFlows,
     sessionActivities: session.activities,
     repos: repos.map((r) => ({ repoKey: r.repoKey, copyPath: r.copyPath, baseCopyPath: r.baseCopyPath })),
   });
 
   // W2 steps 4 and 5: entries and cause lines, per flow.
   const outFlows: VerifiedFlow[] = [];
-  for (const [fi, flow] of flows.entries()) {
+  for (const [fi, flow] of storedFlows.entries()) {
     ensureLive(signal);
     const entries = verifyEntries({ flow, flowIndex: fi, activities, rejectedEntries });
     ensureLive(signal);

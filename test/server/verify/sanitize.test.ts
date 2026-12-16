@@ -136,7 +136,7 @@ describe("sanitizeFlows R108", () => {
     expect(r.pathIssues).toEqual(
       new Set([`app\0${abs}`, "app\0x/../y.ts", "app\0link/nope/z.ts", "app\0../e.ts", "app\0/etc/passwd"]),
     );
-    expect(r.warnings.some((w) => /stack file/.test(w))).toBe(true);
+    expect(r.warnings.some((w) => /스택 파일/.test(w))).toBe(true);
   });
 
   it("R108: a locator file slot that escapes through a symlink is a path issue, even when node.path is fine", async () => {
@@ -195,7 +195,7 @@ describe("sanitizeFlows R109", () => {
     expect(r.rejectedEntries).toEqual(new Set(["0\0a"]));
     expect(out.debug!.symptom.activitySeq).toBeUndefined();
     expect(out.debug!.causes[0]!.activitySeqs).toEqual([1, 3]);
-    expect(r.warnings).toContain("sanitize: removed 4 unknown activity seq references");
+    expect(r.warnings).toContain("없는 작업 순번 참조 4개를 지웠습니다.");
     expect(f.entries[0]!.basisActivitySeq).toBe(99);
   });
 
@@ -229,7 +229,7 @@ describe("sanitizeFlows R109", () => {
     const mk = (i: number) => flow({ sessionTaskIndex: i, steps: [node(`a${i}`)], entries: [{ step: `a${i}`, basis: "none" }] });
     const r = await sanitizeFlows([mk(1), mk(0), mk(9)], [], ctxOf(root));
     expect(r.flows.map((x) => x.sessionTaskIndex)).toEqual([1, null, null]);
-    expect(r.warnings).toContain("sanitize: reset 2 invalid session task indexes");
+    expect(r.warnings).toContain("맞지 않는 세션 지시 순번 2개를 비웠습니다.");
   });
 });
 
@@ -250,7 +250,7 @@ describe("sanitizeFlows R110", () => {
       ["call", 1],
       ["register", undefined],
     ]);
-    expect(r.warnings).toContain("sanitize: removed 1 duplicate links");
+    expect(r.warnings).toContain("중복된 연결 1개를 지웠습니다.");
   });
 
   it("R110: one mapping per (flow, activity), preferring the first with a step", async () => {
@@ -274,7 +274,7 @@ describe("sanitizeFlows R110", () => {
     expect(r.activities[0]!.mapping).toEqual([{ flow: 0, step: "a" }]);
     expect(r.activities[1]!.mapping).toEqual([{ flow: 0, step: null }]);
     expect(acts[0]!.mapping).toHaveLength(3);
-    expect(r.warnings).toContain("sanitize: removed 3 duplicate activity mappings");
+    expect(r.warnings).toContain("중복된 작업 대응 3개를 지웠습니다.");
   });
 
   it("R110: links into a child step keep only the owner's register link", async () => {
@@ -303,7 +303,7 @@ describe("sanitizeFlows R110", () => {
       "owner>c2:register",
       "c1>other:call",
     ]);
-    expect(r.warnings).toContain("sanitize: removed 3 links into child steps");
+    expect(r.warnings).toContain("하위 단계로 들어오는 연결 3개를 지웠습니다.");
   });
 
   it("R110: entries on steps with incoming links are removed; duplicate entries keep the first", async () => {
@@ -323,7 +323,7 @@ describe("sanitizeFlows R110", () => {
       { step: "a", basis: "stack" },
       { step: "c", basis: "none" },
     ]);
-    expect(r.warnings).toContain("sanitize: removed 2 entries");
+    expect(r.warnings).toContain("진입 경로 2개를 지웠습니다.");
   });
 
   it("R110: when no entries remain, a basis-none entry is made per node step without incoming links (child steps excluded)", async () => {
@@ -347,7 +347,7 @@ describe("sanitizeFlows R110", () => {
       { step: "a", basis: "none" },
       { step: "d", basis: "none" },
     ]);
-    expect(r.warnings).toContain("sanitize: added 2 entries");
+    expect(r.warnings).toContain("진입 경로 2개를 만들었습니다.");
   });
 
   it("R110: a clean flow gives no warnings", async () => {

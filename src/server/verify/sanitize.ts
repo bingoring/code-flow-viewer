@@ -237,16 +237,16 @@ export async function sanitizeFlows(flows: Flows, activities: Activities, ctx: S
 
   const warnings: string[] = [];
   const add = (n: number, text: string): void => {
-    if (n > 0) warnings.push(`sanitize: ${text.replace("#", String(n))}`);
+    if (n > 0) warnings.push(text.replace("#", String(n)));
   };
-  add(counts.stackFiles, "removed # stack files outside the copy");
-  add(counts.seqs, "removed # unknown activity seq references");
-  add(counts.taskIndexes, "reset # invalid session task indexes");
-  add(counts.dupLinks, "removed # duplicate links");
-  add(counts.dupMappings, "removed # duplicate activity mappings");
-  add(counts.childLinks, "removed # links into child steps");
-  add(counts.entriesRemoved, "removed # entries");
-  add(counts.entriesAdded, "added # entries");
+  add(counts.stackFiles, "사본 밖 스택 파일 #개를 목록에서 뺐습니다.");
+  add(counts.seqs, "없는 작업 순번 참조 #개를 지웠습니다.");
+  add(counts.taskIndexes, "맞지 않는 세션 지시 순번 #개를 비웠습니다.");
+  add(counts.dupLinks, "중복된 연결 #개를 지웠습니다.");
+  add(counts.dupMappings, "중복된 작업 대응 #개를 지웠습니다.");
+  add(counts.childLinks, "하위 단계로 들어오는 연결 #개를 지웠습니다.");
+  add(counts.entriesRemoved, "진입 경로 #개를 지웠습니다.");
+  add(counts.entriesAdded, "진입 경로 #개를 만들었습니다.");
 
   return { flows: outFlows, activities: outActivities, pathIssues, rejectedEntries, warnings };
 }

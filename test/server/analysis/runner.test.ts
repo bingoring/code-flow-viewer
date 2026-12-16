@@ -12,6 +12,7 @@ import { dataDirPaths, ensureDataDir, type DataDir } from "../../../src/server/d
 import { migrate, openDatabase } from "../../../src/server/store/db";
 import { listAnalysisRuns, listAnalysisRunSummaries } from "../../../src/server/store/analysisStore";
 import { listFlowsByRun, saveVerifiedRun } from "../../../src/server/store/mapStore";
+import { removeTempWorktree } from "../../../src/server/analysis/worktree";
 import { verifyRun } from "../../../src/server/verify/verifier";
 import { SessionIndex } from "../../../src/server/sessions/sessionIndex";
 import { WorkspaceRegistry } from "../../../src/server/workspaces/registry";
@@ -23,6 +24,11 @@ import type { DatabaseSync } from "node:sqlite";
 vi.mock("../../../src/server/verify/verifier", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../src/server/verify/verifier")>();
   return { ...actual, verifyRun: vi.fn(actual.verifyRun) };
+});
+
+vi.mock("../../../src/server/analysis/worktree", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../src/server/analysis/worktree")>();
+  return { ...actual, removeTempWorktree: vi.fn(actual.removeTempWorktree) };
 });
 
 const s = scratch();
@@ -454,9 +460,11 @@ describe("AnalysisRunner verifying stage", () => {
 
   it("R124: goes analyzing -> verifying -> completed, judges the temp worktree code before it is removed, fills the map and sets verified", async () => {
     const seen: { status: string; worktrees: string[] }[] = [];
+    const saveSpy = vi.fn(saveVerifiedRun);
     const x = await setup(
       { name: "analyzer" },
       {
+        saveVerifiedRun: saveSpy,
         beforeVerify: async () => {
           const id = runner!.activeRunId!;
           seen.push({ status: runner!.get(id)!.status, worktrees: readdirSync(x.dataDir.worktrees) });
@@ -491,6 +499,8 @@ describe("AnalysisRunner verifying stage", () => {
     expect(listAnalysisRunSummaries(x.db, x.workspaceId)[0]).toMatchObject({ id: started.run.id, status: "completed", verified: true });
 
     // What verifyRun got: the stored snapshot (with the appended shell edit), the code state's repos, and a live signal.
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+    expect(saveSpy.mock.calls[0]![1]).toMatchObject({ runId: started.run.id, workspaceId: x.workspaceId, sessionId });
     expect(verifyRun).toHaveBeenCalledTimes(1);
     const arg = vi.mocked(verifyRun).mock.calls[0]![0];
     expect(arg.session).toEqual(row.sessionSnapshot);
@@ -521,6 +531,28 @@ describe("AnalysisRunner verifying stage", () => {
     expect(x.runner.get(started.run.id)).toMatchObject({ status: "cancelled", failureCode: "cancelled", verified: false, output: null, sessionSnapshot: null });
     expect(mapRows(x.db)).toEqual(EMPTY);
     expect(readdirSync(x.dataDir.worktrees)).toEqual([]);
+    expect(verifyRun).not.toHaveBeenCalled();
+  });
+
+  it("R103/R124: a cancel that arrives during cleanup still ends as cancelled with empty map tables", async () => {
+    const x = await setup({ name: "analyzer" });
+    const text = "export const onFeature = true;\n";
+    const sessionId = featureSetup(x, text);
+    resetFake(x, {
+      name: "analyzer",
+      flows: [{ title: "기능", sessionTaskIndex: 1, steps: [{ ref: "s1", node: node(x.shop.api, "onFeature") }], links: [], entries: [{ step: "s1", basis: "none" }] }],
+    });
+    const real = await vi.importActual<typeof import("../../../src/server/analysis/worktree")>("../../../src/server/analysis/worktree");
+    vi.mocked(removeTempWorktree).mockImplementationOnce(async (...a) => {
+      void runner!.cancel(runner!.activeRunId!); // verification is done; the cancel comes while the worktree is removed
+      return real.removeTempWorktree(...a);
+    });
+    const started = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!started.ok) throw new Error(started.error);
+    await settle(x.runner);
+    expect(vi.mocked(verifyRun)).toHaveBeenCalled();
+    expect(x.runner.get(started.run.id)).toMatchObject({ status: "cancelled", failureCode: "cancelled", verified: false, output: null, sessionSnapshot: null });
+    expect(mapRows(x.db)).toEqual(EMPTY);
   });
 
   it("R122: a failing verified save fails the run with process_exit and leaves the map tables empty", async () => {
