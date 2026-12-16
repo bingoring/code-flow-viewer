@@ -38,7 +38,7 @@ export function findRegistrationEnd(lines: string[], lineStart: number, lineEnd:
 const FILE_SLOT_KINDS = new Set<NodeKind>(["function", "filter", "send", "db_query", "external_call"]);
 
 /** An empty needle list never passes (R114). */
-function allIn(text: string, needles: Needle[]): boolean {
+export function allIn(text: string, needles: Needle[]): boolean {
   return needles.length > 0 && needles.every((n) => containsNeedle(text, n));
 }
 
