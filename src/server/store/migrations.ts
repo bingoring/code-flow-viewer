@@ -154,13 +154,13 @@ CREATE TABLE activity_mappings (
   verdict TEXT CHECK (verdict IN ('match','guess')), PRIMARY KEY (flow_id, seq)) STRICT;
 CREATE TABLE file_states (
   run_id TEXT NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE, repo_key TEXT NOT NULL, path TEXT NOT NULL,
-  state TEXT NOT NULL CHECK (state IN ('ok','missing','unreadable')), blob_sha1 TEXT, -- R112: 8 MiB 초과는 해시가 있어도 ok
+  state TEXT NOT NULL CHECK (state IN ('ok','missing','unreadable')), blob_sha1 TEXT, -- R112: ok with a hash also above 8 MiB
   PRIMARY KEY (run_id, repo_key, path)) STRICT;
 CREATE INDEX flows_by_run ON flows (run_id);
 CREATE INDEX flow_links_by_flow ON flow_links (flow_id);
 CREATE INDEX flow_entries_by_flow ON flow_entries (flow_id);
 CREATE INDEX debug_causes_by_flow ON debug_causes (flow_id);
--- 작업 폴더나 실행을 지울 때 연쇄 삭제가 부모 행마다 표 전체를 훑지 않게 하는 외래 키 색인
+-- Foreign key indexes: without them deleting a workspace or a run scans a whole table for every parent row.
 CREATE INDEX node_observations_by_run ON node_observations (run_id);
 CREATE INDEX map_links_by_from ON map_links (from_node_id);
 CREATE INDEX map_links_by_to ON map_links (to_node_id);
