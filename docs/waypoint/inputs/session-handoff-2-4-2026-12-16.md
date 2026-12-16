@@ -17,17 +17,15 @@
 | 1 | 공유 타입(이유 코드 15개, 위치자 해석, 찾기, API 타입, `verifying`), 프롬프트 강화, `ANALYZER_VERSION` `2.4.0-v1` | 완료, 리뷰 통과(Minor 5) | `84a6628` |
 | 2 | `computeStepVerdicts`(`src/shared/flowVerdicts.ts`) | 완료, 리뷰 통과(Minor 3) | `1131b1d` |
 | 3 | 흐름 출력 검사 `sanitizeFlows`, `resolveInCopy`(`src/server/verify/sanitize.ts`) | 완료, 수정 1회 뒤 재리뷰 통과 | `0fe06e3`, `e8328fe` |
-| 4 | 코드 읽기와 blob 해시(`src/server/verify/codeReader.ts`) | **구현 서브에이전트가 도는 중이었다(인수인계 시점)** | 확인 필요 |
+| 4 | 코드 읽기와 blob 해시(`src/server/verify/codeReader.ts`) | 구현 완료(테스트 11개, `sh scripts/check` 564 passed), **리뷰는 아직 안 함** | `d78ef11` |
 | 5~11 | 노드 판정, 연결 판정, 진입·대응·원인, 마이그레이션 4와 저장소, 실행기 `verifying`, 흐름·코드 상태 API, 통합 테스트와 문서 확정 | 대기 | |
 
-- `e8328fe`까지 push했다. 작업 4의 커밋이 생겼다면 아직 push하지 않은 상태다.
+- `d78ef11`(작업 4)까지 push했다. 구현자가 남긴 우려: 캐시 키가 경로 원문이라 `a.ts`와 `./a.ts`를 다른 파일로 센다. `sanitizeFlows`가 흐름의 모든 경로에서 앞 `./`를 지우므로 실제 호출에서는 문제가 없지만, 리뷰에서 `read()`가 직접 정규화해야 하는지 판단한다.
 - `sh scripts/check`는 작업 3 기준 553 passed, 1 skipped다(plugin directory 경고 2건은 원래 있던 것).
 
 ## 3. 이어 가는 순서
 
-1. worktree에서 `git log --oneline -5`와 `git status`로 작업 4 커밋이 있는지 본다.
-   - 커밋이 있고 `.superpowers/sdd/plan/task-4-report.md`가 있으면, 그 보고를 읽고 작업 4 리뷰부터 이어 간다(`review-package`로 `e8328fe..HEAD` diff를 만들어 리뷰어에게 넘긴다).
-   - 커밋이 없거나 작업 트리에 반쯤 고친 파일이 남아 있으면, 남은 변경을 확인한 뒤 버리고(`git stash` 또는 확인 후 되돌리기) 작업 4를 새 구현자에게 다시 맡긴다.
+1. 작업 4 리뷰부터 이어 간다. `review-package`로 `e8328fe..d78ef11` diff를 만들고, 브리프(`.superpowers/sdd/plan/task-4-brief.md`)와 보고(`task-4-report.md`)를 함께 리뷰어에게 넘긴다.
 2. 원장 `.superpowers/sdd/plan/progress.md`(git이 무시한다, worktree 안에만 있다)를 읽는다. 사전 점검 표, 작업별 완료 기록, 판정(Ruling), 미룬 Minor 목록이 있다. compact나 세션 교체 뒤에는 기억보다 원장과 `git log`를 믿는다.
 3. 작업마다 같은 고리를 돈다: `task-brief`로 브리프 추출 → 구현 서브에이전트(대개 sonnet) → `review-package` → 리뷰 서브에이전트 → Important 이상은 구현자에게 되돌려 고치고 재리뷰 → 원장에 완료 기록 → push.
    - 스크립트: superpowers 플러그인의 `skills/subagent-driven-development/scripts/`(`sdd-workspace`, `task-brief`, `review-package`). 경로 인자는 `plan.md`의 절대 경로다.
