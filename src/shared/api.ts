@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { ActivityKind, EntryBasis, FlowCallOutput, LinkKey, LinkKind, NodeKind } from "./analyzerSchema";
+import type { Verdict } from "./verdicts";
 
 // Allowed failure reasons of an analyzer call (architecture §4.5).
 export const FailureCodeSchema = z.enum([
@@ -200,6 +202,7 @@ export type AnalysisRunStatus =
   | "reading_session"
   | "preparing_code"
   | "analyzing"
+  | "verifying"
   | "completed"
   | "failed"
   | "cancelled";
@@ -288,4 +291,113 @@ export interface AnalysisDetailResponse {
 
 export interface CancelAnalysisResponse {
   analysis: AnalysisRunSummary;
+}
+
+// Verified flows and the service map (2-4, domain-entities §2.5, §2.6).
+export type Symptom = NonNullable<FlowCallOutput["flows"][number]["debug"]>["symptom"];
+
+export type CauseLine =
+  | { kind: "state"; repoKey: string; path: string; line: number }
+  | { kind: "edit"; fileEditIndex: number; beforeLine: number }
+  | { kind: "unresolved"; repoKey: string; path: string; beforeLine: number };
+
+export interface FlowListItem {
+  id: number;
+  runId: string;
+  sessionId: string;
+  title: string;
+  sessionTaskIndex: number | null;
+  status: "latest" | "superseded";
+  stepCount: number;
+  confirmedSteps: number;
+  countedSteps: number;
+}
+
+export interface FlowListResponse {
+  flows: FlowListItem[];
+}
+
+export interface FlowGraphNode {
+  key: string;
+  repoKey: string;
+  kind: NodeKind;
+  locator: string;
+  name: string;
+  path: string;
+  lineStart: number;
+  lineEnd: number;
+  registrationEnd: number | null;
+  inputs: string[];
+  outputs: string[];
+  verdict: Verdict;
+}
+
+export interface FlowGraphStep {
+  id: number;
+  ref: string;
+  node: FlowGraphNode | null;
+  group: { name: string; ownerStepId: number } | null;
+  child: { groupStepId: number; order: number } | null;
+  isError: boolean;
+  sessionSeen: boolean;
+}
+
+export interface FlowGraphLink {
+  fromStepId: number;
+  toStepId: number;
+  kind: LinkKind;
+  evidence: { repoKey: string; path: string; line: number } | null;
+  linkKey: LinkKey | null;
+  verdict: Verdict;
+}
+
+export interface FlowGraphEntry {
+  stepId: number;
+  role: "main" | "other";
+  basis: EntryBasis;
+  basisActivitySeq: number | null;
+  basisVerdict: "accepted" | "rejected" | null;
+}
+
+export interface FlowGraph {
+  id: number;
+  runId: string;
+  sessionId: string;
+  title: string;
+  sessionTaskIndex: number | null;
+  status: "latest" | "superseded";
+  codeBasis: CodeBasis | null;
+  steps: FlowGraphStep[];
+  links: FlowGraphLink[];
+  entries: FlowGraphEntry[];
+  debug: {
+    symptom: Symptom;
+    errorStepId: number;
+    causes: { stepId: number; line: CauseLine; name: string; activitySeqs: number[]; verdict: Verdict }[];
+  } | null;
+  activities: { seq: number; kind: ActivityKind; summary: string; stepId: number | null; verdict: "match" | "guess" | null }[];
+}
+
+// Result of the step verdict computation (Task 2 adds computeStepVerdicts).
+export interface StepVerdicts {
+  scope: "main" | "all" | "entry";
+  stepVerdicts: Record<number, boolean>;
+  confirmedSteps: number;
+  countedSteps: number;
+}
+
+export interface FlowGraphResponse {
+  flow: FlowGraph;
+  verdicts: StepVerdicts;
+}
+
+export interface CodeStatusFile {
+  repoKey: string;
+  path: string;
+  state: "same" | "changed" | "missing" | "unknown" | "repo_missing";
+}
+
+export interface CodeStatusResponse {
+  comparedWithDefault: boolean;
+  files: CodeStatusFile[];
 }

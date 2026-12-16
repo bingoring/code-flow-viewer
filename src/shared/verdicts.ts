@@ -1,0 +1,40 @@
+// Verdicts and reason codes (2-4 domain-entities §2.1). Only the verifier writes verdicts.
+
+export const REASON_CODES = [
+  "file_missing",
+  "line_out_of_range",
+  "symbol_missing",
+  "string_missing",
+  "evidence_outside_from",
+  "from_unconfirmed",
+  "registration_misplaced",
+  "not_in_registration",
+  "repo_missing",
+  "no_evidence",
+  "locator_invalid",
+  "path_outside_copy",
+  "file_unreadable",
+  "edit_not_found",
+  "link_kind_mismatch",
+] as const;
+export type ReasonCode = (typeof REASON_CODES)[number];
+
+export type Verdict = { confirmed: true } | { confirmed: false; reason: ReasonCode };
+
+export const REASON_LABELS: Record<ReasonCode, string> = {
+  file_missing: "파일 없음",
+  line_out_of_range: "줄 범위 밖",
+  symbol_missing: "심볼 없음",
+  string_missing: "근거 줄에 문자열 없음",
+  evidence_outside_from: "근거 줄이 출발 노드 밖",
+  from_unconfirmed: "출발 노드가 확인 안 됨",
+  registration_misplaced: "등록 줄의 자리가 맞지 않음",
+  not_in_registration: "등록 문장에 없음",
+  repo_missing: "레포를 찾을 수 없음",
+  no_evidence: "분석기가 근거를 대지 않음",
+  locator_invalid: "위치자 형식 틀림",
+  path_outside_copy: "경로가 사본 밖",
+  file_unreadable: "파일을 읽지 못함",
+  edit_not_found: "수정 기록에 없음",
+  link_kind_mismatch: "연결 종류와 노드 종류가 맞지 않음",
+};

@@ -101,7 +101,7 @@ describe("analysis inputs", () => {
   });
 
   it("R94/R97: prompts restrict the analyzer to reading, name the input files, and keep out-of-copy files out of batch targets", () => {
-    expect(ANALYZER_VERSION).toBe("2.3.0-v1");
+    expect(ANALYZER_VERSION).toBe("2.4.0-v1");
     const p = buildFlowPrompt("/run/x", "/work");
     for (const w of ["Read", "Grep", "Glob", "StructuredOutput", "repos.json", "activities-summary.jsonl", "/run/x"]) expect(p).toContain(w);
     const b = buildBatchPrompt("/run/x", 2, 7);
@@ -109,5 +109,29 @@ describe("analysis inputs", () => {
     expect(b).toContain("flows-summary.json");
     expect(b).toContain("7");
     expect(b).toContain("Do not put files outside the repo copies in repos.json into targets.");
+  });
+
+  it("R106: the flow prompt teaches locators, evidence counts, test exclusion, server actions and named handlers", () => {
+    const p = buildFlowPrompt("/run/x", "/work");
+    for (const ex of [
+      "POST /orders/:id/pay",
+      "socket:order.updated",
+      "action:paymentRequested",
+      "cron:expireCarts",
+      "screen:/checkout",
+      "send:action:paymentRequested@src/orders/service.ts#OrderService.pay",
+      "send:http:POST /orders/:id/pay@src/pages/checkout.tsx#submitPayment",
+      "src/middleware/auth.ts#requireUser",
+      "src/gateway.ts#PaymentGateway.charge@http:pay.example.com",
+      "src/a.ts#Repo.find@db:orders",
+    ]) expect(p).toContain(ex);
+    expect(p).toContain("The file part of a locator must equal node.path");
+    expect(p).toContain("exactly one evidence line");
+    expect(p).toContain("no evidence line");
+    expect(p).toContain("A boundary link must have linkKey, equal to the link key in the send locator");
+    expect(p).toContain("Do not make steps from test code");
+    expect(p).toContain("only as the source of debug.symptom");
+    expect(p).toContain("server action");
+    expect(p).toContain("named handler");
   });
 });

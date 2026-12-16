@@ -1,0 +1,252 @@
+import type { LinkKey, NodeKind } from "./analyzerSchema";
+
+// Locator grammar, node keys and search strings (2-4 domain-entities §2.2, R107, R113, R114).
+
+export type ParsedLocator =
+  | { kind: "endpoint"; method: string; path: string }
+  | { kind: "socket_event"; event: string }
+  | { kind: "queue_action"; action: string }
+  | { kind: "cron"; job: string }
+  | { kind: "screen"; route: string | null; component: string | null }
+  | { kind: "send"; linkKey: LinkKey; file: string; symbol: string }
+  | { kind: "function" | "filter"; file: string; symbol: string }
+  | { kind: "db_query" | "external_call"; file: string; symbol: string; target: string };
+
+const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
+const HAS_SPACE = /\s/;
+
+function noSpace(s: string): boolean {
+  return s.length > 0 && !HAS_SPACE.test(s);
+}
+
+// R107 + R108: a file slot is a space-free relative path without `..` segments.
+function validFile(file: string): boolean {
+  if (!noSpace(file) || file.startsWith("/") || /^[A-Za-z]:/.test(file) || file.includes("\\")) return false;
+  return !file.split("/").includes("..");
+}
+
+function parseEndpoint(text: string): { method: string; path: string } | null {
+  const m = /^(\S+)\s+(\S+)$/.exec(text.trim());
+  if (m === null) return null;
+  const method = m[1]!.toUpperCase();
+  const path = m[2]!;
+  if (!METHODS.has(method) || !path.startsWith("/")) return null;
+  return { method, path };
+}
+
+function parseLinkKey(text: string): LinkKey | null {
+  if (text.startsWith("action:")) {
+    const value = text.slice(7);
+    return noSpace(value) ? { type: "action", value } : null;
+  }
+  if (text.startsWith("socket:")) {
+    const value = text.slice(7);
+    return noSpace(value) ? { type: "socket", value } : null;
+  }
+  if (text.startsWith("http:")) {
+    const ep = parseEndpoint(text.slice(5));
+    return ep === null ? null : { type: "http", value: `${ep.method} ${ep.path}` };
+  }
+  return null;
+}
+
+function parseSend(text: string): ParsedLocator | null {
+  if (!text.startsWith("send:")) return null;
+  const rest = text.slice(5);
+  for (let at = rest.lastIndexOf("@"); at > 0; at = rest.lastIndexOf("@", at - 1)) {
+    const tail = rest.slice(at + 1);
+    const hash = tail.indexOf("#");
+    if (hash <= 0) continue;
+    const file = tail.slice(0, hash);
+    const symbol = tail.slice(hash + 1);
+    if (!noSpace(file) || symbol.length === 0) continue;
+    // The symbol is a plain name or a start-point locator such as "POST /orders/:id/pay".
+    let normSymbol = symbol;
+    if (HAS_SPACE.test(symbol)) {
+      const ep = parseEndpoint(symbol);
+      if (ep === null) continue;
+      normSymbol = `${ep.method} ${ep.path}`;
+    }
+    const linkKey = parseLinkKey(rest.slice(0, at));
+    if (linkKey === null || !validFile(file)) return null;
+    return { kind: "send", linkKey, file, symbol: normSymbol };
+  }
+  return null;
+}
+
+function splitFileSymbol(text: string): { file: string; symbol: string } | null {
+  const hash = text.indexOf("#");
+  if (hash <= 0) return null;
+  const file = text.slice(0, hash);
+  const symbol = text.slice(hash + 1);
+  if (!validFile(file) || !noSpace(symbol)) return null;
+  return { file, symbol };
+}
+
+export function parseLocator(kind: NodeKind, locator: string): ParsedLocator | null {
+  const text = locator.trim();
+  switch (kind) {
+    case "endpoint": {
+      const ep = parseEndpoint(text);
+      return ep === null ? null : { kind, ...ep };
+    }
+    case "socket_event":
+      return text.startsWith("socket:") && noSpace(text.slice(7)) ? { kind, event: text.slice(7) } : null;
+    case "queue_action":
+      return text.startsWith("action:") && noSpace(text.slice(7)) ? { kind, action: text.slice(7) } : null;
+    case "cron":
+      return text.startsWith("cron:") && noSpace(text.slice(5)) ? { kind, job: text.slice(5) } : null;
+    case "screen": {
+      if (!text.startsWith("screen:")) return null;
+      const name = text.slice(7);
+      if (!noSpace(name)) return null;
+      return name.startsWith("/") ? { kind, route: name, component: null } : { kind, route: null, component: name };
+    }
+    case "send":
+      return parseSend(text);
+    case "function":
+    case "filter": {
+      const fs = splitFileSymbol(text);
+      return fs === null ? null : { kind, ...fs };
+    }
+    case "db_query":
+    case "external_call": {
+      const at = text.lastIndexOf("@");
+      if (at <= 0) return null;
+      const target = text.slice(at + 1);
+      if (!(/^db:\S/.test(target) || /^http:\S/.test(target)) || HAS_SPACE.test(target)) return null;
+      const fs = splitFileSymbol(text.slice(0, at));
+      return fs === null ? null : { kind, ...fs, target };
+    }
+  }
+}
+
+function format(p: ParsedLocator): string {
+  switch (p.kind) {
+    case "endpoint":
+      return `${p.method} ${p.path}`;
+    case "socket_event":
+      return `socket:${p.event}`;
+    case "queue_action":
+      return `action:${p.action}`;
+    case "cron":
+      return `cron:${p.job}`;
+    case "screen":
+      return `screen:${p.route ?? p.component ?? ""}`;
+    case "send":
+      return `send:${p.linkKey.type}:${p.linkKey.value}@${p.file}#${p.symbol}`;
+    case "function":
+    case "filter":
+      return `${p.file}#${p.symbol}`;
+    case "db_query":
+    case "external_call":
+      return `${p.file}#${p.symbol}@${p.target}`;
+  }
+}
+
+// R107: the normalized locator on success (method upper-cased, single space), the trimmed original otherwise.
+export function normalizeLocator(kind: NodeKind, locator: string): string {
+  const p = parseLocator(kind, locator);
+  return p === null ? locator.trim() : format(p);
+}
+
+export function nodeKey(repoKey: string, kind: NodeKind, locator: string): string {
+  return `${repoKey}\u0000${kind}\u0000${normalizeLocator(kind, locator)}`;
+}
+
+export function lastName(symbol: string): string {
+  const i = symbol.lastIndexOf(".");
+  const name = symbol.slice(i + 1);
+  return name.length > 0 ? name : symbol;
+}
+
+export type Needle = { text: string; kind: "name" | "method" | "path" };
+
+function isParam(segment: string): boolean {
+  return /^:./.test(segment) || /^\{.*\}$/.test(segment) || /^\$\{.*\}$/.test(segment) || /^\[.*\]$/.test(segment);
+}
+
+// R114: path fragment of a route pattern, or null when nothing static is left to look for.
+function pathFragment(path: string, side: "receive" | "send", method: string | null): string | null {
+  const segs = path.split("/").filter((s) => s.length > 0);
+  let lastParam = -1;
+  segs.forEach((s, i) => {
+    if (isParam(s)) lastParam = i;
+  });
+  if (lastParam === -1) return segs.length > 0 ? `/${segs[segs.length - 1]}` : null;
+  const after = segs.slice(lastParam + 1);
+  if (after.length > 0) return `/${after.join("/")}`;
+  if (side === "send" && method === "GET") {
+    // The static run just before the last parameter ("/orders" in "/orders/:id").
+    let start = lastParam;
+    while (start > 0 && !isParam(segs[start - 1]!)) start--;
+    const before = segs.slice(start, lastParam);
+    return before.length > 0 ? `/${before.join("/")}` : null;
+  }
+  return null;
+}
+
+function routeStrings(method: string, path: string, side: "receive" | "send"): Needle[] {
+  const out: Needle[] = [];
+  const m = method.toUpperCase();
+  // On the sending side GET has no text in the code (fetch(url)), so it is not searched.
+  if (!(side === "send" && m === "GET")) out.push({ text: m.toLowerCase(), kind: "method" });
+  const frag = pathFragment(path, side, m);
+  if (frag !== null) out.push({ text: frag, kind: "path" });
+  return out;
+}
+
+// R114: the strings that identify a start point or a link key in code. An empty list never passes a check.
+export function registrationStrings(p: ParsedLocator | LinkKey, side: "receive" | "send"): Needle[] {
+  if (!("kind" in p)) {
+    if (p.type === "http") {
+      const ep = parseEndpoint(p.value);
+      return ep === null ? [] : routeStrings(ep.method, ep.path, side);
+    }
+    return p.value.length > 0 ? [{ text: p.value, kind: "name" }] : [];
+  }
+  switch (p.kind) {
+    case "endpoint":
+      return routeStrings(p.method, p.path, side);
+    case "socket_event":
+      return [{ text: p.event, kind: "name" }];
+    case "queue_action":
+      return [{ text: p.action, kind: "name" }];
+    case "cron":
+      return [{ text: p.job, kind: "name" }];
+    case "screen": {
+      if (p.component !== null) return [{ text: p.component, kind: "name" }];
+      const segs = (p.route ?? "").split("/").filter((s) => s.length > 0 && !isParam(s));
+      const last = segs[segs.length - 1];
+      return last === undefined ? [] : [{ text: `/${last}`, kind: "path" }];
+    }
+    case "send":
+      return registrationStrings(p.linkKey, side);
+    case "function":
+    case "filter":
+    case "db_query":
+    case "external_call":
+      return [{ text: lastName(p.symbol), kind: "name" }];
+  }
+}
+
+const IDENT = /[A-Za-z0-9_$]/;
+
+// R113: identifier-boundary search. Names and methods need non-identifier chars on both sides (methods ignore case);
+// path pieces need a char after that is neither an identifier char nor `-`.
+export function containsNeedle(text: string, n: Needle): boolean {
+  if (n.text.length === 0) return false;
+  const hay = n.kind === "method" ? text.toLowerCase() : text;
+  const needle = n.kind === "method" ? n.text.toLowerCase() : n.text;
+  for (let i = hay.indexOf(needle); i !== -1; i = hay.indexOf(needle, i + 1)) {
+    const end = i + needle.length;
+    const next = end < hay.length ? hay[end]! : "";
+    if (n.kind === "path") {
+      if (next === "" || !(IDENT.test(next) || next === "-")) return true;
+    } else {
+      const prev = i > 0 ? hay[i - 1]! : "";
+      if ((prev === "" || !IDENT.test(prev)) && (next === "" || !IDENT.test(next))) return true;
+    }
+  }
+  return false;
+}

@@ -1,6 +1,6 @@
 // R94: analyzer prompts. The analyzer only reads (Read, Grep, Glob) and answers through StructuredOutput.
 
-export const ANALYZER_VERSION = "2.3.0-v1";
+export const ANALYZER_VERSION = "2.4.0-v1";
 
 const COMMON_RULES = [
   "You are a read-only code analyzer. Your only tools are Read, Grep and Glob, plus StructuredOutput for the final answer.",
@@ -10,6 +10,18 @@ const COMMON_RULES = [
   "Report only claims you saw in code or in the session files. Do not guess. Do not add judgment fields.",
   "Keep names and summaries short (about 40 characters) and write them in the language the user instructions use.",
   "Finish by calling StructuredOutput exactly once with the full result. Do not answer in plain text.",
+];
+
+const LOCATOR_EXAMPLES = [
+  "  - endpoint: POST /orders/:id/pay",
+  "  - socket_event: socket:order.updated",
+  "  - queue_action: action:paymentRequested",
+  "  - cron: cron:expireCarts",
+  "  - screen: screen:/checkout (a route) or screen:CheckoutPage (a component name)",
+  "  - function and filter: src/middleware/auth.ts#requireUser",
+  "  - send: send:action:paymentRequested@src/orders/service.ts#OrderService.pay or send:http:POST /orders/:id/pay@src/pages/checkout.tsx#submitPayment",
+  "  - db_query: src/a.ts#Repo.find@db:orders",
+  "  - external_call: src/gateway.ts#PaymentGateway.charge@http:pay.example.com",
 ];
 
 export function buildFlowPrompt(runDir: string, workspaceRoot: string): string {
@@ -27,7 +39,16 @@ export function buildFlowPrompt(runDir: string, workspaceRoot: string): string {
     "Produce `flows`: one flow per task the user asked for (none if the session changed or explored no code).",
     "- steps: each has a unique `ref` across ALL flows. A step is either a `node` (a function, endpoint, query, call, ...) or a `group` (with ownerRef pointing at a node step in the same flow). A step with `child` must be a node and its groupRef must point at a group step of the same flow.",
     "- node: repo, kind, locator, name, path, lineStart, lineEnd (lineEnd >= lineStart), inputs, outputs. Read the code to get exact lines.",
-    "- links: from and to are node step refs of the same flow; kind is call, register, contain or boundary. Give the calling line as evidence where the kind needs it. The link graph must have no cycle.",
+    "- locator grammar by kind (one example each). The file part of a locator must equal node.path; never put a line number in a locator:",
+    ...LOCATOR_EXAMPLES,
+    "- A handler without a name (for example an arrow function passed straight to a router) is stood in for by the start point that registers it. A send inside such a handler writes that start point's locator in the symbol part, for example send:action:paymentRequested@src/routes/orders.ts#POST /orders/:id/pay.",
+    "- Do not make steps from test code (test files and test(...), it(...), describe(...) blocks). A failing test may be used only as the source of debug.symptom.",
+    "- A server function that a screen calls directly, such as a Next.js server action, is a `function` node, and the place that calls it is a `call` link with an evidence line.",
+    "- When a start point registers a named handler that lives in another file, put that handler in its own `function` node and connect them with a `register` link (a named handler registration).",
+    "- links: from and to are node step refs of the same flow; kind is call, register, contain or boundary. The link graph must have no cycle. Evidence lines by kind:",
+    "  - call, filter registration (a register link whose target is a `filter`) and boundary: exactly one evidence line, the line that calls, registers or sends.",
+    "  - contain and named handler registration (a register link whose target is a `function`): no evidence line.",
+    "  - A boundary link must have linkKey, equal to the link key in the send locator of its from node ({ type: action | http | socket, value }; http values look like POST /orders/:id/pay).",
     "- entries: at least one when the flow has steps; each points at a node step. basis is error_request, message, stack, session_activity or none; set basisActivitySeq when the entry comes from a session activity.",
     "- debug (only when the session was fixing a failure): symptom, errorStep (a node step), causes with the step, the cause line (use beforeLine, the pre-edit line number, for a line that was fixed) and activitySeqs.",
   ].join("\n");
