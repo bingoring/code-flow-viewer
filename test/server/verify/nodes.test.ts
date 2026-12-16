@@ -72,8 +72,6 @@ describe("verifyNode", () => {
   it("R116: all registration strings must be in the statement as a whole, not only in the first line", async () => {
     // "/export" is on line 21, method on line 20: found only because the lines are joined.
     expect((await run(claim("api", "endpoint", "POST /:id/export", "src/routes/reports.ts", 20, 25))).verdict).toEqual({ confirmed: true });
-    // Line 23 is past the statement.
-    expect((await run(claim("api", "endpoint", "POST /:id/status", "src/routes/reports.ts", 20, 25))).verdict).toEqual({ confirmed: false, reason: "not_in_registration" });
   });
 
   it("R116: a queue action table line and other start points", async () => {
@@ -112,7 +110,7 @@ describe("verifyNode", () => {
   });
 
   it("R116: an empty search list never passes", async () => {
-    expect(await run(claim("web", "send", "send:http:GET /:id@src/pages/checkout.tsx#submitPayment", "src/pages/checkout.tsx", 4, 7))).toEqual(no("not_in_registration"));
+    expect(await run(claim("web", "send", "send:http:GET /:id@src/pages/checkout.tsx#submitPayment", "src/pages/checkout.tsx", 4, 7))).toEqual(no("string_missing"));
   });
 
   it("R116: external calls need the name anywhere in the range", async () => {
@@ -183,6 +181,21 @@ describe("verifyNode", () => {
     expect(reader.fileStates().some((r) => r.path === "../secret.ts")).toBe(false);
   });
 
+  it("R108: a path in pathIssues reads no file and leaves no file state", async () => {
+    const dir = s.realDir("nodes-pi-");
+    mkdirSync(join(dir, "src"));
+    writeFileSync(join(dir, "src", "a.ts"), "router.get('/x', () => {\n});\n");
+    const reads: string[] = [];
+    reader = new CodeReader(new Map([["w", dir]]), { onDiskRead: (p) => reads.push(p) });
+    pathIssues.add("w\0src/a.ts");
+    expect(await run(claim("w", "endpoint", "GET /x", "src/a.ts", 1, 2))).toEqual(no("path_outside_copy"));
+    expect(reads).toEqual([]);
+    expect(reader.fileStates()).toEqual([]);
+    // a missing repo is still repo_missing even when the key is in pathIssues
+    pathIssues.add("zz\0src/a.ts");
+    expect(await run(claim("zz", "endpoint", "GET /x", "src/a.ts", 1, 2))).toEqual(no("repo_missing"));
+  });
+
   it("R116: file_missing, file_unreadable and repo_missing pass through from the reader", async () => {
     expect(await run(claim("api", "endpoint", "GET /x", "src/routes/none.ts", 1))).toEqual(no("file_missing"));
     expect(await run(claim("nope", "endpoint", "GET /x", "src/routes/orders.ts", 1))).toEqual(no("repo_missing"));
@@ -199,7 +212,49 @@ describe("verifyNode", () => {
     expect((await run(claim("api", "endpoint", "POST /orders/:id/pay", "src/routes/orders.ts", 10, 18))).verdict).toEqual({ confirmed: true });
   });
 
-  it("R116: registrationEnd of a start point stays null when checks 1-5 fail", async () => {
-    expect(await run(claim("api", "endpoint", "POST /orders/:id/pay", "src/routes/orders.ts", 10, 19))).toEqual(no("line_out_of_range"));
+  const scratchRepo = (files: Record<string, string>): void => {
+    const dir = s.realDir("nodes-f-");
+    for (const [f, c] of Object.entries(files)) {
+      mkdirSync(join(dir, f, ".."), { recursive: true });
+      writeFileSync(join(dir, f), c);
+    }
+    reader = new CodeReader(new Map([["w", dir]]));
+  };
+
+  it("R116: start points search the registration statement, not the whole range", async () => {
+    scratchRepo({ "src/r.ts": "router.post('/:id/pay', async (req, res) => {\n  x();\n  router.get('/status');\n});\n" });
+    expect(await run(claim("w", "endpoint", "GET /orders/status", "src/r.ts", 1, 4))).toEqual(no("not_in_registration", 1));
+    expect(await run(claim("w", "queue_action", "action:status", "src/r.ts", 1, 4))).toEqual(no("not_in_registration", 1));
+  });
+
+  it("R116: a route screen searches the registration statement only", async () => {
+    scratchRepo({ "src/routes.tsx": "const routes = [\n  { element: <A />, load: () => 1 },\n  { path: '/settings/profile' },\n];\n" });
+    expect(await run(claim("w", "screen", "screen:/settings/profile", "src/routes.tsx", 2, 3))).toEqual(no("not_in_registration"));
+  });
+
+  it("R116: a component screen looks at the first line of the range only", async () => {
+    expect(await run(claim("web", "screen", "screen:CheckoutPage", "src/pages/checkout.tsx", 10, 18))).toEqual(no("symbol_missing"));
+    scratchRepo({ "src/o.tsx": "export function Other() {\n  return <CheckoutPage />;\n}\n" });
+    expect(await run(claim("w", "screen", "screen:CheckoutPage", "src/o.tsx", 1, 3))).toEqual(no("symbol_missing"));
+  });
+
+  it("R116: a send node on the sending side does not search GET", async () => {
+    scratchRepo({ "src/c.ts": "async function load(id: string) {\n  return fetch(`/orders/${id}`);\n}\n" });
+    expect(await run(claim("w", "send", "send:http:GET /orders/:id@src/c.ts#load", "src/c.ts", 1, 3))).toEqual(ok(null));
+  });
+
+  it("R113: an import line never confirms a node", async () => {
+    scratchRepo({
+      "src/pages/home.tsx": "// home\nimport { listOrders } from '../api/orders';\nimport type { A } from './a';\n\nexport default function Home() {\n  return null;\n}\n",
+      "src/lib.ts": "import { handlePay } from './pay';\nimport {\n  chargeCard,\n} from './gateway';\nconst r = require('./x');\nexport const l = async () => import('./orders');\n",
+      "src/routes.ts": "import { x } from './x';\nrouter.get('/orders', lazy(() => import('./orders')), async (req, res) => {\n});\n",
+    });
+    expect(await run(claim("w", "screen", "screen:/orders", "src/pages/home.tsx", 1, 6))).toEqual(no("not_in_registration"));
+    expect(await run(claim("w", "function", "src/lib.ts#handlePay", "src/lib.ts", 1, 1))).toEqual(no("symbol_missing"));
+    expect(await run(claim("w", "function", "src/lib.ts#chargeCard", "src/lib.ts", 3, 3))).toEqual(no("symbol_missing"));
+    expect(await run(claim("w", "queue_action", "action:handlePay", "src/lib.ts", 1, 1))).toEqual(no("not_in_registration", 1));
+    expect(await run(claim("w", "external_call", "src/lib.ts#l@http:x.test", "src/lib.ts", 1, 6))).toEqual(ok(null));
+    expect(await run(claim("w", "function", "src/lib.ts#l", "src/lib.ts", 6, 6))).toEqual(ok(null));
+    expect(await run(claim("w", "endpoint", "GET /orders", "src/routes.ts", 2, 3))).toEqual(ok(2));
   });
 });

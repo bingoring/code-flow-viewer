@@ -1,5 +1,5 @@
 import type { NodeKind } from "../../shared/analyzerSchema";
-import { containsNeedle, isParam, lastName, parseLocator, registrationStrings, type Needle, type ParsedLocator } from "../../shared/locator";
+import { containsNeedle, isParam, maskImports, parseLocator, registrationStrings, type Needle } from "../../shared/locator";
 import type { Verdict } from "../../shared/verdicts";
 import type { CodeReader } from "./codeReader";
 import { stripDot } from "./sanitize";
@@ -71,10 +71,6 @@ function matchesFileRoute(filePath: string, route: string): boolean {
   });
 }
 
-function isStartPoint(p: ParsedLocator): boolean {
-  return p.kind === "endpoint" || p.kind === "socket_event" || p.kind === "queue_action" || p.kind === "cron";
-}
-
 /** R116: the location verdict of one node plus the end of its registration statement. */
 export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, pathIssues: Set<string>): Promise<NodeVerdict> {
   const node = step.node;
@@ -84,19 +80,19 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
   if (p === null) return fail("locator_invalid");
   // 2. the locator's file slot must be the node's file
   if (FILE_SLOT_KINDS.has(node.kind) && "file" in p && stripDot(p.file) !== path) return fail("locator_invalid");
-  // 3. path check (R108); a missing repo still reports repo_missing
-  const read = await reader.read(node.repo, path);
-  if (!read.ok) {
-    if (read.reason === "repo_missing") return fail("repo_missing");
-    if (pathIssues.has(`${node.repo}\0${path}`)) return fail("path_outside_copy");
-    return fail(read.reason);
-  }
+  // 3. path check (R108): nothing is read for a path with an issue; a missing repo still reports repo_missing
+  if (!reader.hasRepo(node.repo)) return fail("repo_missing");
   if (pathIssues.has(`${node.repo}\0${path}`)) return fail("path_outside_copy");
+  // 4. read
+  const read = await reader.read(node.repo, path);
+  if (!read.ok) return fail(read.reason);
   const lines = read.lines;
   const { lineStart, lineEnd } = node;
   // 5. range
   if (!(lineStart >= 1 && lineStart <= lineEnd && lineEnd <= lines.length)) return fail("line_out_of_range");
-  const range = lines.slice(lineStart - 1, lineEnd);
+  // R113: import lines are never searched; the original lines still decide counts and the registration end.
+  const searched = maskImports(lines);
+  const range = searched.slice(lineStart - 1, lineEnd);
 
   // 6. kind specific search
   switch (p.kind) {
@@ -113,6 +109,7 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
       return allIn(range.join("\n"), registrationStrings(p, "receive")) ? { verdict: OK, registrationEnd: null } : fail("symbol_missing");
     case "send": {
       const needles = registrationStrings(p, "send");
+      if (needles.length === 0) return fail("string_missing"); // R114: an empty list never passes
       return range.some((l) => allIn(l, needles)) ? { verdict: OK, registrationEnd: null } : fail("not_in_registration");
     }
     case "screen": {
@@ -120,14 +117,16 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
         return allIn(range[0]!, registrationStrings(p, "receive")) ? { verdict: OK, registrationEnd: null } : fail("symbol_missing");
       }
       const registrationEnd = findRegistrationEnd(lines, lineStart, lineEnd);
-      const statement = lines.slice(lineStart - 1, registrationEnd).join("\n");
+      const statement = searched.slice(lineStart - 1, registrationEnd).join("\n");
       if (allIn(statement, registrationStrings(p, "receive"))) return { verdict: OK, registrationEnd };
       return matchesFileRoute(path, p.route ?? "") ? { verdict: OK, registrationEnd: null } : fail("not_in_registration");
     }
-    default: {
-      if (!isStartPoint(p)) return fail("symbol_missing");
+    case "endpoint":
+    case "socket_event":
+    case "queue_action":
+    case "cron": {
       const registrationEnd = findRegistrationEnd(lines, lineStart, lineEnd);
-      const statement = lines.slice(lineStart - 1, registrationEnd).join("\n");
+      const statement = searched.slice(lineStart - 1, registrationEnd).join("\n");
       return allIn(statement, registrationStrings(p, "receive")) ? { verdict: OK, registrationEnd } : fail("not_in_registration", registrationEnd);
     }
   }

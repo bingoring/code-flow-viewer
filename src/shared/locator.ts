@@ -250,3 +250,51 @@ export function containsNeedle(text: string, n: Needle): boolean {
   }
   return false;
 }
+
+const IMPORT_SCAN_LIMIT = 100;
+const STATIC_IMPORT = /^import(?:\s+(?!\()|(?=["'{*]))/;
+const MODULE_STRING = /\bfrom\s*["']/;
+const EXPORT_FROM_START = /^export\s*(?:type\s*)?[{*]/;
+const REQUIRE_LINE = /^(?:const|let|var)\s.*=\s*require\(/;
+
+// R113: lines of module-import statements are never searched. Returns an array of the same length with those lines
+// replaced by "": static imports (through the line holding the module string, or only the first line when none is
+// found within 100 lines), `export ... from '...'`, and `const|let|var ... = require(` lines.
+export function maskImports(lines: string[]): string[] {
+  const out = lines.slice();
+  const mask = (from: number, to: number): void => {
+    for (let k = from; k <= to; k++) out[k] = "";
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i]!.trimStart();
+    if (STATIC_IMPORT.test(t)) {
+      let end = -1;
+      const last = Math.min(lines.length - 1, i + IMPORT_SCAN_LIMIT - 1);
+      for (let j = i; j <= last; j++) {
+        const lt = lines[j]!.trimStart();
+        if (MODULE_STRING.test(lt) || (j === i && /^import\s*["']/.test(lt))) {
+          end = j;
+          break;
+        }
+      }
+      if (end === -1) end = i;
+      mask(i, end);
+      i = end;
+    } else if (EXPORT_FROM_START.test(t)) {
+      const last = Math.min(lines.length - 1, i + IMPORT_SCAN_LIMIT - 1);
+      for (let j = i; j <= last; j++) {
+        const lt = lines[j]!;
+        if (MODULE_STRING.test(lt)) {
+          mask(i, j);
+          i = j;
+          break;
+        }
+        // The export list ended without a module string: a plain `export { a };`.
+        if (lt.includes("}") || lt.includes(";")) break;
+      }
+    } else if (REQUIRE_LINE.test(t)) {
+      out[i] = "";
+    }
+  }
+  return out;
+}

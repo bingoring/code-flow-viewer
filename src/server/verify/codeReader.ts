@@ -80,6 +80,10 @@ export class CodeReader {
     private readonly options: CodeReaderOptions = {},
   ) {}
 
+  hasRepo(repoKey: string): boolean {
+    return this.copyRoots.has(repoKey);
+  }
+
   async read(repoKey: string, rawPath: string): Promise<ReadFile> {
     const relPath = stripDot(rawPath);
     const root = this.copyRoots.get(repoKey);
