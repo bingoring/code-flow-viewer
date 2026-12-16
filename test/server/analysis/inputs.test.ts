@@ -1,0 +1,113 @@
+import { describe, it, expect, afterEach } from "vitest";
+import { readFileSync, statSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { scratch } from "../../helpers/scratch";
+import {
+  deriveEvidenceHints,
+  writeBatchInput,
+  writeFlowsSummary,
+  writeRunInputs,
+} from "../../../src/server/analysis/inputs";
+import { ANALYZER_VERSION, buildBatchPrompt, buildFlowPrompt } from "../../../src/server/analysis/prompts";
+import type { SessionRead } from "../../../src/shared/api";
+import type { FlowCallOutput } from "../../../src/shared/analyzerSchema";
+
+const s = scratch();
+afterEach(() => s.cleanup());
+
+const session = {
+  summary: { id: "s1" },
+  instructions: [{ index: 1, at: "2026-01-01T00:00:00Z", source: "user", text: "fix the cart total", preview: "fix" }],
+  activities: [
+    { seq: 1, at: "2026-01-01T00:00:01Z", actor: { kind: "main" }, toolUseId: "t1", toolName: "Read", input: { file_path: "/r/a.ts" }, inputPreview: "/r/a.ts", result: "ok", resultAt: null, instructionIndex: 1 },
+    { seq: 2, at: "2026-01-01T00:00:02Z", actor: { kind: "main" }, toolUseId: "t2", toolName: "Bash", input: { command: "sed -i x a.ts" }, inputPreview: "sed", result: "error", resultAt: null, instructionIndex: 1 },
+  ],
+  fileEdits: [
+    { path: "/r/a.ts", activitySeqs: [1], before: { state: "unknown", reason: "no_base" }, after: { state: "unknown", reason: "no_base" }, source: "edit_input", hunks: [], afterRanges: [], shellMentionAfterLastEdit: false, diffTimedOut: false },
+    { path: "/elsewhere/z.ts", activitySeqs: [2], before: { state: "unknown", reason: "no_base" }, after: { state: "unknown", reason: "no_base" }, source: "none", hunks: null, afterRanges: null, shellMentionAfterLastEdit: true, diffTimedOut: false },
+  ],
+  info: {},
+} as unknown as SessionRead;
+
+const flows = [
+  {
+    title: "cart",
+    sessionTaskIndex: 1,
+    steps: [
+      { ref: "a", node: { repo: "shop", kind: "function", locator: "f", name: "total", path: "a.ts", lineStart: 1, lineEnd: 5, inputs: [], outputs: [] } },
+      { ref: "g", group: { name: "grp", ownerRef: "a" } },
+    ],
+    links: [],
+    entries: [{ step: "a", basis: "session_activity", basisActivitySeq: 1 }],
+    debug: { symptom: { source: "s", errorType: "e", message: "m", activitySeq: 2 }, errorStep: "a", causes: [{ step: "a", line: { repo: "shop", path: "a.ts", line: 2 }, name: "c", activitySeqs: [1, 2] }] },
+  },
+] as unknown as FlowCallOutput["flows"];
+
+describe("analysis inputs", () => {
+  it("R92/R93: writes 0700 runDir with repos, instructions, summary(cwd+resultHead)/full(resultText) jsonl, file-edits, flows-summary(node steps only), and batch files", async () => {
+    const runDir = join(s.realDir("cfv-in-"), "run1");
+    const long = "x".repeat(500);
+    const { summaryRows } = await writeRunInputs(runDir, {
+      repos: [{ repoKey: "shop", displayName: "shop", copyPath: "/r" }],
+      session,
+      resultTexts: new Map([["t1", long], ["t2", "boom"]]),
+      cwdByToolUseId: new Map([["t1", "/r/sub"]]),
+    });
+    expect(statSync(runDir).mode & 0o777).toBe(0o700);
+    const rd = (f: string): string => readFileSync(join(runDir, f), "utf8");
+    expect(JSON.parse(rd("repos.json"))).toEqual([{ repoKey: "shop", displayName: "shop", copyPath: "/r" }]);
+    expect(JSON.parse(rd("instructions.json"))).toEqual([{ index: 1, at: "2026-01-01T00:00:00Z", source: "user", text: "fix the cart total" }]);
+
+    const sum = rd("activities-summary.jsonl").trim().split("\n").map((l) => JSON.parse(l));
+    expect(sum[0]).toMatchObject({ seq: 1, cwd: "/r/sub", toolName: "Read", result: "ok", instructionIndex: 1 });
+    expect(sum[0].resultHead).toBe("x".repeat(200));
+    expect(sum[0]).not.toHaveProperty("resultText");
+    expect(sum[1]).toMatchObject({ cwd: null, resultHead: "boom" });
+    expect(summaryRows).toHaveLength(2);
+
+    const full = rd("activities-full.jsonl").trim().split("\n").map((l) => JSON.parse(l));
+    expect(full[0]).toEqual({ seq: 1, toolName: "Read", cwd: "/r/sub", input: { file_path: "/r/a.ts" }, result: "ok", resultText: long });
+
+    const edits = JSON.parse(rd("file-edits.json"));
+    expect(edits[0]).toMatchObject({ path: "/r/a.ts", repoKey: "shop", repoPath: "a.ts", activitySeqs: [1], source: "edit_input" });
+    expect(edits[1]).toMatchObject({ repoKey: null, repoPath: null, shellMentionAfterLastEdit: true });
+
+    expect(existsSync(join(runDir, "flows-summary.json"))).toBe(false);
+    await writeFlowsSummary(runDir, flows);
+    expect(JSON.parse(rd("flows-summary.json"))).toEqual([
+      { flowIndex: 0, title: "cart", steps: [{ ref: "a", kind: "function", name: "total", repo: "shop", path: "a.ts", lineStart: 1, lineEnd: 5 }] },
+    ]);
+
+    const hints = deriveEvidenceHints(flows);
+    expect(hints.map((h) => [h.seq, h.reason])).toEqual([[1, "entry:session_activity"], [2, "symptom"], [1, "cause"], [2, "cause"]]);
+    await writeBatchInput(runDir, { batchIndex: 3, activities: summaryRows, evidenceHints: hints.filter((h) => h.seq === 1) });
+    const batch = JSON.parse(rd("batch-3.json"));
+    expect(batch.activities).toHaveLength(2);
+    expect(batch.evidenceHints).toHaveLength(2);
+    expect(batch.evidenceHints[0]).toMatchObject({ seq: 1, flowIndex: 0, stepRef: "a" });
+  });
+
+  it("R93: file-edits.json maps an edit under a temp worktree's baseCopyPath to that repo (repoPath relative to the matched root)", async () => {
+    const runDir = join(s.realDir("cfv-in-"), "run2");
+    await writeRunInputs(runDir, {
+      repos: [{ repoKey: "shop", displayName: "shop", copyPath: "/data/worktrees/run-0", baseCopyPath: "/r" }],
+      session,
+      resultTexts: new Map(),
+    });
+    expect(JSON.parse(readFileSync(join(runDir, "repos.json"), "utf8"))).toEqual([{ repoKey: "shop", displayName: "shop", copyPath: "/data/worktrees/run-0" }]);
+    const edits = JSON.parse(readFileSync(join(runDir, "file-edits.json"), "utf8"));
+    expect(edits[0]).toMatchObject({ path: "/r/a.ts", repoKey: "shop", repoPath: "a.ts" });
+    expect(edits[1]).toMatchObject({ repoKey: null, repoPath: null });
+  });
+
+  it("R94/R97: prompts restrict the analyzer to reading, name the input files, and keep out-of-copy files out of batch targets", () => {
+    expect(ANALYZER_VERSION).toBe("2.3.0-v1");
+    const p = buildFlowPrompt("/run/x", "/work");
+    for (const w of ["Read", "Grep", "Glob", "StructuredOutput", "repos.json", "activities-summary.jsonl", "/run/x"]) expect(p).toContain(w);
+    const b = buildBatchPrompt("/run/x", 2, 7);
+    expect(b).toContain("/run/x/batch-2.json");
+    expect(b).toContain("flows-summary.json");
+    expect(b).toContain("7");
+    expect(b).toContain("Do not put files outside the repo copies in repos.json into targets.");
+  });
+});

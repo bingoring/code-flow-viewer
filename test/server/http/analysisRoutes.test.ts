@@ -1,0 +1,207 @@
+import { describe, it, expect, afterEach } from "vitest";
+import { join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { makeTestHome, type TestHome } from "../../helpers/testHome";
+import { scratch } from "../../helpers/scratch";
+import { materializeShop } from "../../helpers/exampleRepos";
+import { installFakeClaude, type FakeScenario } from "../../helpers/fakeClaude";
+import { SessionBuilder } from "../../helpers/sessionBuilder";
+import { waitFor } from "../../helpers/wait";
+import { HOST, KEY, login, ORIGIN, PORT } from "../../helpers/appSession";
+import { buildApp, type AppDeps } from "../../../src/server/http/app";
+import { OpenTokens, WebSessions } from "../../../src/server/http/openTokens";
+import { dataDirPaths, ensureDataDir } from "../../../src/server/dataDir";
+import { migrate, openDatabase } from "../../../src/server/store/db";
+import { WorkspaceRegistry } from "../../../src/server/workspaces/registry";
+import { sessionsLister } from "../../../src/server/sessions/listSessions";
+import { SessionIndex } from "../../../src/server/sessions/sessionIndex";
+import { AnalysisRunner, type AnalysisRunnerDeps } from "../../../src/server/analysis/runner";
+
+const s = scratch();
+let t: TestHome;
+let runner: AnalysisRunner | null = null;
+afterEach(async () => {
+  await runner?.shutdown();
+  runner = null;
+  t?.cleanup();
+  s.cleanup();
+});
+
+const NO_SUCH = "00000000-0000-4000-8000-000000000000";
+
+async function setup(scenario: FakeScenario, opts: Partial<AnalysisRunnerDeps> = {}, wrap?: (r: AnalysisRunner) => unknown) {
+  t = makeTestHome();
+  installFakeClaude(t, scenario);
+  const d = dataDirPaths(t.home);
+  ensureDataDir(d);
+  const db: DatabaseSync = s.db(openDatabase(d.db));
+  migrate(db);
+  const base = s.realDir("cfv-aroutes-");
+  const shop = materializeShop(base, t.env);
+  const registry = new WorkspaceRegistry({ db, dataDir: d, env: t.env });
+  const reg = await registry.register(base);
+  if (!reg.ok) throw new Error(reg.error);
+  const index = new SessionIndex(db);
+  runner = new AnalysisRunner({ home: t.home, sessionIndex: index, db, dataDir: d, registry, env: t.env, claudeFallbacks: [], ...opts });
+  const logs: string[] = [];
+  const deps: AppDeps = {
+    key: KEY, port: () => PORT, tokens: new OpenTokens(), sessions: new WebSessions(),
+    health: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", pid: 1, port: PORT, startedAt: "s", busy: false }),
+    status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 2, sessionStartEvents: 0, probeRunning: false, lastProbe: null }),
+    assets: new Map(), probe: { run: async () => { throw new Error("unused"); } }, onStopRequested: () => {}, log: (l) => logs.push(l),
+    workspaces: { registry, log: (l) => logs.push(l), sessions: sessionsLister({ home: t.home, db, registry, index }) },
+    analyses: { runner: (wrap ? wrap(runner) : runner) as AnalysisRunner, registry, log: (l) => logs.push(l) },
+  };
+  const app = buildApp(deps);
+  const { cookie } = await login(app);
+  const post = (url: string, payload?: unknown, headers: Record<string, string> = {}) =>
+    app.inject({ method: "POST", url, payload: payload as object, headers: { ...HOST, cookie, origin: ORIGIN, ...headers } });
+  const get = (url: string) => app.inject({ url, headers: { ...HOST, cookie } });
+  const writeSession = (reads: number): string => {
+    const b = new SessionBuilder({ home: t.home, cwd: shop.api, branch: "main" });
+    b.user("주문 생성 흐름을 고쳐 줘");
+    for (let i = 0; i < reads; i++) b.toolUse("Read", { file_path: join(shop.api, "src/app.ts") });
+    b.assistant("done");
+    return b.write().sessionId;
+  };
+  return { app, post, get, logs, workspaceId: reg.workspace.id, writeSession, runner };
+}
+
+describe("analysis routes", () => {
+  it("R104: enforces cookie/Origin/security headers, 400 invalid_id/invalid_body (bad sessionId or invalid model flag), 404 workspace/session/analysis not found, hides sessionFile", async () => {
+    const x = await setup({ name: "analyzer", steps: { flow: ["hang"] } });
+    const sessionId = x.writeSession(2);
+
+    // 2-1 R19, R20: no cookie is 401, no Origin on POST is 403; R21 headers are on every answer.
+    const anon = await x.app.inject({ url: `/api/workspaces/${x.workspaceId}/analyses`, headers: HOST });
+    expect([anon.statusCode, anon.json()]).toEqual([401, { error: "no_session" }]);
+    const noOrigin = await x.app.inject({ method: "POST", url: `/api/analyses/${NO_SUCH}/cancel`, headers: { ...HOST, cookie: (await login(x.app)).cookie } });
+    expect([noOrigin.statusCode, noOrigin.json()]).toEqual([403, { error: "origin_not_allowed" }]);
+    const listed = await x.get(`/api/workspaces/${x.workspaceId}/analyses`);
+    expect([listed.statusCode, listed.json()]).toEqual([200, { analyses: [] }]);
+    expect(listed.headers["x-content-type-options"]).toBe("nosniff");
+    expect(listed.headers["cache-control"]).toBe("no-store");
+
+    // invalid_id: workspace ids and analysis ids.
+    for (const id of ["0", "abc", "01", "12345678901234567"]) {
+      expect((await x.get(`/api/workspaces/${id}/analyses`)).json()).toEqual({ error: "invalid_id" });
+      expect((await x.post(`/api/workspaces/${id}/analyses`, { sessionId })).json()).toEqual({ error: "invalid_id" });
+    }
+    for (const id of ["1", "not-a-uuid", `${NO_SUCH}0`]) {
+      expect((await x.get(`/api/analyses/${id}`)).json()).toEqual({ error: "invalid_id" });
+      expect((await x.post(`/api/analyses/${id}/cancel`)).json()).toEqual({ error: "invalid_id" });
+    }
+
+    // invalid_body: bad sessionId, bad model flag, extra key, wrong types, unparsable JSON.
+    const url = `/api/workspaces/${x.workspaceId}/analyses`;
+    for (const body of [{}, { sessionId: "nope" }, { sessionId, model: "--dangerous" }, { sessionId, model: "" }, { sessionId, confirm: "yes" }, { sessionId, extra: 1 }, []]) {
+      const r = await x.post(url, body);
+      expect([JSON.stringify(body), r.statusCode, r.json()]).toEqual([JSON.stringify(body), 400, { error: "invalid_body" }]);
+    }
+    const bad = await x.post(url, "{bad", { "content-type": "application/json" });
+    expect([bad.statusCode, bad.json()]).toEqual([400, { error: "invalid_body" }]);
+
+    // 404s.
+    expect((await x.get("/api/workspaces/99/analyses")).json()).toEqual({ error: "workspace_not_found" });
+    const noWs = await x.post("/api/workspaces/99/analyses", { sessionId });
+    expect([noWs.statusCode, noWs.json()]).toEqual([404, { error: "workspace_not_found" }]);
+    const noSession = await x.post(url, { sessionId: NO_SUCH });
+    expect([noSession.statusCode, noSession.json()]).toEqual([404, { error: "session_not_found" }]);
+    const noRun = await x.get(`/api/analyses/${NO_SUCH}`);
+    expect([noRun.statusCode, noRun.json()]).toEqual([404, { error: "analysis_not_found" }]);
+    const noCancel = await x.post(`/api/analyses/${NO_SUCH}/cancel`);
+    expect([noCancel.statusCode, noCancel.json()]).toEqual([404, { error: "analysis_not_found" }]);
+
+    // A started run: the list, the detail and the start answer never carry sessionFile (or other internals).
+    const started = await x.post(url, { sessionId, model: "claude-sonnet-4-5" });
+    expect(started.statusCode).toBe(202);
+    const id = started.json().analysis.id as string;
+    expect(started.json().analysis).toMatchObject({ id, workspaceId: x.workspaceId, sessionId, status: "queued", model: "claude-sonnet-4-5" });
+    const list = await x.get(url);
+    const detail = await x.get(`/api/analyses/${id}`);
+    expect(list.json().analyses.map((a: { id: string }) => a.id)).toEqual([id]);
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json().analysis).toMatchObject({ id, summary: null, codeState: null });
+    for (const body of [started.body, list.body, detail.body]) {
+      expect(body).not.toContain("sessionFile");
+      expect(body).not.toContain(".jsonl");
+      expect(body).not.toContain("pgids");
+      expect(body).not.toContain("sessionSnapshot");
+    }
+  });
+
+  it("R104: start errors map to 404 for a vanished session file, 503 when stopping, and a fixed 500 that logs only the code", async () => {
+    const enoent = Object.assign(new Error("secret path /x"), { code: "ENOENT" });
+    const boom = Object.assign(new Error("secret detail"), { code: "EBOOM" });
+    let next: unknown = enoent;
+    const x = await setup({ name: "analyzer" }, {}, (r) => Object.assign(Object.create(r), { start: () => (next === "stop" ? Promise.resolve({ ok: false, error: "server_stopping" }) : Promise.reject(next)) }));
+    const url = `/api/workspaces/${x.workspaceId}/analyses`;
+    const body = { sessionId: NO_SUCH };
+    const a = await x.post(url, body);
+    expect([a.statusCode, a.json()]).toEqual([404, { error: "session_not_found" }]);
+    next = "stop";
+    const b = await x.post(url, body);
+    expect([b.statusCode, b.json()]).toEqual([503, { error: "server_stopping" }]);
+    next = boom;
+    const c = await x.post(url, body);
+    expect([c.statusCode, c.json()]).toEqual([500, { error: "internal_error" }]);
+    const all = x.logs.join("\n");
+    expect(all).toContain("EBOOM");
+    expect(all).not.toContain("secret detail");
+    expect(all).not.toContain("secret path");
+  });
+
+  it("R99: returns 409 confirmation_required with estimate and starts on confirm=true", async () => {
+    const x = await setup({ name: "analyzer", steps: { flow: ["hang"] } }, { batchSize: 1, confirmThreshold: 3 });
+    const sessionId = x.writeSession(3);
+    const url = `/api/workspaces/${x.workspaceId}/analyses`;
+    const first = await x.post(url, { sessionId });
+    expect(first.statusCode).toBe(409);
+    expect(first.json()).toEqual({
+      error: "confirmation_required",
+      estimate: { sessionId, activityCount: 3, batchSize: 1, estimatedBatches: 3, estimatedCalls: 4, confirmThreshold: 3, requiresConfirmation: true },
+    });
+    expect((await x.get(url)).json()).toEqual({ analyses: [] });
+    expect(x.runner.running).toBe(false);
+    const second = await x.post(url, { sessionId, confirm: true });
+    expect(second.statusCode).toBe(202);
+    expect(second.json().analysis).toMatchObject({ sessionId, batchSize: 1, status: "queued" });
+  });
+
+  it("R99/R103: returns 409 analysis_running on concurrent start and cancels via POST /api/analyses/:id/cancel", async () => {
+    const x = await setup({ name: "analyzer", steps: { flow: ["hang"] } });
+    const sessionId = x.writeSession(2);
+    const url = `/api/workspaces/${x.workspaceId}/analyses`;
+    const first = await x.post(url, { sessionId });
+    expect(first.statusCode).toBe(202);
+    const id = first.json().analysis.id as string;
+    const again = await x.post(url, { sessionId });
+    expect([again.statusCode, again.json()]).toEqual([409, { error: "analysis_running", activeRunId: id }]);
+
+    const cancelled = await x.post(`/api/analyses/${id}/cancel`);
+    expect(cancelled.statusCode).toBe(200);
+    expect(cancelled.json().analysis).toMatchObject({ id, status: "cancelled", failureCode: "cancelled" });
+    expect(x.runner.running).toBe(false);
+    expect((await x.get(`/api/analyses/${id}`)).json().analysis.status).toBe("cancelled");
+    const twice = await x.post(`/api/analyses/${id}/cancel`);
+    expect([twice.statusCode, twice.json()]).toEqual([409, { error: "analysis_not_running" }]);
+  });
+
+  it("R104: a completed run's detail carries counts in summary; upper-case ids are found", async () => {
+    const x = await setup({ name: "analyzer" });
+    const sessionId = x.writeSession(2);
+    const started = await x.post(`/api/workspaces/${x.workspaceId}/analyses`, { sessionId: sessionId.toUpperCase() });
+    expect(started.statusCode).toBe(202);
+    const id = started.json().analysis.id as string;
+    expect(await waitFor(() => !x.runner.running, 20_000, 20)).toBe(true);
+    const d = (await x.get(`/api/analyses/${id}`)).json().analysis;
+    expect(d).toMatchObject({ status: "completed", summary: { flowCount: 0, activityCount: 2, fileEditCount: 0, truncatedFieldCount: 0 } });
+    expect(d.codeState.basis).toBe("session_copy");
+    // R104: ids are matched case-insensitively (stored lowercase).
+    const upper = await x.get(`/api/analyses/${id.toUpperCase()}`);
+    expect([upper.statusCode, upper.json().analysis.id]).toEqual([200, id]);
+    // The list carries the same summary fields as the detail, and nothing more.
+    const { claudePath: _p, claudeVersion: _v, codeState: _c, summary: _s, ...summaryFields } = d;
+    expect((await x.get(`/api/workspaces/${x.workspaceId}/analyses`)).json()).toEqual({ analyses: [summaryFields] });
+  });
+});

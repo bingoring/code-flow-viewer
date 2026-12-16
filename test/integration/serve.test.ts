@@ -16,6 +16,8 @@ import { readServerInfo, writeServerInfo } from "../../src/server/lifecycle/serv
 import { startServer } from "../../src/server/serve";
 import { ensureDataDir } from "../../src/server/dataDir";
 import { migrate, openDatabase } from "../../src/server/store/db";
+import { materializeShop } from "../helpers/exampleRepos";
+import { SessionBuilder } from "../helpers/sessionBuilder";
 import { insertWorkspace } from "../../src/server/store/workspaceStore";
 
 let bundle: string; let bundleDir: string; let t: TestHome; let d: DataDir; let child: ChildProcess | undefined; let stdout = "";
@@ -220,6 +222,55 @@ describe("startServer (in process)", () => {
       expect(res.status).toBe(200);
     } finally { await s.stop("test"); }
   });
+  it("R102/R103: health reports busy=true during analysis, stop cancels and awaits cleanup before closing db, next start recovers unfinished runs", async () => {
+    t = mk(); installFakeClaude(t, { name: "analyzer", steps: { flow: ["hang"] } });
+    const dd = dataDirPaths(t.home);
+    const base = join(t.home, "ws-root");
+    mkdirSync(base);
+    const shop = materializeShop(base, t.env);
+    const sb = new SessionBuilder({ home: t.home, cwd: shop.api, branch: "main" });
+    sb.user("고쳐 줘");
+    sb.toolUse("Read", { file_path: join(shop.api, "src/app.ts") });
+    sb.assistant("done");
+    const sessionId = sb.write().sessionId;
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    const url = `http://127.0.0.1:${s.info.port}`;
+    let stopped = false;
+    try {
+      const tok = (await (await fetch(`${url}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": s.info.key } })).json()) as { url: string };
+      const cookie = (await fetch(tok.url, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
+      const api = (path: string, body: unknown) => fetch(`${url}${path}`, { method: "POST", headers: { cookie, origin: url, "content-type": "application/json" }, body: JSON.stringify(body) });
+      const busy = async () => ((await (await fetch(`${url}/cli/health`, { headers: { "x-cfv-key": s.info.key } })).json()) as { busy: boolean }).busy;
+      expect(await busy()).toBe(false);
+      const ws = (await (await api("/api/workspaces", { path: base })).json()) as { workspace: { id: number } };
+      const started = await api(`/api/workspaces/${ws.workspace.id}/analyses`, { sessionId });
+      expect(started.status).toBe(202);
+      const runId = ((await started.json()) as { analysis: { id: string } }).analysis.id;
+      expect(await busy()).toBe(true);
+      expect(await waitFor(() => readFakeClaudeLast(t) !== null, 15_000, 20)).toBe(true);
+      const pid = readFakeClaudeLast(t)!.pid;
+
+      await s.stop("test"); stopped = true;
+      // The row is terminal by the time stop resolves, and the analyzer process and run folders are gone.
+      const db = openDatabase(dd.db);
+      try {
+        expect(db.prepare("SELECT status, failure_code FROM analysis_runs WHERE id = ?").get(runId)).toMatchObject({ status: "cancelled", failure_code: "cancelled" });
+        expect(readdirSync(dd.runs)).toEqual([]);
+        expect(await waitFor(() => !isAlive(pid), 5000, 50)).toBe(true);
+        // Simulate a crash: an unfinished row left behind.
+        db.prepare("UPDATE analysis_runs SET status = 'analyzing', failure_code = NULL, failure_detail = NULL, finished_at = NULL WHERE id = ?").run(runId);
+      } finally { db.close(); }
+    } finally { if (!stopped) await s.stop("cleanup"); }
+
+    const again = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    try {
+      const db = openDatabase(dd.db);
+      try {
+        expect(db.prepare("SELECT status, failure_code FROM analysis_runs").all()).toMatchObject([{ status: "failed", failure_code: "server_restart" }]);
+      } finally { db.close(); }
+    } finally { await again.stop("test"); }
+  });
+
   describe("stop while a probe runs (R11, R31)", () => {
     const saved = { HOME: process.env.HOME, PATH: process.env.PATH };
     afterEach(() => { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });

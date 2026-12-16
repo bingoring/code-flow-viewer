@@ -209,8 +209,10 @@ export async function buildFileEdits(input: {
     let content = before;
     let prev: EditOp | null = null;
     for (const op of ops) {
-      // After a missing or untimed result the previous edit's real end is unknown, so the window starts at this call.
-      const start = prev === null ? -Infinity : prev.result === "missing" || !prev.timedResult ? op.at : prev.doneAt;
+      // After a missing or untimed result the previous edit's real end is unknown, so the window starts at this call
+      // (R84: but never before the previous edit's doneAt, even when this op was called earlier).
+      const start =
+        prev === null ? -Infinity : prev.result === "missing" || !prev.timedResult ? Math.max(prev.doneAt, op.at) : prev.doneAt;
       const anchor = await anchorIn(start, op.doneAt);
       if (anchor) content = anchor;
       if (op.originalFile !== null) content = known(op.originalFile);

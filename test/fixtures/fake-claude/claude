@@ -12,6 +12,7 @@ const scenario = fs.existsSync(scenarioFile) ? JSON.parse(fs.readFileSync(scenar
 if (process.argv[2] === "--version") {
   fs.writeFileSync(`${home}/.fake-claude-version-pid`, String(process.pid));
   const printVersion = () => process.stdout.write(`${scenario.version ?? "2.1.330"} (Claude Code)\n`);
+  if (scenario.versionStubborn) process.on("SIGTERM", () => {}); // only SIGKILL ends it
   if (scenario.versionDelayMs) setTimeout(printVersion, scenario.versionDelayMs);
   else printVersion();
 } else {
@@ -23,7 +24,7 @@ if (process.argv[2] === "--version") {
   process.stdin.on("data", (d) => (stdin += d));
   process.stdin.on("end", () => {
     const last = { argv: process.argv.slice(2),
-    envKeys: Object.keys(process.env).sort(), stdin, cwd: process.cwd(), pid: process.pid };
+    envKeys: Object.keys(process.env).sort(), maxOutputTokens: process.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS ?? null, stdin, cwd: process.cwd(), pid: process.pid };
     fs.writeFileSync(lastFile, JSON.stringify(last));
     switch (scenario.name) {
       case "success":
@@ -57,6 +58,10 @@ if (process.argv[2] === "--version") {
         sleep60();
         break;
       }
+      case "script": // writes scenario.stdout exactly as given (no newline added), then exits with scenario.exitCode
+        process.stdout.write(scenario.stdout ?? "");
+        process.exitCode = scenario.exitCode ?? 0;
+        break;
       case "exit1":
         process.stderr.write("boom\n");
         process.exitCode = 1;
@@ -68,6 +73,77 @@ if (process.argv[2] === "--version") {
         out(INIT_OK, '{"type":"result","subtype":"error_max_turns","is_error":true,"result":"max turns reached"}');
         process.exitCode = 1;
         break;
+      case "analyzer":
+        analyzer(stdin, out, INIT_OK, sleep60);
+        break;
     }
   });
+}
+
+// Scenario "analyzer" (2-3 runner): the flow call and each batch call (keyed "flow" / "batch-<k>" from the prompt)
+// follow scenario.steps[key][attempt] (default "ok"): "ok", "mismatch" (drops one seq), "hang", "auth", "usage",
+// "bad" (a structured answer of the wrong shape), "exit" (exits 1 with no result).
+// scenario.batchActivities[seq] replaces fields of that seq's batch answer item.
+// Every call appends {key, attempt, pid, event:"start"|"end", at} lines to $HOME/.fake-claude-calls.jsonl.
+function analyzer(prompt, out, initOk, sleep60) {
+  const m = /in (\S+\/batch-(\d+)\.json)/.exec(prompt);
+  const key = m ? `batch-${m[2]}` : "flow";
+  let attempt = 0;
+  for (;;) {
+    try {
+      fs.writeFileSync(`${home}/.fake-claude-attempt-${key}-${attempt}`, "", { flag: "wx" });
+      break;
+    } catch {
+      attempt++;
+    }
+  }
+  const log = (event) =>
+    fs.appendFileSync(`${home}/.fake-claude-calls.jsonl`, JSON.stringify({ key, attempt, pid: process.pid, event, at: Date.now() }) + "\n");
+  log("start");
+  const step = scenario.steps?.[key]?.[attempt] ?? "ok";
+  const progress = '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Read","input":{}}]}}';
+  const result = (structured) =>
+    JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 2, structured_output: structured });
+  const finish = (...lines) => {
+    out(...lines);
+    log("end");
+  };
+  if (step === "hang") {
+    out(initOk);
+    sleep60();
+    return;
+  }
+  if (step === "auth") {
+    finish(initOk, '{"type":"result","subtype":"error_during_execution","is_error":true,"api_error_status":401,"result":"Invalid API key"}');
+    process.exitCode = 1;
+    return;
+  }
+  if (step === "usage") {
+    finish(initOk, '{"type":"result","subtype":"error_during_execution","is_error":true,"api_error_status":429,"result":"rate limit"}');
+    process.exitCode = 1;
+    return;
+  }
+  if (step === "exit") {
+    out(initOk);
+    log("end");
+    process.exitCode = 1;
+    return;
+  }
+  if (step === "bad") {
+    finish(initOk, progress, result({ unexpected: true }));
+    return;
+  }
+  const respond = () => {
+    if (key === "flow") {
+      finish(initOk, progress, result({ flows: scenario.flows ?? [] }));
+      return;
+    }
+    const batch = JSON.parse(fs.readFileSync(m[1], "utf8"));
+    let seqs = batch.activities.map((a) => a.seq);
+    if (step === "mismatch") seqs = seqs.slice(1);
+    const activities = seqs.map((seq) => ({ seq, kind: "read", targets: [], summary: `activity ${seq}`, mapping: [], ...scenario.batchActivities?.[seq] }));
+    finish(initOk, progress, result({ activities }));
+  };
+  if (key !== "flow" && scenario.batchDelayMs) setTimeout(respond, scenario.batchDelayMs);
+  else respond();
 }

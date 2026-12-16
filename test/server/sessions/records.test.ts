@@ -92,6 +92,41 @@ const instructionCases: [string, Record<string, unknown>, string | null][] = [
 describe("instructionOf", () => {
   it.each(instructionCases)("R65: %s", (_name, record, want) => expect(instructionOf(record, null)?.preview ?? null).toBe(want));
 
+  describe("leading system-reminder blocks", () => {
+    const rem = (t = "ctx") => `<system-reminder>${t}</system-reminder>`;
+    it("R65: one reminder before the task leaves the task as the instruction", () => {
+      expect(instructionOf(user(`${rem()}\n\nfix the parser`), null)).toMatchObject({ source: "user", text: "fix the parser", preview: "fix the parser" });
+    });
+    it("R65: two reminders before the task are both stripped", () => {
+      expect(instructionOf(user(`${rem("a")}\n${rem("b")}\n  add a test`), null)).toMatchObject({ text: "add a test", preview: "add a test" });
+    });
+    it("R65: reminder blocks as separate text blocks are stripped too", () => {
+      const rec = user([{ type: "text", text: rem() }, { type: "text", text: "do it" }]);
+      expect(instructionOf(rec, null)?.text).toBe("do it");
+    });
+    it("R65: a reminder alone is not an instruction", () => {
+      expect(instructionOf(user(`${rem()}\n`), null)).toBeNull();
+    });
+    it("R65: an unclosed reminder is not an instruction", () => {
+      expect(instructionOf(user("<system-reminder>ctx and then the task"), null)).toBeNull();
+      expect(instructionOf(user(`${rem()}\n<system-reminder>open`), null)).toBeNull();
+    });
+    it("R65: a reminder followed by a task-notification is not an instruction", () => {
+      expect(instructionOf(user(`${rem()}<task-notification>x</task-notification>`), null)).toBeNull();
+    });
+    it("R65: a reminder followed by a slash command gives the slash-command preview", () => {
+      expect(instructionOf(user(`${rem()}<command-name>/x</command-name><command-args>y</command-args>`), null)?.preview).toBe("/x y");
+      expect(instructionOf(user(`${rem()}<command-name>/x</command-name>`), null)?.preview).toBe("/x");
+    });
+    it("R65: a reminder followed by a marker reply is not an instruction", () => {
+      expect(instructionOf(user(`${rem()}[Request interrupted by user]`), null)).toBeNull();
+    });
+    it("R65: a queued prompt with a leading reminder keeps the task", () => {
+      expect(instructionOf(queued({ prompt: `${rem()}\nlater task` }), null)).toMatchObject({ source: "queued", text: "later task" });
+      expect(instructionOf(queued({ prompt: rem() }), null)).toBeNull();
+    });
+  });
+
   it("R65: at is the record timestamp, else the last seen one, else null", () => {
     expect(instructionOf(user("a"), "2025-12-31T00:00:00.000Z")?.at).toBe("2026-01-01T00:00:01.000Z");
     const noTime = { type: "user", message: { role: "user", content: "a" } };

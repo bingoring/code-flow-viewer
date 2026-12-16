@@ -256,6 +256,31 @@ describe("readSession", () => {
     expect(scan.results.get(a)!.textHead).toBe("done");
   });
 
+  it("R93: scanSession collects bounded resultTexts when resultTextLimitBytes is specified", async () => {
+    const t = newHome();
+    const s = new SessionBuilder({ home: t.home, cwd: CWD });
+    s.user("go");
+    const a = s.toolUse("Read", { file_path: "/x/a.ts" }, { resultText: "abcdefgh" });
+    const b = s.toolUse("Read", { file_path: "/x/b.ts" }, { resultText: "설설" });
+    const c = s.toolUse("Read", { file_path: "/x/c.ts" }, { resultText: "short" });
+    const { file } = s.write();
+    // default: no resultTexts at all
+    expect((await scanSession(t.home, file)).resultTexts).toBeUndefined();
+    // per-result limit in bytes, cut on a character boundary
+    const lim = await scanSession(t.home, file, { resultTextLimitBytes: 4 });
+    expect(lim.resultTexts!.get(a)).toBe("abcd");
+    expect(lim.resultTexts!.get(b)).toBe("설");
+    expect(lim.resultTexts!.get(c)).toBe("shor");
+    expect(lim.results.get(a)!.textHead).toBe("abcdefgh"); // textHead is unchanged
+    // total budget: the result that crosses it is cut, later ones are dropped once it is used up
+    const part = await scanSession(t.home, file, { resultTextLimitBytes: 5, resultTextBudgetBytes: 7 });
+    expect(part.resultTexts!.get(a)).toBe("abcde");
+    expect(part.resultTexts!.get(b)).toBe(""); // 2 bytes left: not enough for one character
+    expect(part.resultTexts!.get(c)).toBe("sh");
+    const used = await scanSession(t.home, file, { resultTextLimitBytes: 5, resultTextBudgetBytes: 5 });
+    expect([...used.resultTexts!.keys()]).toEqual([a]);
+  });
+
   it("R68: a user record with several tool_result blocks attaches its toolUseResult to none of them", async () => {
     const t = newHome();
     const s = new SessionBuilder({ home: t.home, cwd: CWD });

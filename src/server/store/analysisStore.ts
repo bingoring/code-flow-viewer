@@ -1,0 +1,240 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { AnalysisRunStatus, AnalysisRunSummary, CodeBasis, CodeState, FailureCode, SessionRead } from "../../shared/api";
+
+/** Server-side analysis run record (domain-entities §2.4). Includes sessionFile, which never leaves the server (2-2 R64). */
+export interface AnalysisRunRow {
+  id: string;
+  workspaceId: number;
+  sessionId: string;
+  sessionFile: string;
+  status: AnalysisRunStatus;
+  codeBasis: CodeBasis | null;
+  codeState: CodeState | null;
+  warnings: string[];
+  analyzerVersion: string;
+  claudePath: string | null;
+  claudeVersion: string | null;
+  model: string | null;
+  batchSize: number;
+  concurrency: number;
+  totalCalls: number;
+  completedCalls: number;
+  toolCalls: number;
+  pgids: number[];
+  failureCode: FailureCode | null;
+  failureDetail: string | null;
+  sessionSnapshot: SessionRead | null;
+  /** Merged analyzer output; its shape is owned by the analyzer, the store only round-trips JSON. */
+  output: unknown;
+  startedAt: string;
+  finishedAt: string | null;
+  durationMs: number | null;
+}
+
+type Raw = {
+  id: string;
+  workspace_id: number;
+  session_id: string;
+  session_file: string;
+  status: string;
+  code_basis: string | null;
+  code_state_json: string | null;
+  warnings_json: string;
+  analyzer_version: string;
+  claude_path: string | null;
+  claude_version: string | null;
+  model: string | null;
+  batch_size: number;
+  concurrency: number;
+  total_calls: number;
+  completed_calls: number;
+  tool_calls: number;
+  pgids_json: string;
+  failure_code: string | null;
+  failure_detail: string | null;
+  session_snapshot_json: string | null;
+  output_json: string | null;
+  started_at: string;
+  finished_at: string | null;
+  duration_ms: number | null;
+};
+
+const toRow = (r: Raw): AnalysisRunRow => ({
+  id: r.id,
+  workspaceId: r.workspace_id,
+  sessionId: r.session_id,
+  sessionFile: r.session_file,
+  status: r.status as AnalysisRunStatus,
+  codeBasis: r.code_basis as CodeBasis | null,
+  codeState: r.code_state_json === null ? null : (JSON.parse(r.code_state_json) as CodeState),
+  warnings: JSON.parse(r.warnings_json) as string[],
+  analyzerVersion: r.analyzer_version,
+  claudePath: r.claude_path,
+  claudeVersion: r.claude_version,
+  model: r.model,
+  batchSize: r.batch_size,
+  concurrency: r.concurrency,
+  totalCalls: r.total_calls,
+  completedCalls: r.completed_calls,
+  toolCalls: r.tool_calls,
+  pgids: JSON.parse(r.pgids_json) as number[],
+  failureCode: r.failure_code as FailureCode | null,
+  failureDetail: r.failure_detail,
+  sessionSnapshot: r.session_snapshot_json === null ? null : (JSON.parse(r.session_snapshot_json) as SessionRead),
+  output: r.output_json === null ? null : (JSON.parse(r.output_json) as unknown),
+  startedAt: r.started_at,
+  finishedAt: r.finished_at,
+  durationMs: r.duration_ms,
+});
+
+const UNFINISHED = "status NOT IN ('completed', 'failed', 'cancelled')";
+const RESTART_DETAIL = "서버가 다시 시작되어 분석이 중단되었습니다.";
+
+export interface NewAnalysisRun {
+  id: string;
+  workspaceId: number;
+  sessionId: string;
+  sessionFile: string;
+  analyzerVersion: string;
+  model: string | null;
+  batchSize: number;
+  concurrency: number;
+  startedAt: string;
+}
+
+export function insertAnalysisRun(db: DatabaseSync, r: NewAnalysisRun): void {
+  db.prepare(
+    `INSERT INTO analysis_runs (id, workspace_id, session_id, session_file, status, warnings_json, analyzer_version, model, batch_size, concurrency, total_calls, completed_calls, tool_calls, pgids_json, started_at)
+VALUES (?, ?, ?, ?, 'queued', '[]', ?, ?, ?, ?, 0, 0, 0, '[]', ?)`,
+  ).run(r.id, r.workspaceId, r.sessionId, r.sessionFile, r.analyzerVersion, r.model, r.batchSize, r.concurrency, r.startedAt);
+}
+
+export interface PhasePatch {
+  codeState?: CodeState;
+  warnings?: string[];
+  totalCalls?: number;
+  claudePath?: string | null;
+  claudeVersion?: string | null;
+}
+
+/** Moves a run to a new status; only the patch fields that are given change. code_basis follows codeState.basis. */
+export function updateAnalysisPhase(db: DatabaseSync, id: string, status: AnalysisRunStatus, patch: PhasePatch = {}): void {
+  db.prepare(
+    `UPDATE analysis_runs SET status = ?,
+  code_basis = COALESCE(?, code_basis),
+  code_state_json = COALESCE(?, code_state_json),
+  warnings_json = COALESCE(?, warnings_json),
+  total_calls = COALESCE(?, total_calls),
+  claude_path = COALESCE(?, claude_path),
+  claude_version = COALESCE(?, claude_version)
+WHERE id = ?`,
+  ).run(
+    status,
+    patch.codeState?.basis ?? null,
+    patch.codeState ? JSON.stringify(patch.codeState) : null,
+    patch.warnings ? JSON.stringify(patch.warnings) : null,
+    patch.totalCalls ?? null,
+    patch.claudePath ?? null,
+    patch.claudeVersion ?? null,
+    id,
+  );
+}
+
+export function updateAnalysisProgress(db: DatabaseSync, id: string, p: { completedCalls: number; toolCalls: number }): void {
+  db.prepare("UPDATE analysis_runs SET completed_calls = ?, tool_calls = ? WHERE id = ?").run(p.completedCalls, p.toolCalls, id);
+}
+
+export function setAnalysisPgids(db: DatabaseSync, id: string, pgids: number[]): void {
+  db.prepare("UPDATE analysis_runs SET pgids_json = ? WHERE id = ?").run(JSON.stringify(pgids), id);
+}
+
+/** R101: stores the session snapshot and the merged output together with the completed status. */
+export function completeAnalysisRun(
+  db: DatabaseSync,
+  id: string,
+  r: { sessionSnapshot: SessionRead; output: unknown; finishedAt: string; durationMs: number },
+): void {
+  db.prepare(
+    `UPDATE analysis_runs SET status = 'completed', session_snapshot_json = ?, output_json = ?, pgids_json = '[]', finished_at = ?, duration_ms = ? WHERE id = ?`,
+  ).run(JSON.stringify(r.sessionSnapshot), JSON.stringify(r.output), r.finishedAt, Math.trunc(r.durationMs), id);
+}
+
+/** R100: a failed run never keeps output. */
+export function failAnalysisRun(
+  db: DatabaseSync,
+  id: string,
+  r: { failureCode: FailureCode; failureDetail: string | null; finishedAt: string; durationMs: number },
+): void {
+  db.prepare(
+    `UPDATE analysis_runs SET status = 'failed', failure_code = ?, failure_detail = ?, output_json = NULL, pgids_json = '[]', finished_at = ?, duration_ms = ? WHERE id = ?`,
+  ).run(r.failureCode, r.failureDetail, r.finishedAt, Math.trunc(r.durationMs), id);
+}
+
+/** R100: a cancelled run never keeps output. */
+export function cancelAnalysisRun(db: DatabaseSync, id: string, r: { finishedAt: string; durationMs: number }): void {
+  db.prepare(
+    `UPDATE analysis_runs SET status = 'cancelled', failure_code = 'cancelled', output_json = NULL, pgids_json = '[]', finished_at = ?, duration_ms = ? WHERE id = ?`,
+  ).run(r.finishedAt, Math.trunc(r.durationMs), id);
+}
+
+export function getAnalysisRun(db: DatabaseSync, id: string): AnalysisRunRow | null {
+  const r = db.prepare("SELECT * FROM analysis_runs WHERE id = ?").get(id) as Raw | undefined;
+  return r ? toRow(r) : null;
+}
+
+/** Newest first. Rows carry the full snapshot and output; callers map to summaries. */
+export function listAnalysisRuns(db: DatabaseSync, workspaceId: number): AnalysisRunRow[] {
+  return (db.prepare("SELECT * FROM analysis_runs WHERE workspace_id = ? ORDER BY started_at DESC, id DESC").all(workspaceId) as Raw[]).map(toRow);
+}
+
+const SUMMARY_COLUMNS =
+  "id, workspace_id, session_id, status, code_basis, warnings_json, analyzer_version, model, batch_size, concurrency, " +
+  "total_calls, completed_calls, tool_calls, failure_code, failure_detail, started_at, finished_at, duration_ms";
+
+/** R104: the list route's rows; never reads the large snapshot and output columns. */
+export function listAnalysisRunSummaries(db: DatabaseSync, workspaceId: number): AnalysisRunSummary[] {
+  const rows = db
+    .prepare(`SELECT ${SUMMARY_COLUMNS} FROM analysis_runs WHERE workspace_id = ? ORDER BY started_at DESC, id DESC`)
+    .all(workspaceId) as Omit<Raw, "session_file" | "code_state_json" | "claude_path" | "claude_version" | "pgids_json" | "session_snapshot_json" | "output_json">[];
+  return rows.map((r) => ({
+    id: r.id,
+    workspaceId: r.workspace_id,
+    sessionId: r.session_id,
+    status: r.status as AnalysisRunStatus,
+    codeBasis: r.code_basis as CodeBasis | null,
+    warnings: JSON.parse(r.warnings_json) as string[],
+    analyzerVersion: r.analyzer_version,
+    model: r.model,
+    batchSize: r.batch_size,
+    concurrency: r.concurrency,
+    totalCalls: r.total_calls,
+    completedCalls: r.completed_calls,
+    toolCalls: r.tool_calls,
+    failureCode: r.failure_code as FailureCode | null,
+    failureDetail: r.failure_detail,
+    startedAt: r.started_at,
+    finishedAt: r.finished_at,
+    durationMs: r.duration_ms,
+  }));
+}
+
+export function listUnfinishedRuns(db: DatabaseSync): AnalysisRunRow[] {
+  return (db.prepare(`SELECT * FROM analysis_runs WHERE ${UNFINISHED} ORDER BY started_at`).all() as Raw[]).map(toRow);
+}
+
+/** R102 / W4: marks every unfinished run failed with server_restart in one transaction and returns the pgids they held. */
+export function markUnfinishedRunsRestarted(db: DatabaseSync, now: string): { id: string; pgids: number[] }[] {
+  db.exec("BEGIN");
+  try {
+    const rows = db.prepare(`SELECT id, pgids_json FROM analysis_runs WHERE ${UNFINISHED}`).all() as { id: string; pgids_json: string }[];
+    const upd = db.prepare(
+      `UPDATE analysis_runs SET status = 'failed', failure_code = 'server_restart', failure_detail = ?, pgids_json = '[]', finished_at = ?, duration_ms = NULL WHERE id = ?`,
+    );
+    for (const r of rows) upd.run(RESTART_DETAIL, now, r.id);
+    db.exec("COMMIT");
+    return rows.map((r) => ({ id: r.id, pgids: JSON.parse(r.pgids_json) as number[] }));
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+}

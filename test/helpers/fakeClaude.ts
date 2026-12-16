@@ -4,11 +4,39 @@ import { fileURLToPath } from "node:url";
 import type { TestHome } from "./testHome";
 
 export type FakeScenario = {
-  name: "success" | "bad-init" | "no-init" | "hang" | "stubborn" | "exit1" | "no-structured" | "error-result";
+  name: "success" | "bad-init" | "no-init" | "hang" | "stubborn" | "exit1" | "no-structured" | "error-result" | "script" | "analyzer";
   version?: string;
   /** Delays the --version answer, to stop the server while that stage runs. */
   versionDelayMs?: number;
+  /** The --version run ignores SIGTERM, so only SIGKILL ends it (R82). */
+  versionStubborn?: boolean;
+  /** With name "script": the exact stdout bytes and exit code. */
+  stdout?: string;
+  exitCode?: number;
+  /** With name "analyzer": what each call does by key ("flow", "batch-<k>") and attempt number (default "ok"). */
+  steps?: Record<string, ("ok" | "mismatch" | "hang" | "auth" | "usage" | "bad" | "exit")[]>;
+  /** With name "analyzer": the flow call's `flows` answer (default []). */
+  flows?: unknown[];
+  /** With name "analyzer": each batch call waits this long before answering. */
+  batchDelayMs?: number;
+  /** With name "analyzer": fields that replace the default batch answer item of a seq (e.g. kind "edit" with targets). */
+  batchActivities?: Record<number, Record<string, unknown>>;
 };
+
+export interface FakeAnalyzerCall {
+  key: string;
+  attempt: number;
+  pid: number;
+  event: "start" | "end";
+  at: number;
+}
+
+/** The start/end lines of every analyzer-scenario call, in the order they were written. */
+export function readFakeAnalyzerCalls(t: TestHome): FakeAnalyzerCall[] {
+  const f = join(t.home, ".fake-claude-calls.jsonl");
+  if (!existsSync(f)) return [];
+  return readFileSync(f, "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as FakeAnalyzerCall);
+}
 
 const FIXTURE = join(dirname(fileURLToPath(import.meta.url)), "../fixtures/fake-claude/claude");
 
@@ -33,7 +61,7 @@ export function readFakeClaudeVersionPid(t: TestHome): number | null {
 
 export function readFakeClaudeLast(
   t: TestHome,
-): { argv: string[]; envKeys: string[]; stdin: string; cwd: string; pid: number; childPid?: number } | null {
+): { argv: string[]; envKeys: string[]; maxOutputTokens: string | null; stdin: string; cwd: string; pid: number; childPid?: number } | null {
   const f = join(t.home, ".fake-claude-last.json");
   return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : null;
 }

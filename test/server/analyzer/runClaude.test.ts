@@ -114,4 +114,123 @@ describe("runClaude", () => {
     expect(d.endsWith("END")).toBe(true);
     expect(d.startsWith("끝 코드 1 ")).toBe(true);
   });
+
+  describe("stdout lines (R82)", () => {
+    const INIT = '{"type":"system","subtype":"init","tools":["Read","Grep","Glob","StructuredOutput"],"mcp_servers":[]}';
+    const RESULT = (so: unknown) => JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 1, structured_output: so });
+    const script = (stdout: string, exitCode = 0) => { const fake = installFakeClaude(t, { name: "script", stdout, exitCode }); return fake; };
+
+    it("R82: keeps a JSON line containing U+2028/U+2029 intact and flushes trailing line without newline", async () => {
+      t = makeTestHome();
+      const text = "a\u2028b\u2029c";
+      const fake = script(`${INIT}\n${RESULT({ text })}`); // no newline after the result
+      const out = await runClaude(call(), { claudePath: fake, env: t.env });
+      expect(out).toMatchObject({ ok: true, structuredOutput: { text } });
+    });
+
+    it("R82: drops an oversized stdout line past maxLineBytes and keeps reading", async () => {
+      t = makeTestHome();
+      const big = JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "x".repeat(2000) }] } });
+      const fake = script(`${INIT}\n${big}\n${RESULT({ ok: true })}\n`);
+      expect(await runClaude(call({ maxLineBytes: 500 }), { claudePath: fake, env: t.env })).toMatchObject({ ok: true, structuredOutput: { ok: true } });
+      // an oversized last line without newline is dropped too, not parsed
+      const fake2 = script(`${INIT}\n${RESULT({ ok: true })}\n${big}`);
+      expect(await runClaude(call({ maxLineBytes: 500 }), { claudePath: fake2, env: t.env })).toMatchObject({ ok: true });
+      // the result line itself over the limit is lost: no result at all
+      const fake3 = script(`${INIT}\n${RESULT({ pad: "y".repeat(2000) })}\n`);
+      expect(await runClaude(call({ maxLineBytes: 500 }), { claudePath: fake3, env: t.env })).toMatchObject({ ok: false, failure: "process_exit" });
+    });
+
+    it("R82: ignores exceptions thrown by onProgress", async () => {
+      t = makeTestHome(); const fake = installFakeClaude(t);
+      let calls = 0;
+      const out = await runClaude(call({ onProgress: () => { calls++; throw new Error("ui down"); } }), { claudePath: fake, env: t.env });
+      expect(out).toMatchObject({ ok: true, toolCalls: 2 });
+      expect(calls).toBe(2);
+    });
+  });
+
+  describe("failure classification (R83)", () => {
+    const INIT = '{"type":"system","subtype":"init","tools":["Read","Grep","Glob","StructuredOutput"],"mcp_servers":[]}';
+    const j = (o: object) => JSON.stringify(o);
+    const asst = (extra: object) => j({ type: "assistant", message: { content: [{ type: "text", text: "x" }] }, ...extra });
+    const errResult = (extra: object = {}) => j({ type: "result", subtype: "success", is_error: true, ...extra });
+    const run = async (lines: string[], exitCode = 1, withInit = true) => {
+      t = makeTestHome();
+      const fake = installFakeClaude(t, { name: "script", stdout: [...(withInit ? [INIT] : []), ...lines].join("\n") + "\n", exitCode });
+      return runClaude(call(), { claudePath: fake, env: t.env });
+    };
+
+    it("R83: classifies assistant error authentication_failed (and api_error_status 401), startup_failure_reason org_signin_ended, and api_retry auth errors as auth_failed", async () => {
+      // the real CLI shape (stage doc, plan check 1)
+      const real = [
+        asst({ error: "authentication_failed", is_api_error_message: true }),
+        errResult({ result: "Not logged in · Please run /login", terminal_reason: "api_error" }),
+      ];
+      expect(await run(real)).toMatchObject({ ok: false, failure: "auth_failed" });
+      for (const e of ["oauth_org_not_allowed", "account_on_hold", "verification_required", "cloud_credential_error"]) {
+        expect(await run([asst({ error: e }), errResult()])).toMatchObject({ failure: "auth_failed" });
+      }
+      expect(await run([errResult({ api_error_status: 401 })])).toMatchObject({ failure: "auth_failed" });
+      expect(await run([asst({ api_error_status: 401 }), errResult()])).toMatchObject({ failure: "auth_failed" });
+      expect(await run([errResult({ result: "Invalid API key · Fix external API key" })])).toMatchObject({ failure: "auth_failed" });
+      expect(await run([errResult({ startup_failure_reason: "org_signin_ended" })], 1, false)).toMatchObject({ failure: "auth_failed" });
+      expect(await run([j({ type: "system", subtype: "api_retry", error: "authentication_failed", error_status: 401 }), errResult()])).toMatchObject({ failure: "auth_failed" });
+      // a result without success text and without a signal stays schema_mismatch
+      expect(await run([errResult({ result: "something else" })])).toMatchObject({ failure: "schema_mismatch" });
+    });
+
+    it("R83: classifies rate_limit_event rejected, rate_limit assistant error, and blocking_limit terminal_reason as usage_limit (resetting rejected on subsequent allowed)", async () => {
+      expect(await run([j({ type: "rate_limit_event", status: "rejected" }), errResult()])).toMatchObject({ ok: false, failure: "usage_limit" });
+      expect(await run([j({ type: "rate_limit_event", overageStatus: "rejected" }), errResult()])).toMatchObject({ failure: "usage_limit" });
+      expect(await run([j({ type: "rate_limit_event", rate_limit_info: { status: "rejected" } }), errResult()])).toMatchObject({ failure: "usage_limit" });
+      expect(await run([asst({ error: "rate_limit" }), errResult()])).toMatchObject({ failure: "usage_limit" });
+      expect(await run([asst({ error: "billing_error" }), errResult()])).toMatchObject({ failure: "usage_limit" });
+      expect(await run([j({ type: "system", subtype: "api_retry", error: "rate_limit", error_status: 429 }), errResult()])).toMatchObject({ failure: "usage_limit" });
+      for (const r of ["blocking_limit", "rapid_refill_breaker", "budget_exhausted"]) {
+        expect(await run([errResult({ terminal_reason: r })])).toMatchObject({ failure: "usage_limit" });
+      }
+      expect(await run([errResult({ api_error_status: 429 })])).toMatchObject({ failure: "usage_limit" });
+      expect(await run([errResult({ result: "5-hour usage limit reached" })])).toMatchObject({ failure: "usage_limit" });
+      // rejected, then allowed: the rejection is cleared
+      const cleared = await run([j({ type: "rate_limit_event", status: "rejected" }), j({ type: "rate_limit_event", status: "allowed" }), errResult({ result: "other" })]);
+      expect(cleared).toMatchObject({ failure: "schema_mismatch" });
+      // auth wins over usage when both are present
+      expect(await run([asst({ error: "rate_limit" }), asst({ error: "authentication_failed" }), errResult()])).toMatchObject({ failure: "auth_failed" });
+      // a rejected event does not turn a successful result into a failure
+      const ok = await run([j({ type: "rate_limit_event", status: "rejected" }), j({ type: "result", subtype: "success", is_error: false, structured_output: { ok: true } })], 0);
+      expect(ok).toMatchObject({ ok: true });
+    });
+
+    it("R83: a later assistant message without error clears earlier api_retry / assistant error signals", async () => {
+      const noStructured = j({ type: "result", subtype: "success", is_error: false, num_turns: 1 });
+      // api_retry rate_limit/429, then a clean assistant turn, then a non-success result: not usage_limit
+      expect(await run([j({ type: "system", subtype: "api_retry", error: "rate_limit", error_status: 429 }), asst({}), noStructured], 0)).toMatchObject({ failure: "schema_mismatch" });
+      expect(await run([asst({ error: "rate_limit" }), asst({}), noStructured], 0)).toMatchObject({ failure: "schema_mismatch" });
+      expect(await run([j({ type: "system", subtype: "api_retry", error: "authentication_failed", error_status: 401 }), asst({}), errResult({ result: "other" })])).toMatchObject({ failure: "schema_mismatch" });
+      // a clean assistant turn followed by an exit without result: process_exit, not a stale 429
+      expect(await run([j({ type: "system", subtype: "api_retry", error: "rate_limit", error_status: 429 }), asst({})])).toMatchObject({ failure: "process_exit" });
+      // the same message's own api_error_status still counts
+      expect(await run([j({ type: "system", subtype: "api_retry", error: "rate_limit", error_status: 429 }), asst({ api_error_status: 401 }), errResult()])).toMatchObject({ failure: "auth_failed" });
+    });
+
+    it("R83: classifies auth_failed/usage_limit even when process exits before result, and keeps no-init as start_check_failed", async () => {
+      expect(await run([asst({ error: "authentication_failed" })])).toMatchObject({ failure: "auth_failed" });
+      expect(await run([j({ type: "rate_limit_event", status: "rejected" })])).toMatchObject({ failure: "usage_limit" });
+      expect(await run([asst({ error: "rate_limit" })])).toMatchObject({ failure: "usage_limit" });
+      expect(await run([j({ type: "rate_limit_event", status: "rejected" }), j({ type: "rate_limit_event", status: "allowed" })])).toMatchObject({ failure: "process_exit" });
+      expect(await run([], 1)).toMatchObject({ failure: "process_exit" });
+      // a result with no system/init and no auth/limit signal is the start check failure (2-1 R28)
+      const noInit = await run([j({ type: "result", subtype: "success", is_error: false, structured_output: { ok: true } })], 0, false);
+      expect(noInit).toMatchObject({ ok: false, failure: "start_check_failed" });
+    });
+
+    it("R83: passes CLAUDE_CODE_MAX_OUTPUT_TOKENS when maxOutputTokens is set", async () => {
+      t = makeTestHome(); const fake = installFakeClaude(t);
+      await runClaude(call({ maxOutputTokens: 64000 }), { claudePath: fake, env: { ...t.env, CLAUDE_CODE_MAX_OUTPUT_TOKENS: "1" } });
+      expect(readFakeClaudeLast(t)!.maxOutputTokens).toBe("64000");
+      await runClaude(call(), { claudePath: fake, env: { ...t.env, CLAUDE_CODE_MAX_OUTPUT_TOKENS: "1" } });
+      expect(readFakeClaudeLast(t)!.maxOutputTokens).toBeNull();
+    });
+  });
 });

@@ -1,16 +1,95 @@
-import { readdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { execFile } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { DataDir } from "../dataDir";
+import { allowlistedEnv } from "../env";
 import { errorCodeOf, ingestInbox, type IngestResult } from "../inbox";
+import { killProcessGroup } from "../analyzer/runClaude";
+import { pruneWorktrees, removeTempWorktree } from "../analysis/worktree";
+import { markUnfinishedRunsRestarted } from "../store/analysisStore";
+import { listRepos, listWorkspaces } from "../store/workspaceStore";
 
-/** Start-time recovery (R13): empty runs/, then ingest the inbox. */
-export function recoverOnStart(
+/** The repo a leftover worktree belongs to, read from its `.git` file ("gitdir: <repo>/.git/worktrees/<name>"); null if unknown. */
+function ownerRepoOf(wtDir: string): string | null {
+  try {
+    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(join(wtDir, ".git"), "utf8"));
+    if (!m) return null;
+    const commonGitDir = dirname(dirname(m[1]!.trim()));
+    return basename(commonGitDir) === ".git" ? dirname(commonGitDir) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** R102: what a recorded pid runs now. A pid reused by another program, or a failed ps, is "other": never ours to kill. */
+function processKind(pid: number, env: NodeJS.ProcessEnv): Promise<"claude" | "other" | "gone"> {
+  return new Promise((resolve) => {
+    execFile("ps", ["-ww", "-o", "command=", "-p", String(pid)], { env: allowlistedEnv(env), timeout: 5000 }, (err, stdout) => {
+      const out = String(stdout).trim();
+      if (err) return resolve(out === "" && (err as { code?: unknown }).code === 1 ? "gone" : "other");
+      resolve(out.includes("claude") ? "claude" : out === "" ? "gone" : "other");
+    });
+  });
+}
+
+/** Start-time recovery (R13, R102): fail unfinished analyses, kill their groups, clean worktrees/ and runs/, then ingest the inbox. */
+export async function recoverOnStart(
   d: DataDir,
   db: DatabaseSync,
   log: (line: string) => void,
   reported?: Set<string>,
-): { clearedRuns: number; inbox: IngestResult } {
+  env: NodeJS.ProcessEnv = {},
+): Promise<{ clearedRuns: number; restartedRuns: number; inbox: IngestResult }> {
+  // R102 ①②: one transaction marks the runs; then every recorded live group is killed.
+  let restartedRuns = 0;
+  try {
+    const restarted = markUnfinishedRunsRestarted(db, new Date().toISOString());
+    restartedRuns = restarted.length;
+    for (const run of restarted) {
+      for (const pid of run.pgids) {
+        if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) continue;
+        const kind = await processKind(pid, env);
+        // The command line itself is never logged.
+        if (kind === "other") log("recovery skipped a recorded process that is not claude");
+        // With the leader gone, its pid cannot be reused while group members live, so the group is still ours.
+        if (kind !== "other") killProcessGroup(pid);
+      }
+    }
+  } catch (err) {
+    log(`recovery could not mark unfinished analyses: ${errorCodeOf(err)}`);
+  }
+
+  // R102 ③: leftover temporary worktrees, then prune every registered default copy.
+  const repos = new Set<string>();
+  try {
+    for (const name of readdirSync(d.worktrees)) {
+      const wt = join(d.worktrees, name);
+      try {
+        const owner = ownerRepoOf(wt);
+        if (owner) {
+          repos.add(owner);
+          await removeTempWorktree(owner, wt, env);
+        }
+        rmSync(wt, { recursive: true, force: true });
+      } catch (err) {
+        log(`recovery could not remove worktrees/${name}: ${errorCodeOf(err)}`);
+      }
+    }
+  } catch (err) {
+    log(`recovery could not read worktrees/: ${errorCodeOf(err)}`);
+  }
+  try {
+    for (const ws of listWorkspaces(db)) for (const r of listRepos(db, ws.id)) repos.add(r.defaultCopyPath);
+  } catch (err) {
+    log(`recovery could not list repos: ${errorCodeOf(err)}`);
+  }
+  for (const repo of repos) {
+    if (!existsSync(repo)) continue;
+    if (!(await pruneWorktrees(repo, env))) log("recovery could not prune worktrees of a repo");
+  }
+
+  // R13, R102 ④
   let clearedRuns = 0;
   for (const name of readdirSync(d.runs)) {
     try {
@@ -27,5 +106,5 @@ export function recoverOnStart(
   } catch (err) {
     log(`recovery could not read the inbox: ${errorCodeOf(err)}`);
   }
-  return { clearedRuns, inbox };
+  return { clearedRuns, restartedRuns, inbox };
 }

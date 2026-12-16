@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { allowlistedEnv } from "./env";
 import { dataDirPaths, ensureDataDir } from "./dataDir";
+import { AnalysisRunner } from "./analysis/runner";
 import { ProbeRunner } from "./analyzer/probe";
 import { buildApp, type App } from "./http/app";
 import { OpenTokens, WebSessions } from "./http/openTokens";
@@ -51,7 +52,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
   try {
     migrate(db);
     const reported = new Set<string>(); // R42: unprocessable inbox files are logged once per name
-    recoverOnStart(d, db, log, reported);
+    await recoverOnStart(d, db, log, reported, opts.env);
     const assets = loadWebAssets(opts.webDir);
 
     // R47: the workspaces file is a copy of the table; a failed rewrite is logged and the server goes on.
@@ -65,6 +66,8 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     const key = randomBytes(32).toString("base64url");
     const instanceId = randomUUID();
     const startedAt = new Date().toISOString();
+    const sessionIndex = new SessionIndex(db); // one shared index: the lister and the runner must not nest SQLite transactions
+    const analysisRunner = new AnalysisRunner({ home: opts.home, sessionIndex, db, dataDir: d, registry, env: opts.env, log });
     const probe = new ProbeRunner({ runsDir: d.runs, env: allowlistedEnv(opts.env) });
     let port = 0;
     let stopping: Promise<void> | null = null;
@@ -83,6 +86,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
           }
         };
         await step("probe", () => probe.shutdown()); // cancel the running probe and refuse later ones
+        await step("analysis", () => analysisRunner.shutdown()); // R103: cleanup must finish before db.close()
         await step("http", async () => {
           if (!app) return;
           // R11: wait up to 3s for requests in the handler pipeline, then drop every remaining socket
@@ -106,7 +110,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     app = buildApp({
       key,
       port: () => port,
-      health: () => ({ app: "code-flow-viewer", version: opts.version, instanceId, pid: process.pid, port, startedAt, busy: probe.running }),
+      health: () => ({ app: "code-flow-viewer", version: opts.version, instanceId, pid: process.pid, port, startedAt, busy: probe.running || analysisRunner.running }),
       status: () => ({
         app: "code-flow-viewer",
         version: opts.version,
@@ -124,7 +128,8 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
       probe,
       onStopRequested: () => void stop("stop request"),
       log,
-      workspaces: { registry, log, sessions: sessionsLister({ home: opts.home, db, registry, index: new SessionIndex(db) }) },
+      workspaces: { registry, log, sessions: sessionsLister({ home: opts.home, db, registry, index: sessionIndex }) },
+      analyses: { runner: analysisRunner, registry, log },
     });
 
     // R8: preferred port first, then any free port.

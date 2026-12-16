@@ -5,18 +5,17 @@ export type GitResult =
   | { ok: true; stdout: string }
   | { ok: false; reason: "exit" | "timeout" | "output_limit" | "spawn"; code: number | null };
 
-/** R49: read-only git call without a shell; failures are returned, never thrown. */
-export function runGit(
-  cwd: string,
+function execGit(
   args: string[],
   opts: { env: NodeJS.ProcessEnv; timeoutMs?: number },
+  extraEnv: Record<string, string>,
 ): Promise<GitResult> {
   return new Promise((resolve) => {
     execFile(
       "git",
-      ["--no-optional-locks", "-C", cwd, ...args],
+      args,
       {
-        env: { ...allowlistedEnv(opts.env), GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
+        env: { ...allowlistedEnv(opts.env), ...extraEnv, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
         timeout: opts.timeoutMs ?? 10000,
         maxBuffer: 1024 * 1024,
         killSignal: "SIGKILL",
@@ -31,4 +30,22 @@ export function runGit(
       },
     );
   });
+}
+
+/** R49: read-only git call without a shell; failures are returned, never thrown. */
+export function runGit(
+  cwd: string,
+  args: string[],
+  opts: { env: NodeJS.ProcessEnv; timeoutMs?: number },
+): Promise<GitResult> {
+  return execGit(["--no-optional-locks", "-C", cwd, ...args], opts, { GIT_OPTIONAL_LOCKS: "0" });
+}
+
+/** R90: git call that may write (worktree add/remove/prune); no shell, LFS smudge off, 30 s default timeout. Callers put any `-c` options first in args. */
+export function runGitWrite(
+  cwd: string,
+  args: string[],
+  opts: { env: NodeJS.ProcessEnv; timeoutMs?: number },
+): Promise<GitResult> {
+  return execGit(["-C", cwd, ...args], { ...opts, timeoutMs: opts.timeoutMs ?? 30000 }, { GIT_LFS_SKIP_SMUDGE: "1" });
 }

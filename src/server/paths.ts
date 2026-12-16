@@ -1,4 +1,5 @@
 import { promises as fs } from "node:fs";
+import { dirname, join } from "node:path";
 
 export type NormalizeRootResult =
   | { ok: true; root: string }
@@ -32,6 +33,22 @@ export async function realPathOrSelf(path: string): Promise<string> {
     return await fs.realpath(path);
   } catch {
     return path;
+  }
+}
+
+/** R85: realpath of the longest existing ancestor, plus the missing tail (an absolute path). */
+export async function realPathWithMissingTail(absPath: string): Promise<string> {
+  const tail: string[] = [];
+  let cur = absPath;
+  for (;;) {
+    try {
+      return join(await fs.realpath(cur), ...tail.reverse());
+    } catch {
+      const parent = dirname(cur);
+      if (parent === cur) return absPath;
+      tail.push(cur.slice(parent === "/" ? 1 : parent.length + 1));
+      cur = parent;
+    }
   }
 }
 
