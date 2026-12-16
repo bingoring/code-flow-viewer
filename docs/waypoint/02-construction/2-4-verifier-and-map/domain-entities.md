@@ -176,6 +176,20 @@ CREATE INDEX flows_by_run ON flows (run_id);
 CREATE INDEX flow_links_by_flow ON flow_links (flow_id);
 CREATE INDEX flow_entries_by_flow ON flow_entries (flow_id);
 CREATE INDEX debug_causes_by_flow ON debug_causes (flow_id);
+-- 작업 폴더나 실행을 지울 때 연쇄 삭제가 부모 행마다 표 전체를 훑지 않게 하는 외래 키 색인
+CREATE INDEX node_observations_by_run ON node_observations (run_id);
+CREATE INDEX map_links_by_from ON map_links (from_node_id);
+CREATE INDEX map_links_by_to ON map_links (to_node_id);
+CREATE INDEX link_observations_by_run ON link_observations (run_id);
+CREATE INDEX flow_steps_by_node ON flow_steps (node_id);
+CREATE INDEX flow_steps_by_owner ON flow_steps (owner_step_id);
+CREATE INDEX flow_steps_by_group ON flow_steps (group_step_id);
+CREATE INDEX flow_links_by_to ON flow_links (to_step_id);
+CREATE INDEX flow_links_by_map_link ON flow_links (map_link_id);
+CREATE INDEX flow_entries_by_step ON flow_entries (step_id);
+CREATE INDEX debug_paths_by_error_step ON debug_paths (error_step_id);
+CREATE INDEX debug_causes_by_step ON debug_causes (step_id);
+CREATE INDEX activity_mappings_by_step ON activity_mappings (step_id);
 ALTER TABLE analysis_runs ADD COLUMN verified INTEGER NOT NULL DEFAULT 0;
 ```
 
