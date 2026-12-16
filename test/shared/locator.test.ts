@@ -178,6 +178,17 @@ describe("R113: containsNeedle", () => {
     expect(containsNeedle("method: 'GET'", n)).toBe(true);
   });
 
+  it("R113: a name or method right after a slash is a path piece, not a match", () => {
+    const pay = { text: "pay", kind: "name" as const };
+    expect(containsNeedle("router.post('/:id/pay', create)", pay)).toBe(false);
+    expect(containsNeedle("gateway.pay(id)", pay)).toBe(true);
+    expect(containsNeedle("router.post('/:id/pay', pay)", pay)).toBe(true);
+    const del = { text: "delete", kind: "method" as const };
+    expect(containsNeedle("router.post('/:id/delete', remove)", del)).toBe(false);
+    expect(containsNeedle("router.post('/:id/DELETE', remove)", del)).toBe(false);
+    expect(containsNeedle("router.delete('/:id', remove)", del)).toBe(true);
+  });
+
   it("R113: paths need a non-identifier, non-dash character after", () => {
     const n = { text: "/pay", kind: "path" as const };
     expect(containsNeedle("router.post('/payment')", n)).toBe(false);

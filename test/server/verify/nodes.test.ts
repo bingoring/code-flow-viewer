@@ -243,6 +243,12 @@ describe("verifyNode", () => {
     expect(await run(claim("w", "send", "send:http:GET /orders/:id@src/c.ts#load", "src/c.ts", 1, 3))).toEqual(ok(null));
   });
 
+  it("R113: a path piece named like the method does not confirm an endpoint", async () => {
+    scratchRepo({ "src/r.ts": "router.post('/:id/delete', async (req, res) => {\n});\nrouter.delete('/:id', async (req, res) => {\n});\n" });
+    expect(await run(claim("w", "endpoint", "DELETE /orders/:id", "src/r.ts", 1, 2))).toEqual(no("not_in_registration", 1));
+    expect(await run(claim("w", "endpoint", "DELETE /orders/:id", "src/r.ts", 3, 4))).toEqual(ok(3));
+  });
+
   it("R113: an import line never confirms a node", async () => {
     scratchRepo({
       "src/pages/home.tsx": "// home\nimport { listOrders } from '../api/orders';\nimport type { A } from './a';\n\nexport default function Home() {\n  return null;\n}\n",

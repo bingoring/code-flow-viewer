@@ -77,15 +77,18 @@ describe("findNearLine", () => {
 describe("verifyLink", () => {
   let shop: { web: string; api: string; worker: string };
   let reader: CodeReader;
+  let pathIssues: Set<string>;
   beforeAll(() => {
     shop = materializeShop(s.realDir("links-shop-"));
   });
+  const shopRoots = () => new Map([["web", shop.web], ["api", shop.api], ["worker", shop.worker]]);
   beforeEach(() => {
-    reader = new CodeReader(new Map([["web", shop.web], ["api", shop.api], ["worker", shop.worker]]));
+    reader = new CodeReader(shopRoots());
+    pathIssues = new Set();
   });
 
   /** Points the reader at scratch repos: { repoKey: { path: lines } }. */
-  const useRepos = (repos: Record<string, Record<string, string[]>>, options?: ConstructorParameters<typeof CodeReader>[1]): void => {
+  const useRepos = (repos: Record<string, Record<string, string[]>>): void => {
     const roots = new Map<string, string>();
     for (const [key, files] of Object.entries(repos)) {
       const dir = s.realDir("links-f-");
@@ -95,7 +98,7 @@ describe("verifyLink", () => {
       }
       roots.set(key, dir);
     }
-    reader = new CodeReader(roots, options);
+    reader = new CodeReader(roots);
   };
 
   /** A node judged by the real verifyNode, so `verdict` and `registrationEnd` are honest. */
@@ -117,7 +120,7 @@ describe("verifyLink", () => {
 
   const at = (repo: string, path: string, line: number) => ({ repo, path, line });
   const link = (kind: LinkKind, evidence: LinkClaim["evidence"] = [], linkKey?: LinkKey): LinkClaim => ({ kind, evidence, ...(linkKey ? { linkKey } : {}) });
-  const judge = (l: LinkClaim, from: VerifiedNode, to: VerifiedNode): Promise<LinkVerdict> => verifyLink(l, from, to, reader);
+  const judge = (l: LinkClaim, from: VerifiedNode, to: VerifiedNode): Promise<LinkVerdict> => verifyLink(l, from, to, reader, pathIssues);
 
   type At = ReturnType<typeof at>;
   const found = (e: At) => ({ repoKey: e.repo, path: e.path, line: e.line });
@@ -176,7 +179,9 @@ describe("verifyLink", () => {
     });
 
     it("R118: the registration statement is not part of the from range", async () => {
-      // Line 10 holds "/:id/pay", which would match `pay`.
+      // Line 10 holds `requireUser` as a name, but it is a registration there, not a call.
+      const user = await node("api", "function", "src/middleware/auth.ts#requireUser", "src/middleware/auth.ts", 4, 10);
+      expect(await judge(link("call", [orders(10)]), await payRoute(), user)).toEqual(no("string_missing", 10));
       expect(await judge(link("call", [orders(10)]), await payRoute(), await payFn())).toEqual(ok(orders(11), 10));
       expect(await judge(link("call", [orders(8)]), await payRoute(), await payFn())).toEqual(no("evidence_outside_from", 8));
     });
@@ -194,6 +199,31 @@ describe("verifyLink", () => {
       expect(await judge(link("call", [at("w", "src/a.tsx", 2)]), await node("w", "screen", "screen:Home", "src/a.tsx", 2), to)).toEqual(ok(at("w", "src/a.tsx", 2)));
       // A one-line route is all registration statement: nothing is left for a call.
       expect(await judge(link("call", [at("w", "src/a.tsx", 3)]), await node("w", "endpoint", "GET /x", "src/a.tsx", 3), to)).toEqual(no("evidence_outside_from", 3));
+    });
+
+    it("R118: the from node's own definition is not a call to a callee of the same name", async () => {
+      const gatewayPay = () => node("api", "function", "src/gateway.ts#PaymentGateway.pay", "src/gateway.ts", 1);
+      expect(await judge(link("call", [service(5)]), await payFn(), await gatewayPay())).toEqual(no("string_missing", 5));
+      // The same for the send inside it: that link is a contain link, not a call.
+      expect(await judge(link("call", [service(5)]), await payFn(), await paySend())).toEqual(no("string_missing", 5));
+      const oneLine = async (text: string, symbol = "pay") => {
+        useRepos({ api: { "src/a.ts": [text] } });
+        return judge(link("call", [at("api", "src/a.ts", 1)]), await node("api", "function", `src/a.ts#${symbol}`, "src/a.ts", 1), await gatewayPay());
+      };
+      const yes = ok(at("api", "src/a.ts", 1));
+      expect(await oneLine("const pay = (id) => gateway.pay(id);")).toEqual(yes);
+      expect(await oneLine("const pay = (id) => gateway.charge(id);")).toEqual(no("string_missing", 1));
+      // The definition is found by identifier boundaries: `payload` is not it.
+      expect(await oneLine("const payload = 1, pay = (id) => send(payload);")).toEqual(no("string_missing", 1));
+      // Only the from node's own name is taken out.
+      expect(await oneLine("const settle = (id) => gateway.pay(id);", "settle")).toEqual(yes);
+    });
+
+    it("R118: the own name is taken out of the first line of the range only", async () => {
+      useRepos({ api: { "src/a.ts": ["function pay(id) {", "  return gateway.pay(id);", "}"] } });
+      const from = await node("api", "function", "src/a.ts#pay", "src/a.ts", 1, 3);
+      const to = await node("api", "function", "src/gateway.ts#PaymentGateway.pay", "src/gateway.ts", 1);
+      for (const claimed of [1, 2]) expect(await judge(link("call", [at("api", "src/a.ts", claimed)]), from, to)).toEqual(ok(at("api", "src/a.ts", 2), claimed));
     });
 
     it("R118: evidence in another file is evidence_outside_from", async () => {
@@ -257,15 +287,39 @@ describe("verifyLink", () => {
       expect(await judge(link("call", [at("w", "src/a.ts", 2)]), from, await node("w", "function", "src/pay.ts#pay", "src/pay.ts", 1))).toEqual(no("string_missing", 2));
     });
 
-    it("R108: an evidence file that cannot be read gives the reader's reason", async () => {
+    it("R118: evidence outside the from file is judged without reading it", async () => {
+      const call = [await payRoute(), await payFn()] as const;
+      const register = [await payRoute(), await filter("requireUser")] as const;
+      const boundary = [await paySend(), await payAction()] as const;
+      const reads: string[] = [];
+      reader = new CodeReader(shopRoots(), { onDiskRead: (p) => reads.push(p) });
+      const outside = "../example-web/src/pages/checkout.tsx";
+      pathIssues.add(`api\0${outside}`);
+      // R108: a path with an issue keeps its own reason in every row.
+      for (const path of [outside, `./${outside}`]) {
+        expect(await judge(link("call", [at("api", path, 5)]), ...call)).toEqual(no("path_outside_copy", 5));
+        expect(await judge(link("register", [at("api", path, 5)]), ...register)).toEqual(no("path_outside_copy", 5));
+        expect(await judge(link("boundary", [at("api", path, 5)], PAY_KEY), ...boundary)).toEqual(no("path_outside_copy", 5));
+      }
+      // The issue belongs to one repo.
+      expect(await judge(link("call", [at("web", outside, 5)]), ...call)).toEqual(no("evidence_outside_from", 5));
+      // Another file: the place code of the row, whether the file is there or not.
+      for (const path of ["src/app.ts", "src/routes/none.ts"]) {
+        expect(await judge(link("call", [at("api", path, 5)]), ...call)).toEqual(no("evidence_outside_from", 5));
+        expect(await judge(link("register", [at("api", path, 5)]), ...register)).toEqual(no("registration_misplaced", 5));
+        expect(await judge(link("boundary", [at("api", path, 5)], PAY_KEY), ...boundary)).toEqual(no("evidence_outside_from", 5));
+      }
+      expect(await judge(link("call", [at("nope", ORDERS, 11)]), ...call)).toEqual(no("evidence_outside_from", 11));
+      expect(reads).toEqual([]);
+      expect(reader.fileStates()).toEqual([]);
+    });
+
+    it("R111: a from file that can no longer be read gives the reader's reason", async () => {
+      // One run reads a file once, so only another reader can disagree with a confirmed from node.
       const from = await payRoute();
       const to = await payFn();
-      expect(await judge(link("call", [at("api", "src/routes/none.ts", 3)]), from, to)).toEqual(no("file_missing", 3));
-      expect(await judge(link("call", [at("nope", ORDERS, 11)]), from, to)).toEqual(no("repo_missing", 11));
-      expect(await judge(link("call", [at("api", "../example-web/src/pages/checkout.tsx", 5)]), from, to)).toEqual(no("path_outside_copy", 5));
-      expect(reader.fileStates().map((r) => r.path)).not.toContain("../example-web/src/pages/checkout.tsx");
-      useRepos({ w: { "src/a.ts": ["function a() {", "  b();", "}"], "a.bin": ["\0"] } });
-      expect(await judge(link("call", [at("w", "a.bin", 1)]), await node("w", "function", "src/a.ts#a", "src/a.ts", 1, 3), to)).toEqual(no("file_unreadable", 1));
+      useRepos({ api: {} });
+      expect(await judge(link("call", [orders(11)]), from, to)).toEqual(no("file_missing", 11));
     });
 
     it("R108: a leading ./ of the evidence path is ignored", async () => {
@@ -289,6 +343,10 @@ describe("verifyLink", () => {
       // The handler body is not in the statement.
       const audit = await node("w", "filter", "src/audit.ts#audit", "src/audit.ts", 1);
       expect(await judge(link("register", [at("w", "src/r.ts", 5)]), from, audit)).toEqual(no("string_missing", 5));
+    });
+
+    it("R113: a filter named like a path piece is not in the statement", async () => {
+      expect(await judge(link("register", [orders(10)]), await payRoute(), await node("api", "filter", "src/middleware/pay.ts#pay", "src/middleware/pay.ts", 1))).toEqual(no("string_missing", 10));
     });
 
     it("R118: in the statement the start point's own strings are needed too", async () => {
@@ -335,6 +393,30 @@ describe("verifyLink", () => {
       expect(await verdictOf("guard", "'/daily/:day'")).toEqual(yes);
       expect(await verdictOf("BASE, guard", "'/daily/:day'")).toEqual(yes);
       expect(await verdictOf("guard('/other')", "'/daily/:day'")).toEqual(yes);
+    });
+
+    it("R118: a .use( path that cannot be compared is misplaced, an array of filters has no path", async () => {
+      const verdictOf = async (useArgs: string, route = "'/daily/:day'") => {
+        useRepos({ w: { "src/r.ts": [`r.use(${useArgs});`, "", "", `r.get(${route}, async (req, res) => {`, "});"] } });
+        const from = await node("w", "endpoint", "GET /x/:id", "src/r.ts", 4, 5);
+        return judge(link("register", [at("w", "src/r.ts", 1)]), from, await node("w", "filter", "src/auth.ts#guard", "src/auth.ts", 1));
+      };
+      const yes = ok(at("w", "src/r.ts", 1));
+      const misplaced = no("registration_misplaced", 1);
+      // A regex.
+      expect(await verdictOf("/^\\/daily/, guard")).toEqual(misplaced);
+      // A template with a value in it, even when the route is written the same way.
+      expect(await verdictOf("`${BASE}/daily`, guard", "`${BASE}/daily/:day`")).toEqual(misplaced);
+      expect(await verdictOf("`/daily/${DAY}`, guard", "`/daily/${DAY}`")).toEqual(misplaced);
+      expect(await verdictOf("`/daily`, guard")).toEqual(yes);
+      expect(await verdictOf("'/${x}', guard", "'/${x}/:id'")).toEqual(yes);
+      // An array that starts with a path, also with this very path.
+      for (const first of ["'/daily'", '"/daily"', "`/daily`", "/daily/", " /* p */ '/other'"]) expect(await verdictOf(`[${first}, '/b'], guard`)).toEqual(misplaced);
+      // An array of filters.
+      expect(await verdictOf("[guard, rateLimit]")).toEqual(yes);
+      expect(await verdictOf("[ rateLimit, guard ]")).toEqual(yes);
+      // The first argument is on a later line; the comment is not it.
+      expect(await verdictOf("// guard")).toEqual(misplaced);
     });
 
     it("R118: the .use( line must be of the router variable that starts the statement", async () => {
@@ -406,6 +488,13 @@ describe("verifyLink", () => {
       expect(await judge(link("register", [at("worker", TABLE, 4)]), await payAction(), other)).toEqual(no("not_in_registration", null));
       // `cancel` is in the handler body (line 16), not in the statement (line 15).
       expect(await judge(link("register"), await deleteRoute(), await cancelFn())).toEqual(no("not_in_registration", null));
+    });
+
+    it("R113: a handler named like a path piece is not in the statement", async () => {
+      useRepos({ w: { "src/r.ts": ["r.post('/:id/pay', create, async (req, res) => {", "});", "r.post('/:id/pay', pay);"] } });
+      const pay = await node("w", "function", "src/h.ts#pay", "src/h.ts", 1);
+      expect(await judge(link("register"), await node("w", "endpoint", "POST /:id/pay", "src/r.ts", 1, 2), pay)).toEqual(no("not_in_registration", null));
+      expect(await judge(link("register"), await node("w", "endpoint", "POST /:id/pay", "src/r.ts", 3), pay)).toEqual(ok(null));
     });
 
     it("R113: an import line inside the statement does not register a handler", async () => {
@@ -651,9 +740,9 @@ describe("verifyLink", () => {
       expect(await judge(link("boundary", [service(6)], PAY_KEY), broken, await refundAction())).toEqual(no("not_in_registration", 6));
     });
 
-    it("R118: step 4 comes before the evidence file is read and before step 5", async () => {
-      expect(await judge(link("call", [at("api", "src/routes/none.ts", 1)]), await brokenPayRoute(), await payFn())).toEqual(no("from_unconfirmed", 1));
-      expect(reader.fileStates().map((r) => r.path)).not.toContain("src/routes/none.ts");
+    it("R118: step 4 comes before the evidence path check and before step 5", async () => {
+      pathIssues.add("api\0../x.ts");
+      expect(await judge(link("call", [at("api", "../x.ts", 1)]), await brokenPayRoute(), await payFn())).toEqual(no("from_unconfirmed", 1));
       expect(await judge(link("call", [orders(16)]), await brokenPayRoute(), await payFn())).toEqual(no("from_unconfirmed", 16));
       expect(await judge(link("register", [orders(15)]), await brokenPayRoute(), await filter("requireUser"))).toEqual(no("from_unconfirmed", 15));
     });

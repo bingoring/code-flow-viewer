@@ -232,23 +232,28 @@ export function registrationStrings(p: ParsedLocator | LinkKey, side: "receive" 
 
 const IDENT = /[A-Za-z0-9_$]/;
 
-// R113: identifier-boundary search. Names and methods need non-identifier chars on both sides (methods ignore case);
-// path pieces need a char after that is neither an identifier char nor `-`.
-export function containsNeedle(text: string, n: Needle): boolean {
-  if (n.text.length === 0) return false;
+// R113: identifier-boundary search; the index of the first match or -1. Names and methods need non-identifier chars on
+// both sides and no `/` right before (that is a path piece); methods ignore case. Path pieces need a char after that is
+// neither an identifier char nor `-`.
+export function needleIndex(text: string, n: Needle): number {
+  if (n.text.length === 0) return -1;
   const hay = n.kind === "method" ? text.toLowerCase() : text;
   const needle = n.kind === "method" ? n.text.toLowerCase() : n.text;
   for (let i = hay.indexOf(needle); i !== -1; i = hay.indexOf(needle, i + 1)) {
     const end = i + needle.length;
     const next = end < hay.length ? hay[end]! : "";
     if (n.kind === "path") {
-      if (next === "" || !(IDENT.test(next) || next === "-")) return true;
+      if (next === "" || !(IDENT.test(next) || next === "-")) return i;
     } else {
       const prev = i > 0 ? hay[i - 1]! : "";
-      if ((prev === "" || !IDENT.test(prev)) && (next === "" || !IDENT.test(next))) return true;
+      if ((prev === "" || !(IDENT.test(prev) || prev === "/")) && (next === "" || !IDENT.test(next))) return i;
     }
   }
-  return false;
+  return -1;
+}
+
+export function containsNeedle(text: string, n: Needle): boolean {
+  return needleIndex(text, n) !== -1;
 }
 
 const IMPORT_SCAN_LIMIT = 100;

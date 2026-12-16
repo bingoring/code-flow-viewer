@@ -1,5 +1,5 @@
 import type { LinkKey, LinkKind, NodeKind } from "../../shared/analyzerSchema";
-import { lastName, maskImports, normalizeLocator, parseLocator, registrationStrings, type Needle } from "../../shared/locator";
+import { lastName, maskImports, needleIndex, normalizeLocator, parseLocator, registrationStrings, type Needle } from "../../shared/locator";
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
 import type { CodeReader } from "./codeReader";
 import { allIn } from "./nodes";
@@ -111,6 +111,8 @@ async function readStatement(node: VerifiedNode, reader: CodeReader): Promise<st
 /** Group 1: the router variable. Group 2: the arguments, without leading spaces and block comments. */
 const USE_LINE = /^\s*([A-Za-z_$][\w$]*)\.use\((?:\s|\/\*.*?\*\/)*(.*)$/;
 const STRING_LITERAL = /(["'`])((?:\\.|(?!\1)[^\\\n])*)\1/;
+/** A regex, or an array whose first element is a string or a regex: a path that cannot be compared. */
+const OPAQUE_PATH = /^(?:\/|\[(?:\s|\/\*.*?\*\/)*["'`/])/;
 
 function pathSegments(path: string): string[] {
   return path.split("/").filter((seg) => seg.length > 0);
@@ -121,10 +123,12 @@ function isRouterUse(line: string, statement: string): boolean {
   const m = USE_LINE.exec(line);
   if (m === null || !statement.split("\n")[0]!.trimStart().startsWith(`${m[1]}.`)) return false;
   const firstArg = m[2]!;
+  if (OPAQUE_PATH.test(firstArg)) return false;
   if (!/^["'`]/.test(firstArg)) return true; // not a string literal: no path to compare
   const mount = STRING_LITERAL.exec(firstArg);
   const route = STRING_LITERAL.exec(statement);
   if (mount === null || route === null) return false;
+  if (mount[1] === "`" && mount[2]!.includes("${")) return false;
   const routeSegs = pathSegments(route[2]!);
   return pathSegments(mount[2]!).every((seg, i) => seg === routeSegs[i]);
 }
@@ -153,6 +157,19 @@ function rangeSearch(from: VerifiedNode, lines: string[], needles: Needle[]): Se
   };
 }
 
+/** Call row: on the first line of the range the from node's own name is its definition, not a call, so it is taken out. */
+function callSearch(from: VerifiedNode, to: VerifiedNode, lines: string[]): Search {
+  const search = rangeSearch(from, lines, START_KINDS.includes(to.kind) ? locatorStrings(to, "receive") : symbolName(to));
+  const own = symbolName(from)[0];
+  if (own === undefined) return search;
+  const textAt = (j: number): string => {
+    const text = search.textAt(j);
+    const i = j === rangeStart(from) ? needleIndex(text, own) : -1;
+    return i === -1 ? text : text.slice(0, i) + text.slice(i + own.text.length);
+  };
+  return { ...search, textAt };
+}
+
 function filterSearch(from: VerifiedNode, to: VerifiedNode, lines: string[]): Search {
   const statement = statementOf(from, lines);
   const inStatement = (j: number): boolean => from.registrationEnd !== null && j >= from.lineStart && j <= from.registrationEnd;
@@ -167,8 +184,11 @@ function filterSearch(from: VerifiedNode, to: VerifiedNode, lines: string[]): Se
   };
 }
 
-/** R118: the verdict of one link. The first step that fails gives the reason. */
-export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: VerifiedNode, reader: CodeReader): Promise<LinkVerdict> {
+/**
+ * R118: the verdict of one link. The first step that fails gives the reason.
+ * `pathIssues` holds the "repoKey\0path" keys that failed R108 (from sanitizeFlows).
+ */
+export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: VerifiedNode, reader: CodeReader, pathIssues: Set<string>): Promise<LinkVerdict> {
   const ignoresEvidence = link.kind === "contain" || (link.kind === "register" && to.kind === "function");
   const claim = ignoresEvidence ? undefined : link.evidence[0];
   const claimedLine = claim?.line ?? null;
@@ -200,21 +220,23 @@ export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: Verifi
     return allIn(statement, handlerName) ? confirmed(null) : fail("not_in_registration");
   }
 
-  // 5, 6. place and search (R117). The evidence path is checked and read first: a bad path keeps its own reason (R108).
-  const read = await reader.read(claim.repo, claim.path);
-  if (!read.ok) return fail(read.reason);
+  // 5, 6. place and search (R117). Evidence outside the from file is judged without reading it.
+  const path = stripDot(claim.path);
   const placeFail: ReasonCode = row === "filter" ? "registration_misplaced" : "evidence_outside_from";
-  if (!sameFile(from, claim.repo, claim.path)) return fail(placeFail);
+  if (pathIssues.has(`${claim.repo}\0${path}`)) return fail("path_outside_copy");
+  if (!sameFile(from, claim.repo, path)) return fail(placeFail);
+  const read = await reader.read(claim.repo, path);
+  if (!read.ok) return fail(read.reason);
   const lines = maskImports(read.lines);
   const search =
     row === "filter"
       ? filterSearch(from, to, lines)
       : row === "boundary"
         ? rangeSearch(from, lines, locatorStrings(from, "send"))
-        : rangeSearch(from, lines, START_KINDS.includes(to.kind) ? locatorStrings(to, "receive") : symbolName(to));
+        : callSearch(from, to, lines);
   const near = findNearLine(lines, claim.line, search.placeOk, search.textAt, search.needles);
   if ("fail" in near) return fail(near.fail === "place" ? placeFail : "string_missing");
-  const evidence = { repoKey: claim.repo, path: stripDot(claim.path), line: near.line };
+  const evidence = { repoKey: claim.repo, path, line: near.line };
 
   // 7. receiving side
   if (row === "boundary") {
