@@ -232,6 +232,26 @@ describe("verifyLink", () => {
       for (const claimed of [1, 2]) expect(await judge(link("call", [at("api", "src/a.ts", claimed)]), from, to)).toEqual(ok(at("api", "src/a.ts", 2), claimed));
     });
 
+    it("R118: nothing after a registration statement that closes itself belongs to the start point", async () => {
+      const called = async (lines: string[], callee: string, line: number, locator = "GET /x") => {
+        useRepos({ w: { "src/r.ts": lines } });
+        const from = await node("w", "endpoint", locator, "src/r.ts", 1, lines.length);
+        expect(from.verdict.confirmed).toBe(true);
+        return judge(link("call", [at("w", "src/r.ts", line)]), from, await node("w", "function", `src/svc.ts#${callee}`, "src/svc.ts", 1));
+      };
+      const outside = no("evidence_outside_from", 2);
+      const routes = ["r.post('/:id/pay', requireUser, pay);", "r.delete('/:id', requireAdmin, cancel);", "r.get('/:id', show);"];
+      expect(await called(routes, "cancel", 2, "POST /orders/:id/pay")).toEqual(outside);
+      expect(await called(routes.map((l) => l.slice(0, -1)), "cancel", 2, "POST /orders/:id/pay")).toEqual(outside);
+      // A one-line handler: closed by `);`, or by the next route.
+      expect(await called(["r.get('/x', (req, res) => svc.list());", "svc.warm();"], "warm", 2)).toEqual(outside);
+      expect(await called(["r.get('/x', (req, res) => svc.list())", "r.get('/y', (req, res) => svc.warm())"], "warm", 2)).toEqual(outside);
+      // A handler that opens its body is not closed by a line that starts with the router variable.
+      const open = ["r.get('/x', async (req, res) => {", "  r.touch(req);", "  svc.list();", "});"];
+      expect(await called(open, "touch", 2)).toEqual(ok(at("w", "src/r.ts", 2)));
+      expect(await called(open, "list", 3)).toEqual(ok(at("w", "src/r.ts", 3)));
+    });
+
     it("R118: evidence in another file is evidence_outside_from", async () => {
       expect(await judge(link("call", [at("api", "src/routes/subscriptions.ts", 11)]), await payRoute(), await payFn())).toEqual(no("evidence_outside_from", 11));
     });
@@ -678,6 +698,18 @@ describe("verifyLink", () => {
       expect(await judge(link("contain"), from, await send(2, 3, "Post /orders/:id/pay"))).toEqual(ok(null));
       expect(await judge(link("contain"), from, await send(1, 3))).toEqual(no("evidence_outside_from", null));
       expect(await judge(link("contain"), from, await send(2, 2, "POST /orders/:id/cancel"))).toEqual(no("evidence_outside_from", null));
+    });
+
+    it("R118: a start point whose registration statement closes itself contains nothing", async () => {
+      const contained = async (first: string, second: string) => {
+        useRepos({ w: { "src/r.ts": [first, second] } });
+        const from = await node("w", "endpoint", "GET /x", "src/r.ts", 1, 2);
+        expect(from.verdict.confirmed).toBe(true);
+        return judge(link("contain"), from, await node("w", "send", "send:action:a@src/r.ts#GET /x", "src/r.ts", 2));
+      };
+      expect(await contained("r.get('/x', list);", "queue.send({ action: 'a' });")).toEqual(no("evidence_outside_from", null));
+      expect(await contained("r.get('/x', list)", "r.send({ action: 'a' })")).toEqual(no("evidence_outside_from", null));
+      expect(await contained("r.get('/x', () => {", "  r.send({ action: 'a' }); });")).toEqual(ok(null));
     });
 
     it("R118: an unconfirmed from node is from_unconfirmed", async () => {

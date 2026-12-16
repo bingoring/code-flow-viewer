@@ -23,18 +23,27 @@ export interface NodeVerdict {
 
 const MAX_REGISTRATION_LINES = 5;
 
+/**
+ * R115, R118: whether the registration statement that begins at lineStart closes on `line` (1-based): the line ends in
+ * `);`, or the next line starts with the same `<variable>.`, which makes it the next registration. A line that ends in
+ * `{` opens a body, so what follows still belongs to the statement's start point.
+ */
+export function closesStatement(lines: string[], lineStart: number, line: number): boolean {
+  const tail = lines[line - 1]!.trimEnd();
+  if (tail.endsWith(");")) return true;
+  if (tail.endsWith("{")) return false;
+  const receiver = /^\s*([A-Za-z_$][\w$]*\.)/.exec(lines[lineStart - 1]!)?.[1];
+  return receiver !== undefined && (lines[line] ?? "").trimStart().startsWith(receiver);
+}
+
 /** R115: last line of the registration statement that begins at lineStart (1-based, inclusive range). */
 export function findRegistrationEnd(lines: string[], lineStart: number, lineEnd: number): number {
-  // "router." when the statement starts with a variable: a later line that starts the same way is the next registration.
-  const receiver = /^\s*([A-Za-z_$][\w$]*\.)/.exec(lines[lineStart - 1] ?? "")?.[1];
   let end = lineStart;
   const last = Math.min(lineEnd, lineStart + MAX_REGISTRATION_LINES - 1, lines.length);
   for (let i = lineStart; i <= last; i++) {
     end = i;
     const line = lines[i - 1]!;
-    const tail = line.trimEnd();
-    if (line.includes("=>") || line.includes("function") || tail.endsWith("{") || tail.endsWith(");")) break;
-    if (receiver !== undefined && lines[i]?.trimStart().startsWith(receiver)) break;
+    if (line.includes("=>") || line.includes("function") || line.trimEnd().endsWith("{") || closesStatement(lines, lineStart, i)) break;
   }
   return end;
 }

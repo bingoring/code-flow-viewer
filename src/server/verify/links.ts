@@ -2,7 +2,7 @@ import type { LinkKey, LinkKind, NodeKind } from "../../shared/analyzerSchema";
 import { lastName, maskImports, needleIndex, normalizeLocator, parseLocator, registrationStrings, type Needle } from "../../shared/locator";
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
 import type { CodeReader } from "./codeReader";
-import { allIn } from "./nodes";
+import { allIn, closesStatement } from "./nodes";
 import { stripDot } from "./sanitize";
 import type { VerifiedNode } from "./types";
 
@@ -93,9 +93,14 @@ function sameFile(node: VerifiedNode, repoKey: string, path: string): boolean {
   return node.repoKey === repoKey && stripDot(node.path) === stripDot(path);
 }
 
-/** First line of the from range: the registration statement of a start point is left out. */
-function rangeStart(from: VerifiedNode): number {
-  return from.registrationEnd === null ? from.lineStart : from.registrationEnd + 1;
+/**
+ * The from range: the node's range without its registration statement. It is empty (end before start) when that
+ * statement closes itself, because the lines after it are not the start point's body.
+ */
+function fromRange(from: VerifiedNode, originalLines: string[]): { start: number; end: number } {
+  const { lineStart, lineEnd, registrationEnd } = from;
+  if (registrationEnd === null) return { start: lineStart, end: lineEnd };
+  return { start: registrationEnd + 1, end: closesStatement(originalLines, lineStart, registrationEnd) ? registrationEnd : lineEnd };
 }
 
 /** The registration statement as one text; `lines` are the masked lines of the node's file. */
@@ -170,13 +175,14 @@ function handlerText(from: VerifiedNode, statement: string): string {
 }
 
 /** Contain row: the send sits in the from range of the same file, and its locator names that file and the from node. */
-function containsSend(from: VerifiedNode, to: VerifiedNode): boolean {
+function containsSend(from: VerifiedNode, to: VerifiedNode, originalLines: string[]): boolean {
   const send = parseLocator(to.kind, to.locator);
   const owner = parseLocator(from.kind, from.locator);
   if (send === null || send.kind !== "send" || owner === null) return false;
   const ownerSymbol = "symbol" in owner ? owner.symbol : normalizeLocator(from.kind, from.locator);
   const inFile = sameFile(from, to.repoKey, to.path) && sameFile(from, to.repoKey, send.file);
-  return inFile && send.symbol === ownerSymbol && to.lineStart >= rangeStart(from) && to.lineEnd <= from.lineEnd;
+  const range = fromRange(from, originalLines);
+  return inFile && send.symbol === ownerSymbol && to.lineStart >= range.start && to.lineEnd <= range.end;
 }
 
 /** Steps 5 and 6: where the evidence line may be and what to look for there. `lines` are the masked lines of the from file. */
@@ -186,9 +192,9 @@ interface Search {
   needles: Needle[] | ((line: number) => Needle[]);
 }
 
-function rangeSearch(from: VerifiedNode, lines: string[], needles: Needle[]): Search {
+function rangeSearch(range: { start: number; end: number }, lines: string[], needles: Needle[]): Search {
   return {
-    placeOk: (j) => j >= rangeStart(from) && j <= from.lineEnd,
+    placeOk: (j) => j >= range.start && j <= range.end,
     textAt: (j) => lines[j - 1]!,
     needles,
   };
@@ -202,11 +208,12 @@ function withoutDefinition(text: string, own: Needle): string {
 }
 
 /** Call row: on the first line of the range the from node's own name is its definition, not a call. */
-function callSearch(from: VerifiedNode, to: VerifiedNode, lines: string[]): Search {
-  const search = rangeSearch(from, lines, START_KINDS.includes(to.kind) ? locatorStrings(to, "receive") : symbolName(to));
+function callSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], originalLines: string[]): Search {
+  const range = fromRange(from, originalLines);
+  const search = rangeSearch(range, lines, START_KINDS.includes(to.kind) ? locatorStrings(to, "receive") : symbolName(to));
   const own = symbolName(from)[0];
   if (own === undefined) return search;
-  return { ...search, textAt: (j) => (j === rangeStart(from) ? withoutDefinition(search.textAt(j), own) : search.textAt(j)) };
+  return { ...search, textAt: (j) => (j === range.start ? withoutDefinition(search.textAt(j), own) : search.textAt(j)) };
 }
 
 function filterSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], originalLines: string[]): Search {
@@ -251,7 +258,10 @@ export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: Verifi
   if (!from.verdict.confirmed) return fail("from_unconfirmed");
 
   // Rows without evidence.
-  if (row === "contain") return containsSend(from, to) ? confirmed(null) : fail("evidence_outside_from");
+  if (row === "contain") {
+    const read = await reader.read(from.repoKey, from.path);
+    return read.ok && containsSend(from, to, read.lines) ? confirmed(null) : fail("evidence_outside_from");
+  }
   if (claim === undefined) {
     // handler registration
     const statement = await readStatement(from, reader);
@@ -273,8 +283,8 @@ export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: Verifi
     row === "filter"
       ? filterSearch(from, to, lines, read.lines)
       : row === "boundary"
-        ? rangeSearch(from, lines, locatorStrings(from, "send"))
-        : callSearch(from, to, lines);
+        ? rangeSearch(fromRange(from, read.lines), lines, locatorStrings(from, "send"))
+        : callSearch(from, to, lines, read.lines);
   const near = findNearLine(lines, claim.line, search.placeOk, search.textAt, search.needles);
   if ("fail" in near) return fail(near.fail === "place" ? placeFail : "string_missing");
   const evidence = { repoKey: claim.repo, path, line: near.line };
