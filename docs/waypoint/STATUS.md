@@ -12,7 +12,7 @@
 | 2-1 | Walking Skeleton | MERGED | | | | [2-1](02-construction/2-1-walking-skeleton.md) · [PR #17](https://github.com/bingoring/code-flow-viewer/pull/17) |
 | 2-2 | Session Reader | MERGED | | | | [2-2](02-construction/2-2-session-reader.md) · [PR #18](https://github.com/bingoring/code-flow-viewer/pull/18) |
 | 2-3 | Analysis Run | MERGED | | | | [2-3](02-construction/2-3-analysis-run.md) · [PR #19](https://github.com/bingoring/code-flow-viewer/pull/19) |
-| 2-4 | Verifier and Map | AI_PROPOSED | | 계획 검토: Build Spec(R106~R128)과 작업 1~11, 정해야 할 것 1~8 | 오너 판정 | [PR #20](https://github.com/bingoring/code-flow-viewer/pull/20) |
+| 2-4 | Verifier and Map | IN_PROGRESS | | 구현: 작업 1~11 서브에이전트 방식 | | [PR #20](https://github.com/bingoring/code-flow-viewer/pull/20) |
 | 2-5 | Flow Screen | PENDING | | | | |
 | 2-6 | Session List and Settings | PENDING | | | | |
 | 2-7 | First Real Trial | PENDING | | | | |
