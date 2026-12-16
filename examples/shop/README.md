@@ -7,3 +7,4 @@ Test-only example. Nothing here is run; tests copy these folders into temporary 
 3. Both services send a `paymentRequested` message; `example-api` and `example-worker` keep the same `QueueMessage` type.
 4. `example-worker` maps `paymentRequested` to `handlePaymentRequested`, which calls `PaymentGateway.charge` and `parseGatewayResponse`.
 5. `parseGatewayResponse` has a bug on purpose: it compares to `'APPROVED'` while the gateway sends `approved`.
+6. `example-api` also has `reportsRouter` (aliased as `r`) with a multi-line `GET /reports/daily/:day` and `POST /reports/:id/export`, and `ReportRepo.find` reads the `daily_reports` table.

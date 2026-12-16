@@ -162,7 +162,7 @@ export function lastName(symbol: string): string {
 
 export type Needle = { text: string; kind: "name" | "method" | "path" };
 
-function isParam(segment: string): boolean {
+export function isParam(segment: string): boolean {
   return /^:./.test(segment) || /^\{.*\}$/.test(segment) || /^\$\{.*\}$/.test(segment) || /^\[.*\]$/.test(segment);
 }
 
