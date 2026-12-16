@@ -1,7 +1,7 @@
 ---
 build-spec: 2-4-verifier-and-map
 stage: 02-construction/2-4-verifier-and-map
-status: READY
+status: IMPLEMENTED
 depth: comprehensive
 updated: 2026-12-16
 ---
@@ -64,11 +64,11 @@ updated: 2026-12-16
 
 | 아티팩트 | 파일 | 상태 |
 |---|---|---|
-| domain-entities | [domain-entities.md](domain-entities.md) | READY |
-| business-rules | [business-rules.md](business-rules.md) | READY |
-| business-logic-model | [business-logic-model.md](business-logic-model.md) | READY |
+| domain-entities | [domain-entities.md](domain-entities.md) | IMPLEMENTED |
+| business-rules | [business-rules.md](business-rules.md) | IMPLEMENTED |
+| business-logic-model | [business-logic-model.md](business-logic-model.md) | IMPLEMENTED |
 | frontend-components | N/A: 화면은 2-5에서 만든다. 2-4는 화면이 쓸 API와 공유 계산 함수만 만든다 | N/A |
-| 구현 계획 | [plan.md](plan.md) | READY |
+| 구현 계획 | [plan.md](plan.md) | IMPLEMENTED |
 
 ## §3. 미해결 질문 (Open Questions)
 
@@ -88,7 +88,7 @@ updated: 2026-12-16
 - [x] 작업 8: 마이그레이션 4와 지도 저장소(합치기, 대체됨, 읽기 질의)
 - [x] 작업 9: 검증기 조립과 실행기 `verifying` 단계, `verified` 칸
 - [x] 작업 10: 흐름 읽기 API와 코드 상태 API
-- [ ] 작업 11: 예제 레포 시나리오 통합 테스트, domain-model 확정 반영, 실제 세션 실측 1회
+- [x] 작업 11: 예제 레포 시나리오 통합 테스트, domain-model 확정 반영, 실제 세션 실측 1회
 
 ## §5. 검증 계획
 
@@ -111,3 +111,4 @@ updated: 2026-12-16
 2. **분석기 출력의 `repo`:** domain-model §9는 `repo`를 「레포 사본 경로」로 적지만, 2-3부터 프롬프트는 `repos.json`의 레포 키를 쓰게 한다. 2-4는 이 동작을 그대로 쓴다.
 3. **찾을 문자열의 세부(domain-model §5.5 확정):** 이름은 식별자 경계로 찾고(R113), 엔드포인트의 경로 조각은 마지막 매개변수 뒤의 정적 조각만 쓰며, 보내는 쪽 GET은 메서드를 찾지 않는다(R114). 호출 → 보내기 연결은 도착 심볼의 마지막 이름을 찾는다(R118, §12의 2와 같음).
 4. **구현 중 넓힌 규칙(domain-model §5.2·§5.3·§5.5·§5.7):** 등록 문장이 `);`나 다음 라우트 앞에서 끝나는 규칙(R115), 모듈을 가져오는 줄에서는 찾지 않는 규칙(R113), `.use(` 줄의 들여쓰기와 경로 인자 조건(R118), 같은 노드를 다른 위치로 적으면 처음 위치로 판정하는 규칙(R122)이다. 이유와 틀렸을 때의 비용은 스테이지 문서의 「구현 중 판정」에 있다.
+5. **전체 리뷰 뒤 바꾼 규칙:** 경로 조각 뒤의 다른 조각(R113), 매개변수로 끝나는 송신(R114), `this.<라우터>`(R115), 경로 없이 등록하는 엔드포인트와 파일 기반 엔드포인트(R116), 보내는 줄을 받는 쪽으로 적은 경계(R118), 묶음과 떨어진 단계(R127), 프롬프트 항목(R106 ⑤~⑬). 근거는 스테이지 문서의 「구현 중 판정」 14~25다.

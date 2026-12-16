@@ -1,7 +1,7 @@
 ---
 artifact: business-logic-model
 build-spec: 2-4-verifier-and-map
-status: READY
+status: IMPLEMENTED
 updated: 2026-12-16
 ---
 

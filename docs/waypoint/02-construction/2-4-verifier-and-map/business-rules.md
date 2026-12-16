@@ -1,7 +1,7 @@
 ---
 artifact: business-rules
 build-spec: 2-4-verifier-and-map
-status: READY
+status: IMPLEMENTED
 updated: 2026-12-16
 ---
 
@@ -105,7 +105,10 @@ updated: 2026-12-16
   - 함수 안의 조회 문장이나 외부 호출 문장만 따로 노드로 만든 것. 범위에 함수 이름이 없어 `symbol_missing`이 되고, 그 함수에서 오는 호출 연결도 자기 이름을 찾게 되어 `string_missing`이 된다. 프롬프트(R106 ⑥)가 함수 전체를 노드로 쓰게 해서 피한다. 대신 한 함수가 여러 테이블을 다루면 하나만 보인다.
   - 코드의 ORM 식별자(`orderItems`)가 아니라 SQL 테이블 이름(`order_items`)을 적은 DB 조회 노드. R106 ⑥으로 피한다.
   - 끝 줄을 파일의 마지막 줄보다 하나 크게 적은 노드(`line_out_of_range`), `packages/@scope/`처럼 폴더 이름에 `@`가 있는 파일의 보내기(`locator_invalid`).
-  - NestJS의 클래스 전체에 건 가드와 전역 가드.
+  - NestJS의 클래스 전체에 건 가드와 전역 가드, 라우트 데코레이터보다 윗줄에 적은 가드(`@UseGuards(…)` 다음 줄에 `@Get('profile')`).
+  - 경로가 매개변수로 끝나고 앞부분을 기본 주소로 빼 둔 송신. 위치자가 `DELETE /api/orders/:id`인데 코드는 `` api.delete(`/orders/${id}`) ``이면 `/api/orders`를 찾지 못한다(판정 25).
+  - 비공개 필드 라우터(`this.#router`)로 여러 줄에 걸쳐 쓴 등록의 필터와 본문 호출.
+  - 매개변수가 있는 경로에 붙인 라우터의 뿌리 등록(`@Controller('users/:userId/orders')`의 `@Get()`), `router.route('/').get(…)`, `export { GET } from '…'`로 다시 내보낸 라우트 파일.
   - `fetch(url, {` 다음 줄에 `method: 'POST'`가 있는 송신(찾을 문자열은 모두 한 줄에 있어야 한다, domain-model §5.3).
   - 핸들러가 한 줄인 등록(`r.get('/x', (req, res) => svc.list())`)과 `case 'x': await handle(msg)`의 호출(줄 전체가 등록 문장이다). 블록 없이 `case 'x':` 다음 줄에 쓴 호출도 같다(`);`로 끝나는 첫 줄까지가 등록 문장이고, 그 뒤의 줄은 본문으로 보지 않는다).
   - `app.use('*', …)`, 등록 문장이 다섯 줄을 넘거나 `validate({`처럼 `{`로 끝나는 줄 뒤에 있는 필터.
