@@ -1,7 +1,7 @@
 ---
 build-spec: 2-4-verifier-and-map
 stage: 02-construction/2-4-verifier-and-map
-status: DRAFT
+status: READY
 depth: comprehensive
 updated: 2026-12-16
 ---

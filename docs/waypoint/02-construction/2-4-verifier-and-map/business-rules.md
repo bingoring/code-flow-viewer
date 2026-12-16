@@ -1,7 +1,7 @@
 ---
 artifact: business-rules
 build-spec: 2-4-verifier-and-map
-status: DRAFT
+status: READY
 updated: 2026-12-16
 ---
 
