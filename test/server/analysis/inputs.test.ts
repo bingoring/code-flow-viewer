@@ -141,4 +141,33 @@ describe("analysis inputs", () => {
     expect(p).toContain("server action");
     expect(p).toContain("named handler");
   });
+
+  it("R106: the flow prompt states what the verifier asks for (5 to 13)", () => {
+    const p = buildFlowPrompt("/run/x", "/work");
+    const line = (part: string): string => p.split("\n").find((l) => l.includes(part)) ?? `no line with: ${part}`;
+    // 5: a named handler of the same file too, and the kinds it may have
+    expect(line("registers a named handler")).toContain("in the same file or in another one");
+    expect(line("registers a named handler")).toContain("a `function` node, or a `db_query` or `external_call` node");
+    expect(line("registers a named handler")).toContain("`register` link");
+    expect(line("named handler registration (")).toContain("whose target is a `function`, `db_query` or `external_call`");
+    // 6: the node is the whole function, once
+    const query = line("node is the whole function that runs the query or the call");
+    for (const part of ["line range of that function", "no second `function` node", "`call` link", "several tables", "written directly in an unnamed handler"]) expect(query).toContain(part);
+    // 7: what each basis means
+    const basis = line("Use a basis only when it holds");
+    for (const part of ["error_request: symptom.requestPath", "message: symptom.messageAction", "stack: a file of symptom.stackFiles", "session_activity: the call basisActivitySeq", "otherwise none"]) expect(basis).toContain(part);
+    expect(line("symptom.requestPath is the path alone")).toContain("/orders/42/pay");
+    // 8: the first line of a range, and what is no start point
+    const first = line("lineStart is");
+    for (const part of ["the line with its name", "the line that registers it", "@Post(...)", "a type definition", "do not make a start point"]) expect(first).toContain(part);
+    // 9, 10, 11
+    expect(line("every child step of a group")).toContain("`register` link from the group's owner");
+    expect(line("every child step of a group")).toContain("never link child steps to each other");
+    expect(line("to a send inside it")).toContain("`contain`");
+    expect(line("without an incoming link")).toContain("the first step is the entry and has the basis");
+    // 12, 13
+    expect(line("A boundary link must have linkKey")).toContain("the same value as in the locator of the start point it reaches");
+    expect(line("letter for letter")).toContain("db:orderItems");
+    expect(line("letter for letter")).toContain("action:PaymentRequested");
+  });
 });
