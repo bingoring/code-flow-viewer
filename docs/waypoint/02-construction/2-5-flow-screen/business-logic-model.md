@@ -1,7 +1,7 @@
 ---
 artifact: business-logic-model
 build-spec: 2-5-flow-screen
-status: READY
+status: IMPLEMENTED
 updated: 2026-12-17
 ---
 

@@ -1,7 +1,7 @@
 ---
 build-spec: 2-5-flow-screen
 stage: 02-construction/2-5-flow-screen
-status: READY
+status: IMPLEMENTED
 depth: comprehensive
 updated: 2026-12-17
 ---
@@ -59,9 +59,9 @@ elkjs는 넣지 않는다(결정 2). 테스트용 패키지도 더하지 않는�
 | 흐름 모델 | `src/web/flow/model.ts`, `src/web/flow/edits.ts` | 카드·연결선·번호·이유·수정 고르기(R139, R140, R148~R152, R160) |
 | 배치와 화면 이동 | `src/web/flow/layout.ts`, `src/web/flow/camera.ts` | 좌표 계산(R141~R147, R163) |
 | 주소와 읽기 | `src/web/route.ts`, `src/web/flow/data.ts`, `src/web/api.ts` | 해시 읽기, API 호출(R129, R130) |
-| 첫 화면 | `src/web/App.tsx`, `src/web/HomePage.tsx`, `src/web/RecentFlows.tsx` | 서버 상태, 최근 흐름(R131) |
+| 첫 화면 | `src/web/App.tsx`, `src/web/ErrorBoundary.tsx`, `src/web/HomePage.tsx`, `src/web/RecentFlows.tsx` | 서버 상태, 최근 흐름(R131), 그리기 오류(R129) |
 | 흐름도 | `src/web/flow/FlowCanvas.tsx`, `useCamera.ts`, `StepCard.tsx`, `FlowEdge.tsx`, `icons.tsx` | 그리기(R146~R152, R162~R165) |
-| 머리글과 타임라인 | `src/web/flow/FlowHeader.tsx`, `Legend.tsx`, `Timeline.tsx` | R132, R152, R153, R155 |
+| 머리글과 타임라인 | `src/web/flow/FlowHeader.tsx`, `RetryButton.tsx`, `Legend.tsx`, `Timeline.tsx` | R132, R152, R153, R155 |
 | 세부 패널 | `src/web/flow/DetailPanel.tsx`, `StepPanel.tsx`, `StepEdits.tsx`, `StepLists.tsx`, `WirePanel.tsx`, `ActivityPanel.tsx`, `PanelParts.tsx`, `panelRows.ts`, `CodeBlock.tsx`, `CodeLines.tsx`, `codeReader.ts`, `DiffView.tsx`, `causeLines.ts`, `src/shared/evidence.ts`, `src/shared/limits.ts` | R157~R161 |
 | 조립 | `src/web/flow/FlowScreen.tsx`, `screenState.ts`, `focus.ts`, `flow.css` | 선택, 포커스, 좁은 화면, 색(R156, R164, R166, R167) |
 | 데모 | `scripts/demo.mjs`, `scripts/demo/main.ts`, `test/helpers/shopRun.ts` | 예제 흐름으로 서버 띄우기(R171) |
@@ -70,17 +70,17 @@ elkjs는 넣지 않는다(결정 2). 테스트용 패키지도 더하지 않는�
 
 | 아티팩트 | 파일 | 상태 |
 |---|---|---|
-| domain-entities | [domain-entities.md](domain-entities.md) | DRAFT |
-| business-rules | [business-rules.md](business-rules.md) | DRAFT |
-| business-logic-model | [business-logic-model.md](business-logic-model.md) | DRAFT |
-| frontend-components | [frontend-components.md](frontend-components.md) | DRAFT |
-| 배치 참조 구현 | [layout-reference.md](layout-reference.md) | DRAFT |
-| 화면 목업 | [mockup/](mockup/) | DRAFT |
-| 구현 계획 | [plan.md](plan.md) | DRAFT |
+| domain-entities | [domain-entities.md](domain-entities.md) | IMPLEMENTED |
+| business-rules | [business-rules.md](business-rules.md) | IMPLEMENTED |
+| business-logic-model | [business-logic-model.md](business-logic-model.md) | IMPLEMENTED |
+| frontend-components | [frontend-components.md](frontend-components.md) | IMPLEMENTED |
+| 배치 참조 구현 | [layout-reference.md](layout-reference.md) | IMPLEMENTED |
+| 화면 목업 | [mockup/](mockup/) | IMPLEMENTED |
+| 구현 계획 | [plan.md](plan.md) | IMPLEMENTED |
 
 ## §3. 미해결 질문 (Open Questions)
 
-스테이지 문서의 「정해야 할 것」 1~5를 계획 검토에서 정한다. 그 밖의 미해결 질문은 없다.
+없다. 스테이지 문서의 「정해야 할 것」 1~5는 2026-12-17에 오너가 추천안대로 정했다.
 
 ## §4. 구현 체크리스트
 
