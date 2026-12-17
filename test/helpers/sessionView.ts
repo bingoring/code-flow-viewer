@@ -1,5 +1,6 @@
 // Hand-built session views for the screen's tests (2-5): activities, file edits and their hunks.
 import type { CauseLine, FlowActivityDetail, FlowEdit, Hunk, SessionViewResponse } from "../../src/shared/api";
+import { afterRangesOf } from "../../src/shared/hunks";
 
 /** A hunk whose numbers start at `start` on both sides, or at `newStart` after the edit; counts come from the lines. */
 export const hunkAt = (start: number, lines: string[], newStart = start): Hunk => ({
@@ -13,9 +14,9 @@ export const hunk = (start: number, ...lines: string[]): Hunk => hunkAt(start, l
 /** Line `at` is replaced, with three context lines around it. */
 export const change = (at: number): Hunk => hunk(at - 3, " a", " b", " c", "-old", "+new", " d", " e", " f");
 
-/** An edit of src/a.ts in api by activity index + 100. Without hunks another tool made it. */
+/** An edit of src/a.ts in api by activity index + 100. Without hunks another tool made it. Its diff is whole unless told otherwise. */
 export const fileEdit = (index: number, hunks: Hunk[] | null, o: Partial<FlowEdit> = {}): FlowEdit => ({
-  index, repoKey: "api", path: "src/a.ts", activitySeqs: [index + 100], hunks, omittedLines: 0, cutLines: false,
+  index, repoKey: "api", path: "src/a.ts", activitySeqs: [index + 100], hunks, afterRanges: hunks && afterRangesOf(hunks), omittedLines: 0, cutLines: false,
   noDiff: hunks ? null : "other_tool", shellMentionAfterLastEdit: false, ...o,
 });
 export const editLine = (fileEditIndex: number, beforeLine: number): CauseLine => ({ kind: "edit", fileEditIndex, beforeLine });

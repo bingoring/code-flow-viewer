@@ -13,7 +13,7 @@ describe("R160: editsForStep", () => {
   it("R160: the hunk with the cause line and the hunk whose changed lines touch the step are main, the rest is rest", () => {
     const [far, own, other] = [change(50), change(15), change(80)];
     const e = edit(0, [own, far, other]);
-    expect(run([e], { lines: [editLine(0, 50)] })).toEqual([{ edit: e, causeLines: [50], main: [own, far], rest: [other] }]);
+    expect(run([e], { lines: [editLine(0, 50)] })).toEqual([{ edit: e, causeLines: [50], main: [own, far], rest: [other], changeHidden: false }]);
   });
 
   it("R160: a cause line belongs to the hunk whose lines before the edit hold it, context lines included", () => {
@@ -64,15 +64,34 @@ describe("R160: editsForStep", () => {
       const e = edit(3, [near, far], o);
       expect(run([e])).toEqual([]);
       expect(run([e], { matchedSeqs: [103] })).toEqual([]);
-      expect(run([e], { lines: [editLine(3, 50)] })).toEqual([{ edit: e, causeLines: [50], main: [far], rest: [near] }]);
+      expect(run([e], { lines: [editLine(3, 50)] })).toEqual([{ edit: e, causeLines: [50], main: [far], rest: [near], changeHidden: false }]);
     }
   });
 
   it("R160: an edit of another file whose cause line is in none of its hunks shows them all when its activity matches the step", () => {
     const [near, far] = [change(15), change(50)];
     const e = edit(3, [near, far], { path: "src/b.ts", omittedLines: 40 });
-    expect(run([e], { lines: [editLine(3, 900)], matchedSeqs: [103] })).toEqual([{ edit: e, causeLines: [900], main: [near, far], rest: [] }]);
-    expect(run([e], { lines: [editLine(3, 900)] })).toEqual([{ edit: e, causeLines: [900], main: [], rest: [near, far] }]);
+    expect(run([e], { lines: [editLine(3, 900)], matchedSeqs: [103] })).toEqual([{ edit: e, causeLines: [900], main: [near, far], rest: [], changeHidden: false }]);
+    expect(run([e], { lines: [editLine(3, 900)] })).toEqual([{ edit: e, causeLines: [900], main: [], rest: [near, far], changeHidden: false }]);
+  });
+
+  it("R160: a change of the step that no shown hunk holds is told, also beside hunks that are shown for a cause or for a matching activity", () => {
+    const far = change(50);
+    const cut = edit(0, [far], { omittedLines: 40, afterRanges: [{ start: 15, end: 16 }, { start: 50, end: 50 }] });
+    expect(run([cut])).toEqual([{ edit: cut, causeLines: [], main: [], rest: [far], changeHidden: true }]);
+    expect(run([cut], { lines: [editLine(0, 50)] })).toEqual([{ edit: cut, causeLines: [50], main: [far], rest: [], changeHidden: true }]);
+    expect(run([cut], { matchedSeqs: [100] })).toEqual([{ edit: cut, causeLines: [], main: [far], rest: [], changeHidden: true }]);
+    // With one changed line of the step on the screen nothing is said.
+    const own = change(15);
+    const half = edit(0, [own], { omittedLines: 40, afterRanges: [{ start: 15, end: 15 }, { start: 20, end: 30 }] });
+    expect(run([half])).toEqual([{ edit: half, causeLines: [], main: [own], rest: [], changeHidden: false }]);
+  });
+
+  it("R160: nothing is said of the step's own change when its lines are not used", () => {
+    const cut = { omittedLines: 40, afterRanges: [{ start: 15, end: 16 }] };
+    expect(run([edit(0, [change(50)], cut)], { codeBasis: "current_fallback" })).toEqual([]);
+    expect(run([edit(0, [change(50)], cut)], { codeBasis: "current_fallback", matchedSeqs: [100] })).toMatchObject([{ changeHidden: false }]);
+    expect(run([edit(0, [change(50)], { ...cut, path: "src/b.ts" })], { lines: [editLine(0, 50)] })).toMatchObject([{ changeHidden: false }]);
   });
 
   it("R160: causes that point at no edit bring none", () => {
@@ -86,11 +105,11 @@ describe("R160: editsForStep", () => {
 
   it("R160: an edit without a diff keeps its place with empty main and rest", () => {
     const none = edit(0, null);
-    expect(run([none], { matchedSeqs: [100] })).toEqual([{ edit: none, causeLines: [], main: [], rest: [] }]);
-    expect(run([none], { lines: [editLine(0, 12)] })).toEqual([{ edit: none, causeLines: [12], main: [], rest: [] }]);
+    expect(run([none], { matchedSeqs: [100] })).toEqual([{ edit: none, causeLines: [], main: [], rest: [], changeHidden: false }]);
+    expect(run([none], { lines: [editLine(0, 12)] })).toEqual([{ edit: none, causeLines: [12], main: [], rest: [], changeHidden: false }]);
     expect(run([none])).toEqual([]);
     const undone = edit(1, []); // edited and changed back
-    expect(run([undone], { matchedSeqs: [101] })).toEqual([{ edit: undone, causeLines: [], main: [], rest: [] }]);
+    expect(run([undone], { matchedSeqs: [101] })).toEqual([{ edit: undone, causeLines: [], main: [], rest: [], changeHidden: false }]);
   });
 
   it("R160: edits keep the order of the session view, and a group step has none", () => {

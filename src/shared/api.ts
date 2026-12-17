@@ -420,6 +420,8 @@ export interface FlowEdit {
   activitySeqs: number[];
   /** At most 1,000 lines per edit, 500 characters per line (R134). An empty array: the edits cancelled out. */
   hunks: Hunk[] | null;
+  /** Lines after the edit that changed, from the whole diff and not from what the limit leaves of it. Null when hunks is null. */
+  afterRanges: LineRange[] | null;
   omittedLines: number;
   cutLines: boolean;
   /** Why hunks is null. other_tool: no file edit tool call touched the file (shell commands, notebooks, MCP tools). */

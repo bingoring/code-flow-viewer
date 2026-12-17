@@ -173,7 +173,7 @@ describe("demo normal", () => {
     expect(activities.filter((a) => a.actor.kind !== "main").map((a) => [a.seq, a.toolName, a.actor])).toEqual([[9, "Edit", { kind: "subagent", agentType: "general-purpose" }]]);
     const { repoKey, path } = stepOf(run(), "charge").node;
     expect(edits.filter((e) => e.noDiff !== null)).toEqual([
-      { index: 1, repoKey, path, activitySeqs: [9], hunks: null, omittedLines: 0, cutLines: false, noDiff: "unknown_content", shellMentionAfterLastEdit: false },
+      { index: 1, repoKey, path, activitySeqs: [9], hunks: null, afterRanges: null, omittedLines: 0, cutLines: false, noDiff: "unknown_content", shellMentionAfterLastEdit: false },
     ]);
   });
 

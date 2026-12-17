@@ -1,6 +1,5 @@
 // Picks the file edits that belong to a step and splits their hunks (2-5 R160). Pure.
 import type { CodeBasis, FlowEdit, FlowGraph, FlowGraphStep, Hunk, SessionViewResponse } from "../../shared/api";
-import { afterRangesOf } from "../../shared/hunks";
 
 export type FlowCause = NonNullable<FlowGraph["debug"]>["causes"][number];
 
@@ -14,6 +13,8 @@ export interface StepEdit {
    */
   main: Hunk[];
   rest: Hunk[];
+  /** Lines of the step changed, and none of them is in a hunk: the limit of the answer left them out. */
+  changeHidden: boolean;
 }
 
 /** `causes` are the causes of this step and `matchedSeqs` the activities that match it (guesses left out). */
@@ -35,15 +36,17 @@ export function editsForStep(args: {
 
     // Line numbers of the step are from the analyzed code: they say nothing about another file or about code without the edit.
     const byLines = sameFile && args.codeBasis !== "current_fallback";
-    const isMain = (h: Hunk): boolean =>
-      causeLines.some((line) => line >= h.oldStart && line < h.oldStart + h.oldLines) ||
-      (byLines && afterRangesOf([h]).some((r) => r.start <= node.lineEnd && r.end >= node.lineStart));
-    const isMatched = edit.activitySeqs.some((seq) => matched.has(seq));
+    /** Whether a line of the step that is in from..to changed. A hunk does not say that itself: it may be cut. */
+    const changed = (from = 0, to = Infinity): boolean =>
+      byLines && (edit.afterRanges ?? []).some((r) => Math.max(r.start, node.lineStart, from) <= Math.min(r.end, node.lineEnd, to));
     const hunks = edit.hunks ?? [];
-    let main = hunks.filter(isMain);
+    const inStep = hunks.filter((h) => changed(h.newStart, h.newStart + h.newLines - 1));
+    const changeHidden = inStep.length === 0 && changed();
+    const isMatched = edit.activitySeqs.some((seq) => matched.has(seq));
+    let main = hunks.filter((h) => inStep.includes(h) || causeLines.some((line) => line >= h.oldStart && line < h.oldStart + h.oldLines));
     if (main.length === 0 && isMatched) main = hunks;
-    if (causeLines.length === 0 && main.length === 0 && !isMatched) continue;
-    out.push({ edit, causeLines, main, rest: hunks.filter((h) => !main.includes(h)) });
+    if (causeLines.length === 0 && main.length === 0 && !isMatched && !changeHidden) continue;
+    out.push({ edit, causeLines, main, rest: hunks.filter((h) => !main.includes(h)), changeHidden });
   }
   return out;
 }

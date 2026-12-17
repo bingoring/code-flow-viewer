@@ -69,7 +69,7 @@ function HunkLines({ place, hunk, causeLines }: { place: string; hunk: Hunk; cau
 }
 
 /** `place`: the path of the edited file, with the repo in front where it needs one. */
-export function DiffView({ place, stepEdit: { edit, causeLines, main, rest } }: { place: string; stepEdit: StepEdit }) {
+export function DiffView({ place, stepEdit: { edit, causeLines, main, rest, changeHidden } }: { place: string; stepEdit: StepEdit }) {
   const draw = (hunks: Hunk[]) => hunks.map((hunk, i) => <HunkLines key={i} place={place} hunk={hunk} causeLines={causeLines} />);
   const leftOut = outOfViewText(causesLeftOut(edit.hunks ?? [], causeLines), BEFORE);
   return (
@@ -84,7 +84,13 @@ export function DiffView({ place, stepEdit: { edit, causeLines, main, rest } }: 
       )}
       {edit.noDiff && <p className="code-note">{NO_DIFF_LABELS[edit.noDiff]}</p>}
       {edit.hunks?.length === 0 && <p className="code-note">바뀐 줄이 없음(고쳤다가 되돌림)</p>}
-      {edit.omittedLines > 0 && <p className="code-note">{edit.omittedLines}줄은 보이지 않음{leftOut && <><br />{leftOut}</>}</p>}
+      {edit.omittedLines > 0 && (
+        <p className="code-note">
+          {edit.omittedLines}줄은 보이지 않음
+          {changeHidden && <><br />이 단계에서 바뀐 줄은 지금 보이지 않는 줄에 있음</>}
+          {leftOut && <><br />{leftOut}</>}
+        </p>
+      )}
       {edit.cutLines && <p className="code-note">긴 줄은 500자까지 보임</p>}
       {edit.shellMentionAfterLastEdit && <p className="code-note">이 수정 뒤에 셸 명령이 같은 파일을 다룸</p>}
     </figure>

@@ -1,4 +1,5 @@
 import type { FileEdit, FlowActivityDetail, FlowEdit, FlowGraph, Hunk, RepoCodeState, SessionRead, SessionViewResponse } from "../../shared/api";
+import { afterRangesOf } from "../../shared/hunks";
 import { mapFileEditToRepo } from "../analysis/inputs";
 import { MAX_LINE_LENGTH } from "../limits";
 import { isEditTool } from "../sessions/fileEdits";
@@ -42,7 +43,9 @@ export function buildSessionView(flow: FlowGraph, snapshot: SessionRead | null, 
       repoKey: place.repoKey,
       path: place.repoPath,
       activitySeqs: edit.activitySeqs,
-      ...(edit.hunks === null ? { hunks: null, omittedLines: 0, cutLines: false } : limitDiff(edit.hunks, lines ?? [])),
+      ...(edit.hunks === null
+        ? { hunks: null, afterRanges: null, omittedLines: 0, cutLines: false }
+        : { afterRanges: afterRangesOf(edit.hunks), ...limitDiff(edit.hunks, lines ?? []) }),
       noDiff: noDiffReason(edit, toolOf),
       shellMentionAfterLastEdit: edit.shellMentionAfterLastEdit,
     });

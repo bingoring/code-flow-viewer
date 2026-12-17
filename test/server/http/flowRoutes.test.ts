@@ -244,7 +244,7 @@ describe("session view route", () => {
     const r = await x.get(`/api/flows/${x.flowId("r1")}/session-view`);
     expect([r.statusCode, r.headers["cache-control"], r.json()]).toEqual([200, "no-store", {
       activities: [{ seq: 2, at: "t2", actor: { kind: "main" }, toolName: "Edit", inputPreview: "p2", result: "ok" }],
-      edits: [{ index: 1, repoKey: "shop", path: "src/a.ts", activitySeqs: [2], hunks: null, omittedLines: 0, cutLines: false, noDiff: "unknown_content", shellMentionAfterLastEdit: false }],
+      edits: [{ index: 1, repoKey: "shop", path: "src/a.ts", activitySeqs: [2], hunks: null, afterRanges: null, omittedLines: 0, cutLines: false, noDiff: "unknown_content", shellMentionAfterLastEdit: false }],
       unmappedEdits: 1,
       otherActivities: 2,
     }]);

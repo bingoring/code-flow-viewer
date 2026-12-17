@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { buildSessionView } from "../../../src/server/flow/sessionView";
+import { diffContents } from "../../../src/server/sessions/diff";
 import type { Activity, CauseLine, FileEdit, FlowGraph, Hunk, RepoCodeState, SessionRead } from "../../../src/shared/api";
+import { afterRangesOf } from "../../../src/shared/hunks";
+import { editsForStep } from "../../../src/web/flow/edits";
 import { activity, cause, flowGraph, step } from "../../helpers/flowGraph";
 
 const COPY = "/copies/shop-worktree";
@@ -85,8 +88,8 @@ describe("R134: edits of the session view", () => {
     ];
     const view = buildSessionView(flow, snapshotOf([1, 2, 3, 4, 5].map((seq) => act(seq)), edits), repos);
     expect(view.edits).toEqual([
-      { index: 1, repoKey: "shop", path: "src/mine.ts", activitySeqs: [2, 4], hunks: null, omittedLines: 0, cutLines: false, noDiff: "other_tool", shellMentionAfterLastEdit: false },
-      { index: 3, repoKey: "shop", path: "src/cause.ts", activitySeqs: [2], hunks: [hunk("-+")], omittedLines: 0, cutLines: false, noDiff: null, shellMentionAfterLastEdit: true },
+      { index: 1, repoKey: "shop", path: "src/mine.ts", activitySeqs: [2, 4], hunks: null, afterRanges: null, omittedLines: 0, cutLines: false, noDiff: "other_tool", shellMentionAfterLastEdit: false },
+      { index: 3, repoKey: "shop", path: "src/cause.ts", activitySeqs: [2], hunks: [hunk("-+")], afterRanges: [{ start: 1, end: 1 }], omittedLines: 0, cutLines: false, noDiff: null, shellMentionAfterLastEdit: true },
     ]);
     expect(view.unmappedEdits).toBe(0);
   });
@@ -193,6 +196,65 @@ describe("R134: limits of a diff", () => {
   it("R134: a long line that was left out does not set cutLines", () => {
     const long = { oldStart: 1, oldLines: 0, newStart: 1001, newLines: 1, lines: ["+" + "x".repeat(900)] };
     expect(viewOf([hunk("+".repeat(1000)), long])).toMatchObject({ cutLines: false, omittedLines: 1 });
+  });
+});
+
+describe("R134, R160: the changed lines of a diff that is cut", () => {
+  it("R134: afterRanges are those of the whole diff, and null without one", () => {
+    const { hunks, afterRanges } = viewOf([hunk("+".repeat(1200)), hunk(" -+ ", 10, 1300)]);
+    expect([hunks.map((h) => h.newLines), afterRanges]).toEqual([[1000], [{ start: 1, end: 1200 }, { start: 1301, end: 1301 }]]);
+    expect(viewOf([]).afterRanges).toEqual([]);
+    // The snapshot can know the changed lines of an edit without a diff (R75).
+    const noDiff = fileEdit(`${COPY}/src/a.ts`, [1], { afterRanges: [{ start: 4, end: 6 }] });
+    expect(buildSessionView(flowOf([1]), snapshotOf([act(1)], [noDiff]), repos).edits[0]).toMatchObject({ hunks: null, afterRanges: null });
+  });
+
+  /** What the screen makes of the edit for a step at these lines of the file, with no cause and no matching activity: the numbers of the hunks shown first and of the others. */
+  const shownAt = (edit: ReturnType<typeof viewOf>, lines: [number, number]) =>
+    editsForStep({ step: step(1, "shop", { path: "src/a.ts", lines }), causes: [], view: { activities: [], edits: [edit], unmappedEdits: 0, otherActivities: 0 }, matchedSeqs: [], codeBasis: "session_copy" }).map(
+      ({ main, rest, changeHidden }) => ({ main: main.map((h) => edit.hunks.indexOf(h)), rest: rest.map((h) => edit.hunks.indexOf(h)), changeHidden }),
+    );
+
+  it("R160: a step whose lines of a new file of 1,200 lines are behind the limit has the edit, and is told that its change is not shown", () => {
+    const edit = viewOf([hunk("+".repeat(1200))]);
+    expect(edit.omittedLines).toBe(200);
+    expect(shownAt(edit, [100, 150])).toEqual([{ main: [0], rest: [], changeHidden: false }]);
+    expect(shownAt(edit, [1100, 1150])).toEqual([{ main: [], rest: [0], changeHidden: true }]);
+    expect(shownAt(edit, [990, 1010])).toEqual([{ main: [0], rest: [], changeHidden: false }]);
+  });
+
+  it("R160: of a replaced block that is cut among its removed lines, the steps in the block have the edit and the one in front of it has not", () => {
+    const edit = viewOf([hunk("   " + "-".repeat(998) + "+".repeat(998) + "   ", 10, 10)]);
+    expect(edit.hunks.map((h) => [h.newStart, h.newLines])).toEqual([[10, 3]]);
+    for (const lines of [[13, 1010], [500, 600]] as const) expect([lines, shownAt(edit, [...lines])]).toEqual([lines, [{ main: [], rest: [0], changeHidden: true }]]);
+    expect(shownAt(edit, [1, 12])).toEqual([]);
+  });
+
+  it("R160: a hunk that got no room is told too", () => {
+    const edit = viewOf([hunk("+".repeat(1000)), hunk(" -+ ", 10, 1300)]);
+    expect(edit.hunks).toHaveLength(1);
+    expect(shownAt(edit, [1290, 1310])).toEqual([{ main: [], rest: [0], changeHidden: true }]);
+  });
+
+  const text = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => `line ${from + i}\n`).join("");
+  it.each<[string, before: string, after: string]>([
+    ["added lines", text(1, 40), text(1, 10) + "new a\nnew b\n" + text(11, 30) + "new c\n" + text(31, 40)],
+    ["replaced lines", text(1, 40), text(1, 4) + "new\n" + text(6, 20) + "new\nnew\n" + text(24, 40)],
+    ["removals only", text(1, 40), text(1, 9) + text(13, 25) + text(27, 40)],
+    ["a removal at the end of the file", text(1, 20), text(1, 17)],
+    ["a removal at the start of the file", text(1, 20), text(4, 20)],
+    ["an emptied file", text(1, 12), ""],
+    ["a new file", "", text(1, 12)],
+  ])("R160: for a diff that is not cut (%s) the hunks shown first are those whose own changed lines touch the step", (_, before, after) => {
+    const edit = viewOf(diffContents(before, after).hunks!);
+    expect(edit.omittedLines).toBe(0);
+    for (let start = 1; start <= 45; start++) {
+      for (let end = start; end <= 45; end++) {
+        const own = edit.hunks.flatMap((h, i) => (afterRangesOf([h]).some((r) => r.start <= end && r.end >= start) ? [i] : []));
+        const others = edit.hunks.flatMap((_h, i) => (own.includes(i) ? [] : [i]));
+        expect([start, end, shownAt(edit, [start, end])]).toEqual([start, end, own.length === 0 ? [] : [{ main: own, rest: others, changeHidden: false }]]);
+      }
+    }
   });
 });
 

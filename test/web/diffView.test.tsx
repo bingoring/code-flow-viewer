@@ -9,7 +9,7 @@ import { buttons } from "./drawPanel";
 
 const draw = (main: Hunk[], o: Partial<Omit<StepEdit, "main" | "edit">> & { edit?: Partial<FlowEdit> } = {}) => {
   const rest = o.rest ?? [];
-  return renderToStaticMarkup(<DiffView place="src/a.ts" stepEdit={{ edit: fileEdit(0, [...main, ...rest], o.edit), causeLines: o.causeLines ?? [], main, rest }} />);
+  return renderToStaticMarkup(<DiffView place="src/a.ts" stepEdit={{ edit: fileEdit(0, [...main, ...rest], o.edit), causeLines: o.causeLines ?? [], main, rest, changeHidden: o.changeHidden ?? false }} />);
 };
 
 describe("R160: lines of a diff", () => {
@@ -79,6 +79,14 @@ describe("R160: what a diff leaves out", () => {
     expect(text.match(/원인 줄\(/g)).toHaveLength(1);
     // It is looked for in the folded parts too.
     expect(textOf(draw([kept(5, 10)], { rest: [kept(5, 700)], causeLines: [700], edit: { omittedLines: 240 } }))).not.toContain(hidden("700번"));
+  });
+
+  it("R160: a change of the step that the server left out is told below the number of those lines, before the cause lines", () => {
+    const CHANGE = "이 단계에서 바뀐 줄은 지금 보이지 않는 줄에 있음";
+    const edit = { omittedLines: 200 };
+    expect(textOf(draw([], { rest: [kept(5, 10)], changeHidden: true, edit }))).toMatch(new RegExp(`200줄은 보이지 않음 ${CHANGE}$`));
+    expect(textOf(draw([kept(5, 10)], { changeHidden: true, causeLines: [12, 700], edit }))).toContain(`200줄은 보이지 않음 ${CHANGE} ${hidden("700번")}`);
+    expect(textOf(draw([kept(5, 10)], { edit }))).not.toContain(CHANGE);
   });
 
   it("R160: the other parts of the file are folded, with their number", () => {
