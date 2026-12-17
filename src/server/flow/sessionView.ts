@@ -7,7 +7,7 @@ import { mapFileEditToRepo } from "../analysis/inputs";
 const MAX_DIFF_LINES = 1000;
 /** In UTF-16 units, the mark in front of a diff line included. */
 const MAX_LINE_LENGTH = 500;
-/** How many lines before a cause line are kept when its hunk is not cut from the top. */
+/** Lines kept before a cause line when its hunk is not cut from the top: fewer when little room is left, more near the end of the hunk. */
 const CAUSE_LEAD = 100;
 /** The tools that edit files (2-2 R68). */
 const EDIT_TOOLS: readonly string[] = ["Write", "Edit", "MultiEdit"];
@@ -80,7 +80,7 @@ function limitDiff(hunks: Hunk[], causeLines: number[]): { hunks: Hunk[]; omitte
   let room = MAX_DIFF_LINES;
   for (const p of [...parts.filter((x) => x.causeAt.length > 0), ...parts.filter((x) => x.causeAt.length === 0)]) {
     if (room === 0) break;
-    p.kept = sliceHunk(p.hunk, sliceStart(p.causeAt, room), room);
+    p.kept = sliceHunk(p.hunk, sliceStart(p.hunk.lines.length, p.causeAt, room), room);
     room -= p.kept.lines.length;
   }
   const kept = parts.flatMap((p) => p.kept ?? []);
@@ -103,10 +103,13 @@ function causeIndexes(hunk: Hunk, causeLines: number[]): number[] {
   return out;
 }
 
-/** The first line to keep of a hunk that may be longer than the room: the top, unless that leaves out a cause line. */
-function sliceStart(causeAt: number[], room: number): number {
+/**
+ * The first line to keep of a hunk of `length` lines: the top, unless that leaves out a cause line. Then it is
+ * CAUSE_LEAD lines before the first cause line, or earlier when the hunk would end before the room is full.
+ */
+function sliceStart(length: number, causeAt: number[], room: number): number {
   if (causeAt.every((i) => i < room)) return 0;
-  return Math.max(0, Math.min(...causeAt) - Math.min(CAUSE_LEAD, room - 1));
+  return Math.max(0, Math.min(Math.min(...causeAt) - Math.min(CAUSE_LEAD, room - 1), length - room));
 }
 
 /** `count` lines of a hunk from `start` on, with a header that gives them their own line numbers. */

@@ -37,7 +37,6 @@ const isNumberedRight = (h: Hunk): boolean => {
   const again = hunk(h.lines.map((l) => l[0]).join(""), h.oldStart, h.newStart);
   return JSON.stringify(again) === JSON.stringify(h);
 };
-const linesOf = (hunks: Hunk[]): number => hunks.reduce((n, h) => n + h.lines.length, 0);
 /** The view of one edit of src/a.ts that the flow's only activity made, with cause lines. */
 function viewOf(hunks: Hunk[], causeLines: number[] = []) {
   const view = buildSessionView(flowOf([1], causeLines.map((n) => ({ line: editLine(0, n) }))), snapshotOf([act(1, { toolName: "Edit" })], [fileEdit(`${COPY}/src/a.ts`, [1], { hunks })]), repos);
@@ -129,27 +128,32 @@ describe("R134: limits of a diff", () => {
     expect([hunks, omittedLines]).toEqual([[hunk("+".repeat(300)), back], 400]);
   });
 
-  it("R134: a long hunk whose cause line is past the limit starts 100 lines before it, with its line numbers right", () => {
-    // Line 1,100 of the hunk is the removed line 734 of the file before the edit.
+  const headerOf = ({ oldStart, oldLines, newStart, newLines }: Hunk) => ({ oldStart, oldLines, newStart, newLines });
+
+  it("R134: a cause line near the end of a long hunk keeps the last 1,000 lines, with their line numbers right", () => {
     const long = hunk(" -+".repeat(400), 1, 5);
-    expect(long.lines[1099]).toBe("-o734");
+    expect(long.lines[1099]).toBe("-o734"); // line 1,100 of the hunk
     const { hunks, omittedLines } = viewOf([long], [734]);
-    expect(hunks).toHaveLength(1);
-    const [cut] = hunks;
-    expect(cut!.lines).toEqual(long.lines.slice(999));
-    expect(cut!.lines[100]).toBe("-o734");
-    expect(isNumberedRight(cut!)).toBe(true);
-    expect(cut!.oldStart).toBeGreaterThan(1);
-    expect(cut!.newStart).toBeGreaterThan(5);
-    expect(omittedLines).toBe(999);
+    expect(hunks.map((h) => h.lines)).toEqual([long.lines.slice(200)]);
+    expect(headerOf(hunks[0]!)).toEqual({ oldStart: 135, oldLines: 666, newStart: 138, newLines: 667 });
+    expect(isNumberedRight(hunks[0]!)).toBe(true);
+    expect(omittedLines).toBe(200);
+  });
+
+  it("R134: a cause line in the middle of a very long hunk keeps 1,000 lines from 100 before it, with their line numbers right", () => {
+    const long = hunk(" -++".repeat(750), 1, 5);
+    expect(long.lines[1097]).toBe("-o550");
+    const { hunks, omittedLines } = viewOf([long], [550]);
+    expect(hunks.map((h) => h.lines)).toEqual([long.lines.slice(997, 1997)]);
+    expect(headerOf(hunks[0]!)).toEqual({ oldStart: 500, oldLines: 500, newStart: 753, newLines: 750 });
+    expect(isNumberedRight(hunks[0]!)).toBe(true);
+    expect(omittedLines).toBe(2000);
   });
 
   it("R134: the room that a cause hunk leaves goes to the other hunks from the top", () => {
-    const long = hunk("-".repeat(1200), 100, 1);
-    const { hunks, omittedLines } = viewOf([hunk("+".repeat(500), 1, 1), long, hunk("+".repeat(500), 2000, 900)], [1199]);
-    expect(hunks.map((h) => h.lines.length)).toEqual([500, 201, 299]);
-    expect(hunks.every(isNumberedRight)).toBe(true);
-    expect([linesOf(hunks), omittedLines]).toEqual([1000, 1200]);
+    const [front, middle, back] = [hunk("+".repeat(500)), hunk("-".repeat(201), 100, 501), hunk("+".repeat(500), 2000, 900)];
+    const { hunks, omittedLines } = viewOf([front, middle, back], [150]);
+    expect([hunks, omittedLines]).toEqual([[front, middle, hunk("+".repeat(299), 2000, 900)], 201]);
   });
 
   it("R134: a cause line near the top of a long hunk keeps the top", () => {
@@ -166,7 +170,7 @@ describe("R134: limits of a diff", () => {
   });
 
   it("R134: two cause lines of one long hunk are both kept when they fit", () => {
-    const { hunks } = viewOf([hunk("-".repeat(1200))], [1100, 500]);
+    const { hunks } = viewOf([hunk("-".repeat(3000))], [1100, 500]);
     expect([hunks[0]!.oldStart, hunks[0]!.lines.includes("-o500"), hunks[0]!.lines.includes("-o1100")]).toEqual([400, true, true]);
   });
 
