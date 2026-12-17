@@ -76,7 +76,7 @@ describe("verifyRun", () => {
     expect(out.nodes[0]).toMatchObject({ name: "alpha", lineStart: 1, lineEnd: 1, verdict: { confirmed: true } });
     const warns = out.warnings.filter((w) => w.includes("다른 위치"));
     expect(warns).toHaveLength(1);
-    expect(warns[0]).toBe("같은 노드가 다른 위치 2곳에도 나와 flows[0].steps[0]의 위치를 썼습니다.");
+    expect(warns[0]).toBe("같은 단계가 다른 위치 2곳에도 나와 flows[0].steps[0]의 위치를 썼습니다.");
     expect(warns[0]).not.toContain("export function");
     // Every step of every flow still points at that one node.
     expect(out.flows.flatMap((f) => f.steps.map((st) => st.nodeKey))).toEqual(Array(5).fill(out.nodes[0]!.key));
@@ -86,13 +86,13 @@ describe("verifyRun", () => {
     const { repos } = copy();
     const out = await run([flow({ steps: [step("s1", "alpha", 1), { ...step("s2", "alpha", 1), node: { ...step("s2", "alpha", 1).node!, path: "src/b.ts" } }] })], repos);
     expect(out.nodes).toHaveLength(1);
-    expect(out.warnings.filter((w) => w.includes("다른 위치"))).toEqual(["같은 노드가 다른 위치 1곳에도 나와 flows[0].steps[0]의 위치를 썼습니다."]);
+    expect(out.warnings.filter((w) => w.includes("다른 위치"))).toEqual(["같은 단계가 다른 위치 1곳에도 나와 flows[0].steps[0]의 위치를 썼습니다."]);
     // An unparsable locator is raw analyzer text (it can hold a source line): it never reaches a warning.
     const secret = "const apiToken = 'abc123'; // do not print";
     const bad = (ref: string, line: number): Step => ({ ref, node: { repo: "app", kind: "function", locator: secret, name: "x", path: "src/a.ts", lineStart: line, lineEnd: line, inputs: [], outputs: [] } });
     const out2 = await run([flow({ steps: [step("s0", "alpha", 1), bad("s1", 1), bad("s2", 2)] })], repos);
     const w = out2.warnings.filter((x) => x.includes("다른 위치"));
-    expect(w).toEqual(["같은 노드가 다른 위치 1곳에도 나와 flows[0].steps[1]의 위치를 썼습니다."]);
+    expect(w).toEqual(["같은 단계가 다른 위치 1곳에도 나와 flows[0].steps[1]의 위치를 썼습니다."]);
     expect(out2.warnings.join("\n")).not.toContain("apiToken");
   });
 

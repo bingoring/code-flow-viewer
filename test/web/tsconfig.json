@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": { "lib": ["es2024", "dom", "dom.iterable"], "jsx": "react-jsx" },
+  "include": [".", "../../src/web/css.d.ts"],
+  "exclude": []
+}
