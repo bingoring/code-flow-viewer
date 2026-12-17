@@ -716,7 +716,7 @@
 .activity[aria-pressed="true"] .dot {
   border-color: var(--accent);
   background: var(--accent);
-  color: var(--surface);
+  color: var(--accent-fg);
 }
 
 .activity-name,
