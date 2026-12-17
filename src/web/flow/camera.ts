@@ -1,0 +1,57 @@
+// Where the flow screen looks (2-5 R163). Pure: layout coordinates and a viewport in, a viewport out.
+import type { Box } from "./layout";
+
+export interface Viewport {
+  x: number;
+  y: number;
+  zoom: number;
+}
+export interface Size {
+  width: number;
+  height: number;
+}
+interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** Room kept around what the camera shows; the right side keeps the zoom buttons clear. */
+export const MARGIN = 24;
+export const MARGIN_RIGHT = 64;
+export const MIN_ZOOM = 0.7;
+/** Where the focus card's middle goes when the flow does not fit, as a share of the width. */
+const FOCUS_AT = 0.72;
+
+/**
+ * R163: the first view. The whole flow when it fits at 70% or more, else the focus card (the first card without an
+ * error one) at 70% or more. Call `revealViewport` on the focus card afterwards so that the zoom buttons do not cover it.
+ */
+export function startViewport(bounds: Rect, focusBox: Box | null, size: Size): Viewport {
+  const fit = Math.min(1, (size.width - 2 * MARGIN) / bounds.width, (size.height - MARGIN) / bounds.height);
+  const whole = fit >= MIN_ZOOM;
+  const zoom = whole ? fit : Math.min(1, Math.max(MIN_ZOOM, (size.height - MARGIN) / bounds.height));
+  const leftEdge = MARGIN - bounds.x * zoom;
+  const x = whole || focusBox === null ? leftEdge : Math.min(leftEdge, size.width * FOCUS_AT - (focusBox.x + focusBox.width / 2) * zoom);
+  const centered = (size.height - bounds.height * zoom) / 2 - bounds.y * zoom;
+  const y = bounds.height * zoom <= size.height - MARGIN || focusBox === null ? centered : size.height / 2 - (focusBox.y + focusBox.height / 2) * zoom;
+  return { x, y, zoom };
+}
+
+/** One axis: how far to move so that [from, to] lies inside [low, high]; a span wider than the room is aligned to `low`. */
+function shiftOf(from: number, to: number, low: number, high: number): number {
+  if (to - from > high - low || from < low) return low - from;
+  return to > high ? high - to : 0;
+}
+
+/**
+ * R163: the viewport that brings `box` (a card, a child line or a "?") inside the margins, moved by just as much as
+ * needed; null when it is inside already. The zoom stays.
+ */
+export function revealViewport(box: Rect, viewport: Viewport, size: Size): Viewport | null {
+  const { x, y, zoom } = viewport;
+  const dx = shiftOf(box.x * zoom + x, (box.x + box.width) * zoom + x, MARGIN, size.width - MARGIN_RIGHT);
+  const dy = shiftOf(box.y * zoom + y, (box.y + box.height) * zoom + y, MARGIN, size.height - MARGIN);
+  return dx === 0 && dy === 0 ? null : { x: x + dx, y: y + dy, zoom };
+}
