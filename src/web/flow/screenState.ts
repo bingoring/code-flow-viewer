@@ -50,6 +50,12 @@ export function screenReducer(state: ScreenState, action: ScreenAction, model: F
   }
 }
 
+/** Whether a toggle has taken the selected card off the screen, and the selection with it. Closing the panel changes no toggle. */
+export function hidesSelected(before: ScreenState, now: ScreenState): boolean {
+  const turnedOff = (before.showOther && !now.showOther) || (before.showDetached && !now.showDetached);
+  return turnedOff && before.selection !== null && now.selection === null;
+}
+
 /** R156: what is selected comes on the screen: its group opens and the toggle of its path goes on. */
 function select(state: ScreenState, selection: Selection | null, model: FlowModel): ScreenState {
   if (selection === null) return state.selection === null ? state : { ...state, selection };

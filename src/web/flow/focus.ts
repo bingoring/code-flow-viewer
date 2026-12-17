@@ -8,8 +8,11 @@ import { TIMELINE_TITLE_ID } from "./Timeline";
 /** As much of an element as the focus is judged by. */
 type Focused = Pick<Element, "tagName">;
 
+/** Whether what had the focus is gone. */
+const isFocusLost = (focused: Focused | null): boolean => focused === null || focused.tagName === "BODY";
+
 /** Whether nothing of its own has the focus: what had it is gone, or the user pressed on something that cannot take it. */
-export const isFocusFree = (focused: Focused | null): boolean => focused === null || focused.tagName === "BODY" || focused.tagName === "MAIN";
+export const isFocusFree = (focused: Focused | null): boolean => isFocusLost(focused) || focused?.tagName === "MAIN";
 
 /** What a key press closes: one thing at a time, the legend first. What a held Esc repeats closes nothing more. */
 export function closedBy({ key, repeat }: Pick<KeyboardEvent, "key" | "repeat">, legendOpen: boolean): "legend" | "panel" | null {
@@ -31,11 +34,14 @@ export interface SelectionChange {
   opener: string | null;
   /** What has the focus after the change. The panel that closed took the focus with it when it had it. */
   focused: Focused | null;
+  /** Whether a toggle has closed the panel: what was selected is off the screen, and what was pressed for it may be too. */
+  hidden: boolean;
 }
 
 /** Where the focus goes when the selection has changed; null leaves it where it is. */
-export function focusMove({ before, now, opener, focused }: SelectionChange, flow: FlowGraph, model: FlowModel): FocusMove | null {
+export function focusMove({ before, now, opener, focused, hidden }: SelectionChange, flow: FlowGraph, model: FlowModel): FocusMove | null {
   if (now !== null) return opener !== null && isInTimeline(opener) ? { to: "opener", key: opener } : { to: "panelTitle" };
+  if (hidden) return isFocusLost(focused) ? { to: "firstOf", keys: [] } : null;
   if (before === null || !isFocusFree(focused)) return null;
   return { to: "firstOf", keys: [...(opener === null ? [] : [opener]), ...keysOf(before, flow, model)] };
 }

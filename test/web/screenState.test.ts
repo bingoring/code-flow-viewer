@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { FlowGraph } from "../../src/shared/api";
 import type { Selection } from "../../src/web/flow/FlowScreen";
 import { buildFlowModel } from "../../src/web/flow/model";
-import { initialScreen, screenReducer, type ScreenAction, type ScreenState } from "../../src/web/flow/screenState";
+import { hidesSelected, initialScreen, screenReducer, type ScreenAction, type ScreenState } from "../../src/web/flow/screenState";
 import { cause, child, entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
 import { editLine } from "../helpers/sessionView";
 
@@ -137,6 +137,17 @@ describe("R153, R156: the two toggles", () => {
     expect(after(start, select(wireOf("20>15")), show("other", false))).toEqual({ ...start, showDetached: true });
     for (const selection of [stepOf(20), stepOf(22), wireOf("21>22")]) expect(after(start, select(selection), show("detached", false))).toEqual(start);
     expect(after(start, select(stepOf(23)), show("detached", false)).selection).toBeNull();
+  });
+
+  it("R164: a toggle that takes the selection away hides it; to close it or to choose something else does not", () => {
+    const hides = (state: ScreenState, action: ScreenAction) => hidesSelected(state, after(state, action));
+    const on = (selection: Selection | null): ScreenState => ({ ...start, showOther: true, showDetached: true, selection });
+    expect(hides(on(stepOf(15)), show("other", false))).toBe(true);
+    expect(hides(on(stepOf(20)), show("detached", false))).toBe(true);
+    expect(hides(on(stepOf(15)), select(null))).toBe(false);
+    expect(hides(on(stepOf(15)), select(stepOf(13)))).toBe(false);
+    expect(hides(on(stepOf(15)), show("detached", false))).toBe(false);
+    expect(hides(on(null), show("other", false))).toBe(false);
   });
 
   it("R156: a selection that stays on the screen stays selected", () => {

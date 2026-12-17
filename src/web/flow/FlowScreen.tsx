@@ -8,7 +8,7 @@ import { FlowHeader } from "./FlowHeader";
 import { closedBy, focusMove, skipToTimeline } from "./focus";
 import { cardHeight, layoutFlow } from "./layout";
 import { buildFlowModel, repoNameOf, visibleFlow, type FlowModel } from "./model";
-import { initialScreen, screenReducer, type ScreenAction, type ScreenState, type ToggledScope } from "./screenState";
+import { hidesSelected, initialScreen, screenReducer, type ScreenAction, type ScreenState, type ToggledScope } from "./screenState";
 import { Timeline } from "./Timeline";
 
 export type State = { kind: "loading" } | FlowLoad;
@@ -104,18 +104,21 @@ const keyed = (key: string): HTMLElement | null => document.querySelector(`[data
  * R156, R164: selects something and closes the panel, and moves the focus afterwards. `select` takes the data-key of the
  * element that was pressed in the diagram or the timeline; a button of the panel has none.
  */
-function useSelect(dispatch: (action: ScreenAction) => void, selection: Selection | null, flow: FlowGraph, model: FlowModel, flowTitle: FlowScreenViewProps["headingRef"]) {
+function useSelect(dispatch: (action: ScreenAction) => void, state: ScreenState, flow: FlowGraph, model: FlowModel, flowTitle: FlowScreenViewProps["headingRef"]) {
   const panelTitle = useRef<HTMLHeadingElement>(null);
   const opener = useRef<string | null>(null);
 
-  const before = useRef(selection);
+  const last = useRef(state);
   useLayoutEffect(() => {
-    const move = focusMove({ before: before.current, now: selection, opener: opener.current, focused: document.activeElement }, flow, model);
-    before.current = selection;
+    const before = last.current;
+    last.current = state;
+    if (before.selection === state.selection) return;
+    const hidden = hidesSelected(before, state);
+    const move = focusMove({ before: before.selection, now: state.selection, opener: opener.current, focused: document.activeElement, hidden }, flow, model);
     if (move?.to === "panelTitle") panelTitle.current?.focus();
     if (move?.to === "opener") keyed(move.key)?.scrollIntoView({ block: "nearest", inline: "nearest" });
     if (move?.to === "firstOf") (move.keys.map(keyed).find((el) => el !== null) ?? flowTitle?.current)?.focus();
-  }, [selection]);
+  }, [state]);
 
   const select = useCallback((next: Selection, openerKey: string | null = null): void => {
     opener.current = openerKey;
@@ -140,7 +143,7 @@ function LoadedFlow({ load: { graph, run }, extras, onRetrySessionView, headingR
 
   const [state, dispatch] = useReducer((s: ScreenState, action: ScreenAction) => screenReducer(s, action, model), null, () => initialScreen(flow, model));
   const { selection, openGroups, showOther, showDetached } = state;
-  const { select, close, panelTitle } = useSelect(dispatch, selection, flow, model, headingRef);
+  const { select, close, panelTitle } = useSelect(dispatch, state, flow, model, headingRef);
   const toggleGroup = useCallback((groupId: number) => dispatch({ kind: "toggleGroup", groupId }), []);
   const showScope = useCallback((scope: ToggledScope, show: boolean) => dispatch({ kind: "showScope", scope, show }), []);
   const [legendOpen, setLegendOpen] = useState(false);

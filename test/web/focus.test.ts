@@ -14,7 +14,7 @@ const BODY = el("BODY");
 const shop = shopGraph();
 const model = buildFlowModel(shop, null);
 const move = (before: Selection | null, now: Selection | null, opener: string | null, focused: { tagName: string } | null = BODY) =>
-  focusMove({ before, now, opener, focused }, shop, model);
+  focusMove({ before, now, opener, focused, hidden: false }, shop, model);
 
 describe("R164: what a key closes", () => {
   const press = (key: string, repeat = false) => ({ key, repeat });
@@ -88,10 +88,22 @@ describe("R164: the focus when the panel closes", () => {
 
   it("R164: one that leads to a child has its line and then its group, one with links to several children the group", () => {
     const flow = flowGraph({ steps: [step(1), group(2, 1), child(3, 2, 0), child(4, 2, 1)], links: [link(1, 4)], entries: [entry(1, "main")] });
-    const of = (f: typeof flow) => focusMove({ before: wireOf("1>2"), now: null, opener: null, focused: BODY }, f, buildFlowModel(f, null));
+    const of = (f: typeof flow) => focusMove({ before: wireOf("1>2"), now: null, opener: null, focused: BODY, hidden: false }, f, buildFlowModel(f, null));
     expect(of(flow)).toEqual({ to: "firstOf", keys: ["wire:1>2", "child:4", "card:2"] });
     expect(of({ ...flow, links: [link(1, 3), link(1, 4)] })).toEqual({ to: "firstOf", keys: ["wire:1>2", "card:2"] });
     expect(of({ ...flow, links: [] })).toEqual({ to: "firstOf", keys: ["wire:1>2", "card:2"] });
+  });
+});
+
+describe("R164: the focus when a toggle hides what is selected", () => {
+  const hide = (focused: { tagName: string } | null, opener: string | null = "card:14") => focusMove({ before: stepOf(14), now: null, opener, focused, hidden: true }, shop, model);
+
+  it("R164: it stays where it is, also on <main>, where a press with the mouse puts it in Safari", () => {
+    for (const tag of ["MAIN", "BUTTON", "SUMMARY", "A"]) expect(hide(el(tag))).toBeNull();
+  });
+
+  it("R164: only when it went away with the panel it goes to the title of the flow, not to a card that goes too", () => {
+    for (const focused of [BODY, null]) for (const opener of ["card:14", null]) expect(hide(focused, opener)).toEqual({ to: "firstOf", keys: [] });
   });
 });
 
