@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type Ref } from "react";
 import { getJson } from "./api";
 import { loadRecentFlows, type RecentFlow } from "./flow/data";
 import { formatTime, NO_SESSION_TEXT } from "./format";
@@ -20,14 +20,20 @@ export function RecentFlows() {
     return () => abort.abort();
   }, [attempt]);
 
-  const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  return <RecentFlowsView state={state} onRetry={retry} />;
+  const title = useRef<HTMLHeadingElement>(null);
+
+  const retry = useCallback(() => {
+    // The retry button disappears; keep keyboard focus on an element that stays.
+    title.current?.focus();
+    setAttempt((n) => n + 1);
+  }, []);
+  return <RecentFlowsView state={state} onRetry={retry} titleRef={title} />;
 }
 
-export function RecentFlowsView({ state, onRetry }: { state: RecentFlowsState; onRetry: () => void }) {
+export function RecentFlowsView({ state, onRetry, titleRef }: { state: RecentFlowsState; onRetry: () => void; titleRef?: Ref<HTMLHeadingElement> }) {
   return (
     <section className="recent" aria-labelledby="recent-title">
-      <h2 id="recent-title">최근 흐름</h2>
+      <h2 id="recent-title" ref={titleRef} tabIndex={-1}>최근 흐름</h2>
       {state.kind === "loading" && <p role="status">최근 흐름을 불러오는 중입니다.</p>}
       {state.kind === "no_session" && <p role="status">{NO_SESSION_TEXT}</p>}
       {state.kind === "error" && (

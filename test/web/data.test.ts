@@ -50,12 +50,8 @@ describe("R130: loadFlow", () => {
     expect(paths).toEqual(["/api/flows/5"]);
   });
 
-  it("R130: a network failure and an aborted request are errors of the flow request", async () => {
-    const throwing = (async () => ({ kind: "error" })) as Get;
-    expect((await loadFlow(throwing, 5)).kind).toBe("error");
-    const c = new AbortController();
-    c.abort();
-    expect((await loadFlow(throwing, 5, c.signal)).kind).toBe("error");
+  it("R130: an error of the flow request is an error", async () => {
+    expect((await loadFlow((async () => ({ kind: "error" })) as Get, 5)).kind).toBe("error");
   });
 
   it("R130: a failing run request keeps the flow, with no run", async () => {
@@ -78,7 +74,35 @@ describe("R130: loadFlow", () => {
     expect((await r.sessionView).kind).toBe("no_session");
   });
 
-  it("R130: the flow request carries the abort signal", async () => {
+  it("R130: code-status and session-view never hold the flow back, even if they never answer", async () => {
+    const never = new Promise<Outcome>(() => {});
+    const get = (async (p: string) => {
+      if (p === "/api/flows/5") return ok(graph());
+      if (p === "/api/analyses/run-a") return ok(detail);
+      return never;
+    }) as Get;
+    expect((await loadFlow(get, 5)).kind).toBe("ok");
+  });
+
+  it("R130: code-status and session-view are requested while the run's answer is still pending", async () => {
+    const paths: string[] = [];
+    let releaseRun!: (o: Outcome) => void;
+    const get = (async (p: string) => {
+      paths.push(p);
+      if (p === "/api/flows/5") return ok(graph());
+      if (p === "/api/analyses/run-a") return new Promise<Outcome>((r) => (releaseRun = r));
+      return { kind: "error" };
+    }) as Get;
+    const loading = loadFlow(get, 5);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(paths).toContain("/api/analyses/run-a");
+    expect(paths).toContain("/api/flows/5/code-status");
+    expect(paths).toContain("/api/flows/5/session-view");
+    releaseRun(ok(detail));
+    expect((await loading).kind).toBe("ok");
+  });
+
+  it("R130: every request carries the abort signal", async () => {
     const seen: (AbortSignal | undefined)[] = [];
     const get = (async (p: string, s?: AbortSignal) => {
       seen.push(s);
@@ -86,6 +110,7 @@ describe("R130: loadFlow", () => {
     }) as Get;
     const c = new AbortController();
     await loadFlow(get, 5, c.signal);
+    expect(seen).toHaveLength(4);
     expect(seen.every((s) => s === c.signal)).toBe(true);
   });
 });
@@ -157,13 +182,19 @@ describe("R131: loadRecentFlows", () => {
     expect(Array.isArray(r) && r.map((f) => `${f.title}@${f.workspaceName}`)).toEqual(["C@shop", "B@blog", "A@shop"]);
   });
 
-  it("R131: reads the flows of only the ten newest of twelve runs", async () => {
-    const runs = Array.from({ length: 12 }, (_, i) => run(`r${i}`, { finishedAt: `2026-12-${String(i + 1).padStart(2, "0")}T00:00:00Z` }));
-    const table: Record<string, Outcome> = { "/api/workspaces": workspaces([1, "shop"]), "/api/workspaces/1/analyses": ok({ analyses: runs }) };
-    for (const r of runs) table[`/api/analyses/${r.id}/flows`] = ok({ flows: [item({ id: Number(r.id.slice(1)) })] });
+  it("R131: reads the flows of only the ten newest of twelve runs spread over two workspaces", async () => {
+    const mk = (i: number, ws: number) => run(`r${i}`, { workspaceId: ws, finishedAt: `2026-12-${String(i + 1).padStart(2, "0")}T00:00:00Z` });
+    const odd = [1, 3, 5, 7, 9, 11].map((i) => mk(i, 2));
+    const even = [0, 2, 4, 6, 8, 10].map((i) => mk(i, 1));
+    const table: Record<string, Outcome> = {
+      "/api/workspaces": workspaces([1, "shop"], [2, "blog"]),
+      "/api/workspaces/1/analyses": ok({ analyses: even }),
+      "/api/workspaces/2/analyses": ok({ analyses: odd }),
+    };
+    for (const r of [...even, ...odd]) table[`/api/analyses/${r.id}/flows`] = ok({ flows: [item({ id: Number(r.id.slice(1)) })] });
     const { get, paths } = fake(table);
     const r = await loadRecentFlows(get);
-    expect(Array.isArray(r) && r.length).toBe(10);
+    expect(Array.isArray(r) && r.map((f) => f.flowId)).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
     expect(paths.filter((p) => p.endsWith("/flows"))).toHaveLength(10);
     expect(paths).not.toContain("/api/analyses/r0/flows");
     expect(paths).not.toContain("/api/analyses/r1/flows");

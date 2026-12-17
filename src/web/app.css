@@ -53,6 +53,8 @@
 
 body {
   margin: 0;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
   background: var(--bg);
   color: var(--fg);
 }

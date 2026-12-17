@@ -32,7 +32,10 @@ export type FlowLoad =
       graph: FlowGraphResponse;
       /** Null when the run could not be read (W1 step 3). */
       run: AnalysisRunDetail | null;
-      /** These never reject and never hold the drawing back (R130). */
+      /**
+       * These never reject and never hold the drawing back (R130). After a retry or a change of the id the
+       * earlier load's promises resolve as "error" (null for latest): check the abort signal before treating that as a failure.
+       */
       codeStatus: Promise<JsonOutcome<CodeStatusResponse>>;
       sessionView: Promise<JsonOutcome<SessionViewResponse>>;
       /** The latest flows of the session of a superseded flow; null when not asked for or not readable (R132). */

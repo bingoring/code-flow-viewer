@@ -14,6 +14,10 @@ export function App() {
 
   if (route.page === "home") return <HomePage />;
   if (route.page === "flow") return <FlowScreen key={route.flowId} flowId={route.flowId} />;
+  return <UnknownPage />;
+}
+
+export function UnknownPage() {
   return (
     <main className="page">
       <p role="alert">주소에 맞는 화면이 없습니다.</p>
