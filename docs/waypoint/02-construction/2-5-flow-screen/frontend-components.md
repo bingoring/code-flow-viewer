@@ -39,7 +39,7 @@ App (src/web/App.tsx)
 - **역할:** 데이터 읽기, 화면 상태, 선택을 맡는다.
 - **props:** `flowId: number`.
 - **로컬 상태:** 읽기 결과(흐름, 실행 정보, 코드 상태, 세션 보기), `ScreenState`, 패널을 연 요소의 키.
-- **이벤트:** 고르기와 닫기는 어디서 했는지에 따라 네 함수(흐름도, 타임라인, 패널, 닫기)로 나눈다. 여는 요소의 키와 포커스가 갈 곳이 다르기 때문이다. 모두 `screenReducer`로 모이고, 토글은 `onShow(범위, 켬)` 하나를 쓴다. Esc는 `keydown` 하나로 듣는다.
+- **이벤트:** `select(selection, openerKey?)`와 `close()`다. 누른 요소의 키로 어디서 골랐는지 알 수 있고, 패널 안의 버튼은 키를 넘기지 않는다. 포커스가 갈 곳과 Esc가 닫을 것은 `focus.ts`의 순수 함수가 정한다(R164). 상태는 `screenReducer`로 모이고, 토글은 `onShow(범위, 켬)` 하나를 쓴다. Esc는 `keydown` 하나로 듣는다.
 - 바깥 `main.flow-screen`이 컨테이너 질의의 기준이고 안쪽 `div.flow-grid`가 격자다(R166).
 - **소비 데이터:** W1의 API 네 개.
 
@@ -79,7 +79,7 @@ App (src/web/App.tsx)
 ### DetailPanel
 - `<aside aria-labelledby>`이고 제목은 `<h2 tabindex="-1">`이다. 닫기 버튼의 이름은 「세부 닫기」다.
 - `overscroll-behavior: contain`, 안쪽 격자는 `minmax(0, 1fr)`이다.
-- 고른 것이 바뀌면 패널을 새로 만든다(`key`). 패널 안의 버튼은 흐름도나 타임라인과 다른 선택 함수(`onSelect`)를 쓰고, 제목의 ref는 `FlowScreen`이 준다.
+- 고른 것이 바뀌면 패널을 새로 만든다(`key`). 패널 안의 버튼은 여는 요소의 키 없이 `onSelect`를 부르고, 제목의 ref는 `FlowScreen`이 준다.
 - 패널들이 함께 쓰는 부분은 `PanelParts.tsx`, 목록은 `StepLists.tsx`, 버튼마다 무엇을 고르는지는 `panelRows.ts`(순수 함수)에 둔다.
 
 ### CodeBlock
