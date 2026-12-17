@@ -1,4 +1,4 @@
-// A step of the flow in full, the most important part first (2-5 R157); a group has its verdict and its steps.
+// A step of the flow in full, the most important part first (2-5 R157); a group has its verdict, its steps and its own activities.
 import type { FlowGraph, FlowGraphNode, FlowGraphStep } from "../../shared/api";
 import { STALE_LABELS } from "../../shared/labels";
 import { REASON_LABELS, type ReasonCode } from "../../shared/verdicts";
@@ -42,7 +42,14 @@ export function StepPanel({ stepId, ...props }: PanelProps & { stepId: number })
         <VerdictLine mark={card.mark} reasons={stepReasons(flow, model, stepId)} />
         <p className="panel-note">{seenText(card)}{state && ` · ${state}`}</p>
       </div>
-      {step.node ? <NodeSections {...props} step={step} node={step.node} /> : <ChildSteps {...props} card={card} />}
+      {step.node ? (
+        <NodeSections {...props} step={step} node={step.node} />
+      ) : (
+        <>
+          <ChildSteps {...props} card={card} />
+          <SeenBy {...props} stepId={stepId} />
+        </>
+      )}
     </>
   );
 }

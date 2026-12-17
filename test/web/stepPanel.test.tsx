@@ -156,6 +156,14 @@ describe("R150: verdict of a step", () => {
   });
 });
 
+/** The group 2 of step 1 with the child 3. Activity 10 is told of the group itself and activity 11 of the child. */
+const seenGroup = flowGraph({
+  steps: [step(1), group(2, 1), child(3, 2, 0)],
+  links: [link(1, 3)],
+  entries: [entry(1, "main")],
+  activities: [activity(10, 2, "guess", { summary: "필터 묶음 읽기" }), activity(11, 3, "match", { summary: "필터 하나 읽기" })],
+});
+
 describe("R157: group panel", () => {
   const flow = shopGraph();
 
@@ -181,6 +189,13 @@ describe("R157: group panel", () => {
     expect(textOf(html)).toContain("분석기가 채운 단계 · 코드 바뀜");
     expect(buttons(section(html, "하위 단계"))).toEqual(["에러 f3 함수 코드 바뀜", "f4 함수"]);
     expect(textOf(draw(inner, 2, { codeStatus: status("same", "unknown") }))).toContain(`분석기가 채운 단계 · ${NOT_CHECKED}`);
+  });
+
+  it("R157: the activities of the group itself come below the steps inside, as guesses; those of a step inside are in its own panel", () => {
+    const html = draw(seenGroup, 2, { sessionView: came({ activities: [detail(10, { at: "2026-07-01T00:30:00Z" })] }) });
+    expect(headings(html)).toEqual(["하위 단계", "세션이 본 순서"]);
+    expect(buttons(section(html, "세션이 본 순서"))).toEqual([expect.stringMatching(/^1 필터 묶음 읽기 추정 \d\d:30$/)]);
+    expect(buttons(section(draw(seenGroup, 3), "세션이 본 순서"))).toEqual(["2 필터 하나 읽기"]);
   });
 
   it("R157: a group without steps has no list", () => {
@@ -282,8 +297,12 @@ describe("R130: session view in the step panel", () => {
     expect(draw(flow, 1, { sessionView: came() })).not.toContain(FAILED);
   });
 
-  it("R130: a group shows nothing of the session view, so its panel does not mind the failure", () => {
+  it("R130: a group without an activity of its own shows nothing of the session view, so its panel does not mind the failure", () => {
     expect(draw(shopGraph(), 4, { sessionView: { kind: "error" } })).not.toContain(FAILED);
+  });
+
+  it("R130: a group with an activity of its own says in the place of the times that the session view failed", () => {
+    expect(textOf(section(draw(seenGroup, 2, { sessionView: { kind: "error" } }), "세션이 본 순서"))).toBe(`세션이 본 순서 1 필터 묶음 읽기 추정 ${FAILED} ${RETRY}`);
   });
 });
 
