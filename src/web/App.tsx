@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ErrorBoundary } from "./ErrorBoundary";
 import { FlowScreen } from "./flow/FlowScreen";
 import { HomePage } from "./HomePage";
 import { parseRoute, type Route } from "./route";
@@ -12,9 +13,14 @@ export function App() {
     return () => window.removeEventListener("hashchange", onChange);
   }, []);
 
-  if (route.page === "home") return <HomePage />;
-  if (route.page === "flow") return <FlowScreen key={route.flowId} flowId={route.flowId} />;
-  return <UnknownPage />;
+  // Another address draws anew, also after a screen that could not be drawn.
+  return (
+    <ErrorBoundary key={route.page === "flow" ? route.flowId : route.page} home={route.page === "home"}>
+      {route.page === "home" && <HomePage />}
+      {route.page === "flow" && <FlowScreen flowId={route.flowId} />}
+      {route.page === "unknown" && <UnknownPage />}
+    </ErrorBoundary>
+  );
 }
 
 export function UnknownPage() {
