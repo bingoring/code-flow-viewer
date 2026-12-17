@@ -1,7 +1,7 @@
 ---
 artifact: business-rules
 build-spec: 2-5-flow-screen
-status: DRAFT
+status: READY
 updated: 2026-12-17
 ---
 

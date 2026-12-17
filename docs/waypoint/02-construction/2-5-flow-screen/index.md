@@ -1,7 +1,7 @@
 ---
 build-spec: 2-5-flow-screen
 stage: 02-construction/2-5-flow-screen
-status: QUESTIONS_OPEN
+status: READY
 depth: comprehensive
 updated: 2026-12-17
 ---
