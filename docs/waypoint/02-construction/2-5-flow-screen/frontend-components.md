@@ -26,9 +26,9 @@ App (src/web/App.tsx)
    │  └─ ZoomButtons
    ├─ Timeline                    세션이 한 일
    └─ DetailPanel
-      ├─ StepPanel                ├─ DiffView, CodeBlock, Chips, IncomingList, SeenList
+      ├─ StepPanel                └─ StepEdits(DiffView), CodeBlock, StepsBefore, SeenBy, 묶음의 하위 단계 목록
       ├─ WirePanel                └─ CodeBlock
-      └─ ActivityPanel
+      └─ ActivityPanel            대응한 단계로 가는 버튼
 ```
 
 아이콘은 `src/web/flow/icons.tsx`에 SVG로 직접 둔다(획 두께 1.75~2.2px, `currentColor`). 아이콘 라이브러리를 더하지 않는다.
@@ -73,19 +73,22 @@ App (src/web/App.tsx)
 ### Timeline
 - **props:** `flow`, `items`, `sessionView`(읽은 결과. 오기 전에는 `null`), `onRetrySessionView`, `selection`, `onSelect`. 실패하면 제목 옆에 R130의 문장과 「다시 시도」를 보인다.
 - `<ol>` 안에 버튼을 둔다. 가로로 스크롤하며 `overscroll-behavior-x: contain`이다. 오른쪽 끝의 항목이 잘려 보여 더 있음을 알린다.
-- 고른 단계에 대응한 항목은 동그라미를 채운다. 「추정」 항목은 골라도 점선 테두리를 유지하고 옅은 강조색으로 채운다. 묶음 카드를 고르면 하위 단계의 항목도 채운다. 종류, 시각, 「추정」, 「단계 없음」은 자르지 않는다. 긴 단계 이름은 먼저 줄임표로 줄이고, 이름 자리가 2rem보다 좁아지거나 자를 수 없는 말이 들어가지 않는 항목만 두 줄이 된다. 시각은 `Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false })`로 적고, 날짜가 바뀌는 항목에는 날짜를 함께 적는다.
+- 고른 단계에 대응한 항목과 고른 작업의 항목은 동그라미를 채운다. 「추정」 항목은 골라도 점선 테두리를 유지하고 옅은 강조색으로 채운다. 묶음 카드를 고르면 하위 단계의 항목도 채운다. 종류, 시각, 「추정」, 「단계 없음」은 자르지 않는다. 긴 단계 이름은 먼저 줄임표로 줄이고, 이름 자리가 2rem보다 좁아지거나 자를 수 없는 말이 들어가지 않는 항목만 두 줄이 된다. 시각은 `Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false })`로 적고, 날짜가 바뀌는 항목에는 날짜를 함께 적는다.
 
 ### DetailPanel
 - `<aside aria-labelledby>`이고 제목은 `<h2 tabindex="-1">`이다. 닫기 버튼의 이름은 「세부 닫기」다.
 - `overscroll-behavior: contain`, 안쪽 격자는 `minmax(0, 1fr)`이다.
+- 고른 것이 바뀌면 패널을 새로 만든다(`key`). 패널 안의 버튼은 흐름도나 타임라인과 다른 선택 함수(`onSelect`)를 쓰고, 제목의 ref는 `FlowScreen`이 준다.
+- 패널들이 함께 쓰는 부분은 `PanelParts.tsx`, 목록은 `StepLists.tsx`, 버튼마다 무엇을 고르는지는 `panelRows.ts`(순수 함수)에 둔다.
 
 ### CodeBlock
-- **props:** `flowId`, `repoKey`, `path`, `from`, `to`, `marks: { line: number; label: string }[]`, `tone: "cause" | "evidence"`.
+- **props:** `file`(레포와 경로), `place`(제목에 적는 경로), `range`, `around`(앞뒤로 더 보일 줄 수), `marks: { line: number; label?: string }[]`, `tone: "cause" | "evidence"`, `fileState`(분석 뒤 파일의 상태, 모르면 `null`), `readSnippet`.
+- 읽기는 `codeReader.ts`의 `openCode`가 맡고(React 밖), 그리기는 `CodeView`가 맡는다. 한 번에 읽는 줄 수의 상한은 서버와 함께 `src/shared/limits.ts`의 값을 쓴다.
 - `<figure>`에 파일 경로와 줄 범위를 제목으로 두고, 줄마다 줄 번호(`user-select: none`)와 코드를 둔다. 안에서 가로로 스크롤하며 키보드로 스크롤할 수 있게 `tabindex="0"`과 이름을 단다.
 - `cause`는 빨간색, `evidence`는 중립색 강조다. 근거 줄이 문제 줄로 보이지 않게 하기 위해서다.
 
 ### DiffView
-- 줄 앞에 `+`/`-`를 글자로 두고 색을 더한다. 원인 줄에는 「원인」을 붙인다. 원인 줄이 문맥 줄이면 왼쪽에 빨간 선을 더한다. 위에 R160의 원인 글(이름, 파일과 줄, 판정과 이유)과 찾은 작업 번호를 적는다. 이 글은 diff가 없어도 보인다. 단계의 파일과 다른 파일의 수정이면 파일 경로도 적는다.
+- 줄 앞에 `+`/`-`를 글자로 두고 색을 더한다. 줄 번호는 수정 전과 뒤의 두 줄로 둔다. 원인 줄에는 「원인」과 왼쪽의 빨간 선을 더한다. 긴 부분에서 보일 줄과 화면에 없는 원인 줄은 `causeLines.ts`가 정한다(R160). diff 위에 R160의 원인 글(이름, 파일과 줄, 판정과 이유)과 찾은 작업 번호를 적는 일은 `StepEdits`가 한다. 이 글은 diff가 없어도 보인다. 단계의 파일과 다른 파일의 수정이면 파일 경로도 적는다.
 
 ### RecentFlows
 - **로컬 상태:** 읽는 중, 목록, 실패. 링크는 `<a href="#/flows/<id>">`다.
