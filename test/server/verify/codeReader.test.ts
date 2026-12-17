@@ -165,6 +165,18 @@ describe("CodeReader", () => {
     expect(r.fileStates()).toEqual([]);
   });
 
+  // Only macOS asks for permission to read a link itself. Root may read anything.
+  it.skipIf(process.platform !== "darwin" || process.getuid?.() === 0)("R108: a link out of the copy that may not be read itself is outside the copy and leaves no row", async () => {
+    const { root } = setup();
+    const outside = s.realDir("cr-out-");
+    writeFileSync(join(outside, "x.ts"), "x\n");
+    symlinkSync(join(outside, "x.ts"), join(root, "x.ts"));
+    execFileSync("chmod", ["-h", "000", join(root, "x.ts")]);
+    const r = new CodeReader(new Map([["repo", root]]));
+    expect(await r.read("repo", "x.ts")).toEqual({ ok: false, reason: "path_outside_copy" });
+    expect(r.fileStates()).toEqual([]);
+  });
+
   it("R108: a path with a NUL character is outside the copy: nothing is read and no row is left", async () => {
     const { root, reads } = setup();
     writeFileSync(join(root, "a.ts"), "a\n");

@@ -1,6 +1,9 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { realpath } from "node:fs/promises";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { resolveInCopy, sanitizeFlows } from "../../../src/server/verify/sanitize";
 import type { Flows } from "../../../src/server/analysis/merge";
@@ -100,17 +103,67 @@ describe("resolveInCopy (R108)", () => {
     expect(await resolveInCopy(root, "src/dir")).toBeNull();
     expect(await resolveInCopy(root, "src/dir/missing.ts")).toBeNull();
   });
-  it("R108: a link that leads out of the copy is null when only the given path is too long for realpath", async () => {
+  it("R108: a link that leads out of the copy is null when only the given path has too many links for realpath", async () => {
     const { root, outside } = env();
     symlinkSync(outside, join(root, "link"));
-    // Links to the copy itself fill the path up to just below the limit; "/link/secret.ts" then goes over it.
-    const limit = process.platform === "darwin" ? 1024 : 4096;
-    const names: string[] = [];
-    for (let room = limit - 2 - root.length; room > 1; room -= names.at(-1)!.length + 1) names.push("s".repeat(Math.min(room - 1, 240)));
-    for (const name of new Set(names)) symlinkSync(".", join(root, name));
-    expect(await resolveInCopy(root, names.join("/"))).toBe(root);
-    expect(await resolveInCopy(root, [...names, "link", "secret.ts"].join("/"))).toBeNull();
+    symlinkSync(".", join(root, "self"));
+    // macOS follows about 32 links in a path and Linux 40. What is left after resolving the folders in front has fewer.
+    const path = `${"self/".repeat(50)}link/secret.ts`;
+    await expect(realpath(join(root, path))).rejects.toMatchObject({ code: "ELOOP" });
+    expect(await resolveInCopy(root, path)).toBeNull();
   });
+
+  // Only macOS asks for permission to read a link itself and has ACLs with readattr and resource forks. Root may read anything.
+  const onMacOS = it.skipIf(process.platform !== "darwin" || process.getuid?.() === 0);
+  /** Every path opens although realpath fails with the code, and is outside the copy. */
+  const expectOutside = async (root: string, paths: string[], code: string): Promise<void> => {
+    for (const path of paths) {
+      closeSync(openSync(join(root, path), "r"));
+      await expect(realpath(join(root, path))).rejects.toMatchObject({ code });
+      expect([path, await resolveInCopy(root, path)]).toEqual([path, null]);
+    }
+  };
+  onMacOS("R108: a link out of the copy that may not be read itself is null", async () => {
+    const { root, outside } = env();
+    symlinkSync(join(outside, "secret.ts"), join(root, "file.ts"));
+    symlinkSync(outside, join(root, "dir"));
+    execFileSync("chmod", ["-h", "000", join(root, "file.ts"), join(root, "dir")]);
+    await expectOutside(root, ["file.ts", "dir", "dir/secret.ts"], "EACCES");
+  });
+  onMacOS("R108: a link to an outside file, or in a folder, whose attributes may not be read is null", async () => {
+    const { root, outside } = env();
+    writeFileSync(join(outside, "other.ts"), "x");
+    symlinkSync(join(outside, "other.ts"), join(root, "file.ts"));
+    mkdirSync(join(root, "dir"));
+    symlinkSync(join(outside, "secret.ts"), join(root, "dir", "file.ts"));
+    const denied = [join(outside, "other.ts"), join(root, "dir")];
+    execFileSync("chmod", ["+a", "everyone deny readattr", ...denied]);
+    try {
+      await expectOutside(root, ["file.ts", "dir/file.ts"], "EACCES");
+    } finally {
+      execFileSync("chmod", ["-N", ...denied]);
+    }
+  });
+  onMacOS("R108: a link to the resource fork of an outside file is null", async () => {
+    const { root, outside } = env();
+    execFileSync("xattr", ["-w", "com.apple.ResourceFork", "SECRET", join(outside, "secret.ts")]);
+    symlinkSync(join(outside, "secret.ts/..namedfork/rsrc"), join(root, "fork.ts"));
+    await expectOutside(root, ["fork.ts"], "ENOTDIR");
+  });
+
+  onMacOS("R108: a link that may not be read itself is null when opening fails for a reason that says nothing about the path", async () => {
+    const { root, outside } = env();
+    const server = createServer().listen(join(outside, "socket")); // a socket has a path but cannot be opened
+    await once(server, "listening");
+    try {
+      symlinkSync(join(outside, "socket"), join(root, "file.ts"));
+      execFileSync("chmod", ["-h", "000", join(root, "file.ts")]);
+      expect(await resolveInCopy(root, "file.ts")).toBeNull();
+    } finally {
+      server.close();
+    }
+  });
+
   it("R108: a folder, and a path inside the copy that cannot be opened, resolve to their own place", async () => {
     const { root, outside } = env();
     symlinkSync(join(root, "src", "gone.ts"), join(root, "dangling.ts"));

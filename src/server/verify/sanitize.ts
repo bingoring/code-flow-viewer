@@ -1,4 +1,5 @@
-import { realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { ActivityBatchOutput } from "../../shared/analyzerSchema";
 import { parseLocator } from "../../shared/locator";
@@ -44,8 +45,15 @@ function relativeOk(rel: string): boolean {
   return !rel.split(/[\\/]/).includes("..");
 }
 
-/** Errors of realpath after which opening the same path fails too. */
+/**
+ * Errors of a path that leads nowhere, or that may not be read. realpath gives them for some paths that do open, so they
+ * say nothing about opening until opening itself has failed.
+ */
 const CANNOT_OPEN = new Set(["ENOENT", "ENOTDIR", "EACCES", "ELOOP"]);
+
+function isCannotOpen(err: unknown): boolean {
+  return CANNOT_OPEN.has((err as NodeJS.ErrnoException).code ?? "");
+}
 
 /** R108: the real absolute path of relPath inside the copy, or null when it is not a safe relative path inside it. */
 export async function resolveInCopy(copyRoot: string, relPath: string): Promise<string | null> {
@@ -55,11 +63,18 @@ export async function resolveInCopy(copyRoot: string, relPath: string): Promise<
   const root = await realPathOrSelf(copyRoot);
   if (!isInsideOrEqual(real, root)) return null;
   // realPathWithMissingTail takes every error for "not there yet", so `real` can still go through a link that leads out of
-  // the copy, for example when the path behind the link is too long for realpath. Opening it would follow that link.
+  // the copy, and opening it would follow that link. Only a confirmed path, or one that does not open, may be used.
   try {
     return (await realpath(real)) === real ? real : null;
   } catch (err) {
-    return CANNOT_OPEN.has((err as NodeJS.ErrnoException).code ?? "") ? real : null;
+    if (!isCannotOpen(err)) return null;
+  }
+  // On macOS a link that may not be read itself, an ACL that denies readattr or a resource fork stops realpath but not open.
+  try {
+    await (await open(real, constants.O_RDONLY | constants.O_NONBLOCK)).close(); // O_NONBLOCK: a FIFO must not wait
+    return null;
+  } catch (err) {
+    return isCannotOpen(err) ? real : null;
   }
 }
 

@@ -141,6 +141,17 @@ describe("readSnippet: which content (R137)", () => {
     for (const blobSha1 of [hashOf("SECRET\n"), hashOf(ANALYZED), null]) expect(await x.read({ blobSha1 })).toEqual(unavailable("missing"));
   });
 
+  // Only macOS asks for permission to read a link itself. Root may read anything.
+  it.skipIf(process.platform !== "darwin" || process.getuid?.() === 0)("R136: a file that now is a link out of the copy that may not be read itself is missing", async () => {
+    const x = setup({ git: false });
+    put(t.home, "outside/secret.ts", "SECRET\n");
+    unlinkSync(x.file);
+    symlinkSync(join(t.home, "outside/secret.ts"), x.file);
+    execFileSync("chmod", ["-h", "000", x.file]);
+    expect(readFileSync(x.file, "utf8")).toBe("SECRET\n"); // the system follows it
+    for (const blobSha1 of [hashOf("SECRET\n"), hashOf(ANALYZED), null]) expect(await x.read({ blobSha1 })).toEqual(unavailable("missing"));
+  });
+
   it("R137: without a stored hash the file of now is current, and missing when it is gone", async () => {
     const x = setup();
     expect(await x.read({ blobSha1: null })).toEqual(lines("current", ["one", "two", "three"]));
