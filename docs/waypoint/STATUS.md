@@ -13,7 +13,7 @@
 | 2-2 | Session Reader | MERGED | | | | [2-2](02-construction/2-2-session-reader.md) · [PR #18](https://github.com/bingoring/code-flow-viewer/pull/18) |
 | 2-3 | Analysis Run | MERGED | | | | [2-3](02-construction/2-3-analysis-run.md) · [PR #19](https://github.com/bingoring/code-flow-viewer/pull/19) |
 | 2-4 | Verifier and Map | MERGED | | | | [2-4](02-construction/2-4-verifier-and-map.md) · [PR #20](https://github.com/bingoring/code-flow-viewer/pull/20) |
-| 2-5 | Flow Screen | IN_PROGRESS | | 계획: 레인 배치 시험, 화면 목업, Build Spec 작성 | | [PR #21](https://github.com/bingoring/code-flow-viewer/pull/21) |
+| 2-5 | Flow Screen | AI_PROPOSED | | 계획 검토: 정해야 할 것 다섯 가지와 목업 일곱 장, 독립 리뷰 65건 처리 | 오너 판정 | [PR #21](https://github.com/bingoring/code-flow-viewer/pull/21) |
 | 2-6 | Session List and Settings | PENDING | | | | |
 | 2-7 | First Real Trial | PENDING | | | | |
 | R-1 | Independent Code Review 🔍 | PENDING | | | | |
