@@ -47,9 +47,10 @@ export function LegendContent() {
 /** What a press needs to land on to take the focus itself. */
 const TAKES_FOCUS = "a, button, summary, [tabindex='0']";
 
-/** Closed from outside with Esc, which FlowScreen listens for (R164), and here with a press anywhere else. */
+/** Closed from outside with Esc, which FlowScreen listens for (R164), and here with a press anywhere else. However it closes, the focus is on its button afterwards unless the user put it on something else. */
 export function Legend({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => void }) {
   const root = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const onPress = (e: MouseEvent): void => {
@@ -60,12 +61,17 @@ export function Legend({ open, onOpen }: { open: boolean; onOpen: (open: boolean
       if (!pressed.closest(TAKES_FOCUS)) e.preventDefault();
     };
     document.addEventListener("mousedown", onPress, true);
-    return () => document.removeEventListener("mousedown", onPress, true);
+    return () => {
+      document.removeEventListener("mousedown", onPress, true);
+      // A press on the texts of the legend puts the focus on `<main>`.
+      const focused = document.activeElement;
+      if (!focused || focused.matches("main, body") || root.current?.contains(focused)) button.current?.focus();
+    };
   }, [open, onOpen]);
 
   return (
     <div ref={root}>
-      <button type="button" className="flow-button" aria-expanded={open} onClick={() => onOpen(!open)}>표시 설명</button>
+      <button type="button" className="flow-button" ref={button} aria-expanded={open} onClick={() => onOpen(!open)}>표시 설명</button>
       {open && <div className="legend-panel"><LegendContent /></div>}
     </div>
   );

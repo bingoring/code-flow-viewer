@@ -119,14 +119,14 @@ describe("R130: openFlow", () => {
   /** Opens flow 5 with a `get` whose answers are released by hand, and records what it hands on. */
   function opened(status: "latest" | "superseded" = "latest") {
     const asked: string[] = [];
-    const answers = new Map<string, (o: Outcome) => void>();
+    const answers = new Map<string, ((o: Outcome) => void)[]>();
     const get = ((path: string, signal?: AbortSignal) => {
       asked.push(path);
       if (path === "/api/flows/5") return Promise.resolve(ok(graph(status)));
       if (path === "/api/analyses/run-a") return Promise.resolve(ok(detail));
       // Like getJson: an aborted request is an "error".
       return new Promise<Outcome>((resolve) => {
-        answers.set(path, resolve);
+        answers.set(path, [...(answers.get(path) ?? []), resolve]);
         signal?.addEventListener("abort", () => resolve({ kind: "error" }));
       });
     }) as Get;
@@ -134,8 +134,9 @@ describe("R130: openFlow", () => {
     let extras: Partial<FlowExtras> = {};
     const reader = openFlow(get, 5, { onLoad: (r) => loads.push(r), onExtras: (e) => (extras = { ...extras, ...e }) });
     const settle = () => new Promise((r) => setTimeout(r, 0));
-    const answer = async (path: string, o: Outcome) => {
-      answers.get(path)!(o);
+    /** Answers the newest request for the path, or the nth. */
+    const answer = async (path: string, o: Outcome, nth = -1) => {
+      answers.get(path)!.at(nth)!(o);
       await settle();
     };
     return { reader, asked, loads, extras: () => extras, answer, settle };
@@ -181,6 +182,33 @@ describe("R130: openFlow", () => {
     await o.answer(VIEW, ok("view"));
     expect(o.extras().sessionView).toEqual(ok("view"));
     expect(o.loads).toHaveLength(1);
+  });
+
+  it("R130: of two reads of the session view only the newest counts, whichever answers first", async () => {
+    const late = opened();
+    await late.settle();
+    late.reader.retrySessionView();
+    await late.answer(VIEW, ok("view"));
+    await late.answer(VIEW, { kind: "error" }, 0);
+    expect(late.extras().sessionView).toEqual(ok("view"));
+
+    const early = opened();
+    await early.settle();
+    early.reader.retrySessionView();
+    await early.answer(VIEW, { kind: "error" }, 0);
+    expect(early.extras().sessionView).toBeNull();
+  });
+
+  it("R130: once closed it neither reads the session view again nor forgets the one it had", async () => {
+    const o = opened();
+    await o.settle();
+    await o.answer(VIEW, ok("view"));
+    o.reader.close();
+    const before = o.asked.length;
+    o.reader.retrySessionView();
+    await o.settle();
+    expect(o.extras().sessionView).toEqual(ok("view"));
+    expect(o.asked).toHaveLength(before);
   });
 
   it("R130: closing drops the session view that is being read again too", async () => {

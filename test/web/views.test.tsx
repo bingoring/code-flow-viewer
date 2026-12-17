@@ -7,7 +7,7 @@ import { UnknownPage } from "../../src/web/App";
 import { flowGraph, shopGraph } from "../helpers/flowGraph";
 import { textOf } from "../helpers/html";
 
-const view = (state: State, extras: FlowExtras = NO_EXTRAS) => renderToStaticMarkup(<FlowScreenView state={state} extras={extras} onRetry={() => {}} />);
+const view = (state: State, extras: FlowExtras = NO_EXTRAS) => renderToStaticMarkup(<FlowScreenView state={state} extras={extras} onRetry={() => {}} onRetrySessionView={() => {}} />);
 
 describe("R130: FlowScreen reading states", () => {
   it("R130: loading", () => expect(view({ kind: "loading" })).toContain('<p role="status">흐름을 불러오는 중입니다.</p>'));
@@ -60,9 +60,14 @@ describe("R130: FlowScreen with a flow", () => {
     expect(view(loaded({ ...shopGraph(), status: "superseded" }), { ...NO_EXTRAS, latest })).toContain('<a href="#/flows/9">newer flow</a>');
   });
 
-  it("R130: a session view that failed leaves the times empty and says nothing here", () => {
+  it("R130: a session view that failed is said in the timeline, with a button, and only there", () => {
     const html = view(loaded(shopGraph()), { ...NO_EXTRAS, sessionView: { kind: "error" } });
-    expect(html).toBe(view(loaded(shopGraph())));
+    const timeline = html.slice(html.indexOf('id="timeline-title"'));
+    for (const text of ["세션 기록을 불러오지 못했습니다.", "다시 시도</button>"]) {
+      expect(timeline).toContain(text);
+      expect(html.split(text)).toHaveLength(2);
+    }
+    expect(view(loaded(shopGraph()))).not.toContain("세션 기록을 불러오지 못했습니다.");
   });
 });
 

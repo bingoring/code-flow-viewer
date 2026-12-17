@@ -631,7 +631,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0 12px;
+  gap: 4px 12px;
   padding-inline: var(--space);
   color: var(--muted);
   font-size: 0.75rem;
@@ -641,6 +641,18 @@
 .timeline-head p,
 .timeline-empty {
   margin: 0;
+}
+
+/* A status that says nothing yet takes no gap. */
+.timeline-head p:empty {
+  position: absolute;
+}
+
+/* Low enough to leave the height of the row, and with it the diagram, as it is. */
+.flow-screen .timeline-head .flow-button {
+  min-height: 24px;
+  margin-block: -3px;
+  color: var(--fg);
 }
 
 .timeline-title {
@@ -719,8 +731,14 @@
   color: var(--accent-fg);
 }
 
+/* Not filled: the dashes would be lost in the fill, and with them that the step is a guess. */
+.activity[aria-pressed="true"] .dot.is-guess {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .activity-name,
-.activity-meta {
+.activity-meta > .may-cut {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -732,10 +750,23 @@
   line-height: 1.4;
 }
 
+/* Whole words first: only the name of the step gives way, and when less than 2rem are left for it, it gets a second row. */
 .activity-meta {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.25em;
   color: var(--muted);
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
+}
+
+.activity-meta > span {
+  flex: none;
+}
+
+.activity-meta > .may-cut {
+  flex: 1 1 2rem;
+  max-width: max-content;
 }
 
 .activity-meta .icon {

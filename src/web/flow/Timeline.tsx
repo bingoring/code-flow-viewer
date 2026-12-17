@@ -1,7 +1,8 @@
 // What the session did for this flow (2-5 R152, R156, R164): the symptom and then every activity, left to right.
-import { useMemo, type FocusEvent } from "react";
-import type { FlowActivityDetail, FlowGraph } from "../../shared/api";
+import { useMemo, useRef, type FocusEvent } from "react";
+import type { FlowActivityDetail, FlowGraph, SessionViewResponse } from "../../shared/api";
 import { ACTIVITY_KIND_LABELS } from "../../shared/labels";
+import type { JsonOutcome } from "../api";
 import type { Selection } from "./FlowScreen";
 import { Icon } from "./icons";
 import type { TimelineItem } from "./model";
@@ -10,10 +11,9 @@ export interface TimelineProps {
   /** Gives the symptom and the names of the steps. */
   flow: FlowGraph;
   items: TimelineItem[];
-  /** Null until the session view comes, and when it could not be read. */
-  details: FlowActivityDetail[] | null;
-  otherActivities: number;
-  unmappedEdits: number;
+  /** The times, the results and what is not shown here. Null until it comes. */
+  sessionView: JsonOutcome<SessionViewResponse> | null;
+  onRetrySessionView: () => void;
   selection: Selection | null;
   onSelect: (selection: Selection) => void;
 }
@@ -53,7 +53,11 @@ function showFocused({ target }: FocusEvent<HTMLElement>): void {
   if (target.matches(":focus-visible")) target.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-export function Timeline({ flow, items, details, otherActivities, unmappedEdits, selection, onSelect }: TimelineProps) {
+export function Timeline({ flow, items, sessionView, onRetrySessionView, selection, onSelect }: TimelineProps) {
+  const title = useRef<HTMLHeadingElement>(null);
+  const view = sessionView?.kind === "ok" ? sessionView.value : null;
+  const failed = sessionView !== null && view === null;
+  const details = view?.activities;
   const times = useMemo(() => timeLabels(items, details ?? []), [items, details]);
   const detailOf = useMemo(() => new Map(details?.map((d) => [d.seq, d])), [details]);
   const steps = useMemo(() => new Map(flow.steps.map((s) => [s.id, s])), [flow]);
@@ -62,24 +66,38 @@ export function Timeline({ flow, items, details, otherActivities, unmappedEdits,
     return step.node?.name ?? step.group!.name;
   };
   const selectedStepId = selection?.kind === "step" ? selection.stepId : null;
+  // A group stands for its steps too, as its card shows their numbers.
+  const selectedSteps = new Set(flow.steps.filter((s) => s.id === selectedStepId || s.child?.groupStepId === selectedStepId).map((s) => s.id));
   const selectedSeq = selection?.kind === "activity" ? selection.seq : null;
   const { debug } = flow;
+
+  const onRetry = (): void => {
+    // The button disappears; keep keyboard focus on an element that stays.
+    title.current?.focus();
+    onRetrySessionView();
+  };
 
   return (
     <section className="timeline" aria-labelledby="timeline-title">
       <div className="timeline-head">
-        <h2 className="timeline-title" id="timeline-title" tabIndex={-1}>세션이 한 일</h2>
-        {otherActivities > 0 && <p>이 흐름과 이어지지 않은 작업 {otherActivities}개</p>}
-        {unmappedEdits > 0 && <p>이 분석에 쓰지 않은 폴더의 수정 {unmappedEdits}개는 보이지 않음</p>}
+        <h2 className="timeline-title" id="timeline-title" ref={title} tabIndex={-1}>세션이 한 일</h2>
+        {view !== null && view.otherActivities > 0 && <p>이 흐름과 이어지지 않은 작업 {view.otherActivities}개</p>}
+        {view !== null && view.unmappedEdits > 0 && <p>이 분석에 쓰지 않은 폴더의 수정 {view.unmappedEdits}개는 보이지 않음</p>}
+        {/* R130: without it a failed activity looks like one that worked. Always there, so that a screen reader announces the text. */}
+        <p className="problem" role="status">{failed && "세션 기록을 불러오지 못했습니다."}</p>
+        {failed && <button type="button" className="flow-button" onClick={onRetry}>다시 시도</button>}
       </div>
       {(debug || items.length > 0) && (
         <ol className="timeline-items" onFocus={showFocused}>
           {debug && (
             <li>
-              <button type="button" className="activity" data-key="symptom" aria-pressed={selectedStepId === debug.errorStepId} onClick={() => onSelect({ kind: "step", stepId: debug.errorStepId })}>
+              <button type="button" className="activity" data-key="symptom" aria-pressed={selectedSteps.has(debug.errorStepId)} onClick={() => onSelect({ kind: "step", stepId: debug.errorStepId })}>
                 <span className="dot is-error"><Icon name="error" /></span>
                 <span className="activity-name">{debug.symptom.errorType}</span>
-                <span className="activity-meta">{debug.symptom.count !== undefined && `${debug.symptom.count}회 · `}{debug.symptom.source}</span>
+                <span className="activity-meta">
+                  {debug.symptom.count !== undefined && <span>{debug.symptom.count}회 ·</span>}
+                  <span className="may-cut">{debug.symptom.source}</span>
+                </span>
               </button>
             </li>
           )}
@@ -92,15 +110,16 @@ export function Timeline({ flow, items, details, otherActivities, unmappedEdits,
                   type="button"
                   className="activity"
                   data-key={`activity:${item.seq}`}
-                  aria-pressed={item.stepId === null ? item.seq === selectedSeq : item.stepId === selectedStepId}
+                  aria-pressed={item.stepId === null ? item.seq === selectedSeq : selectedSteps.has(item.stepId)}
                   onClick={() => onSelect(selectionOf(item))}
                 >
                   <Dot number={item.number} guess={item.match === "guess"} />
                   <span className="activity-name">{item.summary}</span>
                   <span className="activity-meta">
-                    <Icon name={item.kind} />
-                    {ACTIVITY_KIND_LABELS[item.kind]}{detail?.result === "error" && " 실패"} · {time && <><time dateTime={detail!.at}>{time}</time> · </>}
-                    {item.match === "guess" && "추정 · "}{item.stepId === null ? "단계 없음" : nameOf(item.stepId)}
+                    <span><Icon name={item.kind} />{ACTIVITY_KIND_LABELS[item.kind]}{detail?.result === "error" && " 실패"} ·</span>
+                    {time && <span><time dateTime={detail!.at}>{time}</time> ·</span>}
+                    {item.match === "guess" && <span>추정 ·</span>}
+                    {item.stepId === null ? <span>단계 없음</span> : <span className="may-cut">{nameOf(item.stepId)}</span>}
                   </span>
                 </button>
               </li>

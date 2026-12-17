@@ -38,7 +38,7 @@ function useFlow(flowId: number) {
 
 /** R129, R130: reads one flow and shows its header, diagram and timeline; the panel comes in a later task. */
 export function FlowScreen({ flowId }: { flowId: number }) {
-  const { state, extras, retry } = useFlow(flowId);
+  const { state, extras, retry, retrySessionView } = useFlow(flowId);
   const heading = useRef<HTMLHeadingElement>(null);
   const main = useRef<HTMLElement>(null);
 
@@ -58,18 +58,20 @@ export function FlowScreen({ flowId }: { flowId: number }) {
     retry();
   }, [retry]);
 
-  return <FlowScreenView state={state} extras={extras} onRetry={onRetry} mainRef={main} headingRef={heading} />;
+  return <FlowScreenView state={state} extras={extras} onRetry={onRetry} onRetrySessionView={retrySessionView} mainRef={main} headingRef={heading} />;
 }
 
 export interface FlowScreenViewProps {
   state: State;
   extras: FlowExtras;
   onRetry: () => void;
+  /** Reads the session view alone again (R130). */
+  onRetrySessionView: () => void;
   mainRef?: Ref<HTMLElement>;
   headingRef?: Ref<HTMLHeadingElement>;
 }
 
-export function FlowScreenView({ state, extras, onRetry, mainRef, headingRef }: FlowScreenViewProps) {
+export function FlowScreenView({ state, extras, onRetry, onRetrySessionView, mainRef, headingRef }: FlowScreenViewProps) {
   return (
     <main className={state.kind === "ok" ? "flow-screen" : "page"} ref={mainRef} tabIndex={-1}>
       {state.kind === "loading" && <p role="status">흐름을 불러오는 중입니다.</p>}
@@ -86,13 +88,13 @@ export function FlowScreenView({ state, extras, onRetry, mainRef, headingRef }: 
           <button type="button" onClick={onRetry}>다시 시도</button>
         </>
       )}
-      {state.kind === "ok" && <LoadedFlow load={state} extras={extras} headingRef={headingRef} />}
+      {state.kind === "ok" && <LoadedFlow load={state} extras={extras} onRetrySessionView={onRetrySessionView} headingRef={headingRef} />}
     </main>
   );
 }
 
 /** A flow on the screen, with what is selected, opened and shown in it. */
-function LoadedFlow({ load: { graph, run }, extras, headingRef }: { load: Extract<FlowLoad, { kind: "ok" }>; extras: FlowExtras; headingRef?: Ref<HTMLHeadingElement> }) {
+function LoadedFlow({ load: { graph, run }, extras, onRetrySessionView, headingRef }: { load: Extract<FlowLoad, { kind: "ok" }> } & Pick<FlowScreenViewProps, "extras" | "onRetrySessionView" | "headingRef">) {
   const [selection, setSelection] = useState<Selection | null>(null);
   const [openGroups, setOpenGroups] = useState<ReadonlySet<number>>(new Set());
   const [showOther, setShowOther] = useState(false);
@@ -111,7 +113,6 @@ function LoadedFlow({ load: { graph, run }, extras, headingRef }: { load: Extrac
   const { flow } = graph;
   // R130: the cards are drawn without the chips of changed code first and get them when the answer comes.
   const codeStatus = extras.codeStatus?.kind === "ok" ? extras.codeStatus.value : null;
-  const sessionView = extras.sessionView?.kind === "ok" ? extras.sessionView.value : null;
   const repoName = useMemo(() => repoNameOf(run), [run]);
   const model = useMemo(() => buildFlowModel(flow, codeStatus), [flow, codeStatus]);
   // R169: a selection must not lay the flow out again.
@@ -162,9 +163,8 @@ function LoadedFlow({ load: { graph, run }, extras, headingRef }: { load: Extrac
       <Timeline
         flow={flow}
         items={model.timeline}
-        details={sessionView?.activities ?? null}
-        otherActivities={sessionView?.otherActivities ?? 0}
-        unmappedEdits={sessionView?.unmappedEdits ?? 0}
+        sessionView={extras.sessionView}
+        onRetrySessionView={onRetrySessionView}
         selection={selection}
         onSelect={setSelection}
       />

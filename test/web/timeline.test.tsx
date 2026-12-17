@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { FlowActivityDetail, FlowGraph } from "../../src/shared/api";
+import type { FlowActivityDetail, FlowGraph, SessionViewResponse } from "../../src/shared/api";
 import type { Selection } from "../../src/web/flow/FlowScreen";
 import { buildFlowModel } from "../../src/web/flow/model";
 import { selectionOf, timeLabels, Timeline, type TimelineProps } from "../../src/web/flow/Timeline";
@@ -10,9 +10,11 @@ import { keyedButton, textOf } from "../helpers/html";
 const detail = (seq: number, o: Partial<FlowActivityDetail> = {}): FlowActivityDetail => ({
   seq, at: `2026-07-03T05:${String(seq).padStart(2, "0")}:00.000Z`, actor: { kind: "main" }, toolName: "Read", inputPreview: "", result: "ok", ...o,
 });
+/** A session view that came. */
+const came = (activities: FlowActivityDetail[], o: Partial<SessionViewResponse> = {}): TimelineProps["sessionView"] => ({ kind: "ok", value: { activities, edits: [], unmappedEdits: 0, otherActivities: 0, ...o } });
 const draw = (flow: FlowGraph, o: Partial<TimelineProps> = {}): string =>
   renderToStaticMarkup(
-    <Timeline flow={flow} items={buildFlowModel(flow, null).timeline} details={null} otherActivities={0} unmappedEdits={0} selection={null} onSelect={() => {}} {...o} />,
+    <Timeline flow={flow} items={buildFlowModel(flow, null).timeline} sessionView={null} onRetrySessionView={() => {}} selection={null} onSelect={() => {}} {...o} />,
   );
 /** The data-keys of the items, left to right. */
 const keys = (html: string): string[] => [...html.matchAll(/data-key="([^"]*)"/g)].map((m) => m[1]!);
@@ -57,6 +59,21 @@ describe("R152: items", () => {
     for (const key of ["activity:12", "activity:15", "activity:23"]) expect(keyedButton(html, key).content).not.toMatch(/is-guess|추정/);
   });
 
+  it("R152: only the name of the step may be cut, and it comes last, after the words that say what is known of it", () => {
+    const html = draw(flow, { sessionView: came([detail(19, { result: "error" }), detail(12)]) });
+    /** The pieces of the line under the summary, each with whether it may be cut. */
+    const pieces = (key: string) => [...keyedButton(html, key).content.split('class="activity-meta">')[1]!.matchAll(/<span( class="may-cut")?>(.*?)<\/span>/g)].map((m) => [textOf(m[2]!), m[1] !== undefined]);
+    expect(pieces("activity:19")).toEqual([["검색 실패 ·", false], [expect.stringMatching(/^\d\d:\d\d ·$/), false], ["추정 ·", false], ["OrderService.pay", true]]);
+    expect(pieces("activity:12")).toEqual([["외부 조회 ·", false], [expect.stringMatching(/^\d\d:\d\d ·$/), false], ["단계 없음", false]]);
+    expect(pieces("symptom")).toEqual([["12회 ·", false], ["errtrack", true]]);
+  });
+
+  it("R152: a guess keeps its own circle when it is selected", () => {
+    const html = draw(flow, { selection: { kind: "step", stepId: 1 } });
+    expect(pressed(html)).toEqual(["activity:19"]);
+    expect(keyedButton(html, "activity:19").content).toContain('class="dot is-guess"');
+  });
+
   it("R152: the name of a group step is its group's name", () => {
     const shop = shopGraph({ activities: [activity(40, 4)] });
     expect(textOf(keyedButton(draw(shop), "activity:40").content)).toContain("· 필터");
@@ -85,7 +102,7 @@ describe("R152: what the session view adds", () => {
   });
 
   it("R152: the time sits between the kind and the step, and a failed activity says so", () => {
-    const html = draw(flow, { details: [detail(12), detail(15), detail(19, { result: "missing" }), detail(23, { result: "error" })] });
+    const html = draw(flow, { sessionView: came([detail(12), detail(15), detail(19, { result: "missing" }), detail(23, { result: "error" })]) });
     const { content } = keyedButton(html, "activity:15");
     expect(content).toContain('<time dateTime="2026-07-03T05:15:00.000Z">');
     expect(textOf(content)).toMatch(/^2 응답 해석 함수 읽기 읽기 · \d\d:\d\d · parseGatewayResponse$/);
@@ -94,16 +111,43 @@ describe("R152: what the session view adds", () => {
   });
 
   it("R152: an activity the session view does not have stays without a time", () => {
-    const html = draw(flow, { details: [detail(12)] });
+    const html = draw(flow, { sessionView: came([detail(12)]) });
     expect(keyedButton(html, "activity:12").content).toContain("<time");
     expect(keyedButton(html, "activity:15").content).not.toContain("<time");
   });
 
   it("R152: beside the title, what is not shown", () => {
-    const text = textOf(draw(flow, { otherActivities: 3, unmappedEdits: 2 }));
+    const text = textOf(draw(flow, { sessionView: came([], { otherActivities: 3, unmappedEdits: 2 }) }));
     expect(text).toContain("이 흐름과 이어지지 않은 작업 3개");
     expect(text).toContain("이 분석에 쓰지 않은 폴더의 수정 2개는 보이지 않음");
-    expect(textOf(draw(flow))).not.toMatch(/이어지지 않은 작업|쓰지 않은 폴더/);
+    expect(textOf(draw(flow, { sessionView: came([]) }))).not.toMatch(/이어지지 않은 작업|쓰지 않은 폴더/);
+  });
+});
+
+describe("R130: a session view that could not be read", () => {
+  const SENTENCE = "세션 기록을 불러오지 못했습니다.";
+  const RETRY = "다시 시도</button>";
+
+  it("R130: says so beside the title, with a button to read it again, whatever the reason", () => {
+    for (const kind of ["error", "no_session", "not_found"] as const) {
+      const html = draw(flow, { sessionView: { kind } });
+      expect(textOf(html)).toMatch(new RegExp(`^세션이 한 일 ${SENTENCE} 다시 시도 `));
+      expect(html).toMatch(/<button type="button"[^>]*>다시 시도<\/button>/);
+      expect(html).not.toMatch(/<time|실패</);
+    }
+  });
+
+  it("R130: nothing of it while the session view is on its way and once it came", () => {
+    for (const sessionView of [null, came([detail(12)])]) {
+      const html = draw(flow, { sessionView });
+      expect(html).not.toContain(SENTENCE);
+      expect(html).not.toContain(RETRY);
+    }
+  });
+
+  it("R130: the place of the sentence is a status that can announce it", () => {
+    expect(draw(flow)).toMatch(/<p[^>]*role="status"[^>]*><\/p>/);
+    expect(draw(flow, { sessionView: { kind: "error" } })).toMatch(new RegExp(`<p[^>]*role="status"[^>]*>${SENTENCE}</p>`));
   });
 });
 
@@ -151,6 +195,25 @@ describe("R156: selection", () => {
     ["a link", { kind: "wire", wireId: "1>2" }, []],
   ])("R156: with %s selected the items that stand for it are pressed", (_, selection, expected) => {
     expect(pressed(draw(flow, { selection }))).toEqual(expected);
+  });
+});
+
+describe("R156: selected group", () => {
+  const shop = (errorStepId?: number): FlowGraph => {
+    const graph = shopGraph({ activities: [activity(40, 4), activity(41, 5), activity(42, 7, "guess"), activity(43, 8)] });
+    return errorStepId === undefined ? graph : { ...graph, debug: { ...graph.debug!, errorStepId } };
+  };
+
+  it("R156: the items of its steps are pressed with its own, as their numbers are on its card", () => {
+    expect(pressed(draw(shop(), { selection: { kind: "step", stepId: 4 } }))).toEqual(["activity:40", "activity:41", "activity:42"]);
+  });
+
+  it("R156: so is the symptom when the error is in the group", () => {
+    expect(pressed(draw(shop(6), { selection: { kind: "step", stepId: 4 } }))).toContain("symptom");
+  });
+
+  it("R156: a step inside the group stands for itself alone", () => {
+    expect(pressed(draw(shop(), { selection: { kind: "step", stepId: 5 } }))).toEqual(["activity:41"]);
   });
 });
 

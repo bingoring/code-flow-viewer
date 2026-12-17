@@ -71,7 +71,7 @@ export interface FlowExtras {
 export const NO_EXTRAS: FlowExtras = { codeStatus: null, sessionView: null, latest: null };
 
 export interface FlowReader {
-  /** Reads the session view again, without the flow. It counts as not come yet until the answer is there. */
+  /** Reads the session view again, without the flow. It counts as not come yet until the answer is there. Nothing after close. */
   retrySessionView(): void;
   /** Aborts what is still being read. Nothing is handed on afterwards. */
   close(): void;
@@ -88,17 +88,27 @@ export function openFlow(get: Get, flowId: number, on: { onLoad: (load: FlowLoad
     });
   };
 
+  let reads = 0;
+  /** Of several reads of the session view only the newest counts. */
+  const followSessionView = (promise: Promise<JsonOutcome<SessionViewResponse>>): void => {
+    const read = ++reads;
+    follow(promise, (sessionView) => {
+      if (read === reads) on.onExtras({ sessionView });
+    });
+  };
+
   follow(loadFlow(get, flowId, signal), (load) => {
     on.onLoad(load);
     if (load.kind !== "ok") return;
     follow(load.codeStatus, (codeStatus) => on.onExtras({ codeStatus }));
-    follow(load.sessionView, (sessionView) => on.onExtras({ sessionView }));
+    followSessionView(load.sessionView);
     follow(load.latest, (latest) => on.onExtras({ latest }));
   });
   return {
     retrySessionView() {
+      if (signal.aborted) return;
       on.onExtras({ sessionView: null });
-      follow(readSessionView(get, flowId, signal), (sessionView) => on.onExtras({ sessionView }));
+      followSessionView(readSessionView(get, flowId, signal));
     },
     close: () => abort.abort(),
   };
