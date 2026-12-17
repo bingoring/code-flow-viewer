@@ -30,6 +30,11 @@ describe("R166: where the panel is and how large", () => {
     expect(rule(".panel")).toEqual(expect.arrayContaining(["max-height: 44dvh", "overflow-y: auto"]));
   });
 
+  it("R166: a section of the panel is no grid: Safari gives the rows of a grid inside a grid the height for another width, and text hangs out of its button", () => {
+    const section = rule(".panel section");
+    expect(section).toEqual(expect.arrayContaining(["display: flex", "flex-direction: column"]));
+  });
+
   it("R166: the diagram is never lower than 200px, and the page grows when the window has no room for that", () => {
     expect(rule(".flow-grid")).toEqual(expect.arrayContaining(["grid-template-rows: auto minmax(200px, 1fr)", "min-height: 100dvh"]));
   });

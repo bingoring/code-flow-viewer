@@ -849,9 +849,10 @@
   list-style: none;
 }
 
+/* Not a grid: in Safari the rows of a grid inside another one keep the height for another width, and text hangs out of its button. */
 .panel section {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: 8px;
 }
 
