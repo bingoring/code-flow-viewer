@@ -559,7 +559,10 @@
   border-style: dashed;
 }
 
+/* The padding gives way to the border, so that the text stays where it was. */
 .flow-canvas .child[aria-pressed="true"] {
+  padding-inline: 4.5px;
+  border-width: 3px;
   border-color: var(--accent);
   background: var(--accent-soft);
 }
@@ -772,8 +775,10 @@
   color: var(--accent-fg);
 }
 
-/* Not filled: the dashes would be lost in the fill, and with them that the step is a guess. */
+/* Not filled: the dashes would be lost in the fill, and with them that the step is a guess. The ring tells it without the pale color. */
 .activity[aria-pressed="true"] .dot.is-guess {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
   background: var(--accent-soft);
   color: var(--accent);
 }
@@ -869,7 +874,9 @@
   font-size: 0.8125rem;
 }
 
+/* The space in front is for its ring, which would touch the line above. */
 .panel .panel-title {
+  margin-block-start: 4px;
   font-size: 1rem;
   font-weight: 700;
   line-height: 1.35;
@@ -1199,4 +1206,22 @@
   gap: 4px 12px;
   padding: 6px 10px;
   font-size: 0.8125rem;
+}
+
+/* Here the browser draws every color itself and leaves out fills and shadows: what is told by them gets a shape. */
+@media (forced-colors: active) {
+  .flow-screen .flow-button[aria-pressed="true"] {
+    padding-inline: 10px;
+    border-width: 3px;
+  }
+
+  .activity[aria-pressed="true"] .dot {
+    outline: 2px solid;
+    outline-offset: 2px;
+  }
+
+  .code-line:is(.is-cause, .is-evidence) {
+    outline: 2px solid;
+    outline-offset: -2px;
+  }
 }
