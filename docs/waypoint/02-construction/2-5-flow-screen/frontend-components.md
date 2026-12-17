@@ -51,22 +51,23 @@ App (src/web/App.tsx)
 - `<button aria-expanded>`와 바로 아래의 `<div>`다. Esc나 바깥을 누르면 닫히고 포커스는 버튼에 남는다. 내용은 `LegendContent`로 따로 내보내 열지 않고도 정적 테스트로 볼 수 있게 한다.
 
 ### FlowCanvas
-- **props:** `model`, `layout`, `selection`, `openGroups`, `onSelect`, `onToggleGroup`.
+- **props:** `flow`, `model`, `layout`, `selection`, `openGroups`, `repoName`, `onSelect`, `onToggleGroup`. `flow`와 `repoName`은 R165의 이름(레포, 이유)과 레인 이름에 쓴다.
 - **React Flow 설정:** `nodesDraggable`, `nodesConnectable`, `nodesFocusable`, `edgesFocusable`, `elementsSelectable`, `zoomOnDoubleClick`은 `false`, `panOnScroll`은 `true`, `minZoom={0.15}`, `maxZoom={1.5}`. 출처 표시(「React Flow」)는 지우지 않는다.
 - **누르기:** 위 설정에서는 React Flow가 노드 감싸개에 인라인 `pointer-events: none`을 붙이고 `ViewportPortal`도 `none`을 물려받는다. 그래서 카드 버튼, 하위 단계 버튼, 「?」에 `pointer-events: all`을 준다. 「?」에는 `nopan` 클래스를 더해 누르는 동작이 화면 끌기로 바뀌지 않게 한다. `Handle`에는 `isConnectable={false}`를 주고 보이지 않게 한다.
 - 연결선 배열은 확인된 선, 확인 안 된 선 순서다(R147). 나중에 그린 선이 위에 보인다.
 - 노드는 `position`, `width`, `height`를 배치에서 받아 넘긴다. React Flow가 크기를 재어 다시 그리지 않게 한다.
+- 레인 이름은 연결선과 카드 뒤에 그린다. 앞에 두면 「전체 보기」로 축소했을 때 첫 카드의 판정과 포커스 표시를 가린다. 배율이 65%보다 낮으면 이름의 일부가 카드에 가려질 수 있다.
 - 감싸는 `div`는 `overflow: clip`이다. 포커스 때 브라우저가 안쪽을 스크롤해 좌표가 어긋나는 일을 막는다.
 - 붙은 뒤 `.react-flow` 요소의 `role`을 `group`으로 바꾼다(R165). 13.1.0에서 다시 그려도 값이 유지됨을 목업에서 확인했다.
 - 화면 이동은 훅 `useCamera` 하나가 맡는다: 처음 위치, 고른 것과 포커스를 받은 것(`onFocus`에서 `:focus-visible`일 때) 보이기, 토글 뒤 첫 카드 보이기, 흐름도의 크기 변화(`ResizeObserver`), 움직임 줄이기.
 
 ### StepCard
-- **props:** `card: FlowCard`, `open: boolean`, `selectedStepId: number | null`, `onSelect`, `onToggle`.
+- **props:** `card: FlowCard`, `repoName`, `open: boolean`, `selectedStepId: number | null`, `onSelect`, `onToggle`.
 - `Handle`과 React Flow의 문맥을 쓰지 않는 순수한 컴포넌트다. `StepNode`가 `Handle` 두 개와 함께 감싼다. 그래서 `renderToStaticMarkup`으로 시험할 수 있다.
 - 구조: 위 줄(에러 표시, 종류, 판정 배지), 아래 줄(이름, 등폭 글꼴), 오른쪽 아래 번호, 왼쪽 아래 「코드 바뀜」 칩. 펼친 묶음은 그 아래에 하위 단계 버튼이 36px 간격으로 온다(`childBox`와 같은 값).
 
 ### WireMark
-- **props:** `wire`, `at: Point`, `selected`, `onSelect`. 24px 동그란 버튼이고 이름은 R165를 따른다.
+- **props:** `wire`, `name`, `at: Point`, `selected`, `onSelect`. 24px 동그란 버튼이고 이름은 R165를 따른다.
 - `at`은 `markPoint(layout, route)`의 값이고 버튼의 가운데다.
 
 ### Timeline
