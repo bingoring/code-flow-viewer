@@ -43,8 +43,11 @@ export function wirePath(points: Point[]): { line: string; tip: string } {
 export const SelectedWire = createContext<string | null>(null);
 
 export const FlowEdge = memo(function FlowEdge({ id, data }: EdgeProps<WireEdge>) {
-  const selected = useContext(SelectedWire) === id;
-  const { points, confirmed } = data!;
+  return <Wire {...data!} selected={useContext(SelectedWire) === id} />;
+});
+
+/** R149: one line, solid or dashed, inside an `<svg>`. The legend draws its two lines with it too (R155). */
+export function Wire({ points, confirmed, selected }: { points: Point[]; confirmed: boolean; selected?: boolean }) {
   const { line, tip } = wirePath(points);
   return (
     <g className={["wire", !confirmed && "is-unsure", selected && "is-selected"].filter(Boolean).join(" ")}>
@@ -52,7 +55,7 @@ export const FlowEdge = memo(function FlowEdge({ id, data }: EdgeProps<WireEdge>
       <path className="wire-tip" d={tip} />
     </g>
   );
-});
+}
 
 /** R165: the name of the "?": the two cards the line joins and the reasons of its unconfirmed links, each once. */
 export function wireName(flow: FlowGraph, model: FlowModel, wire: FlowWire): string {
@@ -62,6 +65,9 @@ export function wireName(flow: FlowGraph, model: FlowModel, wire: FlowWire): str
   if (wire.links.length === 0) reasons.add(REASON_LABELS.no_evidence);
   return `확인 안 된 연결: ${nameOf(wire.from)}에서 ${nameOf(wire.to)}(으)로. ${[...reasons].join(", ")}`;
 }
+
+/** Size and place of the "?" whose middle is at the given point. */
+export const markStyle = ([x, y]: Point) => ({ width: MARK_SIZE, height: MARK_SIZE, transform: `translate(${x - MARK_SIZE / 2}px, ${y - MARK_SIZE / 2}px)` });
 
 export interface WireMarkProps {
   wire: FlowWire;
@@ -73,12 +79,12 @@ export interface WireMarkProps {
 }
 
 /** R149. `nopan` keeps React Flow from turning a press into a drag of the canvas. */
-export function WireMark({ wire, at: [x, y], name, selected, onSelect }: WireMarkProps) {
+export function WireMark({ wire, at, name, selected, onSelect }: WireMarkProps) {
   return (
     <button
       type="button"
       className="wire-mark nopan"
-      style={{ width: MARK_SIZE, height: MARK_SIZE, transform: `translate(${x - MARK_SIZE / 2}px, ${y - MARK_SIZE / 2}px)` }}
+      style={markStyle(at)}
       data-key={`wire:${wire.id}`}
       aria-label={name}
       aria-pressed={selected}

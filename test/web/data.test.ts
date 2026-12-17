@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { getJson } from "../../src/web/api";
-import { loadFlow, loadLatestFlows, loadRecentFlows } from "../../src/web/flow/data";
+import { loadFlow, loadLatestFlows, loadRecentFlows, openFlow, type FlowExtras, type FlowLoad } from "../../src/web/flow/data";
 import type { AnalysisRunSummary, FlowListItem } from "../../src/shared/api";
 import { shopGraph } from "../helpers/flowGraph";
 
@@ -112,6 +112,85 @@ describe("R130: loadFlow", () => {
     await loadFlow(get, 5, c.signal);
     expect(seen).toHaveLength(4);
     expect(seen.every((s) => s === c.signal)).toBe(true);
+  });
+});
+
+describe("R130: openFlow", () => {
+  /** Opens flow 5 with a `get` whose answers are released by hand, and records what it hands on. */
+  function opened(status: "latest" | "superseded" = "latest") {
+    const asked: string[] = [];
+    const answers = new Map<string, (o: Outcome) => void>();
+    const get = ((path: string, signal?: AbortSignal) => {
+      asked.push(path);
+      if (path === "/api/flows/5") return Promise.resolve(ok(graph(status)));
+      if (path === "/api/analyses/run-a") return Promise.resolve(ok(detail));
+      // Like getJson: an aborted request is an "error".
+      return new Promise<Outcome>((resolve) => {
+        answers.set(path, resolve);
+        signal?.addEventListener("abort", () => resolve({ kind: "error" }));
+      });
+    }) as Get;
+    const loads: FlowLoad[] = [];
+    let extras: Partial<FlowExtras> = {};
+    const reader = openFlow(get, 5, { onLoad: (r) => loads.push(r), onExtras: (e) => (extras = { ...extras, ...e }) });
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+    const answer = async (path: string, o: Outcome) => {
+      answers.get(path)!(o);
+      await settle();
+    };
+    return { reader, asked, loads, extras: () => extras, answer, settle };
+  }
+  const VIEW = "/api/flows/5/session-view";
+
+  it("R130: hands on the flow first and the rest as it comes", async () => {
+    const o = opened("superseded");
+    await o.settle();
+    expect(o.loads.map((l) => l.kind)).toEqual(["ok"]);
+    expect(o.extras()).toEqual({});
+    await o.answer("/api/flows/5/code-status", { kind: "error" });
+    expect(o.extras()).toEqual({ codeStatus: { kind: "error" } });
+    await o.answer(VIEW, ok("view"));
+    await o.answer("/api/workspaces/3/sessions/S1/flows", ok({ flows: [] }));
+    expect(o.extras()).toEqual({ codeStatus: { kind: "error" }, sessionView: ok("view"), latest: [] });
+  });
+
+  it("R130: once closed it hands on nothing more: an aborted request would look like a failure", async () => {
+    const o = opened("superseded");
+    await o.settle();
+    o.reader.close();
+    await o.settle();
+    expect(o.extras()).toEqual({});
+  });
+
+  it("R130: closed before the flow came, it does not hand on the flow", async () => {
+    const o = opened();
+    o.reader.close();
+    await o.settle();
+    expect(o.loads).toEqual([]);
+  });
+
+  it("R130: the session view can be read again alone, and is not known while it is", async () => {
+    const o = opened();
+    await o.settle();
+    await o.answer(VIEW, { kind: "error" });
+    expect(o.extras().sessionView).toEqual({ kind: "error" });
+    const before = o.asked.length;
+    o.reader.retrySessionView();
+    expect(o.asked.slice(before)).toEqual([VIEW]);
+    expect(o.extras().sessionView).toBeNull();
+    await o.answer(VIEW, ok("view"));
+    expect(o.extras().sessionView).toEqual(ok("view"));
+    expect(o.loads).toHaveLength(1);
+  });
+
+  it("R130: closing drops the session view that is being read again too", async () => {
+    const o = opened();
+    await o.settle();
+    await o.answer(VIEW, { kind: "error" });
+    o.reader.retrySessionView();
+    o.reader.close();
+    await o.settle();
+    expect(o.extras().sessionView).toBeNull();
   });
 });
 

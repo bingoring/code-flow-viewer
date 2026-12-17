@@ -1,9 +1,9 @@
 // One card of the flow diagram (2-5 R148, R149, R151, R152, R162, R165). It knows nothing of React Flow.
-import { memo } from "react";
+import { memo, type ReactNode } from "react";
 import { GROUP_LABEL, NODE_KIND_LABELS, STALE_LABELS } from "../../shared/labels";
 import { Icon } from "./icons";
 import { CARD_H, CARD_W, childBox, type Box } from "./layout";
-import type { FlowCard, StepMark } from "./model";
+import type { FlowCard, StaleMark, StepMark } from "./model";
 
 const MARK_LABELS: Record<StepMark, string> = { confirmed: "확인됨", unconfirmed: "확인 안 됨", detached: "떨어진 단계" };
 
@@ -26,7 +26,10 @@ export interface StepCardProps {
 
 const kindOf = (card: FlowCard): string => (card.kind === "group" ? GROUP_LABEL : NODE_KIND_LABELS[card.kind]);
 const titleOf = (card: FlowCard): string => (card.kind === "group" ? `${card.name} ${card.children.length}개` : card.name);
-const borderOf = (card: FlowCard): string => (card.seen ? "is-seen" : "is-filled");
+const borderOf = (card: Pick<FlowCard, "seen">): string => (card.seen ? "is-seen" : "is-filled");
+
+/** R148: the class names that draw the frame of a card. The legend shows the same frames and marks as the cards (R155). */
+export const frameOf = (card: Pick<FlowCard, "seen" | "error">): string => `card ${borderOf(card)}${card.error ? " is-error" : ""}`;
 
 /** R165: everything a card or a child line shows, as one sentence. Symbols and cut texts are whole words here. */
 function cardLabel(card: FlowCard, repoName: StepCardProps["repoName"]): string {
@@ -41,14 +44,24 @@ function cardLabel(card: FlowCard, repoName: StepCardProps["repoName"]): string 
   ].join(", ");
 }
 
+/** R148: the error symbol, with the words that belong to it. */
+export function ErrorTag({ children }: { children?: ReactNode }) {
+  return <span className="error-tag"><Icon name="error" />{children}</span>;
+}
+
 /** R149: the verdict of a card; a child line shows only the symbol. */
-function Mark({ mark, symbolOnly }: { mark: StepMark; symbolOnly?: boolean }) {
+export function Mark({ mark, symbolOnly }: { mark: StepMark; symbolOnly?: boolean }) {
   if (mark === "confirmed") return <span className="mark"><Icon name="check" /></span>;
   return <span className="mark is-unsure"><Icon name="question" />{!symbolOnly && MARK_LABELS[mark]}</span>;
 }
 
+/** R151: what happened to the file since the analysis; a child line shows only the symbol. */
+export function Stale({ stale, symbolOnly }: { stale: StaleMark; symbolOnly?: boolean }) {
+  return symbolOnly ? <span className="stale"><Icon name="changed" /></span> : <span className="stale is-chip">{STALE_LABELS[stale]}</span>;
+}
+
 /** R152: the timeline numbers of a card. */
-function Numbers({ numbers, max }: { numbers: number[]; max: number }) {
+export function Numbers({ numbers, max }: { numbers: number[]; max: number }) {
   if (numbers.length === 0) return null;
   return (
     <span className="numbers">
@@ -60,7 +73,7 @@ function Numbers({ numbers, max }: { numbers: number[]; max: number }) {
 
 export const StepCard = memo(function StepCard({ card, open, selectedStepId, repoName, onSelect, onToggle }: StepCardProps) {
   const isGroup = card.kind === "group";
-  const classes = ["card", borderOf(card), card.error && "is-error", isGroup && "is-group", open && "is-open", selectedStepId !== null && "is-selected"];
+  const classes = [frameOf(card), isGroup && "is-group", open && "is-open", selectedStepId !== null && "is-selected"];
   return (
     <div className={classes.filter(Boolean).join(" ")}>
       <button
@@ -78,13 +91,13 @@ export const StepCard = memo(function StepCard({ card, open, selectedStepId, rep
       >
         <span className="card-top">
           {isGroup && <Icon name="chevron" />}
-          {card.error && <span className="error-tag"><Icon name="error" />에러</span>}
+          {card.error && <ErrorTag>에러</ErrorTag>}
           <span className="card-kind">{kindOf(card)}</span>
           <Mark mark={card.mark} />
         </span>
         <span className="card-name">{titleOf(card)}</span>
         <span className="card-foot">
-          {card.stale && <span className="stale">{STALE_LABELS[card.stale]}</span>}
+          {card.stale && <Stale stale={card.stale} />}
           <Numbers numbers={card.numbers} max={CARD_NUMBERS} />
         </span>
       </button>
@@ -110,10 +123,10 @@ function ChildLine({ card, index, selected, repoName, onSelect }: { card: FlowCa
       aria-pressed={selected}
       onClick={() => onSelect(card.id)}
     >
-      {card.error && <span className="error-tag"><Icon name="error" /></span>}
+      {card.error && <ErrorTag />}
       <span className="child-name">{card.name}</span>
       <Numbers numbers={card.numbers} max={CHILD_NUMBERS} />
-      {card.stale && <span className="stale"><Icon name="changed" /></span>}
+      {card.stale && <Stale stale={card.stale} symbolOnly />}
       <Mark mark={card.mark} symbolOnly />
     </button>
   );

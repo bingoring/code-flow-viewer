@@ -1,23 +1,247 @@
 /* The flow screen. Outside any cascade layer, so it wins over the stylesheet of React Flow (2-5 R167). */
 
-/* A full-height page. The canvas takes what the title leaves, but never less than 200px: then the page scrolls (R166). */
+/* A full-height page: header, canvas, timeline. The canvas takes what the other two leave, but never less than 200px: then the page scrolls (R166). */
 .flow-screen {
   display: grid;
-  grid-template-rows: auto minmax(200px, 1fr);
+  grid-template-rows: auto minmax(200px, 1fr) auto;
   grid-template-columns: minmax(0, 1fr);
   min-height: 100dvh;
 }
 
-.flow-title {
-  padding: 12px var(--space);
-  border-bottom: 1px solid var(--line);
+/* Takes back the filled look that app.css gives every button. */
+.flow-screen button {
+  min-height: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-weight: inherit;
+  transition: none;
+}
+
+.flow-screen button:hover:not(:disabled) {
+  opacity: 1;
+}
+
+.flow-screen button:focus-visible {
+  outline-color: var(--accent);
+}
+
+.flow-screen .flow-button {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
   background: var(--surface);
-  font-size: 1.125rem;
+  white-space: nowrap;
+}
+
+.flow-screen .flow-button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+@media (hover: hover) {
+  .flow-screen .flow-button:not([aria-pressed="true"]):hover {
+    background: var(--lane);
+  }
 }
 
 .flow-empty {
   margin: 0;
   padding: var(--space);
+}
+
+/* Header. The legend hangs from its edge, not from the button, which wraps to the left on a narrow screen. */
+
+.flow-header {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  padding: 12px var(--space);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.flow-header p,
+.flow-header ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flow-heading {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+
+.flow-title {
+  font-size: 1.125rem;
+}
+
+.flow-symptom,
+.flow-note {
+  color: var(--muted);
+}
+
+/* Its own baseline is the lower edge of the icon. */
+.flow-symptom .error-tag {
+  margin-inline-end: 4px;
+  vertical-align: bottom;
+}
+
+.flow-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.flow-ratio {
+  margin-inline-end: 8px;
+}
+
+.flow-ratio strong {
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Out of the row while it is empty, so that it takes no gap; `display: none` would take it from screen readers. */
+.flow-note:empty {
+  position: absolute;
+}
+
+.flow-superseded,
+.flow-superseded ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.flow-superseded {
+  flex: 1 1 100%;
+}
+
+.flow-band {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--unsure-soft);
+  color: var(--unsure);
+}
+
+.flow-band .icon {
+  width: 16px;
+  height: 16px;
+  margin-inline-end: 8px;
+  vertical-align: -3px;
+}
+
+/* A fixed basis: unfolded, the long texts must not send the summary to the next row from under the pointer. */
+.flow-warnings {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.flow-band .flow-warnings {
+  flex-basis: 16rem;
+}
+
+.flow-warnings summary {
+  width: fit-content;
+  margin-block: -3px;
+  padding-block: 3px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.flow-warnings summary:focus-visible,
+.timeline-title:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.flow-warnings > :not(summary) {
+  margin-block-start: 4px;
+  color: var(--fg);
+}
+
+/* Legend */
+
+.legend-panel {
+  position: absolute;
+  z-index: 10;
+  inset-inline-end: var(--space);
+  width: 22rem;
+  margin-block-start: 4px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+/* The button may be at the left edge here, so the panel takes the whole width to stay under it. */
+@media (width < 40rem) {
+  .legend-panel {
+    width: calc(100% - 2 * var(--space));
+  }
+}
+
+.flow-header .legend-rows {
+  display: grid;
+  gap: 8px;
+}
+
+.legend-rows li {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.legend-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 24px;
+  font-size: 0.75rem;
+}
+
+/* On a card these two go to the right. */
+.legend-mark > .mark,
+.legend-mark > .numbers {
+  margin: 0;
+}
+
+.legend-frame {
+  width: 3.25rem;
+  height: 1.375rem;
+  white-space: nowrap;
+}
+
+.legend-frame .card {
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+}
+
+.legend-line {
+  position: relative;
+  width: 64px;
+  height: 24px;
+}
+
+.legend-line svg {
+  width: 100%;
+  height: 100%;
 }
 
 /* `clip`, not `hidden`: a focused card must not make the browser scroll the canvas, the camera moves it (R163). */
@@ -44,24 +268,6 @@
 
 .flow-canvas .react-flow__handle {
   visibility: hidden;
-}
-
-/* Takes back the filled look that app.css gives every button. */
-.flow-canvas button {
-  min-height: 0;
-  padding: 0;
-  background: none;
-  color: inherit;
-  font-weight: inherit;
-  transition: none;
-}
-
-.flow-canvas button:hover:not(:disabled) {
-  opacity: 1;
-}
-
-.flow-canvas button:focus-visible {
-  outline-color: var(--accent);
 }
 
 .icon {
@@ -236,7 +442,7 @@
 .card-foot {
   position: absolute;
   inset-inline: 8px;
-  bottom: -10px;
+  bottom: -0.625rem;
   display: flex;
   justify-content: space-between;
   gap: 4px;
@@ -258,10 +464,10 @@
 .number {
   display: grid;
   place-items: center;
-  min-width: 18px;
-  height: 18px;
+  min-width: 1.125rem;
+  height: 1.125rem;
   padding: 0 4px;
-  border-radius: 9px;
+  border-radius: 1rem;
   background: var(--fg);
   color: var(--surface);
   font-size: 0.75rem;
@@ -274,17 +480,18 @@
 }
 
 .stale {
+  display: inline-flex;
   color: var(--unsure);
 }
 
-.card-foot .stale {
+.stale.is-chip {
   padding: 0 5px;
   border: 1px solid var(--unsure);
-  border-radius: 9px;
+  border-radius: 1rem;
   background: var(--unsure-soft);
   font-size: 0.75rem;
   font-weight: 600;
-  line-height: 16px;
+  line-height: 1rem;
   white-space: nowrap;
 }
 
@@ -325,10 +532,6 @@
   min-width: 0;
 }
 
-.child .stale {
-  display: inline-flex;
-}
-
 .child .mark.is-unsure {
   padding-inline: 3px;
 }
@@ -358,7 +561,7 @@
   stroke-width: 3;
 }
 
-.flow-canvas .wire-mark {
+:is(.flow-canvas, .legend-line) .wire-mark {
   position: absolute;
   top: 0;
   left: 0;
@@ -413,4 +616,129 @@
   .flow-canvas .zoom-button:hover {
     background: var(--lane);
   }
+}
+
+/* Timeline. The last item on the screen is cut by the edge, which shows that there are more. */
+
+.timeline {
+  min-width: 0;
+  padding-block: 8px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.timeline-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 12px;
+  padding-inline: var(--space);
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.timeline-head p,
+.timeline-empty {
+  margin: 0;
+}
+
+.timeline-title {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.timeline-empty {
+  padding: 8px var(--space);
+  font-size: 0.875rem;
+}
+
+.timeline-items {
+  display: flex;
+  margin: 0;
+  padding: 4px var(--space);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: var(--space);
+  list-style: none;
+}
+
+.timeline-items li {
+  position: relative;
+  flex: none;
+  width: 13.5rem;
+}
+
+/* The line from circle to circle. */
+.timeline-items li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0.75rem -0.75rem;
+  top: calc(0.75rem + 5px);
+  height: 2px;
+  background: var(--line);
+}
+
+.flow-screen .activity {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  width: calc(100% - 8px);
+  padding: 6px 6px 4px 0;
+  text-align: start;
+}
+
+.dot {
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 2px solid var(--fg);
+  border-radius: 50%;
+  background: var(--surface);
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.dot.is-guess {
+  border-style: dashed;
+}
+
+.dot.is-error {
+  border-color: var(--problem);
+  color: var(--problem);
+}
+
+.activity[aria-pressed="true"] .dot {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--surface);
+}
+
+.activity-name,
+.activity-meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-name {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.activity-meta {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-meta .icon {
+  margin-inline-end: 4px;
+  vertical-align: -2px;
 }

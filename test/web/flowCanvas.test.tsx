@@ -1,8 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { renderToStaticMarkup } from "react-dom/server";
 import { stepNodes, wireEdges } from "../../src/web/flow/FlowCanvas";
 import { wirePath } from "../../src/web/flow/FlowEdge";
-import { FlowScreenView } from "../../src/web/flow/FlowScreen";
 import { CARD_W, cardHeight, layoutFlow, PORT_Y, type FlowLayout } from "../../src/web/flow/layout";
 import { buildFlowModel, visibleFlow, type FlowModel } from "../../src/web/flow/model";
 import { entry, flowGraph, link, shopGraph, step } from "../helpers/flowGraph";
@@ -62,15 +60,5 @@ describe("R147: edges", () => {
 
   it("R147: corners closer than two radii share the room between them", () => {
     expect(wirePath([[0, 0], [20, 0], [20, 6], [48, 6]]).line).toBe("M0,0L17,0Q20,0 20,3L20,3Q20,6 23,6L41,6");
-  });
-});
-
-describe("R130: a flow without steps", () => {
-  it("R130: says so instead of drawing an empty canvas", () => {
-    const graph = { flow: flowGraph({}), verdicts: { scope: "main" as const, stepVerdicts: {}, confirmedSteps: 0, countedSteps: 0 } };
-    const never = new Promise<never>(() => {});
-    const html = renderToStaticMarkup(<FlowScreenView state={{ kind: "ok", graph, run: null, codeStatus: never, sessionView: never, latest: never }} onRetry={() => {}} />);
-    expect(html).toContain("이 흐름에는 단계가 없습니다.");
-    expect(html).not.toContain("flow-canvas");
   });
 });

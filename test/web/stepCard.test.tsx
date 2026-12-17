@@ -6,6 +6,7 @@ import { CARD_H, CARD_W, childBox } from "../../src/web/flow/layout";
 import { buildFlowModel, type FlowCard } from "../../src/web/flow/model";
 import { StepCard } from "../../src/web/flow/StepCard";
 import { child, entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
+import { keyedButton, textOf } from "../helpers/html";
 
 const NONE = () => {};
 const repoName = (key: string) => `example-${key}`;
@@ -21,14 +22,10 @@ const draw = (c: FlowCard, o: { open?: boolean; selectedStepId?: number | null }
 
 /** The class names of the outermost element. */
 const rootClasses = (html: string): string[] => /^<div class="([^"]*)"/.exec(html)![1]!.split(" ");
-/** The opening tag and the content of the button with the given data-key. */
 const button = (html: string, key: string): { tag: string; content: string; label: string } => {
-  const m = new RegExp(`(<button[^>]*data-key="${key}"[^>]*>)(.*?)</button>`).exec(html);
-  if (!m) throw new Error(`no button ${key}`);
-  return { tag: m[1]!, content: m[2]!, label: /aria-label="([^"]*)"/.exec(m[1]!)![1]! };
+  const b = keyedButton(html, key);
+  return { ...b, label: /aria-label="([^"]*)"/.exec(b.tag)![1]! };
 };
-/** The text a reader sees: tags out, one space between the pieces. */
-const textOf = (html: string): string => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 
 describe("R148: card border", () => {
   it("R148: a step the session saw is solid, one the analyzer filled in is dashed", () => {

@@ -33,8 +33,8 @@ export type FlowLoad =
       /** Null when the run could not be read (W1 step 3). */
       run: AnalysisRunDetail | null;
       /**
-       * These never reject and never hold the drawing back (R130). After a retry or a change of the id the
-       * earlier load's promises resolve as "error" (null for latest): check the abort signal before treating that as a failure.
+       * These never reject and never hold the drawing back (R130). After an abort they resolve as "error" (null for
+       * latest); openFlow drops those.
        */
       codeStatus: Promise<JsonOutcome<CodeStatusResponse>>;
       sessionView: Promise<JsonOutcome<SessionViewResponse>>;
@@ -42,13 +42,15 @@ export type FlowLoad =
       latest: Promise<FlowListItem[] | null>;
     };
 
+const readSessionView = (get: Get, flowId: number, signal?: AbortSignal) => get<SessionViewResponse>(`/api/flows/${flowId}/session-view`, signal);
+
 /** W1 steps 2, 3, 5, 6: the flow first, then its run, with code-status and session-view started beside it. */
 export async function loadFlow(get: Get, flowId: number, signal?: AbortSignal): Promise<FlowLoad> {
   const flow = await get<FlowGraphResponse>(`/api/flows/${flowId}`, signal);
   if (flow.kind !== "ok") return { kind: flow.kind };
   const graph = flow.value;
   const codeStatus = get<CodeStatusResponse>(`/api/flows/${flowId}/code-status`, signal);
-  const sessionView = get<SessionViewResponse>(`/api/flows/${flowId}/session-view`, signal);
+  const sessionView = readSessionView(get, flowId, signal);
   const runResult = await get<AnalysisDetailResponse>(`/api/analyses/${encodeURIComponent(graph.flow.runId)}`, signal);
   const run = runResult.kind === "ok" ? runResult.value.analysis : null;
   const latest =
@@ -56,6 +58,50 @@ export async function loadFlow(get: Get, flowId: number, signal?: AbortSignal): 
       ? loadLatestFlows(get, { workspaceId: run.workspaceId, sessionId: run.sessionId }, signal)
       : Promise.resolve(null);
   return { kind: "ok", graph, run, codeStatus, sessionView, latest };
+}
+
+/** What comes after the flow (R130); null until then. */
+export interface FlowExtras {
+  codeStatus: JsonOutcome<CodeStatusResponse> | null;
+  sessionView: JsonOutcome<SessionViewResponse> | null;
+  /** Also null when not asked for or not readable (R132). */
+  latest: FlowListItem[] | null;
+}
+
+export const NO_EXTRAS: FlowExtras = { codeStatus: null, sessionView: null, latest: null };
+
+export interface FlowReader {
+  /** Reads the session view again, without the flow. It counts as not come yet until the answer is there. */
+  retrySessionView(): void;
+  /** Aborts what is still being read. Nothing is handed on afterwards. */
+  close(): void;
+}
+
+/** Reads a flow and hands on the result and then, one by one, what comes after it. */
+export function openFlow(get: Get, flowId: number, on: { onLoad: (load: FlowLoad) => void; onExtras: (extras: Partial<FlowExtras>) => void }): FlowReader {
+  const abort = new AbortController();
+  const { signal } = abort;
+  /** An aborted request resolves as a failure, so what comes after the abort is dropped. */
+  const follow = <T>(promise: Promise<T>, use: (value: T) => void): void => {
+    void promise.then((value) => {
+      if (!signal.aborted) use(value);
+    });
+  };
+
+  follow(loadFlow(get, flowId, signal), (load) => {
+    on.onLoad(load);
+    if (load.kind !== "ok") return;
+    follow(load.codeStatus, (codeStatus) => on.onExtras({ codeStatus }));
+    follow(load.sessionView, (sessionView) => on.onExtras({ sessionView }));
+    follow(load.latest, (latest) => on.onExtras({ latest }));
+  });
+  return {
+    retrySessionView() {
+      on.onExtras({ sessionView: null });
+      follow(readSessionView(get, flowId, signal), (sessionView) => on.onExtras({ sessionView }));
+    },
+    close: () => abort.abort(),
+  };
 }
 
 /** R132: the flows of a session that are not superseded. Null when the request fails. */

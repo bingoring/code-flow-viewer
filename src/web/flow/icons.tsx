@@ -12,6 +12,13 @@ const SHAPES = {
   plus: <path d="M8 3.5v9M3.5 8h9" />,
   minus: <path d="M3.5 8h9" />,
   fit: <path d="M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3" />,
+  warning: <><path d="M8 2.5 14 13H2z" /><path d="M8 6.5v3M8 11.3v.1" /></>,
+  // The kinds of activities, by their names.
+  read: <><path d="M2 8s2.2-4 6-4 6 4 6 4-2.2 4-6 4-6-4-6-4Z" /><circle cx="8" cy="8" r="1.6" /></>,
+  search: <><circle cx="7" cy="7" r="4" /><path d="m10 10 3.5 3.5" /></>,
+  run: <path d="M5 3.5v9l7-4.5z" />,
+  edit: <path d="M3 13l.6-2.8L10.8 3 13 5.2 5.8 12.4z" />,
+  external: <><path d="M9 3h4v4M13 3 7.5 8.5" /><path d="M11 9.5V13H3V5h3.5" /></>,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof SHAPES;

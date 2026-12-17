@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
-import type { CodeStatusResponse } from "../../shared/api";
 import { getJson } from "../api";
-import { loadFlow, type FlowLoad } from "./data";
+import { NO_EXTRAS, openFlow, type FlowExtras, type FlowLoad, type FlowReader } from "./data";
 import { FlowCanvas } from "./FlowCanvas";
+import { FlowHeader } from "./FlowHeader";
 import { cardHeight, layoutFlow } from "./layout";
 import { buildFlowModel, repoNameOf, visibleFlow } from "./model";
+import { Timeline } from "./Timeline";
 
 export type State = { kind: "loading" } | FlowLoad;
 
@@ -15,21 +16,31 @@ export type Selection =
 
 const BASE_TITLE = "code-flow-viewer";
 
-/** R129, R130: reads one flow and shows its title and diagram; the header, timeline and panel come in later tasks. */
-export function FlowScreen({ flowId }: { flowId: number }) {
+/** Reads one flow and what comes after it (R130). `retrySessionView` reads the session view alone again. */
+function useFlow(flowId: number) {
   const [state, setState] = useState<State>({ kind: "loading" });
+  const [extras, setExtras] = useState<FlowExtras>(NO_EXTRAS);
   const [attempt, setAttempt] = useState(0);
-  const heading = useRef<HTMLHeadingElement>(null);
-  const main = useRef<HTMLElement>(null);
+  const reader = useRef<FlowReader>(null);
 
   useEffect(() => {
-    const abort = new AbortController();
     setState({ kind: "loading" });
-    void loadFlow(getJson, flowId, abort.signal).then((r) => {
-      if (!abort.signal.aborted) setState(r);
-    });
-    return () => abort.abort();
+    setExtras(NO_EXTRAS);
+    const opened = openFlow(getJson, flowId, { onLoad: setState, onExtras: (more) => setExtras((e) => ({ ...e, ...more })) });
+    reader.current = opened;
+    return () => opened.close();
   }, [flowId, attempt]);
+
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  const retrySessionView = useCallback(() => reader.current?.retrySessionView(), []);
+  return { state, extras, retry, retrySessionView };
+}
+
+/** R129, R130: reads one flow and shows its header, diagram and timeline; the panel comes in a later task. */
+export function FlowScreen({ flowId }: { flowId: number }) {
+  const { state, extras, retry } = useFlow(flowId);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const main = useRef<HTMLElement>(null);
 
   const title = state.kind === "ok" ? state.graph.flow.title : null;
   useEffect(() => {
@@ -41,23 +52,24 @@ export function FlowScreen({ flowId }: { flowId: number }) {
     };
   }, [title]);
 
-  const retry = useCallback(() => {
+  const onRetry = useCallback(() => {
     // The retry button disappears; keep keyboard focus on an element that stays.
     main.current?.focus();
-    setAttempt((n) => n + 1);
-  }, []);
+    retry();
+  }, [retry]);
 
-  return <FlowScreenView state={state} onRetry={retry} mainRef={main} headingRef={heading} />;
+  return <FlowScreenView state={state} extras={extras} onRetry={onRetry} mainRef={main} headingRef={heading} />;
 }
 
 export interface FlowScreenViewProps {
   state: State;
+  extras: FlowExtras;
   onRetry: () => void;
   mainRef?: Ref<HTMLElement>;
   headingRef?: Ref<HTMLHeadingElement>;
 }
 
-export function FlowScreenView({ state, onRetry, mainRef, headingRef }: FlowScreenViewProps) {
+export function FlowScreenView({ state, extras, onRetry, mainRef, headingRef }: FlowScreenViewProps) {
   return (
     <main className={state.kind === "ok" ? "flow-screen" : "page"} ref={mainRef} tabIndex={-1}>
       {state.kind === "loading" && <p role="status">흐름을 불러오는 중입니다.</p>}
@@ -74,41 +86,40 @@ export function FlowScreenView({ state, onRetry, mainRef, headingRef }: FlowScre
           <button type="button" onClick={onRetry}>다시 시도</button>
         </>
       )}
-      {state.kind === "ok" && (
-        <>
-          <h1 className="flow-title" ref={headingRef} tabIndex={-1}>{state.graph.flow.title}</h1>
-          {state.graph.flow.steps.length === 0 ? <p className="flow-empty">이 흐름에는 단계가 없습니다.</p> : <Diagram load={state} />}
-        </>
-      )}
+      {state.kind === "ok" && <LoadedFlow load={state} extras={extras} headingRef={headingRef} />}
     </main>
   );
 }
 
-/** The diagram with what is selected and opened in it. */
-function Diagram({ load: { graph, run, codeStatus } }: { load: Extract<FlowLoad, { kind: "ok" }> }) {
-  const [status, setStatus] = useState<CodeStatusResponse | null>(null);
+/** A flow on the screen, with what is selected, opened and shown in it. */
+function LoadedFlow({ load: { graph, run }, extras, headingRef }: { load: Extract<FlowLoad, { kind: "ok" }>; extras: FlowExtras; headingRef?: Ref<HTMLHeadingElement> }) {
   const [selection, setSelection] = useState<Selection | null>(null);
   const [openGroups, setOpenGroups] = useState<ReadonlySet<number>>(new Set());
+  const [showOther, setShowOther] = useState(false);
+  const [showDetached, setShowDetached] = useState(false);
+  const [legendOpen, setLegendOpen] = useState(false);
 
-  // R130: the cards are drawn without the chips of changed code first and get them when the answer comes.
+  // R164: the one place that listens for Esc, which closes one thing at a time: the legend first.
   useEffect(() => {
-    let gone = false;
-    void codeStatus.then((r) => {
-      if (!gone && r.kind === "ok") setStatus(r.value);
-    });
-    return () => {
-      gone = true;
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (e.key === "Escape" && legendOpen) setLegendOpen(false);
     };
-  }, [codeStatus]);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [legendOpen]);
 
+  const { flow } = graph;
+  // R130: the cards are drawn without the chips of changed code first and get them when the answer comes.
+  const codeStatus = extras.codeStatus?.kind === "ok" ? extras.codeStatus.value : null;
+  const sessionView = extras.sessionView?.kind === "ok" ? extras.sessionView.value : null;
   const repoName = useMemo(() => repoNameOf(run), [run]);
-  const model = useMemo(() => buildFlowModel(graph.flow, status), [graph.flow, status]);
+  const model = useMemo(() => buildFlowModel(flow, codeStatus), [flow, codeStatus]);
   // R169: a selection must not lay the flow out again.
   const layout = useMemo(() => {
-    const { cards, wires } = visibleFlow(model, { showOther: false, showDetached: false });
+    const { cards, wires } = visibleFlow(model, { showOther, showDetached });
     const boxes = cards.map((c) => ({ id: c.id, lane: c.lane, scope: c.scope, height: cardHeight(c.children.length, openGroups.has(c.id)) }));
     return layoutFlow(model.lanes, boxes, wires);
-  }, [model, openGroups]);
+  }, [model, openGroups, showOther, showDetached]);
 
   const toggleGroup = useCallback((id: number) => {
     setOpenGroups((open) => {
@@ -119,15 +130,44 @@ function Diagram({ load: { graph, run, codeStatus } }: { load: Extract<FlowLoad,
   }, []);
 
   return (
-    <FlowCanvas
-      flow={graph.flow}
-      model={model}
-      layout={layout}
-      selection={selection}
-      openGroups={openGroups}
-      repoName={repoName}
-      onSelect={setSelection}
-      onToggleGroup={toggleGroup}
-    />
+    <>
+      <FlowHeader
+        flow={flow}
+        run={run}
+        model={model}
+        codeStatus={extras.codeStatus}
+        latestFlows={extras.latest}
+        showOther={showOther}
+        showDetached={showDetached}
+        onShowOther={setShowOther}
+        onShowDetached={setShowDetached}
+        legendOpen={legendOpen}
+        onLegendOpen={setLegendOpen}
+        headingRef={headingRef}
+      />
+      {flow.steps.length === 0 ? (
+        <p className="flow-empty">이 흐름에는 단계가 없습니다.</p>
+      ) : (
+        <FlowCanvas
+          flow={flow}
+          model={model}
+          layout={layout}
+          selection={selection}
+          openGroups={openGroups}
+          repoName={repoName}
+          onSelect={setSelection}
+          onToggleGroup={toggleGroup}
+        />
+      )}
+      <Timeline
+        flow={flow}
+        items={model.timeline}
+        details={sessionView?.activities ?? null}
+        otherActivities={sessionView?.otherActivities ?? 0}
+        unmappedEdits={sessionView?.unmappedEdits ?? 0}
+        selection={selection}
+        onSelect={setSelection}
+      />
+    </>
   );
 }
