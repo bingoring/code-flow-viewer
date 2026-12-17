@@ -27,7 +27,7 @@ function kid(id: number, groupStepId: number, confirmed = true): FlowGraphStep {
 }
 function link(from: number, to: number, confirmed = true, kind: FlowGraphLink["kind"] = "call"): FlowGraphLink {
   return {
-    fromStepId: from, toStepId: to, kind, evidence: null, linkKey: null,
+    fromStepId: from, toStepId: to, kind, evidence: null, claimed: null, linkKey: null,
     verdict: confirmed ? ok : bad("not_in_registration"),
   };
 }

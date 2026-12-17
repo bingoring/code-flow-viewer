@@ -352,6 +352,8 @@ export interface FlowGraphLink {
   toStepId: number;
   kind: LinkKind;
   evidence: { repoKey: string; path: string; line: number } | null;
+  /** Where the analyzer said the evidence is, whatever the verdict. null: no evidence given, a kind that uses none, a path outside the copies, or a run from before migration 5. */
+  claimed: { repoKey: string; path: string; line: number } | null;
   linkKey: LinkKey | null;
   verdict: Verdict;
 }

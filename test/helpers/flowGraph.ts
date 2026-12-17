@@ -50,9 +50,9 @@ export function child(id: number, groupStepId: number, order: number, repoKey = 
   return { ...step(id, repoKey, o), child: { groupStepId, order } };
 }
 
-/** A link: confirmed without a reason. */
-export function link(fromStepId: number, toStepId: number, reason?: ReasonCode | null, kind: LinkKind = "call"): FlowGraphLink {
-  return { fromStepId, toStepId, kind, evidence: null, linkKey: null, verdict: verdict(reason) };
+/** A link: confirmed without a reason. `claimed` is the place the analyzer gave as evidence. */
+export function link(fromStepId: number, toStepId: number, reason?: ReasonCode | null, kind: LinkKind = "call", claimed: FlowGraphLink["claimed"] = null): FlowGraphLink {
+  return { fromStepId, toStepId, kind, evidence: null, claimed, linkKey: null, verdict: verdict(reason) };
 }
 
 export function entry(stepId: number, role: FlowGraphEntry["role"]): FlowGraphEntry {

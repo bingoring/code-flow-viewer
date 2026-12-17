@@ -5,7 +5,7 @@ import type { CodeReader } from "./codeReader";
 import { GAP, leadingLiteral, receiverOf, skipBlockGap, skipGap } from "./codeText";
 import { allIn, closesStatement } from "./nodes";
 import { stripDot } from "./sanitize";
-import type { VerifiedNode } from "./types";
+import type { VerifiedLink, VerifiedNode } from "./types";
 
 // R117, R118: judges one claimed link between two verified nodes against the real code copy.
 
@@ -303,4 +303,13 @@ export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: Verifi
   // 7. receiving side: its strings were searched when its place was confirmed, and step 3 compared them with the key.
   if (row === "boundary" && (!to.verdict.confirmed || startsInside(to, from))) return fail("not_in_registration", evidence);
   return confirmed(evidence);
+}
+
+/** R172: the place the analyzer gave as evidence, whatever the verdict. null for a link without evidence, a kind that ignores it (as in verifyLink) and a path that failed R108. */
+export function claimedEvidence(link: LinkClaim, to: VerifiedNode, pathIssues: Set<string>): VerifiedLink["claimed"] {
+  if (link.kind === "contain" || (link.kind === "register" && HANDLER_KINDS.includes(to.kind))) return null;
+  const claim = link.evidence[0];
+  if (claim === undefined) return null;
+  const path = stripDot(claim.path);
+  return pathIssues.has(`${claim.repo}\0${path}`) ? null : { repoKey: claim.repo, path, line: claim.line };
 }

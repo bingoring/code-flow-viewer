@@ -26,6 +26,8 @@ export interface VerifiedLink {
   kind: LinkKind;
   evidence: { repoKey: string; path: string; line: number } | null;
   claimedLine: number | null;
+  /** R172: where the analyzer said the evidence is, whatever the verdict. null: no evidence given, a kind that uses none, or a path outside the copies. */
+  claimed: { repoKey: string; path: string; line: number } | null;
   linkKey: LinkKey | null;
   verdict: Verdict;
 }

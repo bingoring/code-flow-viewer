@@ -159,8 +159,8 @@ describe("flow reading routes", () => {
     const run: VerifiedRun = {
       nodes: [node("src/route.ts", { kind: "endpoint", registrationEnd: 2 }), node("src/svc.ts"), node("src/boom.ts")],
       links: [
-        { fromKey: "src/route.ts", toKey: "src/svc.ts", kind: "call", evidence: { repoKey: "shop", path: "src/route.ts", line: 2 }, claimedLine: 2, linkKey: null, verdict: OK },
-        { fromKey: "src/svc.ts", toKey: "src/boom.ts", kind: "call", evidence: null, claimedLine: null, linkKey: null, verdict: { confirmed: false, reason: "no_evidence" } },
+        { fromKey: "src/route.ts", toKey: "src/svc.ts", kind: "call", evidence: { repoKey: "shop", path: "src/route.ts", line: 2 }, claimedLine: 2, claimed: { repoKey: "shop", path: "src/route.ts", line: 2 }, linkKey: null, verdict: OK },
+        { fromKey: "src/svc.ts", toKey: "src/boom.ts", kind: "call", evidence: null, claimedLine: null, claimed: null, linkKey: null, verdict: { confirmed: false, reason: "no_evidence" } },
       ],
       flows: [{
         index: 0, title: "흐름 A", sessionTaskIndex: 1,
@@ -193,7 +193,7 @@ describe("flow reading routes", () => {
     expect(byRef("s3").isError).toBe(true);
     expect(byRef("s3").node.verdict).toEqual({ confirmed: true });
     expect(JSON.stringify(flow)).toContain("상태 원인");
-    expect(flow.links).toHaveLength(2);
+    expect(flow.links.map((l: { claimed: unknown }) => l.claimed)).toEqual([{ repoKey: "shop", path: "src/route.ts", line: 2 }, null]);
     expect(verdicts.scope).toBe("main");
     expect(verdicts.countedSteps).toBeGreaterThan(0);
     expect(typeof verdicts.stepVerdicts[byRef("s2").id]).toBe("boolean");

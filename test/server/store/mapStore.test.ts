@@ -60,9 +60,9 @@ function richRun(): VerifiedRun {
       node("boom", { path: "src/boom.ts" }),
     ],
     links: [
-      { fromKey: "route", toKey: "svc", kind: "call", evidence: { repoKey: "shop", path: "src/route.ts", line: 2 }, claimedLine: 2, linkKey: { type: "http", value: "GET /x" }, verdict: OK },
-      { fromKey: "route", toKey: "child", kind: "register", evidence: null, claimedLine: null, linkKey: null, verdict: { confirmed: false, reason: "no_evidence" } },
-      { fromKey: "svc", toKey: "boom", kind: "call", evidence: { repoKey: "shop", path: "src/svc.ts", line: 5 }, claimedLine: 6, linkKey: null, verdict: OK },
+      { fromKey: "route", toKey: "svc", kind: "call", evidence: { repoKey: "shop", path: "src/route.ts", line: 2 }, claimedLine: 2, claimed: { repoKey: "shop", path: "src/route.ts", line: 2 }, linkKey: { type: "http", value: "GET /x" }, verdict: OK },
+      { fromKey: "route", toKey: "child", kind: "register", evidence: null, claimedLine: null, claimed: null, linkKey: null, verdict: { confirmed: false, reason: "no_evidence" } },
+      { fromKey: "svc", toKey: "boom", kind: "call", evidence: { repoKey: "shop", path: "src/svc.ts", line: 5 }, claimedLine: 6, claimed: { repoKey: "shop", path: "src/svc.ts", line: 6 }, linkKey: null, verdict: OK },
     ],
     flows: [
       {
@@ -141,7 +141,7 @@ describe("migration 4", () => {
     const ws = insertWorkspace(old, { root: "/w", name: "w", registeredAt: "t" });
     addRun(old, ws, "old");
     old.prepare("UPDATE analysis_runs SET status = 'completed', output_json = '{}' WHERE id = 'old'").run(); // the 2-3 way, before the verified column exists
-    expect(migrate(old)).toBe(4);
+    expect(migrate(old)).toBe(5);
     expect(getAnalysisRun(old, "old")).toMatchObject({ status: "completed", verified: false });
     for (const t of MAP_TABLES) expect(count(old, t)).toBe(0);
   });
@@ -153,6 +153,26 @@ describe("migration 4", () => {
     expect(count(db, "flows")).toBe(1);
     db.prepare("DELETE FROM workspaces WHERE id = ?").run(workspaceId);
     for (const t of [...MAP_TABLES, "analysis_runs"]) expect(count(db, t)).toBe(0);
+  });
+});
+
+describe("migration 5", () => {
+  it("R172: a link stored before migration 5 reads claimed null, and the rest of the link is unchanged", () => {
+    const old = s.db(openDatabase(join(s.dir("cfv-map-"), "cfv.db")));
+    migrate(old, MIGRATIONS.filter((m) => m.version <= 4));
+    const ws = insertWorkspace(old, { root: "/w", name: "w", registeredAt: "t" });
+    addRun(old, ws, "old");
+    // Rows as version 4 wrote them: saveVerifiedRun already needs the new column.
+    old.exec(`INSERT INTO map_nodes VALUES (1, ${ws}, 'a', 'shop', 'function', 'src/a.ts#a', 'a', 'old', 'old'), (2, ${ws}, 'b', 'shop', 'function', 'src/b.ts#b', 'b', 'old', 'old');
+INSERT INTO node_observations VALUES (1, 'old', 'shop', 'src/a.ts', 1, 9, NULL, '[]', '[]', 'confirmed', NULL), (2, 'old', 'shop', 'src/b.ts', 1, 9, NULL, '[]', '[]', 'confirmed', NULL);
+INSERT INTO map_links VALUES (1, ${ws}, 1, 2, 'call');
+INSERT INTO link_observations (link_id, run_id, evidence_json, claimed_line, link_key_json, verdict, reason) VALUES (1, 'old', NULL, 7, NULL, 'unconfirmed', 'string_missing');
+INSERT INTO flows VALUES (1, ${ws}, 'old', '${SESSION}', 0, 'f', NULL, 'latest');
+INSERT INTO flow_steps (id, flow_id, ref, node_id) VALUES (1, 1, 's1', 1), (2, 1, 's2', 2);
+INSERT INTO flow_links VALUES (1, 1, 2, 1)`);
+    expect(migrate(old)).toBe(5);
+    expect(loadFlowGraph(old, 1)!.links).toEqual([{ fromStepId: 1, toStepId: 2, kind: "call", evidence: null, claimed: null, linkKey: null, verdict: { confirmed: false, reason: "string_missing" } }]);
+    expect(old.prepare("SELECT claimed_line, claimed_json FROM link_observations").all()).toEqual([{ claimed_line: 7, claimed_json: null }]);
   });
 });
 
@@ -235,7 +255,7 @@ describe("saveVerifiedRun", () => {
     const { db, workspaceId } = setup();
     addRun(db, workspaceId, "r1");
     const run = simpleRun(1, [node("a"), node("b")]);
-    const l = { fromKey: "a", toKey: "b", kind: "call" as const, evidence: null, claimedLine: null, linkKey: null, verdict: OK };
+    const l = { fromKey: "a", toKey: "b", kind: "call" as const, evidence: null, claimedLine: null, claimed: null, linkKey: null, verdict: OK };
     run.links = [l, { ...l, claimedLine: 9 }];
     save(db, workspaceId, "r1", run);
     expect(count(db, "map_links")).toBe(1);
@@ -257,7 +277,7 @@ describe("saveVerifiedRun", () => {
     const { db, workspaceId } = setup();
     const run = () => {
       const r = simpleRun(1, [node("a"), node("b")]);
-      r.links = [{ fromKey: "a", toKey: "b", kind: "call", evidence: null, claimedLine: null, linkKey: null, verdict: OK }];
+      r.links = [{ fromKey: "a", toKey: "b", kind: "call", evidence: null, claimedLine: null, claimed: null, linkKey: null, verdict: OK }];
       return r;
     };
     addRun(db, workspaceId, "r1");
@@ -330,9 +350,9 @@ describe("loadFlowGraph", () => {
     expect(g.steps.map((st) => [st.ref, st.sessionSeen])).toEqual([["s1", false], ["g", false], ["c1", false], ["s2", true], ["s3", false]]);
     // links in order
     expect(g.links).toEqual([
-      { fromStepId: id("s1"), toStepId: id("s2"), kind: "call", evidence: { repoKey: "shop", path: "src/route.ts", line: 2 }, linkKey: { type: "http", value: "GET /x" }, verdict: OK },
-      { fromStepId: id("s1"), toStepId: id("c1"), kind: "register", evidence: null, linkKey: null, verdict: { confirmed: false, reason: "no_evidence" } },
-      { fromStepId: id("s2"), toStepId: id("s3"), kind: "call", evidence: { repoKey: "shop", path: "src/svc.ts", line: 5 }, linkKey: null, verdict: OK },
+      { fromStepId: id("s1"), toStepId: id("s2"), kind: "call", evidence: { repoKey: "shop", path: "src/route.ts", line: 2 }, claimed: { repoKey: "shop", path: "src/route.ts", line: 2 }, linkKey: { type: "http", value: "GET /x" }, verdict: OK },
+      { fromStepId: id("s1"), toStepId: id("c1"), kind: "register", evidence: null, claimed: null, linkKey: null, verdict: { confirmed: false, reason: "no_evidence" } },
+      { fromStepId: id("s2"), toStepId: id("s3"), kind: "call", evidence: { repoKey: "shop", path: "src/svc.ts", line: 5 }, claimed: { repoKey: "shop", path: "src/svc.ts", line: 6 }, linkKey: null, verdict: OK },
     ]);
     // entries
     expect(g.entries).toEqual([
@@ -356,6 +376,23 @@ describe("loadFlowGraph", () => {
       { seq: 2, kind: "edit", summary: "고침", stepId: id("s1"), verdict: "guess" },
       { seq: 3, kind: "run", summary: "실행", stepId: null, verdict: null },
     ]);
+  });
+
+  it("R172: the claimed place of an unconfirmed link is read back, from the flow's own run", () => {
+    const { db, workspaceId } = setup();
+    const mk = (path: string, line: number) => {
+      const r = simpleRun(1, [node("a"), node("b")]);
+      r.links = [{ fromKey: "a", toKey: "b", kind: "call", evidence: null, claimedLine: line, claimed: { repoKey: "shop", path, line }, linkKey: null, verdict: { confirmed: false, reason: "evidence_outside_from" } }];
+      r.flows[0]!.links = [{ fromRef: "s0", toRef: "s1", linkIdx: 0 }];
+      return r;
+    };
+    addRun(db, workspaceId, "r1");
+    save(db, workspaceId, "r1", mk("src/other.ts", 40));
+    addRun(db, workspaceId, "r2");
+    save(db, workspaceId, "r2", mk("src/a.ts", 3));
+    const claimedOf = (runId: string) => loadFlowGraph(db, listFlowsByRun(db, runId)[0]!.id)!.links.map((l) => [l.evidence, l.claimed]);
+    expect(claimedOf("r1")).toEqual([[null, { repoKey: "shop", path: "src/other.ts", line: 40 }]]);
+    expect(claimedOf("r2")).toEqual([[null, { repoKey: "shop", path: "src/a.ts", line: 3 }]]);
   });
 
   it("R125: a flow without a debug path reads debug null; an unknown id reads null", () => {
@@ -387,7 +424,7 @@ describe("loadFlowGraph", () => {
     const { db, workspaceId } = setup();
     const mk = (verdict: VerifiedRun["links"][number]["verdict"], line: number) => {
       const r = simpleRun(1, [node("a"), node("b")]);
-      r.links = [{ fromKey: "a", toKey: "b", kind: "call", evidence: { repoKey: "shop", path: "src/a.ts", line }, claimedLine: line, linkKey: null, verdict }];
+      r.links = [{ fromKey: "a", toKey: "b", kind: "call", evidence: { repoKey: "shop", path: "src/a.ts", line }, claimedLine: line, claimed: { repoKey: "shop", path: "src/a.ts", line }, linkKey: null, verdict }];
       r.flows[0]!.links = [{ fromRef: "s0", toRef: "s1", linkIdx: 0 }];
       return r;
     };
@@ -404,7 +441,7 @@ describe("loadFlowGraph", () => {
     const countQueries = (n: number) => {
       const nodes = Array.from({ length: n }, (_, i) => node(`n${n}_${i}`));
       const run = simpleRun(1, nodes);
-      run.links = nodes.slice(1).map((nd, i) => ({ fromKey: nodes[i]!.key, toKey: nd.key, kind: "call" as const, evidence: null, claimedLine: null, linkKey: null, verdict: OK }));
+      run.links = nodes.slice(1).map((nd, i) => ({ fromKey: nodes[i]!.key, toKey: nd.key, kind: "call" as const, evidence: null, claimedLine: null, claimed: null, linkKey: null, verdict: OK }));
       run.flows[0]!.links = run.links.map((_, i) => ({ fromRef: `s${i}`, toRef: `s${i + 1}`, linkIdx: i }));
       const rid = `c${n}`;
       addRun(db, workspaceId, rid, `${rid}-session`);
@@ -432,7 +469,7 @@ describe("sharing", () => {
     const { db, workspaceId } = setup();
     addRun(db, workspaceId, "r1");
     const run = simpleRun(0, [node("a"), node("b")]);
-    run.links = [{ fromKey: "a", toKey: "b", kind: "call", evidence: null, claimedLine: null, linkKey: null, verdict: OK }];
+    run.links = [{ fromKey: "a", toKey: "b", kind: "call", evidence: null, claimedLine: null, claimed: null, linkKey: null, verdict: OK }];
     const step = (ref: string, nodeKey: string) => ({ ref, nodeKey, group: null, child: null, isError: false });
     run.flows = [
       {
@@ -465,7 +502,7 @@ describe("loadFlowGraph missing observations", () => {
     const { db, workspaceId } = setup();
     addRun(db, workspaceId, "r1");
     const run = simpleRun(1, [node("a"), node("b")]);
-    run.links = [{ fromKey: "a", toKey: "b", kind: "call", evidence: null, claimedLine: null, linkKey: null, verdict: OK }];
+    run.links = [{ fromKey: "a", toKey: "b", kind: "call", evidence: null, claimedLine: null, claimed: null, linkKey: null, verdict: OK }];
     run.flows[0]!.links = [{ fromRef: "s0", toRef: "s1", linkIdx: 0 }];
     save(db, workspaceId, "r1", run);
     const id = listFlowsByRun(db, "r1")[0]!.id;

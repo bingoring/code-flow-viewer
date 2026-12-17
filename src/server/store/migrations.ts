@@ -176,4 +176,9 @@ CREATE INDEX debug_causes_by_step ON debug_causes (step_id);
 CREATE INDEX activity_mappings_by_step ON activity_mappings (step_id);
 ALTER TABLE analysis_runs ADD COLUMN verified INTEGER NOT NULL DEFAULT 0;`,
   },
+  {
+    version: 5,
+    name: "link_claims",
+    sql: `ALTER TABLE link_observations ADD COLUMN claimed_json TEXT`,
+  },
 ];
