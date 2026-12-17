@@ -60,16 +60,17 @@ export function runGitWrite(
 
 /**
  * R138: the bytes of the blob with this hash, or null when the repo at cwd does not give them for any reason.
- * In a partial clone a missing blob is not fetched: GIT_NO_LAZY_FETCH stops git from trying, and protocol.allow=never
- * stops the transport of a git that does not know that variable. git may answer a replaced object with other bytes, so
- * the caller checks the hash.
+ * In a partial clone a missing blob is not fetched: GIT_NO_LAZY_FETCH stops git from trying. For a git that does not know
+ * that variable, the empty GIT_ALLOW_PROTOCOL stops every transport; protocol.allow=never alone gives way to a
+ * protocol.<name>.allow in the settings of the repo or the user.
+ * git may answer a replaced object with other bytes, so the caller checks the hash.
  */
 export async function readGitBlob(cwd: string, sha1: string, opts: { env: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<Buffer | null> {
   if (!/^[0-9a-f]{40}$/i.test(sha1)) return null;
   const r = await execGit(
     ["-c", "protocol.allow=never", "--no-optional-locks", "-C", cwd, "cat-file", "blob", sha1],
     { ...opts, maxBuffer: MAX_BLOB_BYTES },
-    { GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1" },
+    { GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" },
   );
   return r.ok ? r.stdout : null;
 }

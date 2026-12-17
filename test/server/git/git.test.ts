@@ -98,12 +98,12 @@ describe("readGitBlob (R138)", () => {
     expect(existsSync(called)).toBe(true);
   });
 
-  it("R138: the command forbids every transport and the environment forbids fetching a missing object", async () => {
+  it("R138: the command and the environment forbid every transport and fetching a missing object, whatever the caller's environment says", async () => {
     t = makeTestHome();
-    fakeGit('echo "$@"\necho "$GIT_NO_LAZY_FETCH $GIT_OPTIONAL_LOCKS $GIT_TERMINAL_PROMPT $LC_ALL $FOO"');
+    fakeGit('echo "$@"\necho "$GIT_NO_LAZY_FETCH [${GIT_ALLOW_PROTOCOL-unset}] $GIT_OPTIONAL_LOCKS $GIT_TERMINAL_PROMPT $LC_ALL $FOO"');
     const sha1 = "0123456789abcdef0123456789abcdef01234567";
-    const out = await readGitBlob(t.home, sha1, { env: { ...t.env, GIT_NO_LAZY_FETCH: "0", FOO: "leak" } });
-    expect(out?.toString()).toBe(`-c protocol.allow=never --no-optional-locks -C ${t.home} cat-file blob ${sha1}\n1 0 0 C \n`);
+    const out = await readGitBlob(t.home, sha1, { env: { ...t.env, GIT_NO_LAZY_FETCH: "0", GIT_ALLOW_PROTOCOL: "file:https", FOO: "leak" } });
+    expect(out?.toString()).toBe(`-c protocol.allow=never --no-optional-locks -C ${t.home} cat-file blob ${sha1}\n1 [] 0 0 C \n`);
   });
 
   it("R138: a slow git, a missing git, a folder that is no repo and a folder that is gone are null", async () => {
@@ -129,11 +129,14 @@ describe("readGitBlob (R138)", () => {
       const clone = join(t.home, "clone");
       git(t.home, "clone", "-q", "--filter=blob:none", `file://${source}`, clone);
       // The question itself must not fetch either.
-      const has = (): boolean => spawnSync("git", ["-c", "protocol.allow=never", "cat-file", "-e", sha1], { cwd: clone, env: { ...t.env, GIT_NO_LAZY_FETCH: "1" } }).status === 0;
+      const has = (): boolean => spawnSync("git", ["cat-file", "-e", sha1], { cwd: clone, env: { ...t.env, GIT_ALLOW_PROTOCOL: "" } }).status === 0;
       return { clone, sha1, has };
     };
     /** A git that does not know GIT_NO_LAZY_FETCH, as older versions do not. */
-    const gitWithoutTheVariable = (): void => fakeGit('unset GIT_NO_LAZY_FETCH\nexec /usr/bin/git "$@"');
+    const gitWithoutTheVariable = (): void => {
+      const real = execFileSync("/bin/sh", ["-c", "command -v git"], { env: t.env, encoding: "utf8" }).trim();
+      fakeGit(`unset GIT_NO_LAZY_FETCH\nexec "${real}" "$@"`);
+    };
 
     it("R138: a missing object is null and is not fetched, also for a caller without GIT_NO_LAZY_FETCH", async () => {
       const x = partialClone();
@@ -159,6 +162,16 @@ describe("readGitBlob (R138)", () => {
       git(x.clone, "config", "protocol.file.allow", "always"); // stronger than protocol.allow
       expect(await readGitBlob(x.clone, x.sha1, { env: t.env })).toBeNull();
       expect(x.has()).toBe(false);
+    });
+
+    it("R138: a git that does not know GIT_NO_LAZY_FETCH does not fetch it in a clone whose own settings allow the transport", async () => {
+      const x = partialClone();
+      git(x.clone, "config", "protocol.file.allow", "always");
+      gitWithoutTheVariable();
+      expect(await readGitBlob(x.clone, x.sha1, { env: t.env })).toBeNull();
+      expect(x.has()).toBe(false);
+      expect(git(x.clone, "cat-file", "blob", x.sha1)).toBe("first version");
+      expect(x.has()).toBe(true);
     });
 
     it("R138: an object that the clone has is read", async () => {
