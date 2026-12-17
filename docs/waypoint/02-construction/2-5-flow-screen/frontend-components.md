@@ -73,7 +73,7 @@ App (src/web/App.tsx)
 ### Timeline
 - **props:** `flow`, `items`, `sessionView`(읽은 결과. 오기 전에는 `null`), `onRetrySessionView`, `selection`, `onSelect`. 실패하면 제목 옆에 R130의 문장과 「다시 시도」를 보인다.
 - `<ol>` 안에 버튼을 둔다. 가로로 스크롤하며 `overscroll-behavior-x: contain`이다. 오른쪽 끝의 항목이 잘려 보여 더 있음을 알린다.
-- 고른 단계에 대응한 항목은 동그라미를 채운다. 「추정」 항목은 골라도 점선 테두리를 유지하고 옅은 강조색으로 채운다. 묶음 카드를 고르면 하위 단계의 항목도 채운다. 종류, 시각, 「추정」, 「단계 없음」은 자르지 않는다. 한 줄에 들어가지 않는 항목만 두 줄이 된다. 시각은 `Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false })`로 적고, 날짜가 바뀌는 항목에는 날짜를 함께 적는다.
+- 고른 단계에 대응한 항목은 동그라미를 채운다. 「추정」 항목은 골라도 점선 테두리를 유지하고 옅은 강조색으로 채운다. 묶음 카드를 고르면 하위 단계의 항목도 채운다. 종류, 시각, 「추정」, 「단계 없음」은 자르지 않는다. 긴 단계 이름은 먼저 줄임표로 줄이고, 이름 자리가 2rem보다 좁아지거나 자를 수 없는 말이 들어가지 않는 항목만 두 줄이 된다. 시각은 `Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false })`로 적고, 날짜가 바뀌는 항목에는 날짜를 함께 적는다.
 
 ### DetailPanel
 - `<aside aria-labelledby>`이고 제목은 `<h2 tabindex="-1">`이다. 닫기 버튼의 이름은 「세부 닫기」다.
