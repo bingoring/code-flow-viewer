@@ -136,4 +136,59 @@ describe("R163: the view after the canvas got another size", () => {
     expect(viewAfterResize(look({ focusKey: "card:13" }), { width: 0, height: 0 })).toBeNull();
     expect(viewAfterResize(look({ selection: { kind: "activity", seq: 1 } }), small)).toBeNull();
   });
+
+  describe("R163: an activity is selected, which is not on the diagram", () => {
+    const activity = { kind: "activity", seq: 1 } as const;
+    const low = { width: 520, height: 228 };
+    const card = (scene: typeof closed, id: number) => scene.layout.boxes.get(id)!;
+    /** A view that has the top left corner of the canvas at this point of the flow. */
+    const from = (x: number, y: number) => ({ x: -x, y: -y, zoom: 1 });
+    /** Below every card. */
+    const nowhere = from(0, closed.layout.bounds.y + closed.layout.bounds.height + 1);
+
+    it("R163: without any card in view the error step comes in, by as much as it needs", () => {
+      const to = viewAfterResize(look({ selection: activity, now: nowhere }), low);
+      expect(to).toEqual(revealViewport(card(closed, 13), nowhere, low));
+      expect(to).not.toBeNull();
+    });
+
+    it("R163: the error step of an opened group is its line", () => {
+      const steps = [step(1), group(2, 1), ...Array.from({ length: 12 }, (_, i) => child(3 + i, 2, i, "r", { error: i === 11 }))];
+      const scene = sceneOf(buildFlowModel(flowGraph({ steps, links: [], entries: [entry(1, "main")] }), null), [2]);
+      const away = from(0, 5000);
+      expect(viewAfterResize(look({ scene, selection: activity, now: away }), low)).toEqual(revealViewport(childBox(card(scene, 2), 11), away, low));
+    });
+
+    it("R163: without an error step the first card comes in", () => {
+      const flow = flowGraph({ steps: [step(1), step(2), step(3)], links: [link(1, 2), link(2, 3)], entries: [entry(1, "main")] });
+      const scene = sceneOf(buildFlowModel(flow, null));
+      const away = from(5000, 0);
+      expect(viewAfterResize(look({ scene, selection: activity, now: away }), low)).toEqual(revealViewport(card(scene, 1), away, low));
+    });
+
+    it("R163: one card in view is enough to move nothing, even a corner of it, at every edge", () => {
+      const last = card(closed, 13);
+      const first = card(closed, 1);
+      const corners = [
+        from(last.x + last.width - 1, last.y + last.height - 1),
+        from(first.x + 1 - low.width, first.y + 1 - low.height),
+      ];
+      for (const now of corners) expect(viewAfterResize(look({ selection: activity, now }), low)).toBeNull();
+      // A step further and it is gone. No other card is near these two corners.
+      const beyond = [from(last.x + last.width, last.y + last.height - 1), from(first.x - low.width, first.y + 1 - low.height)];
+      for (const now of beyond) expect(viewAfterResize(look({ selection: activity, now }), low)).toEqual(revealViewport(last, now, low));
+    });
+
+    it("R163: the zoom counts", () => {
+      // Right of the canvas at 100%, inside it at 50%.
+      const first = card(closed, 1);
+      const at = (zoom: number) => ({ x: 600 - first.x, y: -first.y * zoom, zoom });
+      expect(viewAfterResize(look({ selection: activity, now: at(1) }), low)).not.toBeNull();
+      expect(viewAfterResize(look({ selection: activity, now: { ...at(0.5), x: 500 - first.x * 0.5 } }), low)).toBeNull();
+    });
+
+    it("R163: with nothing selected the view stays where the user has moved it", () => {
+      expect(viewAfterResize(look({ now: nowhere }), low)).toBeNull();
+    });
+  });
 });

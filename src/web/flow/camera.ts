@@ -60,3 +60,10 @@ export function revealViewport(box: Rect, viewport: Viewport, size: Size): Viewp
   const dy = shiftOf(box.y * zoom + y, (box.y + box.height) * zoom + y, MARGIN, size.height - MARGIN);
   return dx === 0 && dy === 0 ? null : { x: x + dx, y: y + dy, zoom };
 }
+
+/** R163: whether any part of `box` is on the canvas. */
+export function isInView(box: Rect, { x, y, zoom }: Viewport, size: Size): boolean {
+  const left = box.x * zoom + x;
+  const top = box.y * zoom + y;
+  return left < size.width && left + box.width * zoom > 0 && top < size.height && top + box.height * zoom > 0;
+}

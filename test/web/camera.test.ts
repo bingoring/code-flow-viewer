@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { MARGIN, MARGIN_RIGHT, revealViewport, startViewport, type Size, type Viewport } from "../../src/web/flow/camera";
+import { isInView, MARGIN, MARGIN_RIGHT, revealViewport, startViewport, type Size, type Viewport } from "../../src/web/flow/camera";
 import { cardHeight, layoutFlow, type Box, type LayoutCard, type LayoutWire } from "../../src/web/flow/layout";
 import { buildFlowModel } from "../../src/web/flow/model";
 import { shopGraph } from "../helpers/flowGraph";
@@ -172,5 +172,21 @@ describe("R163: bringing a box into view", () => {
   it("R163: a box wider or taller than the room is aligned to the left or top margin", () => {
     expect(revealViewport(box(10, 10, 400, 50), view, size)).toEqual({ ...view, x: MARGIN - 10 * 2 });
     expect(revealViewport(box(10, 10, 100, 400), view, size)).toEqual({ ...view, y: MARGIN - 10 * 2 });
+  });
+});
+
+describe("R163: whether a card is in view", () => {
+  // At 50% it is 100 by 40 on a canvas of 400 by 300.
+  const box = { x: 1000, y: 600, width: 200, height: 80 };
+  const at = (left: number, top: number) => isInView(box, { x: left - 500, y: top - 300, zoom: 0.5 }, { width: 400, height: 300 });
+
+  it.each([
+    ["left", [-99, 100], [-100, 100]],
+    ["right", [399, 100], [400, 100]],
+    ["top", [100, -39], [100, -40]],
+    ["bottom", [100, 299], [100, 300]],
+  ] as const)("R163: at the %s edge one pixel of it is enough", (_edge, [inX, inY], [outX, outY]) => {
+    expect(at(inX, inY)).toBe(true);
+    expect(at(outX, outY)).toBe(false);
   });
 });

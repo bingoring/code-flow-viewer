@@ -1,7 +1,7 @@
 // Moves the view of the flow diagram (2-5 R163, R167). The numbers come from camera.ts; this decides when to move.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type RefObject } from "react";
 import { useReactFlow } from "@xyflow/react";
-import { revealViewport, startViewport, type Size, type Viewport } from "./camera";
+import { isInView, revealViewport, startViewport, type Size, type Viewport } from "./camera";
 import type { Selection } from "./FlowScreen";
 import { childBox, MARK_SIZE, markPoint, wireIdOf, type Box, type FlowLayout } from "./layout";
 import type { FlowModel } from "./model";
@@ -39,14 +39,20 @@ export function focusTarget(key: string): Selection {
   return key.startsWith("wire:") ? { kind: "wire", wireId: id } : { kind: "step", stepId: Number(id) };
 }
 
-/** R163: where a flow opens: the error step, or the first card without one, inside the margins. */
-export function firstView(scene: Scene, size: Size): Viewport {
+/** R163: what there is to see first: the error step, or the first card without one, with the card it is in. */
+function mainStep(scene: Scene): { card: Box; step: Rect } {
   const { model, layout } = scene;
   const drawn = model.cards.filter((c) => layout.boxes.has(c.id));
   const card = drawn.find((c) => c.error) ?? drawn[0]!;
-  const start = startViewport(layout.bounds, layout.boxes.get(card.id)!, size);
   const step = card.children.find((c) => c.error) ?? card;
-  return revealViewport(selectionBox({ kind: "step", stepId: step.id }, scene)!, start, size) ?? start;
+  return { card: layout.boxes.get(card.id)!, step: selectionBox({ kind: "step", stepId: step.id }, scene)! };
+}
+
+/** R163: where a flow opens: its main step inside the margins. */
+export function firstView(scene: Scene, size: Size): Viewport {
+  const { card, step } = mainStep(scene);
+  const start = startViewport(scene.layout.bounds, card, size);
+  return revealViewport(step, start, size) ?? start;
 }
 
 const isEmpty = (size: Size): boolean => size.width === 0 || size.height === 0;
@@ -74,13 +80,16 @@ export interface Look {
 
 /**
  * R163: the view after the canvas got the size `size`, or null to leave it. Until the user acts this is the first view
- * again; afterwards the focused element stays inside (WCAG 2.4.11), or without one what is selected.
+ * again; afterwards the focused element stays inside (WCAG 2.4.11), or without one what is selected. A selected activity
+ * is nowhere on the canvas: the main step stands for it when no card at all is left in view.
  */
 export function viewAfterResize({ scene, selection, focusKey, acted, now }: Look, size: Size): Viewport | null {
   if (isEmpty(size)) return null;
   if (now === null || !acted) return firstView(scene, size);
   const target = focusKey === null ? selection : focusTarget(focusKey);
-  const box = target && selectionBox(target, scene);
+  if (!target) return null;
+  const isCardInView = (): boolean => [...scene.layout.boxes.values()].some((b) => isInView(b, now, size));
+  const box = selectionBox(target, scene) ?? (isCardInView() ? null : mainStep(scene).step);
   return box && viewShowing([box], now, size);
 }
 
@@ -91,6 +100,9 @@ function focusedKey(canvas: HTMLElement): string | null {
   const el = document.activeElement;
   return el instanceof HTMLElement && canvas.contains(el) && el.matches(":focus-visible") ? (el.dataset.key ?? null) : null;
 }
+
+/** R167: what the keyboard does moves the view at once. */
+const isByKeyboard = (): boolean => document.activeElement?.matches(":focus-visible") ?? false;
 
 /**
  * R163. `start` is null until the canvas has a size; the diagram is drawn from then on, so its first frame is already in
@@ -122,7 +134,7 @@ export function useCamera(canvas: RefObject<HTMLDivElement | null>, scene: Scene
     last.current = { selection, box, layout, openGroups };
     const shown = model.cards.find((c) => layout.boxes.has(c.id) && !before.layout.boxes.has(c.id));
     if (selection !== before.selection || openGroups !== before.openGroups || shown) acted.current = true;
-    const byKeyboard = document.activeElement?.matches(":focus-visible") ?? false;
+    const byKeyboard = isByKeyboard();
     if (selection !== before.selection) reveal([box], byKeyboard);
     // The new cards move others: what is selected stays inside too if there is room.
     else if (shown) reveal([box, layout.boxes.get(shown.id)!], byKeyboard);
@@ -136,7 +148,7 @@ export function useCamera(canvas: RefObject<HTMLDivElement | null>, scene: Scene
       const now = start && flow.getViewport();
       const to = viewAfterResize({ scene, selection, focusKey, acted: acted.current, now }, sizeOf(canvas.current!));
       if (!to) return;
-      if (start) move(to, focusKey !== null || !acted.current);
+      if (start) move(to, isByKeyboard() || !acted.current);
       else setStart(to);
     };
   });
