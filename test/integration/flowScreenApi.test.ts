@@ -114,6 +114,15 @@ describe("the run helpers", () => {
     expect(web).toHaveLength(2);
     expect(web.filter((d) => existsSync(homeOf(d)))).toEqual([]);
   });
+
+  it("R171: an aborted start does not wait for the analysis, and leaves no server and no folder", async () => {
+    const cut = new AbortController();
+    let web = "";
+    const start = runShop({ signal: cut.signal, extend: ({ shop }) => { web = shop.web; cut.abort(); } });
+    await expect(start).rejects.toThrow("aborted");
+    await noServer();
+    expect(existsSync(homeOf(web))).toBe(false);
+  });
 });
 
 // Every state here is something a browser check of the screen looks for: a demo that loses one would let the check pass
@@ -136,9 +145,10 @@ describe("demo normal", () => {
     expect(nodes.filter((n) => n.values.includes(0))).toEqual([]);
   });
 
-  it("R152: the timeline has an activity on a child step, one guess, one that failed and one without a step", async () => {
+  it("R134, R152: the timeline has an activity on a child step, five on the error step, one guess, one that failed and one without a step; one more is not of this flow", async () => {
     const { activities } = run().graph.flow;
-    const failed = (await sessionView(run())).activities.filter((a) => a.result === "error").map((a) => a.seq);
+    const view = await sessionView(run());
+    const failed = view.activities.filter((a) => a.result === "error").map((a) => a.seq);
     expect(activities.map((a) => [a.seq, a.verdict, a.stepId === null ? null : run().graph.flow.steps.find((s) => s.id === a.stepId)!.ref])).toEqual([
       [1, null, null],
       [2, "match", "parse"],
@@ -147,9 +157,24 @@ describe("demo normal", () => {
       [5, "guess", "handler"],
       [6, "match", "charge"],
       [7, null, null],
+      // 8 is mapped to no flow: the numbers of the timeline are not the sequence numbers from here on.
+      [9, "match", "charge"],
+      [10, "match", "parse"],
+      [11, "match", "parse"],
+      [12, "match", "parse"],
     ]);
     expect(stepOf(run(), "requireUser").child).not.toBeNull();
     expect(failed).toEqual([6]);
+    expect([view.otherActivities, view.unmappedEdits]).toEqual([1, 0]);
+  });
+
+  it("R135, R160: a subagent made one activity, an edit of a step's file that has no diff", async () => {
+    const { activities, edits } = await sessionView(run());
+    expect(activities.filter((a) => a.actor.kind !== "main").map((a) => [a.seq, a.toolName, a.actor])).toEqual([[9, "Edit", { kind: "subagent", agentType: "general-purpose" }]]);
+    const { repoKey, path } = stepOf(run(), "charge").node;
+    expect(edits.filter((e) => e.noDiff !== null)).toEqual([
+      { index: 1, repoKey, path, activitySeqs: [9], hunks: null, omittedLines: 0, cutLines: false, noDiff: "unknown_content", shellMentionAfterLastEdit: false },
+    ]);
   });
 
   it("R157, R160: the error step's own cause is in the edit, and a second cause is on a step before it", async () => {
@@ -166,7 +191,7 @@ describe("demo normal", () => {
     expect(line.line).toBeGreaterThanOrEqual(handler.node.lineStart);
     expect(line.line).toBeLessThanOrEqual(handler.node.lineEnd);
     const { edits } = await sessionView(run());
-    expect(edits.map((e) => [e.path, e.shellMentionAfterLastEdit])).toEqual([["src/gateway-response.ts", false]]);
+    expect(edits.filter((e) => e.noDiff === null).map((e) => [e.path, e.shellMentionAfterLastEdit])).toEqual([["src/gateway-response.ts", false]]);
   });
 
   it("R151, R153: nothing else is wrong: the code is unchanged and requireAdmin is the only unconfirmed step", async () => {
@@ -251,7 +276,7 @@ describe("demo fallback", () => {
 describe("demo big", () => {
   const run = demo("big");
 
-  it("R169: 100 steps in three repos with at least four groups, all confirmed from one main entry", () => {
+  it("R169: 100 steps in three repos with at least four groups, all in the scope of one main entry", () => {
     const { flow, verdicts } = run().graph;
     expect(flow.codeBasis).toBe("session_copy");
     expect(flow.steps).toHaveLength(100);
@@ -259,8 +284,20 @@ describe("demo big", () => {
     const groups = flow.steps.filter((s) => s.group);
     expect(groups.length).toBeGreaterThanOrEqual(4);
     expect(groups.filter((g) => !flow.steps.some((s) => s.child?.groupStepId === g.id))).toEqual([]);
-    expect(flow.links.filter((l) => !l.verdict.confirmed)).toEqual([]);
-    expect([verdicts.scope, verdicts.countedSteps, verdicts.confirmedSteps]).toEqual(["main", 100 - groups.length, 100 - groups.length]);
+    expect([verdicts.scope, verdicts.countedSteps, verdicts.confirmedSteps]).toEqual(["main", 96, 88]);
+  });
+
+  it("R149, R169: eight links are unconfirmed, two in each repo and two between repos", () => {
+    const { flow } = run().graph;
+    const repoOf = new Map(flow.steps.map((s) => [s.id, s.node?.repoKey]));
+    const open = flow.links.filter((l) => !l.verdict.confirmed);
+    expect(open).toHaveLength(8);
+    const inside = open.filter((l) => repoOf.get(l.fromStepId) === repoOf.get(l.toStepId));
+    expect([...Map.groupBy(inside, (l) => repoOf.get(l.fromStepId)).values()].map((l) => l.length)).toEqual([2, 2, 2]);
+    expect(open.filter((l) => !inside.includes(l)).map((l) => l.linkKey?.type).sort()).toEqual(["action", "http"]);
+    // The unconfirmed steps are the ones these links lead to: every step itself is in its place.
+    expect(new Set(open.map((l) => l.toStepId)).size).toBe(8);
+    expect(flow.steps.filter((s) => s.node && !s.node.verdict.confirmed)).toEqual([]);
   });
 
   it("R152, R160: six reads and an edit match steps, and the error's cause is in the edit", async () => {

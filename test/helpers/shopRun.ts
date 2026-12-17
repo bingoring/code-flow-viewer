@@ -85,8 +85,10 @@ export async function runAnalysis(args: {
   batchActivities: BatchActivities;
   /** The built screen; left out, the server has none. */
   webDir?: string;
+  /** Aborting it ends the wait for an analysis, which is a failure like any other: nothing is left behind. */
+  signal?: AbortSignal;
 }): Promise<AnalysisRun> {
-  const { t, sessionId } = args;
+  const { t, sessionId, signal } = args;
   let server: RunningServer | null = null;
   const stop = async (): Promise<void> => {
     try {
@@ -126,7 +128,11 @@ export async function runAnalysis(args: {
       const started = await answer<StartAnalysisResponse>("POST", `/api/workspaces/${workspace.id}/analyses`, 202, { sessionId, confirm: true });
       const runId = started.analysis.id;
       const detail = async () => (await get<AnalysisDetailResponse>(`/api/analyses/${runId}`)).analysis;
-      if (!(await waitFor(async () => ["completed", "failed", "cancelled"].includes((await detail()).status), ANALYSIS_TIMEOUT_MS, 50))) {
+      const ended = async (): Promise<boolean> => {
+        signal?.throwIfAborted();
+        return ["completed", "failed", "cancelled"].includes((await detail()).status);
+      };
+      if (!(await waitFor(ended, ANALYSIS_TIMEOUT_MS, 50))) {
         throw new Error("the analysis did not finish in time");
       }
       const analysis = await detail();
@@ -278,6 +284,7 @@ export async function runShop(
     /** The session works in a worktree of the worker, where Claude Code puts them. Next to the repos, a worktree with a short path would become the repo's default copy. */
     worktree?: boolean;
     webDir?: string;
+    signal?: AbortSignal;
     /** Changes the parts. Activities added here need a time after the edit's (00:10:01): without one they come before the edit and take its number. */
     extend?: (parts: ShopParts) => void;
   } = {},
@@ -323,7 +330,7 @@ export async function runShop(
     opts.extend?.({ shop, session, flow, batch });
 
     const { sessionId } = session.write();
-    const run = await runAnalysis({ t, workspaceDir, sessionId, flows: [flow], batchActivities: batch, webDir: opts.webDir });
+    const run = await runAnalysis({ t, workspaceDir, sessionId, flows: [flow], batchActivities: batch, webDir: opts.webDir, signal: opts.signal });
     return { ...run, shop, causeBeforeLine };
   } catch (err) {
     t.cleanup();

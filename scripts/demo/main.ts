@@ -33,13 +33,13 @@ const VALUES: Record<string, [inputs: string[], outputs: string[]]> = {
 /** Times after the session's edit (00:10:01), so that the activities added here get the sequence numbers after its three. */
 const at = (minute: number) => ({ timestamp: `2026-01-01T00:${minute}:00.000Z`, resultTimestamp: `2026-01-01T00:${minute}:01.000Z` });
 
-/** Everything the screen can show of a flow that went well: values, every kind of timeline entry and a cause on another step. */
+/** Everything the screen can show of a flow that went well: values, every kind of timeline entry, an edit without a diff and a cause on another step. */
 function addDetails({ shop, session, flow, batch }: ShopParts): void {
   for (const step of flow.steps) {
     if (step.node) [step.node.inputs, step.node.outputs] = VALUES[step.ref]!;
   }
 
-  // None of these names gateway-response.ts: a shell command that does would make the edit before it uncertain (2-2 R72).
+  // No shell command here names an edited file after its edit: that would make the edit uncertain (2-2 R72).
   const auth = "src/middleware/auth.ts";
   session.toolUse("Read", { file_path: join(shop.api, auth) }, at(11)); // seq 4
   batch[4] = { kind: "read", targets: [{ repo: shop.api, path: auth }], summary: "로그인 확인 필터 읽기", mapping: [{ flow: 0, step: "requireUser" }] };
@@ -53,6 +53,28 @@ function addDetails({ shop, session, flow, batch }: ShopParts): void {
 
   session.toolUse("Bash", { command: "git diff --stat", description: "list the changed files" }, at(14)); // seq 7
   batch[7] = { kind: "run", targets: [], summary: "바뀐 파일 확인", mapping: [{ flow: 0, step: null }] };
+
+  session.toolUse("Bash", { command: "git log --oneline -5", description: "look at the last commits" }, at(15)); // seq 8: of no flow
+  batch[8] = { kind: "run", targets: [], summary: "최근 커밋 확인", mapping: [] };
+
+  // As in a real session, a subagent's edit has neither the original file nor a backup (2-2 R70), so there is no diff of it.
+  const fixedType = { old_string: "await res.json()", new_string: "(await res.json()) as { status: string }" };
+  const gatewayFile = join(shop.worker, gateway);
+  writeFileSync(gatewayFile, readFileSync(gatewayFile, "utf8").replace(fixedType.old_string, fixedType.new_string));
+  session.subagent("a1", { agentType: "general-purpose", description: "fix the gateway type" }).toolUse("Edit", { file_path: gatewayFile, ...fixedType }, at(16)); // seq 9
+  batch[9] = { kind: "edit", targets: [{ repo: shop.worker, path: gateway }], summary: "게이트웨이 응답 타입 맞추기", mapping: [{ flow: 0, step: "charge" }] };
+
+  // With its two, the error step has five: more than a card has room for.
+  const parser = "src/gateway-response.ts";
+  const looks: [tool: string, input: Record<string, unknown>, kind: string, summary: string][] = [
+    ["Read", { file_path: join(shop.worker, parser) }, "read", "고친 해석 함수 다시 읽기"],
+    ["Grep", { pattern: "APPROVED", path: join(shop.worker, parser) }, "search", "남은 대문자 비교 검색"],
+    ["Read", { file_path: join(shop.worker, parser), offset: 1, limit: 8 }, "read", "수정 결과 마지막 확인"],
+  ];
+  for (const [i, [tool, input, kind, summary]] of looks.entries()) {
+    session.toolUse(tool, input, at(17 + i)); // seq 10 to 12
+    batch[10 + i] = { kind, targets: [{ repo: shop.worker, path: parser }], summary, mapping: [{ flow: 0, step: "parse" }] };
+  }
 
   const payment = "src/actions/payment.ts";
   const line = lineOf(readFileSync(join(shop.worker, payment), "utf8"), "payment declined");
@@ -77,11 +99,18 @@ async function after<T extends AnalysisRun>(run: T, change: (run: T) => unknown)
   }
 }
 
-const START: Record<DemoName, (webDir?: string) => Promise<AnalysisRun>> = {
-  normal: (webDir) => runShop({ webDir, extend: addDetails }),
+interface StartOptions {
+  /** The built screen. Without it the server has none. */
+  webDir?: string;
+  /** Aborting it ends a start that is under way, as a failure. */
+  signal?: AbortSignal;
+}
 
-  gaps: async (webDir) =>
-    after(await runShop({ webDir, worktree: true, payBoundaryLine: (_send, last) => last, extend: addDetachedStep }), ({ shop }) => {
+const START: Record<DemoName, (opts: StartOptions) => Promise<AnalysisRun>> = {
+  normal: (opts) => runShop({ ...opts, extend: addDetails }),
+
+  gaps: async (opts) =>
+    after(await runShop({ ...opts, worktree: true, payBoundaryLine: (_send, last) => last, extend: addDetachedStep }), ({ shop }) => {
       const changed = join(shop.api, "src/orders/service.ts");
       writeFileSync(changed, readFileSync(changed, "utf8").replace("amount: 1000", "amount: 1200"));
       exampleGit(shop.api, ["commit", "-q", "-a", "-m", "raise the amount"]);
@@ -89,17 +118,17 @@ const START: Record<DemoName, (webDir?: string) => Promise<AnalysisRun>> = {
       rmSync(shop.worker, { recursive: true }); // the worktree the session worked in
     }),
 
-  fallback: async (webDir) => after(await runShop({ webDir, fix: false }), (run) => run.analyzeAgain()),
+  fallback: async (opts) => after(await runShop({ ...opts, fix: false }), (run) => run.analyzeAgain()),
 
-  big: (webDir) => runBig({ steps: 100, webDir }),
+  big: (opts) => runBig({ ...opts, steps: 100 }),
 };
 
-/** A server with the finished analysis of the demo; `flowId` of the run is the flow to open. Without webDir it has no screen. */
-export function startDemo(name: DemoName, webDir?: string): Promise<AnalysisRun> {
-  return START[name](webDir);
+/** A server with the finished analysis of the demo; `flowId` of the run is the flow to open. */
+export function startDemo(name: DemoName, opts: StartOptions = {}): Promise<AnalysisRun> {
+  return START[name](opts);
 }
 
-/** Runs a demo until Ctrl+C (or SIGTERM, SIGHUP). Returns the exit code. */
+/** Runs a demo until Ctrl+C (or SIGTERM, SIGHUP). During the start the first one waits for the start to finish, the second does not. Returns the exit code. */
 export async function main(argv: string[], webDir: string): Promise<number> {
   const name = DEMOS.find((d) => d === (argv[0] ?? "normal"));
   if (name === undefined || argv.length > 1) {
@@ -109,9 +138,11 @@ export async function main(argv: string[], webDir: string): Promise<number> {
 
   // Listened to before the first folder is made. The handlers stay: a second signal must not cut the cleanup short.
   let interrupted = false;
+  const start = new AbortController();
   const signal = new Promise<void>((resolve) => {
     for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
       process.on(sig, () => {
+        if (interrupted) start.abort();
         interrupted = true;
         resolve();
       });
@@ -119,7 +150,7 @@ export async function main(argv: string[], webDir: string): Promise<number> {
   });
 
   try {
-    const run = await startDemo(name, webDir);
+    const run = await startDemo(name, { webDir, signal: start.signal });
     try {
       if (!interrupted) {
         console.log(`데모 ${name}: ${run.graph.flow.title}`);

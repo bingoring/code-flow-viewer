@@ -27,4 +27,6 @@ await build({
 await buildWeb({ outDir: webDir });
 
 const { main } = await import(pathToFileURL(outfile).href);
-process.exitCode = await main(process.argv.slice(2), webDir);
+// Everything is stopped by now. Only the timer that would kill a stubborn claude is left when an analysis was cut short,
+// and it would keep the process alive for 3 seconds.
+process.exit(await main(process.argv.slice(2), webDir));

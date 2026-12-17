@@ -1,5 +1,5 @@
 // A flow of a chosen size over three small repos, to look at and to time a big flow (R169). The code is generated, so
-// every function, call and registration the flow names is really there and the verifier confirms all of it.
+// every function, call and registration the flow names is really there and the verifier confirms all of it but WRONG_EVIDENCE.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeGitRepo } from "./exampleRepos";
@@ -14,6 +14,21 @@ const FILTERS = ["Auth", "Limit", "Audit"];
 const FIXED_STEPS = 1 + TOPICS.length * (5 + FILTERS.length);
 /** Chains of functions: one in the api and one in the worker per topic. */
 const CHAINS = TOPICS.length * 2;
+
+/**
+ * Links that stay unconfirmed, because the analyzer names the first line of the file as their evidence: two inside each
+ * repo, one from the screen to the api and one from the api to the worker. A smaller flow lacks the functions of some.
+ */
+const WRONG_EVIDENCE = new Set([
+  "screen>refundRequest",
+  "screen>deliveryRequest",
+  "couponRequest>couponEndpoint",
+  "orderApi2>orderApi3",
+  "couponApi4>couponApi5",
+  "deliveryMessage>deliveryAction",
+  "orderWork4>orderWork5",
+  "refundWork2>refundWork3",
+]);
 
 const HEAD = "// Example only: read, never run.";
 const PAGE = "src/pages/desk.tsx";
@@ -155,6 +170,8 @@ function flowOf(topics: Topic[], code: Code, repos: Repos, beforeLine: number): 
     );
   }
 
+  for (const l of links) if (WRONG_EVIDENCE.has(`${l.from}>${l.to}`)) l.evidence[0]!.line = 1;
+
   const errorStep = topics[0]!.workFns.at(-1)!;
   steps.find((s) => s.ref === errorStep)!.isError = true;
   return {
@@ -172,7 +189,7 @@ function flowOf(topics: Topic[], code: Code, repos: Repos, beforeLine: number): 
 }
 
 /** Builds three repos, a session in the first one (six reads and an edit) and a flow of `steps` steps, groups included, and analyzes it. */
-export async function runBig(opts: { steps: number; webDir?: string }): Promise<AnalysisRun> {
+export async function runBig(opts: { steps: number; webDir?: string; signal?: AbortSignal }): Promise<AnalysisRun> {
   const topics = topicsOf(opts.steps);
   const code = codeOf(topics);
   const t = makeTestHome();
@@ -212,7 +229,7 @@ export async function runBig(opts: { steps: number; webDir?: string }): Promise<
     session.assistant("The order request did not send the amount; fixed.");
 
     const flow = flowOf(topics, code, repos, lineOf(original, broken));
-    return await runAnalysis({ t, workspaceDir, sessionId: session.write().sessionId, flows: [flow], batchActivities: batch, webDir: opts.webDir });
+    return await runAnalysis({ t, workspaceDir, sessionId: session.write().sessionId, flows: [flow], batchActivities: batch, webDir: opts.webDir, signal: opts.signal });
   } catch (err) {
     t.cleanup();
     throw err;
