@@ -1,13 +1,11 @@
 import { stat } from "node:fs/promises";
 import type { CodeSnippetResponse } from "../../shared/api";
 import { readGitBlob } from "../git/git";
+import { MAX_LINE_LENGTH } from "../limits";
 import { blobSha1OfBytes, readBlob, splitLines, type BlobRead } from "../verify/codeReader";
 import { resolveInCopy } from "../verify/sanitize";
 import type { FileStateRow } from "../verify/types";
 import { isDirectory } from "./copies";
-
-/** R138: a line is cut to this many UTF-16 units. */
-const MAX_LINE_LENGTH = 500;
 
 /** The file as it is now, read once. "missing" also when it is outside the copy or not a regular file. */
 export async function readNow(copyRoot: string, relPath: string): Promise<BlobRead | "missing" | "unreadable"> {

@@ -1,13 +1,12 @@
 import type { FileEdit, FlowActivityDetail, FlowEdit, FlowGraph, Hunk, RepoCodeState, SessionRead, SessionViewResponse } from "../../shared/api";
 import { mapFileEditToRepo } from "../analysis/inputs";
+import { MAX_LINE_LENGTH } from "../limits";
 import { isEditTool } from "../sessions/fileEdits";
 
 // R134, R135: the part of a run's session snapshot that belongs to one flow. The snapshot also holds raw inputs, tool
 // use ids, agent ids, file contents, instructions and absolute paths, so every object here is built field by field.
 
 const MAX_DIFF_LINES = 1000;
-/** In UTF-16 units, the mark in front of a diff line included. */
-const MAX_LINE_LENGTH = 500;
 /** Lines kept before the first cause line when its hunk is not cut from the top (sliceStart says when it is fewer or more). */
 const CAUSE_LEAD = 100;
 

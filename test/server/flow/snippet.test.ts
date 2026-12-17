@@ -171,6 +171,7 @@ describe("readSnippet: which lines (R138)", () => {
   it("R138: a from past the end gives no lines", async () => {
     const x = setup({ git: false });
     expect(await x.read({ from: 4, to: 10 })).toEqual(lines("analyzed", [], { from: 4, totalLines: 3 }));
+    t.cleanup();
     const empty = setup({ git: false, analyzed: "" });
     expect(await empty.read()).toEqual(lines("analyzed", []));
   });

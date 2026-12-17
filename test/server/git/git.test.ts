@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeGitRepo } from "../../helpers/exampleRepos";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
-import { readGitBlob, runGit } from "../../../src/server/git/git";
+import { readGitBlob, runGit, runGitWrite } from "../../../src/server/git/git";
 
 let t: TestHome;
 afterEach(() => t?.cleanup());
@@ -36,6 +36,17 @@ describe("runGit (R49)", () => {
     t = makeTestHome();
     fakeGit("head -c 1100000 /dev/zero | tr '\\0' a");
     expect(await runGit(t.home, ["x"], { env: t.env })).toEqual({ ok: false, reason: "output_limit", code: null });
+  });
+  it("R49: the 1 MiB limit counts the bytes of git, not those of the decoded text", async () => {
+    t = makeTestHome();
+    // 1 MiB in all. The last byte is no UTF-8: it becomes U+FFFD, which would be 3 bytes.
+    const text = "가".repeat((1024 * 1024 - 1) / 3);
+    const file = join(t.home, "output");
+    writeFileSync(file, Buffer.concat([Buffer.from(text), Buffer.from([0xff])]));
+    fakeGit(`cat "${file}"`);
+    for (const run of [runGit, runGitWrite]) expect(await run(t.home, ["x"], { env: t.env })).toEqual({ ok: true, stdout: `${text}\ufffd` });
+    writeFileSync(file, `${text}ab`);
+    for (const run of [runGit, runGitWrite]) expect(await run(t.home, ["x"], { env: t.env })).toEqual({ ok: false, reason: "output_limit", code: null });
   });
   it("R49: a missing git binary returns reason spawn", async () => {
     t = makeTestHome();

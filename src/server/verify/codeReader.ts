@@ -2,13 +2,11 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { maskImports } from "../../shared/locator";
+import { MAX_CONTENT_BYTES } from "../limits";
 import type { FileStateRow } from "./types";
 import { resolveInCopy, stripDot } from "./sanitize";
 
 // R111, R112, R113: reads files of the code copy once, hashes them as git blobs and splits them into lines.
-
-/** Files above this size get a hash but no line content (R111). */
-const MAX_LINE_BYTES = 8 * 1024 * 1024;
 
 /** The lines of a readable file. */
 class FileLines {
@@ -59,7 +57,7 @@ export async function readBlob(absPath: string): Promise<BlobRead> {
     const st = await fh.stat();
     if (!st.isFile()) throw Object.assign(new Error("not a regular file"), { code: "EISDIR" });
     const hash = createHash("sha1").update(`blob ${st.size}\0`);
-    const keep = st.size <= MAX_LINE_BYTES;
+    const keep = st.size <= MAX_CONTENT_BYTES;
     const chunks: Buffer[] = [];
     let total = 0;
     let hasNul = false;

@@ -1,11 +1,9 @@
 import { execFile } from "node:child_process";
 import { allowlistedEnv } from "../env";
+import { MAX_CONTENT_BYTES } from "../limits";
 
 type GitFailure = { ok: false; reason: "exit" | "timeout" | "output_limit" | "spawn"; code: number | null };
 export type GitResult = { ok: true; stdout: string } | GitFailure;
-
-/** R138: content above this size is not read from git. */
-const MAX_BLOB_BYTES = 8 * 1024 * 1024;
 
 function execGit(
   args: string[],
@@ -69,7 +67,7 @@ export async function readGitBlob(cwd: string, sha1: string, opts: { env: NodeJS
   if (!/^[0-9a-f]{40}$/i.test(sha1)) return null;
   const r = await execGit(
     ["-c", "protocol.allow=never", "--no-optional-locks", "-C", cwd, "cat-file", "blob", sha1],
-    { ...opts, maxBuffer: MAX_BLOB_BYTES },
+    { ...opts, maxBuffer: MAX_CONTENT_BYTES },
     { GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" },
   );
   return r.ok ? r.stdout : null;
