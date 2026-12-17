@@ -1,0 +1,102 @@
+import { describe, it, expect } from "vitest";
+import type { NodeKind } from "../../src/shared/analyzerSchema";
+import type { FlowGraph, FlowGraphLink } from "../../src/shared/api";
+import { entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
+import { textOf } from "../helpers/html";
+import { buttons, drawPanel, headings, section } from "./drawPanel";
+
+const draw = (flow: FlowGraph, wireId: string) => drawPanel(flow, { kind: "wire", wireId });
+const at = (line: number, path = "src/f1.ts", repoKey = "r") => ({ repoKey, path, line });
+
+/** Step 1 to step 2 of the given kind, with one link. */
+const pair = (l: Partial<FlowGraphLink>, toKind: NodeKind = "function") =>
+  flowGraph({ steps: [step(1, "r", { name: "from" }), step(2, "r", { kind: toKind, name: "to" })], links: [{ ...link(1, 2), ...l }], entries: [entry(1, "main")] });
+const OUTSIDE = "이 흐름의 파일이 아니어서 코드를 보이지 않음";
+
+describe("R158: one link", () => {
+  it("R158: the kind, both steps, the verdict and the link value", () => {
+    const flow = shopGraph();
+    flow.links[7]!.linkKey = { type: "action", value: "paymentRequested" };
+    const html = draw(flow, "9>10");
+    expect(textOf(html)).toMatch(/^연결 · 서비스 경계 보냄 paymentRequested → 큐 액션 paymentRequested 확인됨 연결 값 paymentRequested 근거 줄 /);
+    expect(headings(html, 2)).toEqual(["보냄 paymentRequested → 큐 액션 paymentRequested"]);
+    expect(headings(html)).toEqual(["연결 값", "근거 줄"]);
+    expect(headings(draw(shopGraph(), "9>10"))).toEqual(["근거 줄"]);
+  });
+
+  it("R158: an unconfirmed link has its reason", () => {
+    expect(textOf(draw(pair({ verdict: { confirmed: false, reason: "evidence_outside_from" } }), "1>2"))).toContain("확인 안 됨 근거 줄이 앞 단계의 코드 밖");
+  });
+
+  it("R158: the title names the steps of the link, also where the line leaves from a group in between", () => {
+    expect(headings(draw(shopGraph(), "4>8"), 2)).toEqual(["엔드포인트 POST /orders/:id/pay → 함수 OrderService.pay"]);
+  });
+
+  it("R158: the evidence the link was judged by, with its line in the title of the code", () => {
+    const html = draw(pair({ evidence: at(14), claimed: at(3) }), "1>2");
+    expect(headings(html)).toEqual(["근거 줄"]);
+    expect(textOf(section(html, "근거 줄"))).toContain("근거 줄 src/f1.ts:14 코드를 불러오는 중입니다.");
+  });
+
+  it("R158: two lines more are read in front of the evidence and behind it, but none in front of the first", () => {
+    // The place kept free while the code is read is as high as the lines asked for.
+    expect(draw(pair({ evidence: at(14) }), "1>2")).toContain("min-height:5lh"); // 12 to 16
+    expect(draw(pair({ evidence: at(1) }), "1>2")).toContain("min-height:3lh"); // 1 to 3
+  });
+
+  it("R158: without evidence, the line the analyzer named, when its file is one of the flow", () => {
+    const html = draw(pair({ claimed: at(14, "src/f2.ts") }), "1>2");
+    expect(headings(html)).toEqual(["분석기가 근거로 댄 줄"]);
+    expect(textOf(html)).toContain("src/f2.ts:14 코드를 불러오는 중입니다.");
+    expect(html).not.toContain(OUTSIDE);
+  });
+
+  it("R158: a named line in a file that is not one of the flow has its place and no code", () => {
+    for (const claimed of [at(14, "src/elsewhere.ts"), at(14, "src/f1.ts", "other")]) {
+      const html = draw(pair({ claimed }), "1>2");
+      expect(textOf(section(html, "분석기가 근거로 댄 줄"))).toContain(`${claimed.path}:14 ${OUTSIDE}`);
+      expect(html).not.toContain("코드를 불러오는 중입니다.");
+    }
+  });
+
+  it("R158: a place in another repo than the step in front names the repo", () => {
+    expect(textOf(draw(pair({ claimed: at(14, "src/f1.ts", "other") }), "1>2"))).toContain("repo-other · src/f1.ts:14");
+    expect(textOf(draw(pair({ claimed: at(14) }), "1>2"))).not.toContain("repo-");
+  });
+
+  it.each<[FlowGraphLink["kind"], NodeKind, string]>([
+    ["contain", "send", "근거 줄을 쓰지 않는 연결"],
+    ["register", "function", "근거 줄을 쓰지 않는 연결"],
+    ["register", "db_query", "근거 줄을 쓰지 않는 연결"],
+    ["register", "external_call", "근거 줄을 쓰지 않는 연결"],
+    ["register", "filter", "저장된 근거 줄이 없음"],
+    ["call", "function", "저장된 근거 줄이 없음"],
+    ["boundary", "endpoint", "저장된 근거 줄이 없음"],
+  ])("R158: without any line a %s link to a %s says what that means", (kind, toKind, text) => {
+    expect(textOf(section(draw(pair({ kind }, toKind), "1>2"), "근거 줄"))).toContain(`근거 줄 ${text}`);
+  });
+
+  it("R158: buttons to the step in front and to the next one", () => {
+    const html = draw(pair({}), "1>2");
+    expect(buttons(html)).toEqual(["", "앞 단계 보기", "다음 단계 보기"]);
+    expect(html).toContain('aria-label="앞 단계 보기: 함수 from"');
+    expect(html).toContain('aria-label="다음 단계 보기: 함수 to"');
+  });
+});
+
+describe("R158: more than one link on a line", () => {
+  it("R158: all of them, the unconfirmed ones first", () => {
+    const html = draw(shopGraph(), "3>4");
+    expect(textOf(html)).toMatch(/^연결 3개 엔드포인트 POST \/orders\/:id\/pay → 묶음 필터 3개 /);
+    const from = "엔드포인트 POST /orders/:id/pay";
+    expect(headings(html)).toEqual([`${from} → 필터 requireAdmin`, `${from} → 필터 requireUser`, `${from} → 필터 rateLimit`]);
+    expect(textOf(section(html, `${from} → 필터 requireAdmin`))).toContain("등록 확인 안 됨 근거 줄에 문자열 없음 근거 줄 저장된 근거 줄이 없음");
+    expect(textOf(section(html, `${from} → 필터 rateLimit`))).toContain("등록 확인됨 근거 줄 저장된 근거 줄이 없음");
+    expect(buttons(html).filter((b) => b === "다음 단계 보기")).toHaveLength(3);
+  });
+
+  it("R140: a line to a group that no link is on is not confirmed, and leads to its two cards", () => {
+    const html = draw(flowGraph({ steps: [step(1), group(2, 1, "필터")], entries: [entry(1, "main")] }), "1>2");
+    expect(textOf(html)).toBe("연결 함수 f1 → 묶음 필터 0개 확인 안 됨 분석기가 근거를 대지 않음 앞 단계 보기 다음 단계 보기");
+  });
+});

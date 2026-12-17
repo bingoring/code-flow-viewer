@@ -6,12 +6,10 @@ import { buildFlowModel } from "../../src/web/flow/model";
 import { selectionOf, timeLabels, Timeline, type TimelineProps } from "../../src/web/flow/Timeline";
 import { activity, entry, flowGraph, shopGraph, step } from "../helpers/flowGraph";
 import { keyedButton, textOf } from "../helpers/html";
+import { detail, sessionView } from "../helpers/sessionView";
 
-const detail = (seq: number, o: Partial<FlowActivityDetail> = {}): FlowActivityDetail => ({
-  seq, at: `2026-07-03T05:${String(seq).padStart(2, "0")}:00.000Z`, actor: { kind: "main" }, toolName: "Read", inputPreview: "", result: "ok", ...o,
-});
 /** A session view that came. */
-const came = (activities: FlowActivityDetail[], o: Partial<SessionViewResponse> = {}): TimelineProps["sessionView"] => ({ kind: "ok", value: { activities, edits: [], unmappedEdits: 0, otherActivities: 0, ...o } });
+const came = (activities: FlowActivityDetail[], o: Partial<SessionViewResponse> = {}): TimelineProps["sessionView"] => ({ kind: "ok", value: sessionView({ activities, ...o }) });
 const draw = (flow: FlowGraph, o: Partial<TimelineProps> = {}): string =>
   renderToStaticMarkup(
     <Timeline flow={flow} items={buildFlowModel(flow, null).timeline} sessionView={null} onRetrySessionView={() => {}} selection={null} onSelect={() => {}} {...o} />,
@@ -192,6 +190,7 @@ describe("R156: selection", () => {
     ["the error step", { kind: "step", stepId: 2 }, ["symptom", "activity:15", "activity:23"]],
     ["another step", { kind: "step", stepId: 1 }, ["activity:19"]],
     ["an activity without a step", { kind: "activity", seq: 12 }, ["activity:12"]],
+    ["an activity that has a step, as the panel of the step can", { kind: "activity", seq: 15 }, ["activity:15"]],
     ["a link", { kind: "wire", wireId: "1>2" }, []],
   ])("R156: with %s selected the items that stand for it are pressed", (_, selection, expected) => {
     expect(pressed(draw(flow, { selection }))).toEqual(expected);

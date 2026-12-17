@@ -110,7 +110,7 @@ export function Timeline({ flow, items, sessionView, onRetrySessionView, selecti
                   type="button"
                   className="activity"
                   data-key={`activity:${item.seq}`}
-                  aria-pressed={item.stepId === null ? item.seq === selectedSeq : selectedSteps.has(item.stepId)}
+                  aria-pressed={item.seq === selectedSeq || (item.stepId !== null && selectedSteps.has(item.stepId))}
                   onClick={() => onSelect(selectionOf(item))}
                 >
                   <Dot number={item.number} guess={item.match === "guess"} />

@@ -5,7 +5,7 @@ import { Icon } from "./icons";
 import { CARD_H, CARD_W, childBox, type Box } from "./layout";
 import type { FlowCard, StaleMark, StepMark } from "./model";
 
-const MARK_LABELS: Record<StepMark, string> = { confirmed: "확인됨", unconfirmed: "확인 안 됨", detached: "떨어진 단계" };
+export const MARK_LABELS: Record<StepMark, string> = { confirmed: "확인됨", unconfirmed: "확인 안 됨", detached: "떨어진 단계" };
 
 /** How many timeline numbers a card shows before "+N" (R152). A child line has room for one beside its name. */
 const CARD_NUMBERS = 3;
@@ -24,23 +24,29 @@ export interface StepCardProps {
   onToggle: (groupId: number) => void;
 }
 
-const kindOf = (card: FlowCard): string => (card.kind === "group" ? GROUP_LABEL : NODE_KIND_LABELS[card.kind]);
-const titleOf = (card: FlowCard): string => (card.kind === "group" ? `${card.name} ${card.children.length}개` : card.name);
+export const kindOf = (card: FlowCard): string => (card.kind === "group" ? GROUP_LABEL : NODE_KIND_LABELS[card.kind]);
+export const titleOf = (card: FlowCard): string => (card.kind === "group" ? `${card.name} ${card.children.length}개` : card.name);
 const borderOf = (card: Pick<FlowCard, "seen">): string => (card.seen ? "is-seen" : "is-filled");
 
 /** R148: the class names that draw the frame of a card. The legend shows the same frames and marks as the cards (R155). */
 export const frameOf = (card: Pick<FlowCard, "seen" | "error">): string => `card ${borderOf(card)}${card.error ? " is-error" : ""}`;
 
+/** R148: who put the step into the flow. */
+export const seenText = (card: Pick<FlowCard, "seen">): string => (card.seen ? "세션이 본 단계" : "분석기가 채운 단계");
+
+/** Timeline numbers as words: 「작업 2번, 3번」. */
+export const activityWords = (numbers: number[]): string => `작업 ${numbers.map((n) => `${n}번`).join(", ")}`;
+
 /** R165: everything a card or a child line shows, as one sentence. Symbols and cut texts are whole words here. */
-function cardLabel(card: FlowCard, repoName: StepCardProps["repoName"]): string {
+export function cardLabel(card: FlowCard, repoName: StepCardProps["repoName"]): string {
   return [
     `${kindOf(card)} ${titleOf(card)}`,
     repoName(card.lane),
     MARK_LABELS[card.mark],
-    card.seen ? "세션이 본 단계" : "분석기가 채운 단계",
+    seenText(card),
     ...(card.error ? ["에러"] : []),
     ...(card.stale ? [STALE_LABELS[card.stale]] : []),
-    ...(card.numbers.length > 0 ? [`작업 ${card.numbers.map((n) => `${n}번`).join(", ")}`] : []),
+    ...(card.numbers.length > 0 ? [activityWords(card.numbers)] : []),
   ].join(", ");
 }
 

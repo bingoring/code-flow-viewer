@@ -1,30 +1,13 @@
 import { describe, it, expect } from "vitest";
 import { editsForStep } from "../../src/web/flow/edits";
-import type { CauseLine, CodeBasis, FlowEdit, Hunk, SessionViewResponse } from "../../src/shared/api";
+import type { CauseLine, CodeBasis, FlowEdit, Hunk } from "../../src/shared/api";
 import { cause, group, step } from "../helpers/flowGraph";
-
-/** A hunk whose numbers start at `start` on both sides; counts come from the lines. */
-const hunk = (start: number, ...lines: string[]): Hunk => ({
-  oldStart: start,
-  oldLines: lines.filter((l) => !l.startsWith("+")).length,
-  newStart: start,
-  newLines: lines.filter((l) => !l.startsWith("-")).length,
-  lines,
-});
-/** Line `at` is replaced, with three context lines around it. */
-const change = (at: number): Hunk => hunk(at - 3, " a", " b", " c", "-old", "+new", " d", " e", " f");
-
-const edit = (index: number, hunks: Hunk[] | null, o: Partial<FlowEdit> = {}): FlowEdit => ({
-  index, repoKey: "api", path: "src/a.ts", activitySeqs: [index + 100], hunks, omittedLines: 0, cutLines: false,
-  noDiff: hunks ? null : "other_tool", shellMentionAfterLastEdit: false, ...o,
-});
-const view = (...edits: FlowEdit[]): SessionViewResponse => ({ activities: [], edits, unmappedEdits: 0, otherActivities: 0 });
-const editLine = (fileEditIndex: number, beforeLine: number): CauseLine => ({ kind: "edit", fileEditIndex, beforeLine });
+import { change, editLine, fileEdit as edit, hunk, sessionView } from "../helpers/sessionView";
 
 /** The step of every case: src/a.ts:10-20 in api. */
 const target = step(1, "api", { path: "src/a.ts", lines: [10, 20] });
 const run = (edits: FlowEdit[], o: { lines?: CauseLine[]; matchedSeqs?: number[]; codeBasis?: CodeBasis | null } = {}) =>
-  editsForStep({ step: target, causes: (o.lines ?? []).map((l) => cause(1, l)), view: view(...edits), matchedSeqs: o.matchedSeqs ?? [], codeBasis: o.codeBasis === undefined ? "session_copy" : o.codeBasis });
+  editsForStep({ step: target, causes: (o.lines ?? []).map((l) => cause(1, l)), view: sessionView({ edits }), matchedSeqs: o.matchedSeqs ?? [], codeBasis: o.codeBasis === undefined ? "session_copy" : o.codeBasis });
 
 describe("R160: editsForStep", () => {
   it("R160: the hunk with the cause line and the hunk whose changed lines touch the step are main, the rest is rest", () => {
@@ -85,6 +68,13 @@ describe("R160: editsForStep", () => {
     }
   });
 
+  it("R160: an edit of another file whose cause line is in none of its hunks shows them all when its activity matches the step", () => {
+    const [near, far] = [change(15), change(50)];
+    const e = edit(3, [near, far], { path: "src/b.ts", omittedLines: 40 });
+    expect(run([e], { lines: [editLine(3, 900)], matchedSeqs: [103] })).toEqual([{ edit: e, causeLines: [900], main: [near, far], rest: [] }]);
+    expect(run([e], { lines: [editLine(3, 900)] })).toEqual([{ edit: e, causeLines: [900], main: [], rest: [near, far] }]);
+  });
+
   it("R160: causes that point at no edit bring none", () => {
     const lines: CauseLine[] = [
       { kind: "state", repoKey: "api", path: "src/a.ts", line: 50 },
@@ -106,6 +96,6 @@ describe("R160: editsForStep", () => {
   it("R160: edits keep the order of the session view, and a group step has none", () => {
     const edits = [edit(4, [change(15)]), edit(2, [change(12)])];
     expect(run(edits).map((e) => e.edit.index)).toEqual([4, 2]);
-    expect(editsForStep({ step: group(1, 2), causes: [], view: view(...edits), matchedSeqs: [104], codeBasis: "session_copy" })).toEqual([]);
+    expect(editsForStep({ step: group(1, 2), causes: [], view: sessionView({ edits }), matchedSeqs: [104], codeBasis: "session_copy" })).toEqual([]);
   });
 });

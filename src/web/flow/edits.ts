@@ -8,7 +8,10 @@ export interface StepEdit {
   edit: FlowEdit;
   /** Lines before the edit that the causes name, ascending. */
   causeLines: number[];
-  /** Hunks shown first: those with a cause line or with changed lines inside the step. */
+  /**
+   * Hunks shown first: those with a cause line or with changed lines inside the step. When there is none, all of them if
+   * one of the edit's activities matches the step, also for an edit of another file that a cause names.
+   */
   main: Hunk[];
   rest: Hunk[];
 }

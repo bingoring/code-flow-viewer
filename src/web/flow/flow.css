@@ -8,6 +8,23 @@
   min-height: 100dvh;
 }
 
+/* The panel beside the diagram and the timeline (R166). The screen has the height of the window then: a long panel scrolls inside. */
+@media (width >= 960px) {
+  .flow-screen:has(> .panel) {
+    grid-template-columns: minmax(0, 1fr) 24rem;
+    height: 100dvh;
+  }
+
+  .flow-screen:has(> .panel) > .flow-header {
+    grid-column: 1 / -1;
+  }
+
+  .flow-screen > .panel {
+    grid-area: 2 / 2 / span 2;
+    border-inline-start: 1px solid var(--line);
+  }
+}
+
 /* Takes back the filled look that app.css gives every button. */
 .flow-screen button {
   min-height: 0;
@@ -772,4 +789,383 @@
 .activity-meta .icon {
   margin-inline-end: 4px;
   vertical-align: -2px;
+}
+
+/* Panel */
+
+/* Positioned, so that it also holds the empty statuses inside, which are out of the row. */
+.panel {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 16px;
+  min-width: 0;
+  padding: var(--space);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.panel :is(h2, h3, h4, p, ul, dl, dd, figure, pre) {
+  margin: 0;
+  padding: 0;
+}
+
+.panel ul {
+  list-style: none;
+}
+
+.panel section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.panel :is(h3, h4) {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.panel-over,
+.panel-note {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.panel .panel-title {
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.panel-title.is-name,
+.panel-name,
+.panel-input,
+.code-lines {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+.panel :is(.panel-title, .code, .code-lines, summary):focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+.panel-title:focus-visible,
+.code:focus-visible {
+  outline-offset: 2px;
+}
+
+.flow-screen .panel-close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line);
+}
+
+.verdict {
+  display: flex;
+  gap: 8px;
+}
+
+.verdict.is-unsure {
+  color: var(--unsure);
+}
+
+.verdict > :first-child {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.verdict .mark {
+  margin: 0;
+}
+
+.verdict > :nth-child(2) > span {
+  display: block;
+}
+
+.panel .error-box {
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--problem-soft);
+}
+
+.error-box :is(h3, strong) {
+  color: var(--problem);
+}
+
+.error-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.error-box .panel-row {
+  margin-block-start: 4px;
+}
+
+.panel-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin-block-end: 8px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chips li {
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--lane);
+  font-size: 0.75rem;
+}
+
+/* Rows that open something else, and a link to the step itself, which opens nothing. */
+
+.panel-list {
+  display: grid;
+  gap: 8px;
+}
+
+.panel-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.flow-screen button.panel-row {
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  text-align: start;
+}
+
+.panel-name {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.panel-row > time {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (hover: hover) {
+  .flow-screen :is(.panel-row, .panel-close):hover {
+    background: var(--lane);
+  }
+}
+
+.panel-buttons,
+.panel-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.step-edit,
+.cause {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.step-edit {
+  gap: 8px;
+}
+
+.step-edit + .step-edit {
+  margin-block-start: 8px;
+}
+
+.panel .panel-link {
+  gap: 16px;
+  padding-block-start: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.panel-link h3 {
+  color: var(--fg);
+}
+
+.panel-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+}
+
+.panel-facts dt {
+  color: var(--muted);
+}
+
+.panel .panel-input {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--lane);
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+}
+
+/* Code and diffs. A long line scrolls inside its block. */
+
+.code {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.panel .code > figcaption {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.panel :is(.code-note, .code-warning) {
+  padding: 6px 10px;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+}
+
+/* The height it is given while the code is read is that of the lines, without the padding. */
+.code-note {
+  box-sizing: content-box;
+}
+
+/* A status that says nothing takes no room. */
+.code-note:empty {
+  position: absolute;
+}
+
+.code-warning {
+  background: var(--unsure-soft);
+  color: var(--unsure);
+}
+
+.panel .code-lines {
+  padding-block: 6px;
+  overflow-x: auto;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+}
+
+/* Inside the block, which cuts what is outside. */
+.panel :is(.code-lines, summary):focus-visible {
+  outline-offset: -2px;
+}
+
+/* Two hunks of one file are not next to each other in it. */
+.code-lines + .code-lines,
+.code-rest {
+  border-top: 1px solid var(--line);
+}
+
+.code-lines code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  font: inherit;
+}
+
+.code-line {
+  display: flex;
+  background: var(--surface);
+}
+
+.line-number {
+  flex: none;
+  width: calc(var(--digits) * 1ch + 16px);
+  padding-inline-end: 8px;
+  color: var(--muted);
+  text-align: end;
+  user-select: none;
+}
+
+.line-sign {
+  flex: none;
+  width: 2ch;
+}
+
+.line-text {
+  flex: 1 0 auto;
+  min-height: 1lh;
+  padding-inline-end: 10px;
+}
+
+/* Stays at the end of the block while the line is scrolled under it. */
+.line-label {
+  position: sticky;
+  inset-inline-end: 0;
+  padding-inline: 8px 10px;
+  background: inherit;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-weight: 600;
+}
+
+.code-line.is-context .line-text {
+  color: var(--muted);
+}
+
+.code-line.is-add {
+  background: var(--add);
+  color: var(--add-fg);
+}
+
+.code-line.is-del {
+  background: var(--del);
+  color: var(--del-fg);
+}
+
+.code-line.is-marked.is-cause {
+  background: var(--problem-soft);
+}
+
+.code-line.is-cause {
+  box-shadow: inset 3px 0 0 var(--problem);
+}
+
+.code-line.is-cause .line-label {
+  color: var(--problem);
+}
+
+.code-line.is-evidence {
+  background: var(--lane);
+  box-shadow: inset 3px 0 0 var(--fg);
+}
+
+.code-rest summary {
+  padding: 6px 10px;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+.flow-screen .code > .flow-button {
+  margin: 4px 10px 8px;
 }

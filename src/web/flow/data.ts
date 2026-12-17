@@ -2,6 +2,7 @@ import type {
   AnalysisDetailResponse,
   AnalysisListResponse,
   AnalysisRunDetail,
+  CodeSnippetResponse,
   CodeStatusResponse,
   FlowGraphResponse,
   FlowListItem,
@@ -111,6 +112,26 @@ export function openFlow(get: Get, flowId: number, on: { onLoad: (load: FlowLoad
       followSessionView(readSessionView(get, flowId, signal));
     },
     close: () => abort.abort(),
+  };
+}
+
+/** Reads the lines from..to, at most 400 (R136), of a file of the flow. */
+export type ReadSnippet = (lines: { repoKey: string; path: string; from: number; to: number }) => Promise<JsonOutcome<CodeSnippetResponse>>;
+
+/** W2 step 4: reads code for one flow on the screen and keeps the answers, so that a step opened again is there at once. Failures are not kept. */
+export function snippetReader(get: Get, flowId: number): ReadSnippet {
+  const kept = new Map<string, ReturnType<ReadSnippet>>();
+  return ({ repoKey, path, from, to }) => {
+    const query = new URLSearchParams({ repo: repoKey, path, from: String(from), to: String(to) });
+    const url = `/api/flows/${flowId}/code?${query}`;
+    let answer = kept.get(url);
+    if (!answer) {
+      kept.set(url, (answer = get<CodeSnippetResponse>(url)));
+      void answer.then(({ kind }) => {
+        if (kind !== "ok") kept.delete(url);
+      });
+    }
+    return answer;
   };
 }
 

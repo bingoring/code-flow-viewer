@@ -19,6 +19,8 @@ export interface StepOptions {
   reason?: ReasonCode | null;
   error?: boolean;
   seen?: boolean;
+  inputs?: string[];
+  outputs?: string[];
 }
 
 /** A node step. Without options it is a confirmed function `f<id>` at `src/f<id>.ts:1-5`. */
@@ -31,7 +33,7 @@ export function step(id: number, repoKey = "r", o: StepOptions = {}): FlowGraphS
     ref: `s${id}`,
     node: {
       key: `k${id}`, repoKey, kind: o.kind ?? "function", locator: `${path}#${name}`, name, path, lineStart, lineEnd,
-      registrationEnd: null, inputs: [], outputs: [], verdict: verdict(o.reason),
+      registrationEnd: null, inputs: o.inputs ?? [], outputs: o.outputs ?? [], verdict: verdict(o.reason),
     },
     group: null,
     child: null,

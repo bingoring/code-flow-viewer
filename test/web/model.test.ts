@@ -1,8 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { buildFlowModel, hasMainEntry, repoNameOf, stepReasons, visibleFlow, visitOrder, type FlowCard, type FlowModel } from "../../src/web/flow/model";
+import { buildFlowModel, hasMainEntry, incomingLinks, isFlowFile, repoNameOf, stepReasons, visibleFlow, visitOrder, type FlowCard, type FlowModel } from "../../src/web/flow/model";
 import { computeStepVerdicts } from "../../src/shared/flowVerdicts";
 import type { AnalysisRunDetail, CodeStatusFile, CodeStatusResponse } from "../../src/shared/api";
-import { activity, child, entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
+import { activity, cause, child, entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
 
 /** Every card and child line of the model by step id. */
 const byId = (m: FlowModel): Map<number, FlowCard> => new Map(m.cards.flatMap((c) => [c, ...c.children]).map((c) => [c.id, c]));
@@ -471,5 +471,56 @@ describe("R130: repo names", () => {
     expect(repoNameOf(run)("example.com/acme/web")).toBe("web");
     expect(repoNameOf(null)("example.com/acme/api")).toBe("api");
     expect(repoNameOf({ ...run, codeState: null })("local")).toBe("local");
+  });
+});
+
+describe("R157: incoming links of a step", () => {
+  const incoming = (flow: ReturnType<typeof flowGraph>, stepId: number) =>
+    incomingLinks(flow, buildFlowModel(flow, null), stepId).map((i) => [i.link.fromStepId, i.wireId, i.outside]);
+
+  it("R157: each with the line that holds it, in flow order", () => {
+    expect(incoming(shopGraph(), 13)).toEqual([[12, "12>13", false]]);
+    // The link of the owner to its next step runs on the line that leaves its group.
+    expect(incoming(shopGraph(), 8)).toEqual([[3, "4>8", false]]);
+    expect(incoming(shopGraph(), 7)).toEqual([[3, "3>4", false]]);
+    expect(incoming(shopGraph(), 1)).toEqual([]);
+  });
+
+  it("R157: links from outside the calculation scope come last and are told apart", () => {
+    const first = shopGraph();
+    // The link of the other entry path stands first in the flow.
+    const flow = { ...first, links: [...first.links].reverse() };
+    expect(incoming(flow, 10)).toEqual([[9, "9>10", false], [16, "16>10", true]]);
+  });
+
+  it("R157: for a step of another entry path its own path is the scope", () => {
+    const flow = shopGraph({ steps: [step(20, "api")], links: [link(20, 16)] });
+    expect(incoming(flow, 16)).toEqual([[15, "15>16", false], [20, "20>16", true]]);
+  });
+
+  it("R157: a detached step has no scope, and without a main path every step is in it", () => {
+    const detached = shopGraph({ steps: [step(20, "api"), step(21, "api")], links: [link(20, 21)] });
+    expect(incoming(detached, 21)).toEqual([[20, "20>21", false]]);
+    const open = flowGraph({ steps: [step(1), step(2), step(3)], links: [link(1, 3), link(2, 3)], entries: [entry(1, "other")] });
+    expect(incoming(open, 3)).toEqual([[1, "1>3", false], [2, "2>3", false]]);
+  });
+
+  it("R140: a link of a step to itself has no line", () => {
+    expect(incoming(flowGraph({ steps: [step(1)], links: [link(1, 1)], entries: [entry(1, "main")] }), 1)).toEqual([[1, null, false]]);
+  });
+});
+
+describe("R158: files of the flow", () => {
+  it("R158: those of its steps, of the evidence of its links and of its causes in the code; a place the analyzer only named does not count", () => {
+    const at = (path: string, repoKey = "r") => ({ repoKey, path, line: 1 });
+    const flow = flowGraph({
+      steps: [step(1, "r", { error: true }), step(2)],
+      links: [{ ...link(1, 2), evidence: at("src/evidence.ts") }, link(1, 2, "string_missing", "call", at("src/claimed.ts"))],
+      causes: [cause(1, { kind: "state", ...at("src/state.ts") }), cause(1, { kind: "unresolved", repoKey: "r", path: "src/gone.ts", beforeLine: 1 })],
+    });
+    const known = (path: string, repoKey = "r") => isFlowFile(flow, { repoKey, path });
+    expect(["src/f1.ts", "src/f2.ts", "src/evidence.ts", "src/state.ts"].map((p) => known(p))).toEqual([true, true, true, true]);
+    expect(["src/claimed.ts", "src/gone.ts"].map((p) => known(p))).toEqual([false, false]);
+    expect(known("src/f1.ts", "other")).toBe(false);
   });
 });

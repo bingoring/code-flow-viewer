@@ -71,6 +71,15 @@ describe("R130: FlowScreen with a flow", () => {
   });
 });
 
+describe("R156: FlowScreen before anything is selected", () => {
+  it("R156: there is no panel", () => {
+    const never = new Promise<never>(() => {});
+    const flow = shopGraph();
+    const html = view({ kind: "ok", graph: { flow, verdicts: { scope: "main", stepVerdicts: {}, confirmedSteps: 0, countedSteps: 0 } }, run: null, codeStatus: never, sessionView: never, latest: never });
+    expect(html).not.toContain("<aside");
+  });
+});
+
 describe("R129: unknown page", () => {
   it("R129: text and the link to the first page", () => {
     const h = renderToStaticMarkup(<UnknownPage />);

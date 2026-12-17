@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { getJson } from "../../src/web/api";
-import { loadFlow, loadLatestFlows, loadRecentFlows, openFlow, type FlowExtras, type FlowLoad } from "../../src/web/flow/data";
+import { loadFlow, loadLatestFlows, loadRecentFlows, openFlow, snippetReader, type FlowExtras, type FlowLoad } from "../../src/web/flow/data";
 import type { AnalysisRunSummary, FlowListItem } from "../../src/shared/api";
 import { shopGraph } from "../helpers/flowGraph";
 
@@ -219,6 +219,42 @@ describe("R130: openFlow", () => {
     o.reader.close();
     await o.settle();
     expect(o.extras().sessionView).toBeNull();
+  });
+});
+
+describe("R161: snippetReader", () => {
+  const at = { repoKey: "github.com/a/b", path: "src/a&b c.ts", from: 3, to: 9 };
+
+  it("R161: asks for the lines of a file of the flow", async () => {
+    const PATH = "/api/flows/5/code?repo=github.com%2Fa%2Fb&path=src%2Fa%26b+c.ts&from=3&to=9";
+    const { get, paths } = fake({ [PATH]: ok("code") });
+    expect(await snippetReader(get, 5)(at)).toEqual(ok("code"));
+    expect(paths).toEqual([PATH]);
+  });
+
+  it("R161: an answer is kept, so the same lines are asked for once, also while the answer is on its way", async () => {
+    const asked: string[] = [];
+    const read = snippetReader((async (p: string) => (asked.push(p), ok(asked.length))) as Get, 5);
+    const [a, b] = [read(at), read({ ...at })];
+    expect([await a, await b, await read(at)]).toEqual([ok(1), ok(1), ok(1)]);
+    expect(await read({ ...at, to: 10 })).toEqual(ok(2));
+    expect(await read({ ...at, repoKey: "other" })).toEqual(ok(3));
+    expect(await read({ ...at, path: "src/b.ts" })).toEqual(ok(4));
+    expect(asked).toHaveLength(4);
+  });
+
+  it.each(["error", "no_session", "not_found"] as const)("R161: a failure (%s) is not kept", async (kind) => {
+    const answers = [{ kind }, ok("code")] as Outcome[];
+    const read = snippetReader((async () => answers.shift()!) as Get, 5);
+    expect(await read(at)).toEqual({ kind });
+    expect(await read(at)).toEqual(ok("code"));
+  });
+
+  it("R161: two screens do not share answers", async () => {
+    const { get, paths } = fake({});
+    await snippetReader(get, 5)(at);
+    await snippetReader(get, 6)(at);
+    expect(paths.map((p) => p.slice(0, 12))).toEqual(["/api/flows/5", "/api/flows/6"]);
   });
 });
 

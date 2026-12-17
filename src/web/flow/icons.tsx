@@ -11,6 +11,7 @@ const SHAPES = {
   chevron: <path d="m6 4 4 4-4 4" />,
   plus: <path d="M8 3.5v9M3.5 8h9" />,
   minus: <path d="M3.5 8h9" />,
+  close: <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" />,
   fit: <path d="M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3" />,
   warning: <><path d="M8 2.5 14 13H2z" /><path d="M8 6.5v3M8 11.3v.1" /></>,
   // The kinds of activities, by their names.

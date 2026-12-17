@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { getJson } from "../api";
-import { NO_EXTRAS, openFlow, type FlowExtras, type FlowLoad, type FlowReader } from "./data";
+import { NO_EXTRAS, openFlow, snippetReader, type FlowExtras, type FlowLoad, type FlowReader } from "./data";
+import { DetailPanel } from "./DetailPanel";
 import { FlowCanvas } from "./FlowCanvas";
 import { FlowHeader } from "./FlowHeader";
 import { cardHeight, layoutFlow } from "./layout";
@@ -36,7 +37,7 @@ function useFlow(flowId: number) {
   return { state, extras, retry, retrySessionView };
 }
 
-/** R129, R130: reads one flow and shows its header, diagram and timeline; the panel comes in a later task. */
+/** R129, R130: reads one flow and shows its header, diagram and timeline, and a panel for what is selected. */
 export function FlowScreen({ flowId }: { flowId: number }) {
   const { state, extras, retry, retrySessionView } = useFlow(flowId);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -122,6 +123,8 @@ function LoadedFlow({ load: { graph, run }, extras, onRetrySessionView, headingR
     return layoutFlow(model.lanes, boxes, wires);
   }, [model, openGroups, showOther, showDetached]);
 
+  const readSnippet = useMemo(() => snippetReader(getJson, flow.id), [flow.id]);
+
   const toggleGroup = useCallback((id: number) => {
     setOpenGroups((open) => {
       const next = new Set(open);
@@ -158,6 +161,20 @@ function LoadedFlow({ load: { graph, run }, extras, onRetrySessionView, headingR
           repoName={repoName}
           onSelect={setSelection}
           onToggleGroup={toggleGroup}
+        />
+      )}
+      {selection && (
+        <DetailPanel
+          flow={flow}
+          model={model}
+          selection={selection}
+          repoName={repoName}
+          codeStatus={extras.codeStatus}
+          sessionView={extras.sessionView}
+          onRetrySessionView={onRetrySessionView}
+          readSnippet={readSnippet}
+          onSelect={setSelection}
+          onClose={() => setSelection(null)}
         />
       )}
       <Timeline

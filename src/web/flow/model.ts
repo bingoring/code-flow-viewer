@@ -1,6 +1,6 @@
 // Turns a flow read from the API into cards, wires, lanes and timeline items (2-5 R139~R141, R148~R152). Pure.
 import type { ActivityKind, NodeKind } from "../../shared/analyzerSchema";
-import type { AnalysisRunDetail, CodeStatusResponse, FlowGraph, FlowGraphStep, StepVerdicts } from "../../shared/api";
+import type { AnalysisRunDetail, CodeStatusResponse, FlowGraph, FlowGraphLink, FlowGraphStep, StepVerdicts } from "../../shared/api";
 import { computeStepVerdicts } from "../../shared/flowVerdicts";
 import { REASON_LABELS } from "../../shared/verdicts";
 import { wireIdOf, type CardScope } from "./layout";
@@ -107,6 +107,11 @@ export function visitOrder(flow: FlowGraph): number[] {
 function calcScopes(flow: FlowGraph): { main: StepVerdicts; others: StepVerdicts[] } {
   const others = hasMainEntry(flow) ? flow.entries.filter((e) => e.role === "other") : [];
   return { main: computeStepVerdicts(flow), others: others.map((e) => computeStepVerdicts(flow, e.stepId)) };
+}
+
+/** The scopes a step is counted in: the main one alone when it is there, else those of the other entries that reach it. None for a detached step. */
+function scopesOf({ main, others }: ReturnType<typeof calcScopes>, stepId: number): StepVerdicts[] {
+  return stepId in main.stepVerdicts ? [main] : others.filter((o) => stepId in o.stepVerdicts);
 }
 
 /** R152: numbers the activities of the flow from 1 in seq order. */
@@ -260,22 +265,27 @@ export function repoNameOf(run: AnalysisRunDetail | null): (repoKey: string) => 
   return (repoKey) => names.get(repoKey) ?? repoKey.slice(repoKey.lastIndexOf("/") + 1);
 }
 
+/** The card of a step, or the child line of it in its group. */
+export function findCard(model: FlowModel, stepId: number): FlowCard | undefined {
+  const card = model.cards.find((c) => c.id === model.cardOf.get(stepId));
+  return card?.id === stepId ? card : card?.children.find((c) => c.id === stepId);
+}
+
 /**
  * R150: why a step is not confirmed, as separate sentences; empty for a confirmed step. A detached step whose place is
  * unconfirmed too has the place's reason as a second sentence.
  */
 export function stepReasons(flow: FlowGraph, model: FlowModel, stepId: number): string[] {
-  const card = model.cards.find((c) => c.id === model.cardOf.get(stepId));
-  const own = card?.id === stepId ? card : card?.children.find((c) => c.id === stepId);
+  const own = findCard(model, stepId);
   if (!own || own.mark === "confirmed") return [];
 
-  const { main, others } = calcScopes(flow);
+  const calc = calcScopes(flow);
   const incoming = flow.links.filter((l) => l.toStepId === stepId);
   const place = flow.steps.find((s) => s.id === stepId)!.node?.verdict;
   const placeReason = place && !place.confirmed ? [REASON_LABELS[place.reason]] : [];
 
   if (own.mark === "detached") {
-    const behindCounted = incoming.some((l) => l.fromStepId in main.stepVerdicts);
+    const behindCounted = incoming.some((l) => l.fromStepId in calc.main.stepVerdicts);
     return [behindCounted ? "앞 단계가 시작점에서 이어지지 않음" : "시작점에서 이어지지 않음", ...placeReason];
   }
   if (own.kind === "group") {
@@ -284,10 +294,48 @@ export function stepReasons(flow: FlowGraph, model: FlowModel, stepId: number): 
   }
   if (placeReason.length > 0) return placeReason;
 
-  const scopes = stepId in main.stepVerdicts ? [main] : others.filter((o) => stepId in o.stepVerdicts);
+  const scopes = scopesOf(calc, stepId);
   const labels = new Set<string>();
   for (const l of incoming) {
     if (!l.verdict.confirmed && scopes.some((o) => l.fromStepId in o.stepVerdicts)) labels.add(REASON_LABELS[l.verdict.reason]);
   }
   return [labels.size === 0 ? "앞 단계에서 오는 연결이 없음" : `들어오는 연결: ${[...labels].join(", ")}`];
+}
+
+export interface IncomingLink {
+  link: FlowGraphLink;
+  /** The wire that holds the link; null for a link of a step to itself (R140). */
+  wireId: string | null;
+  /** The link comes from outside the scopes the step is counted in, so it does not count for its verdict. */
+  outside: boolean;
+}
+
+/** R157: the links into a step, in flow order, with those from outside its scopes behind the others. */
+export function incomingLinks(flow: FlowGraph, model: FlowModel, stepId: number): IncomingLink[] {
+  const scopes = scopesOf(calcScopes(flow), stepId);
+  return flow.links
+    .flatMap((link, i): IncomingLink[] => {
+      if (link.toStepId !== stepId) return [];
+      const outside = scopes.length > 0 && !scopes.some((o) => link.fromStepId in o.stepVerdicts);
+      return [{ link, wireId: model.wires.find((w) => w.links.includes(i))?.id ?? null, outside }];
+    })
+    .sort((a, b) => Number(a.outside) - Number(b.outside));
+}
+
+/** A file of a repo, as the API names it. */
+export interface RepoFile {
+  repoKey: string;
+  path: string;
+}
+
+export const isSameFile = (a: RepoFile, b: RepoFile): boolean => a.repoKey === b.repoKey && a.path === b.path;
+
+/** R158: whether the server hands out the code of a file for this flow (R136): files of steps, of evidence and of causes in the code. */
+export function isFlowFile(flow: FlowGraph, file: RepoFile): boolean {
+  const files: (RepoFile | null)[] = [
+    ...flow.steps.map((s) => s.node),
+    ...flow.links.map((l) => l.evidence),
+    ...(flow.debug?.causes ?? []).map((c) => (c.line.kind === "state" ? c.line : null)),
+  ];
+  return files.some((f) => f !== null && isSameFile(f, file));
 }

@@ -9,3 +9,10 @@ export function keyedButton(html: string, key: string): { tag: string; content: 
   if (!m) throw new Error(`no button ${key}`);
   return { tag: m[1]!, content: m[2]! };
 }
+
+/** Every line of a code block or a diff: its classes beside "code-line", and its text. */
+export const codeLines = (html: string): [classes: string, text: string][] =>
+  html.split('<span class="code-line').slice(1).map((part) => {
+    const [, classes, content] = /^([^"]*)">(.*)/s.exec(part.split("</pre>")[0]!)!;
+    return [classes!.trim(), textOf(content!)];
+  });
