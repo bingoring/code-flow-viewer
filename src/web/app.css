@@ -1,12 +1,23 @@
 :root {
   color-scheme: light dark;
   --bg: #fafaf9;
+  --surface: #ffffff;
+  --lane: #f2f1ef;
   --fg: #1c1917;
   --muted: #57534e;
   --line: #d6d3d1;
+  --edge: #78716c;
   --accent: #1d4ed8;
+  --accent-soft: #e7edfd;
   --accent-fg: #ffffff;
   --problem: #b91c1c;
+  --problem-soft: #fdecec;
+  --unsure: #8a4b00;
+  --unsure-soft: #fdf0d9;
+  --add: #e3f4e6;
+  --add-fg: #14532d;
+  --del: #fdecec;
+  --del-fg: #7f1d1d;
   --space: 16px;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   font-size: 1rem;
@@ -16,12 +27,23 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #1c1917;
+    --surface: #292524;
+    --lane: #23201e;
     --fg: #f5f5f4;
-    --muted: #a8a29e;
+    --muted: #b5afa9;
     --line: #44403c;
+    --edge: #a8a29e;
     --accent: #93c5fd;
+    --accent-soft: #1e2f4d;
     --accent-fg: #1c1917;
     --problem: #fca5a5;
+    --problem-soft: #45201f;
+    --unsure: #fbbf6b;
+    --unsure-soft: #40300f;
+    --add: #16331f;
+    --add-fg: #bbf7d0;
+    --del: #45201f;
+    --del-fg: #fecaca;
   }
 }
 
@@ -78,6 +100,44 @@ h2 {
 
 .path {
   overflow-wrap: anywhere;
+}
+
+.recent {
+  margin-top: calc(var(--space) * 2);
+  padding-top: calc(var(--space) * 2);
+  border-top: 1px solid var(--line);
+}
+
+.recent p {
+  margin: 0 0 var(--space);
+}
+
+.recent-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recent-list li {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.recent-meta {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+a {
+  color: var(--accent);
+}
+
+a:focus-visible,
+h1:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .probe {
