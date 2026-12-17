@@ -60,7 +60,7 @@ export function wireEdges(layout: FlowLayout): WireEdge[] {
       type: "wire",
       source: String(from),
       target: String(to),
-      domAttributes: { "aria-hidden": true },
+      domAttributes: { "aria-hidden": true, "aria-label": undefined, "aria-roledescription": undefined },
       data: { points, confirmed },
     }));
 }

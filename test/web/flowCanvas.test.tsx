@@ -30,7 +30,7 @@ describe("R164: nodes", () => {
   });
 
   it("R165: the library's English role description is taken off", () => {
-    for (const n of nodes) expect(n.domAttributes).toEqual({ "aria-roledescription": undefined });
+    for (const n of nodes) expect(n.domAttributes).toStrictEqual({ "aria-roledescription": undefined });
   });
 });
 
@@ -46,8 +46,10 @@ describe("R147: edges", () => {
     expect(edges.map((e) => [e.source, e.target, e.data!.confirmed])).toEqual([["1", "2", true], ["1", "3", true], ["3", "4", true], ["1", "4", false]]);
   });
 
-  it("R165: lines are hidden from assistive technology", () => {
-    for (const e of wireEdges(layoutOf(buildFlowModel(shopGraph(), null)))) expect(e.domAttributes).toEqual({ "aria-hidden": true });
+  it("R165: lines are hidden from assistive technology and have none of the library's English names", () => {
+    for (const e of wireEdges(layoutOf(buildFlowModel(shopGraph(), null)))) {
+      expect(e.domAttributes).toStrictEqual({ "aria-hidden": true, "aria-label": undefined, "aria-roledescription": undefined });
+    }
   });
 
   it("R147: a line runs through the points of its route with round corners and ends in an arrow tip at the card", () => {
@@ -63,8 +65,8 @@ describe("R147: edges", () => {
   });
 });
 
-describe("a flow without steps", () => {
-  it("says so instead of drawing an empty canvas", () => {
+describe("R130: a flow without steps", () => {
+  it("R130: says so instead of drawing an empty canvas", () => {
     const graph = { flow: flowGraph({}), verdicts: { scope: "main" as const, stepVerdicts: {}, confirmedSteps: 0, countedSteps: 0 } };
     const never = new Promise<never>(() => {});
     const html = renderToStaticMarkup(<FlowScreenView state={{ kind: "ok", graph, run: null, codeStatus: never, sessionView: never, latest: never }} onRetry={() => {}} />);

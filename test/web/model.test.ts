@@ -463,10 +463,10 @@ describe("R139: what the toggles show", () => {
   });
 });
 
-describe("W1: repo names", () => {
+describe("R130: repo names", () => {
   const run = { codeState: { repos: [{ repoKey: "example.com/acme/api", displayName: "example-api" }] } } as unknown as AnalysisRunDetail;
 
-  it("W1: the display name of the run, else the last piece of the key", () => {
+  it("R130: the display name of the run, else the last piece of the key", () => {
     expect(repoNameOf(run)("example.com/acme/api")).toBe("example-api");
     expect(repoNameOf(run)("example.com/acme/web")).toBe("web");
     expect(repoNameOf(null)("example.com/acme/api")).toBe("api");

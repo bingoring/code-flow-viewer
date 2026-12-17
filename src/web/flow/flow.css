@@ -145,9 +145,9 @@
   outline-offset: 2px;
 }
 
-/* React Flow turns pointer events off on its nodes and on the portal of the marks (frontend-components §2). */
-.flow-canvas .card-button,
-.flow-canvas .child,
+/* React Flow turns pointer events off on its nodes and on the portal of the marks (frontend-components §2). The buttons of
+   a card inherit this; the card has it too, so that a press between two child lines is not one on the empty canvas. */
+.flow-canvas .card,
 .flow-canvas .wire-mark {
   pointer-events: all;
 }
