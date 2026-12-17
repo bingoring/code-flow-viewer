@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type Ref, type RefObject } from "react";
+import type { FlowGraph } from "../../shared/api";
 import { getJson } from "../api";
 import { NO_EXTRAS, openFlow, snippetReader, type FlowExtras, type FlowLoad, type FlowReader } from "./data";
 import { DetailPanel } from "./DetailPanel";
 import { FlowCanvas } from "./FlowCanvas";
 import { FlowHeader } from "./FlowHeader";
+import { closedBy, focusMove, skipToTimeline } from "./focus";
 import { cardHeight, layoutFlow } from "./layout";
 import { buildFlowModel, repoNameOf, visibleFlow, type FlowModel } from "./model";
-import { focusKeyOnClose, initialScreen, screenReducer, type ScreenAction, type ScreenState, type ToggledScope } from "./screenState";
-import { Timeline, TIMELINE_TITLE_ID } from "./Timeline";
+import { initialScreen, screenReducer, type ScreenAction, type ScreenState, type ToggledScope } from "./screenState";
+import { Timeline } from "./Timeline";
 
 export type State = { kind: "loading" } | FlowLoad;
 
@@ -99,47 +101,33 @@ export function FlowScreenView({ state, extras, onRetry, onRetrySessionView, mai
 const keyed = (key: string): HTMLElement | null => document.querySelector(`[data-key="${key}"]`);
 
 /**
- * R156, R164: the ways to select something and to close the panel. They differ in where the focus is once the panel is
- * there or gone: in a panel that opens, unless that was done from the timeline, and on what was selected when it closes.
+ * R156, R164: selects something and closes the panel, and moves the focus afterwards. `select` takes the data-key of the
+ * element that was pressed in the diagram or the timeline; a button of the panel has none.
  */
-function useSelect(dispatch: (action: ScreenAction) => void, selection: Selection | null, model: FlowModel, flowTitle: FlowScreenViewProps["headingRef"]) {
+function useSelect(dispatch: (action: ScreenAction) => void, selection: Selection | null, flow: FlowGraph, model: FlowModel, flowTitle: FlowScreenViewProps["headingRef"]) {
   const panelTitle = useRef<HTMLHeadingElement>(null);
   const opener = useRef<string | null>(null);
-  const focusNext = useRef<"panel" | "timeline" | "opener" | null>(null);
 
-  const last = useRef(selection);
+  const before = useRef(selection);
   useLayoutEffect(() => {
-    const closed = last.current;
-    const to = focusNext.current;
-    last.current = selection;
-    focusNext.current = null;
-    if (to === "panel") panelTitle.current?.focus();
-    // The focus is there already, but a panel that opens beside the timeline may leave no room for the item.
-    if (to === "timeline") keyed(opener.current!)?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    if (to === "opener" && closed) {
-      const keys = focusKeyOnClose(opener.current, closed, model);
-      (keys.map(keyed).find((el) => el !== null) ?? flowTitle?.current)?.focus();
-    }
+    const move = focusMove({ before: before.current, now: selection, opener: opener.current, focused: document.activeElement }, flow, model);
+    before.current = selection;
+    if (move?.to === "panelTitle") panelTitle.current?.focus();
+    if (move?.to === "opener") keyed(move.key)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (move?.to === "firstOf") (move.keys.map(keyed).find((el) => el !== null) ?? flowTitle?.current)?.focus();
   }, [selection]);
 
-  const ways = useMemo(() => {
-    const select = (next: Selection, openerKey: string | null, focus: "panel" | "timeline"): void => {
-      opener.current = openerKey;
-      focusNext.current = focus;
-      dispatch({ kind: "select", selection: next });
-    };
-    return {
-      selectFromCanvas: (next: Selection, key: string) => select(next, key, "panel"),
-      selectFromTimeline: (next: Selection, key: string) => select(next, key, "timeline"),
-      // A button of the panel goes with its panel, so nothing can go back to it.
-      selectFromPanel: (next: Selection) => select(next, null, "panel"),
-      close: () => {
-        focusNext.current = "opener";
-        dispatch({ kind: "select", selection: null });
-      },
-    };
+  const select = useCallback((next: Selection, openerKey: string | null = null): void => {
+    opener.current = openerKey;
+    dispatch({ kind: "select", selection: next });
   }, [dispatch]);
-  return { ...ways, panelTitle };
+  const close = useCallback(() => dispatch({ kind: "select", selection: null }), [dispatch]);
+  return { select, close, panelTitle };
+}
+
+/** R164: no link, because another hash is another screen (R129). */
+export function SkipButton() {
+  return <button type="button" className="flow-button skip-button" onClick={() => skipToTimeline(document)}>세션이 한 일로 건너뛰기</button>;
 }
 
 /** A flow on the screen, with what is selected, opened and shown in it. */
@@ -152,17 +140,17 @@ function LoadedFlow({ load: { graph, run }, extras, onRetrySessionView, headingR
 
   const [state, dispatch] = useReducer((s: ScreenState, action: ScreenAction) => screenReducer(s, action, model), null, () => initialScreen(flow, model));
   const { selection, openGroups, showOther, showDetached } = state;
-  const { selectFromCanvas, selectFromTimeline, selectFromPanel, close, panelTitle } = useSelect(dispatch, selection, model, headingRef);
+  const { select, close, panelTitle } = useSelect(dispatch, selection, flow, model, headingRef);
   const toggleGroup = useCallback((groupId: number) => dispatch({ kind: "toggleGroup", groupId }), []);
   const showScope = useCallback((scope: ToggledScope, show: boolean) => dispatch({ kind: "showScope", scope, show }), []);
   const [legendOpen, setLegendOpen] = useState(false);
 
-  // R164: the one place that listens for Esc, which closes one thing at a time: the legend first.
+  // R164: the one place that listens for Esc.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
-      if (e.key !== "Escape") return;
-      if (legendOpen) setLegendOpen(false);
-      else close();
+      const closed = closedBy(e, legendOpen);
+      if (closed === "legend") setLegendOpen(false);
+      if (closed === "panel") close();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
@@ -196,8 +184,7 @@ function LoadedFlow({ load: { graph, run }, extras, onRetrySessionView, headingR
         <p className="flow-empty">이 흐름에는 단계가 없습니다.</p>
       ) : (
         <>
-          {/* R164: no link, because another hash is another screen (R129). */}
-          <button type="button" className="flow-button skip-button" onClick={() => document.getElementById(TIMELINE_TITLE_ID)?.focus()}>세션이 한 일로 건너뛰기</button>
+          <SkipButton />
           <FlowCanvas
             flow={flow}
             model={model}
@@ -205,7 +192,7 @@ function LoadedFlow({ load: { graph, run }, extras, onRetrySessionView, headingR
             selection={selection}
             openGroups={openGroups}
             repoName={repoName}
-            onSelect={selectFromCanvas}
+            onSelect={select}
             onClose={close}
             onToggleGroup={toggleGroup}
           />
@@ -221,7 +208,7 @@ function LoadedFlow({ load: { graph, run }, extras, onRetrySessionView, headingR
           sessionView={extras.sessionView}
           onRetrySessionView={onRetrySessionView}
           readSnippet={readSnippet}
-          onSelect={selectFromPanel}
+          onSelect={select}
           onClose={close}
           titleRef={panelTitle}
         />
@@ -232,7 +219,7 @@ function LoadedFlow({ load: { graph, run }, extras, onRetrySessionView, headingR
         sessionView={extras.sessionView}
         onRetrySessionView={onRetrySessionView}
         selection={selection}
-        onSelect={selectFromTimeline}
+        onSelect={select}
       />
     </div>
   );

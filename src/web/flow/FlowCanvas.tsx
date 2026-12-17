@@ -6,6 +6,7 @@ import type { FlowGraph } from "../../shared/api";
 import { MARGIN, MARGIN_RIGHT } from "./camera";
 import "./flow.css";
 import { FlowEdge, SelectedWire, WireMark, wireName, type WireEdge } from "./FlowEdge";
+import { keepFocus } from "./focus";
 import type { Selection } from "./FlowScreen";
 import { Icon } from "./icons";
 import { markPoint, PORT_Y, wireIdOf, type FlowLayout } from "./layout";
@@ -123,7 +124,7 @@ function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect
   // library's English instructions; the texts stay in the page, hidden and without a reference. The key codes are off
   // because Space and Shift would otherwise change what a drag does.
   return (
-    <div className="flow-canvas" ref={canvas} onFocus={onFocus}>
+    <div className="flow-canvas" ref={canvas} onFocus={onFocus} onMouseDownCapture={keepFocus}>
       {start && (
         <Cards value={cards}>
           <SelectedWire value={selectedWireId}>

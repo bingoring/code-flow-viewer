@@ -1,8 +1,8 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { FlowGraph, FlowListItem, SessionViewResponse } from "../../src/shared/api";
 import { NO_EXTRAS, type FlowExtras } from "../../src/web/flow/data";
-import { FlowScreenView, type State } from "../../src/web/flow/FlowScreen";
+import { FlowScreenView, SkipButton, type State } from "../../src/web/flow/FlowScreen";
 import { UnknownPage } from "../../src/web/App";
 import { entry, flowGraph, shopGraph, step } from "../helpers/flowGraph";
 import { textOf } from "../helpers/html";
@@ -78,6 +78,8 @@ describe("R156: FlowScreen before anything is selected", () => {
 });
 
 describe("R139, R164: the flow screen puts its parts together", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it("R139: the toggle of the path with the error step is on from the start, the other one is off", () => {
     const toggles = (errorStepId: number) => {
       const steps = [step(1), step(2, "r", { error: errorStepId === 2 }), step(3, "r", { error: errorStepId === 3 })];
@@ -91,6 +93,17 @@ describe("R139, R164: the flow screen puts its parts together", () => {
   it("R164: a button to the timeline stands between the header and the diagram, and it is no link", () => {
     expect(view(loaded(shopGraph()))).toMatch(/<\/header><button type="button"[^>]*>세션이 한 일로 건너뛰기<\/button><div class="flow-canvas"/);
     expect(view(loaded(flowGraph({})))).not.toContain("건너뛰기");
+  });
+
+  it("R164: a press on it moves the focus to the title of the timeline", () => {
+    const focus = vi.fn();
+    vi.stubGlobal("document", { getElementById: (id: string) => (id === "timeline-title" ? { focus } : null) });
+    SkipButton().props.onClick();
+    expect(focus).toHaveBeenCalledOnce();
+  });
+
+  it("R166: the grid is inside the element its width is measured on", () => {
+    expect(view(loaded(shopGraph()))).toMatch(/^<main class="flow-screen"[^>]*><div class="flow-grid">/);
   });
 });
 

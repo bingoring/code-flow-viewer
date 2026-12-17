@@ -2,6 +2,7 @@
 // cannot say something else than they show. Only the buttons around them are left out.
 import { useEffect, useRef, type ReactNode } from "react";
 import { markStyle, Wire } from "./FlowEdge";
+import { isFocusFree, keepFocus, leavesLegend } from "./focus";
 import { Icon } from "./icons";
 import type { Point } from "./layout";
 import { ErrorTag, frameOf, Mark, Numbers, Stale } from "./StepCard";
@@ -44,28 +45,31 @@ export function LegendContent() {
   );
 }
 
-/** What a press needs to land on to take the focus itself. */
-const TAKES_FOCUS = "a, button, summary, [tabindex='0']";
-
-/** Closed from outside with Esc, which FlowScreen listens for (R164), and here with a press anywhere else. However it closes, the focus is on its button afterwards unless the user put it on something else. */
+/**
+ * Closed from outside with Esc, which FlowScreen listens for (R164), and here with a press anywhere else or when something
+ * else gets the focus. However it closes, the focus is on its button afterwards unless the user put it on something else.
+ */
 export function Legend({ open, onOpen }: { open: boolean; onOpen: (open: boolean) => void }) {
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!open) return;
     const onPress = (e: MouseEvent): void => {
-      const pressed = e.target as Element;
-      if (root.current!.contains(pressed)) return;
+      if (root.current!.contains(e.target as Element)) return;
       onOpen(false);
-      // Without this a press on an empty place would move the focus from the button to `<main>`.
-      if (!pressed.closest(TAKES_FOCUS)) e.preventDefault();
+      keepFocus(e);
+    };
+    const onFocus = (e: FocusEvent): void => {
+      if (leavesLegend(root.current!, e.target as Element)) onOpen(false);
     };
     document.addEventListener("mousedown", onPress, true);
+    document.addEventListener("focusin", onFocus);
     return () => {
       document.removeEventListener("mousedown", onPress, true);
+      document.removeEventListener("focusin", onFocus);
       // A press on the texts of the legend puts the focus on `<main>`.
       const focused = document.activeElement;
-      if (!focused || focused.matches("main, body") || root.current?.contains(focused)) button.current?.focus();
+      if (isFocusFree(focused) || root.current?.contains(focused)) button.current?.focus();
     };
   }, [open, onOpen]);
 

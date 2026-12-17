@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { FlowGraph } from "../../src/shared/api";
 import type { Selection } from "../../src/web/flow/FlowScreen";
 import { buildFlowModel } from "../../src/web/flow/model";
-import { focusKeyOnClose, initialScreen, screenReducer, type ScreenAction, type ScreenState } from "../../src/web/flow/screenState";
+import { initialScreen, screenReducer, type ScreenAction, type ScreenState } from "../../src/web/flow/screenState";
 import { cause, child, entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
 import { editLine } from "../helpers/sessionView";
 
@@ -146,29 +146,5 @@ describe("R153, R156: the two toggles", () => {
     }
     expect(after({ ...both, selection: stepOf(15) }, show("detached", false)).selection).toEqual(stepOf(15));
     for (const stepId of [13, 15]) expect(after(start, select(stepOf(stepId)), show("other", true)).selection).toEqual(stepOf(stepId));
-  });
-});
-
-describe("R164: what gets the focus when a panel closes", () => {
-  it("R164: opened from the diagram, the element that was pressed", () => {
-    expect(focusKeyOnClose("card:13", stepOf(13), model)[0]).toBe("card:13");
-    expect(focusKeyOnClose("wire:3>4", wireOf("3>4"), model)[0]).toBe("wire:3>4");
-  });
-
-  it("R164: opened from the timeline, its item first and then the card of the step", () => {
-    expect(focusKeyOnClose("symptom", stepOf(13), model)).toEqual(["symptom", "card:13"]);
-    expect(focusKeyOnClose("activity:5", stepOf(6), model)).toEqual(["activity:5", "child:6", "card:4"]);
-    expect(focusKeyOnClose("activity:1", activityOf(1), model)[0]).toBe("activity:1");
-  });
-
-  it("R164: chosen inside a panel, what stands for it now", () => {
-    expect(focusKeyOnClose(null, stepOf(12), model)).toEqual(["card:12"]);
-    expect(focusKeyOnClose(null, stepOf(4), model)).toEqual(["card:4"]);
-    expect(focusKeyOnClose(null, wireOf("3>4"), model)).toEqual(["wire:3>4"]);
-    expect(focusKeyOnClose(null, activityOf(1), model)).toEqual(["activity:1"]);
-  });
-
-  it("R164: a child step is its line, and the card of its group when that is closed", () => {
-    expect(focusKeyOnClose(null, stepOf(6), model)).toEqual(["child:6", "card:4"]);
   });
 });

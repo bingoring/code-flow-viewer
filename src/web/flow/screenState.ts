@@ -78,23 +78,7 @@ function cardIdsOf(selection: Selection, { cardOf, wires }: FlowModel): number[]
 }
 
 /** The group a step is inside of; null for a step with its own card and for a group. */
-function groupOf(stepId: number, { cardOf }: FlowModel): number | null {
+export function groupOf(stepId: number, { cardOf }: FlowModel): number | null {
   const cardId = cardOf.get(stepId)!;
   return cardId === stepId ? null : cardId;
-}
-
-/**
- * R164: the data-keys of what can get the focus when the panel of `selection` closes; the first one on the screen gets it.
- * `opener` is the element that opened the panel, null for something chosen inside a panel. The card of a group stands for
- * a step in it whose line is gone because the group is closed.
- */
-export function focusKeyOnClose(opener: string | null, selection: Selection, model: FlowModel): string[] {
-  return [...(opener === null ? [] : [opener]), ...keysOf(selection, model)];
-}
-
-function keysOf(selection: Selection, model: FlowModel): string[] {
-  if (selection.kind === "wire") return [`wire:${selection.wireId}`];
-  if (selection.kind === "activity") return [`activity:${selection.seq}`];
-  const group = groupOf(selection.stepId, model);
-  return group === null ? [`card:${selection.stepId}`] : [`child:${selection.stepId}`, `card:${group}`];
 }
