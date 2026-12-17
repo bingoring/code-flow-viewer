@@ -8,7 +8,7 @@ import "./flow.css";
 import { FlowEdge, SelectedWire, WireMark, wireName, type WireEdge } from "./FlowEdge";
 import type { Selection } from "./FlowScreen";
 import { Icon } from "./icons";
-import { markPoint, PORT_Y, type FlowLayout } from "./layout";
+import { markPoint, PORT_Y, wireIdOf, type FlowLayout } from "./layout";
 import type { FlowCard, FlowModel } from "./model";
 import { StepCard, type StepCardProps } from "./StepCard";
 import { useCamera } from "./useCamera";
@@ -56,7 +56,7 @@ export function wireEdges(layout: FlowLayout): WireEdge[] {
   return layout.routes
     .toSorted((a, b) => Number(b.confirmed) - Number(a.confirmed))
     .map(({ from, to, confirmed, points }) => ({
-      id: `${from}>${to}`,
+      id: wireIdOf({ from, to }),
       type: "wire",
       source: String(from),
       target: String(to),
@@ -71,7 +71,7 @@ const Cards = createContext<CardContext | null>(null);
 
 const StepNode = memo(function StepNode({ data: { card } }: NodeProps<CardNode>) {
   const { openGroups, selectedStepId, repoName, onSelect, onToggleGroup } = useContext(Cards)!;
-  // Only the card that holds the selection hears of it; the others stay as they are.
+  // A selection renders every StepNode, for the context, but only the StepCard that loses it and the one that gets it.
   const holdsSelection = card.id === selectedStepId || card.children.some((c) => c.id === selectedStepId);
   return (
     <>
@@ -100,13 +100,13 @@ export function FlowCanvas(props: FlowCanvasProps) {
 
 function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect, onToggleGroup }: FlowCanvasProps) {
   const canvas = useRef<HTMLDivElement>(null);
-  const { start, onFocus } = useCamera(canvas, { model, layout, openGroups }, selection);
+  const { start, onFocus, onUserMove } = useCamera(canvas, { model, layout, openGroups }, selection);
   const nodes = useMemo(() => stepNodes(model, layout), [model, layout]);
   const edges = useMemo(() => wireEdges(layout), [layout]);
   const marks = useMemo(() => {
     const wires = new Map(model.wires.map((w) => [w.id, w]));
     return layout.routes.filter((r) => !r.confirmed).map((r) => {
-      const wire = wires.get(`${r.from}>${r.to}`)!;
+      const wire = wires.get(wireIdOf(r))!;
       return { wire, at: markPoint(layout, r), name: wireName(flow, model, wire) };
     });
   }, [flow, model, layout]);
@@ -116,8 +116,9 @@ function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect
   const selectStep = useCallback((stepId: number) => onSelect({ kind: "step", stepId }), [onSelect]);
   const cards = useMemo(() => ({ openGroups, selectedStepId, repoName, onSelect: selectStep, onToggleGroup }), [openGroups, selectedStepId, repoName, selectStep, onToggleGroup]);
 
-  // The cards are buttons, so every key belongs to them: `disableKeyboardA11y` also leaves out the library's English
-  // instructions, and the key codes are off because Space and Shift would otherwise change what a drag does.
+  // The cards are buttons, so every key belongs to them. `disableKeyboardA11y` also keeps the nodes from pointing at the
+  // library's English instructions; the texts stay in the page, hidden and without a reference. The key codes are off
+  // because Space and Shift would otherwise change what a drag does.
   return (
     <div className="flow-canvas" ref={canvas} onFocus={onFocus}>
       {start && (
@@ -145,16 +146,17 @@ function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect
               selectionKeyCode={null}
               multiSelectionKeyCode={null}
               panActivationKeyCode={null}
+              onMoveStart={onUserMove}
+              onMove={onUserMove}
               onPaneClick={() => onSelect(null)}
             >
-              <LaneBands lanes={layout.lanes} />
+              <Lanes lanes={layout.lanes} repoName={repoName} />
               <ViewportPortal>
                 {marks.map(({ wire, at, name }) => (
                   <WireMark key={wire.id} wire={wire} at={at} name={name} selected={wire.id === selectedWireId} onSelect={(wireId) => onSelect({ kind: "wire", wireId })} />
                 ))}
               </ViewportPortal>
-              <LaneNames lanes={layout.lanes} repoName={repoName} />
-              <ZoomButtons bounds={layout.bounds} />
+              <ZoomButtons bounds={layout.bounds} onZoom={onUserMove} />
             </ReactFlow>
           </SelectedWire>
         </Cards>
@@ -163,32 +165,30 @@ function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect
   );
 }
 
-/** The lanes run over the whole width whatever the view, so they follow it only up and down. */
-function LaneBands({ lanes }: { lanes: FlowLayout["lanes"] }) {
+/**
+ * The lanes run over the whole width and their names stay at the left edge whatever the view, so they follow it only up
+ * and down. Both lie behind the lines and cards: at a low zoom a name is taller than the room above the cards. Every card
+ * has its repo in its own name (R165), so the names are hidden from assistive technology.
+ */
+function Lanes({ lanes, repoName }: { lanes: FlowLayout["lanes"]; repoName: FlowCanvasProps["repoName"] }) {
   const { y, zoom } = useViewport();
   return (
-    <div className="lane-bands">
-      {lanes.map((l) => <div key={l.key} className="lane-band" style={{ transform: `translateY(${l.y * zoom + y}px)`, height: l.height * zoom }} />)}
-    </div>
-  );
-}
-
-/** The repo names stay at the left edge. Every card has its repo in its own name (R165), so they are hidden from assistive technology. */
-function LaneNames({ lanes, repoName }: { lanes: FlowLayout["lanes"]; repoName: FlowCanvasProps["repoName"] }) {
-  const { y, zoom } = useViewport();
-  return (
-    <div className="lane-names" aria-hidden="true">
-      {lanes.map((l) => <span key={l.key} className="lane-name" style={{ transform: `translateY(${l.y * zoom + y}px)` }}>{repoName(l.key)}</span>)}
+    <div className="lanes" aria-hidden="true">
+      {lanes.map((l) => (
+        <div key={l.key} className="lane" style={{ transform: `translateY(${l.y * zoom + y}px)`, height: l.height * zoom }}>
+          <span className="lane-name">{repoName(l.key)}</span>
+        </div>
+      ))}
     </div>
   );
 }
 
 /** R163. The whole flow keeps the same margins as the first view. */
-function ZoomButtons({ bounds }: { bounds: FlowLayout["bounds"] }) {
+function ZoomButtons({ bounds, onZoom }: { bounds: FlowLayout["bounds"]; onZoom: (e: object) => void }) {
   const { zoomIn, zoomOut, fitBounds } = useReactFlow();
   const fit = () => fitBounds(bounds, { padding: { left: `${MARGIN}px`, right: `${MARGIN_RIGHT}px`, y: `${MARGIN / 2}px` } });
   return (
-    <div className="zoom-buttons" role="group" aria-label="흐름도 보기 조절">
+    <div className="zoom-buttons" role="group" aria-label="흐름도 보기 조절" onClick={onZoom}>
       <button type="button" className="zoom-button" aria-label="확대" onClick={() => void zoomIn()}><Icon name="plus" /></button>
       <button type="button" className="zoom-button" aria-label="축소" onClick={() => void zoomOut()}><Icon name="minus" /></button>
       <button type="button" className="zoom-button" aria-label="전체 보기" onClick={() => void fit()}><Icon name="fit" /></button>

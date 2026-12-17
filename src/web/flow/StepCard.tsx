@@ -17,7 +17,7 @@ const OWN_CARD: Box = { x: 0, y: 0, width: CARD_W, height: CARD_H, col: 0, row: 
 export interface StepCardProps {
   card: FlowCard;
   open: boolean;
-  /** The selected step if it is this card or one of its children; another id changes nothing here. */
+  /** The selected step when it is this card or one of its children, else null. */
   selectedStepId: number | null;
   repoName: (repoKey: string) => string;
   onSelect: (stepId: number) => void;
@@ -60,8 +60,7 @@ function Numbers({ numbers, max }: { numbers: number[]; max: number }) {
 
 export const StepCard = memo(function StepCard({ card, open, selectedStepId, repoName, onSelect, onToggle }: StepCardProps) {
   const isGroup = card.kind === "group";
-  const holdsSelection = selectedStepId === card.id || card.children.some((c) => c.id === selectedStepId);
-  const classes = ["card", borderOf(card), card.error && "is-error", isGroup && "is-group", open && "is-open", holdsSelection && "is-selected"];
+  const classes = ["card", borderOf(card), card.error && "is-error", isGroup && "is-group", open && "is-open", selectedStepId !== null && "is-selected"];
   return (
     <div className={classes.filter(Boolean).join(" ")}>
       <button

@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { revealViewport, startViewport } from "../../src/web/flow/camera";
 import { cardHeight, childBox, layoutFlow, MARK_SIZE, markPoint } from "../../src/web/flow/layout";
 import { buildFlowModel, visibleFlow, type FlowModel } from "../../src/web/flow/model";
-import { firstView, focusTarget, selectionBox } from "../../src/web/flow/useCamera";
+import { firstView, focusTarget, selectionBox, viewAfterResize, viewShowing, type Look } from "../../src/web/flow/useCamera";
 import { child, entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
 
 const sceneOf = (model: FlowModel, open: number[] = []) => {
@@ -71,5 +71,61 @@ describe("R163: the first view of a flow", () => {
     const low = { width: 400, height: 300 };
     const scene = sceneOf(buildFlowModel(flow, null), [2]);
     expect(firstView(scene, low)).toEqual(placed(scene, 2, 14, low));
+  });
+});
+
+describe("R163: showing a box while the view may be sliding", () => {
+  const box = { x: 0, y: 0, width: 184, height: 64 };
+
+  it("R163: a box outside comes in, as revealViewport says", () => {
+    const now = { x: -72, y: 100, zoom: 1 };
+    expect(viewShowing(box, now, size)).toEqual(revealViewport(box, now, size));
+    expect(viewShowing(box, now, size)).toEqual({ x: 24, y: 100, zoom: 1 });
+  });
+
+  it("R163: for a box that is inside right now the view is told to stay, so that a running slide does not carry it out", () => {
+    const now = { x: 60, y: 100, zoom: 1 };
+    expect(viewShowing(box, now, size)).toEqual(now);
+  });
+
+  it("R163: a canvas without a size is left alone", () => {
+    expect(viewShowing(box, { x: -72, y: 100, zoom: 1 }, { width: 0, height: 800 })).toBeNull();
+    expect(viewShowing(box, { x: -72, y: 100, zoom: 1 }, { width: 1440, height: 0 })).toBeNull();
+  });
+});
+
+describe("R163: the view after the canvas got another size", () => {
+  const wide = firstView(closed, size);
+  const small = { width: 700, height: 440 };
+  const look = (o: Partial<Look> = {}): Look => ({ scene: closed, selection: null, focusKey: null, acted: true, now: wide, ...o });
+  const showing = (stepId: number) => viewShowing(selectionBox({ kind: "step", stepId }, closed)!, wide, small);
+
+  it("R163: the first view is taken at the first size that is not zero", () => {
+    const none = look({ acted: false, now: null });
+    expect(viewAfterResize(none, { width: 0, height: 0 })).toBeNull();
+    expect(viewAfterResize(none, { width: 1440, height: 0 })).toBeNull();
+    expect(viewAfterResize(none, size)).toEqual(wide);
+  });
+
+  it("R163: it is taken again at every size until the user acts", () => {
+    const at300 = look({ acted: false, now: firstView(closed, { width: 300, height: 800 }) });
+    expect(viewAfterResize(at300, size)).toEqual(wide);
+    expect(viewAfterResize(look({ ...at300, acted: true }), size)).toBeNull();
+  });
+
+  it("R163: after that a resize brings the selected step in", () => {
+    expect(viewAfterResize(look({ selection: { kind: "step", stepId: 13 } }), small)).toEqual(showing(13));
+    expect(showing(13)).not.toEqual(wide);
+  });
+
+  it("R163: the element with the keyboard focus comes before the selection", () => {
+    const both = look({ focusKey: "card:13", selection: { kind: "step", stepId: 1 } });
+    expect(viewAfterResize(both, small)).toEqual(showing(13));
+    expect(viewAfterResize(look({ focusKey: "card:13" }), small)).toEqual(showing(13));
+  });
+
+  it("R163: a hidden canvas moves nothing, and neither does an activity", () => {
+    expect(viewAfterResize(look({ focusKey: "card:13" }), { width: 0, height: 0 })).toBeNull();
+    expect(viewAfterResize(look({ selection: { kind: "activity", seq: 1 } }), small)).toBeNull();
   });
 });

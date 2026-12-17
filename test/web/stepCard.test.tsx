@@ -163,7 +163,7 @@ describe("R162: child lines of an opened group", () => {
     expect(button(html, "child:5").tag).toContain('aria-pressed="false"');
     expect(button(html, "card:4").tag).toContain('aria-pressed="false"');
     expect(rootClasses(html)).toContain("is-selected");
-    expect(rootClasses(draw(lines, { open: true, selectedStepId: 99 }))).not.toContain("is-selected");
+    expect(rootClasses(draw(lines, { open: true }))).not.toContain("is-selected");
   });
 
   it("R163: the lines sit where childBox says", () => {

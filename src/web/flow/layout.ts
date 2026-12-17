@@ -69,7 +69,8 @@ export function childBox(card: Box, index: number): { x: number; y: number; widt
   return { x: card.x + CHILD_INSET, y: card.y + CARD_H + index * CHILD_STEP, width: card.width - 2 * CHILD_INSET, height: CHILD_H };
 }
 
-const keyOf = (w: LayoutWire): string => `${w.from}>${w.to}`;
+/** The id of the line between two cards: of its FlowWire, its route, its edge and its mark. */
+export const wireIdOf = (w: { from: number; to: number }): string => `${w.from}>${w.to}`;
 
 interface Ctx {
   cards: LayoutCard[];
@@ -99,16 +100,16 @@ export function layoutFlow(laneOrder: string[], cards: LayoutCard[], wires: Layo
     laneKeys,
     laneNo: new Map(laneKeys.map((k, i) => [k, i])),
     main: reachFromMain(cards, known),
-    forward: known.filter((w) => !back.has(keyOf(w))),
+    forward: known.filter((w) => !back.has(wireIdOf(w))),
   };
   // R143: a wire to the neighbour lane drops straight down (or up) inside one column. One whose column is occupied in
   // between becomes a normal wire and everything is placed again; the set only shrinks, so this ends.
-  const drops = new Set(ctx.forward.filter((w) => isNeighbourLane(ctx, w)).map(keyOf));
+  const drops = new Set(ctx.forward.filter((w) => isNeighbourLane(ctx, w)).map(wireIdOf));
   for (;;) {
     const p = place(ctx, drops);
-    const blocked = ctx.forward.filter((w) => drops.has(keyOf(w)) && p.col.get(w.from) === p.col.get(w.to) && isBlocked(ctx, p, w));
+    const blocked = ctx.forward.filter((w) => drops.has(wireIdOf(w)) && p.col.get(w.from) === p.col.get(w.to) && isBlocked(ctx, p, w));
     if (blocked.length === 0) return draw(ctx, p, known, back);
-    for (const w of blocked) drops.delete(keyOf(w));
+    for (const w of blocked) drops.delete(wireIdOf(w));
   }
 }
 
@@ -134,7 +135,7 @@ function closingWires(cards: LayoutCard[], wires: LayoutWire[]): Set<string> {
       if (w === undefined) {
         state.set(top.id, "done");
         stack.pop();
-      } else if (state.get(w.to) === "open") closing.add(keyOf(w));
+      } else if (state.get(w.to) === "open") closing.add(wireIdOf(w));
       else if (!state.has(w.to)) {
         state.set(w.to, "open");
         stack.push({ id: w.to, next: 0 });
@@ -159,7 +160,7 @@ function columns(ids: Set<number>, forward: LayoutWire[], drops: Set<string>): M
   const ready = [...ids].filter((id) => waiting.get(id) === 0);
   for (const id of ready) {
     for (const w of outgoing.get(id) ?? []) {
-      col.set(w.to, Math.max(col.get(w.to)!, col.get(id)! + (drops.has(keyOf(w)) ? 0 : 1)));
+      col.set(w.to, Math.max(col.get(w.to)!, col.get(id)! + (drops.has(wireIdOf(w)) ? 0 : 1)));
       waiting.set(w.to, waiting.get(w.to)! - 1);
       if (waiting.get(w.to) === 0) ready.push(w.to);
     }
@@ -218,7 +219,7 @@ function place(ctx: Ctx, drops: Set<string>): Placement {
   // a column of the main path, and they stay out of the columns a main drop wire runs through.
   const shut = new Set<string>();
   for (const w of forward) {
-    if (!main.has(w.from) || !main.has(w.to) || !drops.has(keyOf(w)) || col.get(w.from) !== col.get(w.to)) continue;
+    if (!main.has(w.from) || !main.has(w.to) || !drops.has(wireIdOf(w)) || col.get(w.from) !== col.get(w.to)) continue;
     const upper = laneNo.get(laneOf(w.from))! < laneNo.get(laneOf(w.to))! ? w.from : w.to;
     shut.add(`${laneOf(upper)} ${col.get(upper)}`);
   }
@@ -289,12 +290,12 @@ function draw(ctx: Ctx, p: Placement, wires: LayoutWire[], back: Set<string>): F
   const turnsIn = new Map<number, string[]>();
   for (const w of wires) {
     const t = boxes.get(w.to)!;
-    if (back.has(keyOf(w)) || boxes.get(w.from)!.col === t.col) continue;
+    if (back.has(wireIdOf(w)) || boxes.get(w.from)!.col === t.col) continue;
     const keys = turnsIn.get(t.col) ?? [];
     if (!keys.includes(turnKey(w))) keys.push(turnKey(w));
     turnsIn.set(t.col, keys);
   }
-  const turning = wires.filter((w) => !back.has(keyOf(w)) && boxes.get(w.from)!.col !== boxes.get(w.to)!.col);
+  const turning = wires.filter((w) => !back.has(wireIdOf(w)) && boxes.get(w.from)!.col !== boxes.get(w.to)!.col);
   for (const [c, keys] of turnsIn) {
     const enters = new Map<string, number>();
     const leaves = new Map<string, Set<number>>();
@@ -315,7 +316,7 @@ function draw(ctx: Ctx, p: Placement, wires: LayoutWire[], back: Set<string>): F
   const routes = wires.map((w): Route => {
     const s = boxes.get(w.from)!;
     const t = boxes.get(w.to)!;
-    if (back.has(keyOf(w))) {
+    if (back.has(wireIdOf(w))) {
       const x1 = s.x + DROP_X * 2;
       const x2 = t.x + DROP_X * 2;
       const y = Math.max(s.y + s.height, t.y + t.height) + 12;

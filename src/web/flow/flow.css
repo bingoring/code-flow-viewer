@@ -70,21 +70,16 @@
   height: 14px;
 }
 
-/* Lanes */
+/* Lanes, behind everything else on the canvas. */
 
-.lane-bands,
-.lane-names {
+.lanes {
   position: absolute;
   inset: 0;
   overflow: hidden;
   pointer-events: none;
 }
 
-.lane-names {
-  z-index: 5;
-}
-
-.lane-band {
+.lane {
   position: absolute;
   inset-inline: 0;
   top: 0;
@@ -93,15 +88,12 @@
 
 .lane-name {
   position: absolute;
-  inset-inline-start: 12px;
+  inset-inline-start: 18px;
   top: 8px;
-  max-width: calc(100% - 24px);
-  padding: 0 6px;
-  border-radius: 4px;
+  max-width: calc(100% - 36px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  background: var(--lane);
   color: var(--muted);
   font-size: 0.8125rem;
   font-weight: 600;
@@ -110,34 +102,42 @@
 /* Cards. The border is drawn over the box, not as part of it: the child lines are placed from the edge of the card (childBox). */
 
 .card {
+  --edge-style: solid;
   position: relative;
+  isolation: isolate;
   width: 100%;
   height: 100%;
   border-radius: 10px;
-  background: var(--surface);
 }
 
 .card::before {
   content: "";
   position: absolute;
+  z-index: -1;
   inset: 0;
-  border: 1.5px solid var(--edge);
+  border: 1.5px var(--edge-style) var(--edge);
   border-radius: inherit;
-  pointer-events: none;
+  background: var(--surface);
 }
 
-.card.is-filled::before {
-  border-style: dashed;
+/* A second card behind a closed group. Its edge is solid or dashed like the first one: solid means "the session saw it" (R148). */
+.card.is-group:not(.is-open)::after {
+  content: "";
+  position: absolute;
+  z-index: -2;
+  inset: 4px -4px -4px 4px;
+  border: 1.5px var(--edge-style) var(--edge);
+  border-radius: inherit;
+  background: var(--lane);
+}
+
+.card.is-filled {
+  --edge-style: dashed;
 }
 
 .card.is-error::before {
   border-width: 2px;
   border-color: var(--problem);
-}
-
-/* A second card edge behind a closed group. */
-.card.is-group:not(.is-open) {
-  box-shadow: 4px 4px 0 -1px var(--lane), 4px 4px 0 0 var(--edge);
 }
 
 .card.is-selected {

@@ -3,7 +3,7 @@ import type { ActivityKind, NodeKind } from "../../shared/analyzerSchema";
 import type { AnalysisRunDetail, CodeStatusResponse, FlowGraph, FlowGraphStep, StepVerdicts } from "../../shared/api";
 import { computeStepVerdicts } from "../../shared/flowVerdicts";
 import { REASON_LABELS } from "../../shared/verdicts";
-import type { CardScope } from "./layout";
+import { wireIdOf, type CardScope } from "./layout";
 
 export type StepMark = "confirmed" | "unconfirmed" | "detached";
 export type StaleMark = "changed" | "missing" | "repo_missing";
@@ -25,7 +25,7 @@ export interface FlowCard {
 }
 
 export interface FlowWire {
-  id: string; // `${from}>${to}` with card ids
+  id: string; // wireIdOf the two card ids
   from: number;
   to: number;
   /** Indexes into FlowGraph.links. */
@@ -121,7 +121,7 @@ function buildWires(flow: FlowGraph, index: StepIndex, cardOf: Map<number, numbe
   const wires = new Map<string, FlowWire>();
   const put = (from: number, to: number, link?: number): void => {
     if (from === to) return;
-    const id = `${from}>${to}`;
+    const id = wireIdOf({ from, to });
     let wire = wires.get(id);
     if (!wire) wires.set(id, (wire = { id, from, to, links: [], confirmed: false }));
     if (link !== undefined) wire.links.push(link);

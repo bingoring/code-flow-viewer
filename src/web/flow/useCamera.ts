@@ -1,9 +1,9 @@
 // Moves the view of the flow diagram (2-5 R163, R167). The numbers come from camera.ts; this decides when to move.
-import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type RefObject } from "react";
 import { useReactFlow } from "@xyflow/react";
 import { revealViewport, startViewport, type Size, type Viewport } from "./camera";
 import type { Selection } from "./FlowScreen";
-import { childBox, MARK_SIZE, markPoint, type Box, type FlowLayout } from "./layout";
+import { childBox, MARK_SIZE, markPoint, wireIdOf, type Box, type FlowLayout } from "./layout";
 import type { FlowModel } from "./model";
 
 type Rect = Pick<Box, "x" | "y" | "width" | "height">;
@@ -21,7 +21,7 @@ const MOVE_MS = 150;
 export function selectionBox(selection: Selection, { model, layout, openGroups }: Scene): Rect | null {
   if (selection.kind === "activity") return null;
   if (selection.kind === "wire") {
-    const route = layout.routes.find((r) => `${r.from}>${r.to}` === selection.wireId);
+    const route = layout.routes.find((r) => wireIdOf(r) === selection.wireId);
     if (!route) return null;
     const [x, y] = markPoint(layout, route);
     return { x: x - MARK_SIZE / 2, y: y - MARK_SIZE / 2, width: MARK_SIZE, height: MARK_SIZE };
@@ -49,34 +49,77 @@ export function firstView(scene: Scene, size: Size): Viewport {
   return revealViewport(selectionBox({ kind: "step", stepId: step.id }, scene)!, start, size) ?? start;
 }
 
-const sizeOf = (el: HTMLElement): Size => ({ width: el.clientWidth, height: el.clientHeight });
+const isEmpty = (size: Size): boolean => size.width === 0 || size.height === 0;
 
 /**
- * R163. `start` is null until the canvas is in the page and has a size; the diagram is drawn from then on, so its first
- * frame is already in place. After that the view moves only for an event: another selection, a toggle that shows new
- * cards, a change of the selected box (its group opens), a new size, or focus. New card contents alone, such as the code
- * status that comes later, move nothing.
+ * R163: the view that shows `box`. When the box is inside right now this is `now` and not "no move": a slide to somewhere
+ * else may be running, and it has to stop here before it carries the box out. Null for a canvas without a size.
+ */
+export function viewShowing(box: Rect, now: Viewport, size: Size): Viewport | null {
+  return isEmpty(size) ? null : (revealViewport(box, now, size) ?? now);
+}
+
+/** What decides about the view when the canvas gets another size. */
+export interface Look {
+  scene: Scene;
+  selection: Selection | null;
+  /** The data-key of the element with the keyboard focus, when it is on the canvas. */
+  focusKey: string | null;
+  /** Whether the user has moved the view, selected, focused or opened something since the flow opened. */
+  acted: boolean;
+  /** Null as long as nothing is drawn, for want of a size. */
+  now: Viewport | null;
+}
+
+/**
+ * R163: the view after the canvas got the size `size`, or null to leave it. Until the user acts this is the first view
+ * again; afterwards the focused element stays inside (WCAG 2.4.11), or without one what is selected.
+ */
+export function viewAfterResize({ scene, selection, focusKey, acted, now }: Look, size: Size): Viewport | null {
+  if (isEmpty(size)) return null;
+  if (now === null || !acted) return firstView(scene, size);
+  const target = focusKey === null ? selection : focusTarget(focusKey);
+  const box = target && selectionBox(target, scene);
+  return box && viewShowing(box, now, size);
+}
+
+const sizeOf = (el: HTMLElement): Size => ({ width: el.clientWidth, height: el.clientHeight });
+
+/** The data-key of the element with the keyboard focus, when it is inside `canvas`. */
+function focusedKey(canvas: HTMLElement): string | null {
+  const el = document.activeElement;
+  return el instanceof HTMLElement && canvas.contains(el) && el.matches(":focus-visible") ? (el.dataset.key ?? null) : null;
+}
+
+/**
+ * R163. `start` is null until the canvas has a size; the diagram is drawn from then on, so its first frame is already in
+ * place. After that the view moves only for an event: another selection, a toggle that shows new cards, a change of the
+ * selected box (its group opens), a new size, or focus. New card contents alone, such as the code status that comes
+ * later, move nothing.
  */
 export function useCamera(canvas: RefObject<HTMLDivElement | null>, scene: Scene, selection: Selection | null) {
   const flow = useReactFlow();
   const [start, setStart] = useState<Viewport | null>(null);
-  const { model, layout } = scene;
+  const acted = useRef(false);
+  const { model, layout, openGroups } = scene;
   const box = selection && selectionBox(selection, scene);
 
-  const reveal = (target: Rect | null, instantly: boolean): void => {
-    const next = target && revealViewport(target, flow.getViewport(), sizeOf(canvas.current!));
-    if (!next) return;
+  const move = (to: Viewport, instantly: boolean): void => {
     const still = instantly || matchMedia("(prefers-reduced-motion: reduce)").matches;
-    void flow.setViewport(next, still ? undefined : { duration: MOVE_MS, interpolate: "linear" });
+    void flow.setViewport(to, still ? undefined : { duration: MOVE_MS, interpolate: "linear" });
+  };
+  const reveal = (target: Rect | null, instantly: boolean): void => {
+    const now = flow.getViewport();
+    const to = target && viewShowing(target, now, sizeOf(canvas.current!));
+    if (to) move(to, instantly || to === now);
   };
 
-  useLayoutEffect(() => setStart(firstView(scene, sizeOf(canvas.current!))), []);
-
-  const last = useRef({ selection, box, layout });
+  const last = useRef({ selection, box, layout, openGroups });
   useEffect(() => {
     const before = last.current;
-    last.current = { selection, box, layout };
+    last.current = { selection, box, layout, openGroups };
     const shown = model.cards.find((c) => layout.boxes.has(c.id) && !before.layout.boxes.has(c.id));
+    if (selection !== before.selection || openGroups !== before.openGroups || shown) acted.current = true;
     const byKeyboard = document.activeElement?.matches(":focus-visible") ?? false;
     if (selection !== before.selection) reveal(box, byKeyboard);
     else if (shown) reveal(layout.boxes.get(shown.id)!, byKeyboard);
@@ -84,21 +127,36 @@ export function useCamera(canvas: RefObject<HTMLDivElement | null>, scene: Scene
   }, [selection, layout]);
 
   const onResize = useRef<() => void>(() => {});
-  useEffect(() => {
-    onResize.current = () => reveal(box, false);
+  useLayoutEffect(() => {
+    onResize.current = () => {
+      const focusKey = focusedKey(canvas.current!);
+      const now = start && flow.getViewport();
+      const to = viewAfterResize({ scene, selection, focusKey, acted: acted.current, now }, sizeOf(canvas.current!));
+      if (!to) return;
+      if (start) move(to, focusKey !== null || !acted.current);
+      else setStart(to);
+    };
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
+    onResize.current();
     const observer = new ResizeObserver(() => onResize.current());
     observer.observe(canvas.current!);
     return () => observer.disconnect();
   }, []);
 
   const onFocus = (e: FocusEvent<HTMLElement>): void => {
-    const key = e.target.closest<HTMLElement>("[data-key]")?.dataset.key;
-    if (key && e.target.matches(":focus-visible")) reveal(selectionBox(focusTarget(key), scene), true);
+    const { key } = e.target.dataset;
+    if (!key) return;
+    acted.current = true;
+    if (e.target.matches(":focus-visible")) reveal(selectionBox(focusTarget(key), scene), true);
   };
 
-  return { start, onFocus };
+  /** For React Flow's move events, which have no event of the browser when the camera itself moved the view. */
+  const onUserMove = useCallback((e: object | null): void => {
+    if (e) acted.current = true;
+  }, []);
+
+  return { start, onFocus, onUserMove };
 }
 
 function isSameBox(a: Rect | null, b: Rect | null): boolean {
