@@ -15,7 +15,7 @@ updated: 2026-12-17
 
 1. `parseRoute(location.hash)`가 `{ page: "flow", flowId }`를 준다.
 2. `GET /api/flows/:flowId`를 읽는다. 실패하면 R130의 오류 화면을 보이고 멈춘다.
-3. `GET /api/analyses/:runId`를 읽는다. 레인 이름(`codeState.repos[].displayName`), 경고, `workspaceId`가 여기서 나온다. 이 요청만 실패하면 레인 이름으로 레포 키의 마지막 조각을 쓰고, 머리글에 「실행 정보를 불러오지 못함」을 적고 계속 그린다.
+3. `GET /api/analyses/:runId`를 읽는다. 레인 이름(`codeState.repos[].displayName`), 경고, `workspaceId`가 여기서 나온다. 이 요청만 실패하면 레인 이름으로 레포 키의 마지막 조각을 쓰고, 머리글에 「실행 정보를 불러오지 못함」과 「다시 시도」를 두고 계속 그린다.
 4. `buildFlowModel(graph, null)`과 배치를 계산해 그리고, 처음 위치(R163)를 정한다.
 5. 4와 함께 `code-status`와 `session-view`를 읽는다. 도착하면 칩, 시각, 결과, diff를 채운다. 카드의 크기와 자리는 바뀌지 않는다.
 6. 흐름이 `superseded`면 `GET /api/workspaces/:workspaceId/sessions/:sessionId/flows`를 읽어 최신 흐름의 링크를 채운다(R132). `workspaceId`는 3의 응답에서 얻으므로, 3이 실패했으면 읽지 않고 문장만 보인다.
