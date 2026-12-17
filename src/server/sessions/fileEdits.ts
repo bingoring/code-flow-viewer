@@ -1,9 +1,10 @@
 import { constants as fsConstants, promises as fs } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Activity, Content, FileEdit, Hunk, LineRange } from "../../shared/api";
+import { afterRangesOf, mergeRanges } from "../../shared/hunks";
 import { realPathOrSelf } from "../paths";
 import type { RawBackup, RawToolResult, RawToolUse } from "./activities";
-import { afterRangesOf, DIFF_MAX_INPUT_LENGTH, diffContents, diffInputLength, lineCountOf, mergeRanges } from "./diff";
+import { DIFF_MAX_INPUT_LENGTH, diffContents, diffInputLength, lineCountOf } from "./diff";
 
 const BACKUP_NAME = /^[A-Za-z0-9_-]{1,128}@v[0-9]{1,9}$/;
 const PER_FILE_DIFF_MS = 2000;

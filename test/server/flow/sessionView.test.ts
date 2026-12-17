@@ -193,6 +193,12 @@ describe("R134: limits of a diff", () => {
     expect(viewOf([line(500), line(501)])).toMatchObject({ hunks: [line(500), line(500)], cutLines: true, omittedLines: 0 });
   });
 
+  it("R134: a cut does not leave half of a character behind", () => {
+    const line = (text: string) => ({ oldStart: 1, oldLines: 0, newStart: 1, newLines: 1, lines: [text] });
+    const start = "+" + "x".repeat(498);
+    expect(viewOf([line(start + "😀")])).toMatchObject({ hunks: [line(start)], cutLines: true });
+  });
+
   it("R134: a long line that was left out does not set cutLines", () => {
     const long = { oldStart: 1, oldLines: 0, newStart: 1001, newLines: 1, lines: ["+" + "x".repeat(900)] };
     expect(viewOf([hunk("+".repeat(1000)), long])).toMatchObject({ cutLines: false, omittedLines: 1 });

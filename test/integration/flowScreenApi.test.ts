@@ -1,7 +1,7 @@
 import { describe, it, expect, afterAll, afterEach, beforeAll, vi } from "vitest";
 import { existsSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { main, startDemo, USAGE, type DemoName } from "../../scripts/demo/main";
+import { main, startDemo, stopDemo, USAGE, type DemoName } from "../../scripts/demo/main";
 import { scratch } from "../helpers/scratch";
 import { runShop, type AnalysisRun, type ShopRun } from "../helpers/shopRun";
 import { computeStepVerdicts } from "../../src/shared/flowVerdicts";
@@ -308,6 +308,18 @@ describe("demo big", () => {
     expect(edits.map((e) => [e.activitySeqs, e.hunks!.length])).toEqual([[[7], 1]]);
     expect((await codeStatus(run())).files.filter((f) => f.state !== "same")).toEqual([]);
   });
+});
+
+it("R171: a demo that could not be stopped says so, with the folder that can be left", async () => {
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    expect(await stopDemo({ home: "/tmp/demo-home", stop: async () => {} })).toBe(true);
+    expect(error).not.toHaveBeenCalled();
+    expect(await stopDemo({ home: "/tmp/demo-home", stop: () => Promise.reject(new Error("busy")) })).toBe(false);
+    expect(error.mock.calls.flat().join("\n")).toBe("데모를 멈추지 못했습니다: busy\n남아 있을 수 있는 임시 폴더: /tmp/demo-home");
+  } finally {
+    error.mockRestore();
+  }
 });
 
 it("R171: pnpm demo refuses a demo it does not know, without starting anything", async () => {

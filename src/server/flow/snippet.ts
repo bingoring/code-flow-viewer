@@ -1,20 +1,16 @@
-import { stat } from "node:fs/promises";
 import type { CodeSnippetResponse } from "../../shared/api";
 import { readGitBlob } from "../git/git";
-import { MAX_LINE_LENGTH } from "../limits";
+import { cutLine, MAX_LINE_LENGTH } from "../limits";
 import { blobSha1OfBytes, readBlob, splitLines, type BlobRead } from "../verify/codeReader";
 import { resolveInCopy } from "../verify/sanitize";
 import type { FileStateRow } from "../verify/types";
 import { isDirectory } from "./copies";
 
-/** The file as it is now, read once. "missing" also when it is outside the copy or not a regular file. */
+/** The file as it is now, read once. "missing" also when it is outside the copy or opens as something other than a regular file. */
 export async function readNow(copyRoot: string, relPath: string): Promise<BlobRead | "missing" | "unreadable"> {
   const abs = await resolveInCopy(copyRoot, relPath);
   if (abs === null) return "missing";
   try {
-    // stat first: a FIFO or device is "not a regular file", and reading it could wait forever. Only resolveInCopy may have
-    // opened it, without waiting, to find out whether a path it could not confirm opens at all.
-    if (!(await stat(abs)).isFile()) return "missing";
     return await readBlob(abs);
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code;
@@ -47,7 +43,7 @@ export async function readSnippet(args: {
       content,
       from,
       totalLines: all.length,
-      lines: asked.map((l) => l.slice(0, MAX_LINE_LENGTH)),
+      lines: asked.map(cutLine),
       cutLines: asked.some((l) => l.length > MAX_LINE_LENGTH),
     };
   };

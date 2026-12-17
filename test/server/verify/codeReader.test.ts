@@ -144,6 +144,14 @@ describe("CodeReader", () => {
     expect(r.fileStates()).toEqual([{ repoKey: "repo", path: "locked.ts", state: "unreadable", blobSha1: null }]);
   });
 
+  it("R111, R112: a name that is too long for any file is file_unreadable, not outside the copy, and has a file state", async () => {
+    const { root } = setup();
+    const path = `${"n".repeat(300)}.ts`;
+    const r = new CodeReader(new Map([["repo", root]]));
+    expect(await r.read("repo", path)).toEqual({ ok: false, reason: "file_unreadable" });
+    expect(r.fileStates()).toEqual([{ repoKey: "repo", path, state: "unreadable", blobSha1: null }]);
+  });
+
   it("R111: a directory is file_unreadable", async () => {
     const { root } = setup();
     mkdirSync(join(root, "dir"));

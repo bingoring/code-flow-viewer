@@ -198,6 +198,12 @@ describe("readSnippet: which lines (R138)", () => {
     expect(await x.read({ from: 1, to: 1 })).toEqual(lines("analyzed", ["가".repeat(500)], { totalLines: 2 }));
   });
 
+  it("R138: a cut does not leave half of a character behind", async () => {
+    const [half, whole] = ["가".repeat(499) + "😀", "가".repeat(498) + "😀"];
+    const x = setup({ git: false, analyzed: `${half}\n${whole}\n` });
+    expect(await x.read()).toEqual(lines("analyzed", ["가".repeat(499), whole], { cutLines: true }));
+  });
+
   it("R138: a file with a NUL byte or over 8 MiB is too_large_or_binary, analyzed or current", async () => {
     const x = setup({ git: false });
     for (const content of [Buffer.from("a\0b\n"), Buffer.alloc(8 * MIB + 1, 0x61)]) {

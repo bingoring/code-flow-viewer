@@ -27,6 +27,8 @@ type AnalyzerLink = AnalyzerFlow["links"][number];
 export type BatchActivities = NonNullable<FakeScenario["batchActivities"]>;
 
 export interface AnalysisRun {
+  /** The test home, which holds everything of the run. */
+  home: string;
   server: RunningServer;
   workspaceId: number;
   sessionId: string;
@@ -146,6 +148,7 @@ export async function runAnalysis(args: {
     const first = await analyze();
     const graph = await get<FlowGraphResponse>(`/api/flows/${first.flowId}`);
     return {
+      home: t.home,
       server,
       workspaceId: workspace.id,
       sessionId,

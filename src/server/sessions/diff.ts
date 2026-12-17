@@ -1,8 +1,5 @@
 import { structuredPatch } from "diff";
 import type { Hunk } from "../../shared/api";
-import { afterRangesOf, mergeRanges } from "../../shared/hunks";
-
-export { afterRangesOf, mergeRanges };
 
 const DEFAULT_TIMEOUT_MS = 2000;
 const DEFAULT_CONTEXT = 3;

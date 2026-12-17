@@ -128,6 +128,18 @@ export function startDemo(name: DemoName, opts: StartOptions = {}): Promise<Anal
   return START[name](opts);
 }
 
+/** Stops a demo and removes its folder. A failure is told with the folder that may be left, and gives false. */
+export async function stopDemo(run: Pick<AnalysisRun, "home" | "stop">): Promise<boolean> {
+  try {
+    await run.stop();
+    return true;
+  } catch (err) {
+    console.error(`데모를 멈추지 못했습니다: ${(err as Error).message}`);
+    console.error(`남아 있을 수 있는 임시 폴더: ${run.home}`);
+    return false;
+  }
+}
+
 /** Runs a demo until Ctrl+C (or SIGTERM, SIGHUP). During the start the first one waits for the start to finish, the second does not. Returns the exit code. */
 export async function main(argv: string[], webDir: string): Promise<number> {
   const name = DEMOS.find((d) => d === (argv[0] ?? "normal"));
@@ -149,6 +161,7 @@ export async function main(argv: string[], webDir: string): Promise<number> {
     }
   });
 
+  let stopped = true;
   try {
     const run = await startDemo(name, { webDir, signal: start.signal });
     try {
@@ -159,7 +172,7 @@ export async function main(argv: string[], webDir: string): Promise<number> {
         await Promise.race([signal, run.server.done]);
       }
     } finally {
-      await run.stop();
+      stopped = await stopDemo(run);
     }
   } catch (err) {
     // Ctrl+C also reaches git and fails the start. The handlers run only after such a synchronous call, so they get a moment.
@@ -169,6 +182,7 @@ export async function main(argv: string[], webDir: string): Promise<number> {
       return 1;
     }
   }
+  if (!stopped) return 1;
   console.log("데모를 멈추고 임시 폴더를 지웠습니다.");
   return 0;
 }

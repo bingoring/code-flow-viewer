@@ -1,7 +1,7 @@
 import type { FileEdit, FlowActivityDetail, FlowEdit, FlowGraph, Hunk, RepoCodeState, SessionRead, SessionViewResponse } from "../../shared/api";
 import { afterRangesOf } from "../../shared/hunks";
 import { mapFileEditToRepo } from "../analysis/inputs";
-import { MAX_LINE_LENGTH } from "../limits";
+import { cutLine, MAX_LINE_LENGTH } from "../limits";
 import { isEditTool } from "../sessions/fileEdits";
 
 // R134, R135: the part of a run's session snapshot that belongs to one flow. The snapshot also holds raw inputs, tool
@@ -87,7 +87,7 @@ function limitDiff(hunks: Hunk[], causeLines: number[]): { hunks: Hunk[]; omitte
   }
   const kept = parts.flatMap((p) => p.kept ?? []);
   return {
-    hunks: kept.map((h) => ({ ...h, lines: h.lines.map((l) => l.slice(0, MAX_LINE_LENGTH)) })),
+    hunks: kept.map((h) => ({ ...h, lines: h.lines.map(cutLine) })),
     omittedLines: hunks.reduce((n, h) => n + h.lines.length, 0) - (MAX_DIFF_LINES - room),
     cutLines: kept.some((h) => h.lines.some((l) => l.length > MAX_LINE_LENGTH)),
   };

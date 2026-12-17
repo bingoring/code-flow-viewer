@@ -173,6 +173,13 @@ describe("resolveInCopy (R108)", () => {
       expect([path, await resolveInCopy(root, path)]).toEqual([path, join(root, path)]);
     }
   });
+  it("R108: a name that is too long for any file resolves to its own place, and behind a link out of the copy it is null", async () => {
+    const { root, outside } = env();
+    symlinkSync(outside, join(root, "link"));
+    const long = `${"n".repeat(300)}.ts`;
+    for (const path of [long, `src/${long}`, `${long}/a.ts`]) expect([path, await resolveInCopy(root, path)]).toEqual([path, join(root, path)]);
+    expect(await resolveInCopy(root, `link/${long}`)).toBeNull();
+  });
   it("R108: a file or a folder without permission resolves to its own place", async () => {
     if (process.getuid?.() === 0) return; // root reads anything
     const { root } = env();
