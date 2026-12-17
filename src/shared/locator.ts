@@ -183,10 +183,11 @@ function routePiece(path: string, side: "receive" | "send"): Needle | null {
   if (lastParam === -1) return pathPiece(segs.slice(-1), false);
   if (lastParam < segs.length - 1) return pathPiece(segs.slice(lastParam + 1), false);
   if (side === "receive") return null;
-  // The static run before the parameters at the end ("/orders" in "/orders/:id"): the method alone would also pass on
-  // a line like `selected.delete(id)`.
-  const end = segs.findLastIndex((s) => !isParam(s)) + 1;
-  return pathPiece(segs.slice(segs.slice(0, end).findLastIndex(isParam) + 1, end), true);
+  // The last static segment before the parameters at the end ("/orders" in "/api/orders/:id"): the method alone would
+  // also pass on a line like `selected.delete(id)`. Code often keeps the front part in a base address, like a path
+  // without parameters, so only that one segment is looked for.
+  const last = segs.findLastIndex((s) => !isParam(s));
+  return last === -1 ? null : pathPiece([segs[last]!], true);
 }
 
 function routeStrings(method: string, path: string, side: "receive" | "send"): Needle[] {

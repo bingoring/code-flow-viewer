@@ -934,6 +934,17 @@ describe("verifyLink", () => {
       expect(await judge(link("boundary", [at("w", "src/c.ts", 2)], { type: "http", value: "GET /orders/:id" }), from, to)).toEqual(ok(at("w", "src/c.ts", 2)));
     });
 
+    it("R114: a boundary to a path that ends in a parameter is found by the last static segment alone", async () => {
+      const key = { type: "http", value: "DELETE /api/orders/:id" } as const;
+      const pad = ["  // a", "  // b", "  // c", "  // d"];
+      const send = ["function remove(id) {", "  await api.delete(`/orders/${id}`);", ...pad, "  selected.delete(id);", "}"];
+      useRepos({ w: { "src/c.ts": send, "src/r.ts": ["router.delete('/:id', async (req, res) => {", "});"] } });
+      const from = await node("w", "send", "send:http:DELETE /api/orders/:id@src/c.ts#remove", "src/c.ts", 1, 8);
+      const to = await node("w", "endpoint", "DELETE /api/orders/:id", "src/r.ts", 1, 2);
+      expect(await judge(link("boundary", [at("w", "src/c.ts", 2)], key), from, to)).toEqual(ok(at("w", "src/c.ts", 2)));
+      expect(await judge(link("boundary", [at("w", "src/c.ts", 7)], key), from, to)).toEqual(no("string_missing", 7));
+    });
+
     it("R114: a sending side with nothing to look for is string_missing", async () => {
       useRepos({ w: { "src/c.ts": ["function load(id) {", "  return fetch(`/${id}`);", "}"], "src/r.ts": ["router.get('/:id', async (req, res) => {", "});"] } });
       // verifyNode already rejects such a send (string_missing), so the honest verdict stops at step 4.

@@ -129,7 +129,7 @@ function matchesEndpointFile(endpoint: Endpoint, filePath: string, statement: st
   if (file === null) return false;
   const method: Needle = { text: endpoint.method, kind: "name" };
   if (file.root === "app") {
-    const exported = statement.search(/^\s*export\b/m);
+    const exported = statement.search(/^[ \t]*export\b/m);
     return file.name === "route" && exported !== -1 && containsNeedle(statement.slice(exported), method) && sameRoute(file.dirs, endpoint.path);
   }
   if (file.dirs[0] !== "api") return false;

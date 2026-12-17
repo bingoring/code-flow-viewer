@@ -294,6 +294,32 @@ describe("verifyNode", () => {
     expect(await send("removeOrder", 4, 6)).toEqual(ok(null));
   });
 
+  it("R114: a send to a path that ends in a parameter is found by its last static segment alone", async () => {
+    const sendOf = async (line: string) => {
+      scratchRepo({ "src/pages/cart.tsx": `async function act(id: string) {\n  ${line}\n}\n` });
+      return run(claim("w", "send", "send:http:DELETE /api/orders/:id@src/pages/cart.tsx#act", "src/pages/cart.tsx", 1, 3));
+    };
+    expect(await sendOf("await api.delete(`/orders/${id}`);")).toEqual(ok(null));
+    expect(await sendOf("await fetch(`/api/orders/${id}`, { method: 'DELETE' });")).toEqual(ok(null));
+    expect(await sendOf("selected.delete(id);")).toEqual(no("not_in_registration"));
+    expect(await sendOf("await api.delete(`/carts/${id}`);")).toEqual(no("not_in_registration"));
+    expect(await sendOf("await api.delete(`/orders-archive/${id}`);")).toEqual(no("not_in_registration"));
+  });
+
+  it("R116: a route file is judged in linear time on a long run of bare carriage returns", async () => {
+    const endpoint = async (code: string) => {
+      scratchRepo({ "app/api/orders/route.ts": code });
+      const start = performance.now();
+      const verdict = await run(claim("w", "endpoint", "GET /api/orders", "app/api/orders/route.ts", 1, 1));
+      return { verdict, ms: performance.now() - start };
+    };
+    const slow = await endpoint("\r".repeat(100_000));
+    expect(slow.verdict).toEqual(no("not_in_registration", 1));
+    expect(slow.ms).toBeLessThan(1000);
+    // An indented export still confirms.
+    expect((await endpoint("  export async function GET() {}")).verdict.verdict.confirmed).toBe(true);
+  });
+
   it("R116: a route at the root of its router is confirmed by the method alone, for a path without parameters", async () => {
     const at = async (line: string, locator: string) => {
       scratchRepo({ "src/routes/orders.ts": `${line}\n  res.json([]);\n});\n` });

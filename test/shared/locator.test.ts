@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseLocator, normalizeLocator, nodeKey, lastName, registrationStrings, containsNeedle } from "../../src/shared/locator";
+import { parseLocator, normalizeLocator, nodeKey, lastName, registrationStrings, containsNeedle, type Needle } from "../../src/shared/locator";
 
 const ep = (loc: string) => parseLocator("endpoint", loc)!;
 
@@ -153,17 +153,23 @@ describe("R114: registrationStrings", () => {
     expect(texts(registrationStrings(ep("GET /:id"), "receive"))).toEqual(["get"]);
   });
 
-  it("R114: on the send side a path that ends in a parameter uses the static run before it, for every method", () => {
-    expect(registrationStrings(ep("DELETE /orders/:id"), "send")).toEqual([
-      { text: "delete", kind: "method" },
-      { text: "/orders", kind: "path", beforeParam: true },
-    ]);
-    expect(texts(registrationStrings(ep("PATCH /api/carts/{cartId}"), "send"))).toEqual(["patch", "/api/carts"]);
-    expect(texts(registrationStrings(ep("PUT /shops/:shopId/items/:id"), "send"))).toEqual(["put", "/items"]);
-    // Two parameters at the end: the static run before both.
-    expect(texts(registrationStrings(ep("GET /orders/:id/:line"), "send"))).toEqual(["/orders"]);
+  it("R114: on the send side a path that ends in a parameter uses the last static segment, for every method", () => {
+    const piece = (text: string): Needle => ({ text, kind: "path", beforeParam: true });
+    expect(registrationStrings(ep("DELETE /orders/:id"), "send")).toEqual([{ text: "delete", kind: "method" }, piece("/orders")]);
+    expect(registrationStrings(ep("PATCH /api/carts/{cartId}"), "send")).toEqual([{ text: "patch", kind: "method" }, piece("/carts")]);
+    expect(registrationStrings(ep("GET /api/orders/:id"), "send")).toEqual([piece("/orders")]);
+    // Code often keeps the front part in a base address: only the last static segment is looked for.
+    expect(registrationStrings(ep("DELETE /api/v1/orders/:id/:line"), "send")).toEqual([{ text: "delete", kind: "method" }, piece("/orders")]);
+    expect(registrationStrings(ep("PUT /shops/:shopId/items/:id"), "send")).toEqual([{ text: "put", kind: "method" }, piece("/items")]);
+    // No static segment: the method alone, and nothing for GET.
+    expect(registrationStrings(ep("DELETE /:id"), "send")).toEqual([{ text: "delete", kind: "method" }]);
+    expect(registrationStrings(ep("GET /:id"), "send")).toEqual([]);
+    // A static tail does not change, on either side.
+    for (const side of ["send", "receive"] as const) {
+      expect(registrationStrings(ep("POST /orders/:id/items/details"), side)).toEqual([{ text: "post", kind: "method" }, { text: "/items/details", kind: "path" }]);
+    }
     // The receiving side still looks for the method only.
-    expect(texts(registrationStrings(ep("DELETE /orders/:id"), "receive"))).toEqual(["delete"]);
+    expect(registrationStrings(ep("DELETE /api/orders/:id"), "receive")).toEqual([{ text: "delete", kind: "method" }]);
   });
 
   it("R114: a send locator uses its link key", () => {
