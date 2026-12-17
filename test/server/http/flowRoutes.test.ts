@@ -55,7 +55,7 @@ function setup() {
     replaceRepos(db, wsId, { repos: [{ key: repoKey, displayName: repoKey, defaultCopyPath, defaultCopyBy: "auto", copies: [] }], skipped: [], truncated: false }, "2026-12-10T00:00:00Z");
   register("shop", def);
 
-  const addRun = (id: string, opts: { sessionId?: string; copyPath?: string; temp?: boolean; verifiedRun?: VerifiedRun | null; withState?: boolean } = {}) => {
+  const addRun = (id: string, opts: { sessionId?: string; copyPath?: string; temp?: boolean; verifiedRun?: VerifiedRun | null; withState?: boolean; snapshot?: SessionRead } = {}) => {
     insertAnalysisRun(db, { id, workspaceId, sessionId: opts.sessionId ?? SESSION, sessionFile: "/f.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: "2026-12-10T00:00:01Z" });
     const codeState: CodeState = {
       basis: "latest" as CodeState["basis"],
@@ -63,7 +63,7 @@ function setup() {
       missingEditFiles: [], skippedEditFiles: [],
     };
     updateAnalysisPhase(db, id, "verifying", { codeState });
-    if (opts.verifiedRun !== null) saveVerifiedRun(db, { runId: id, workspaceId, sessionId: opts.sessionId ?? SESSION, verified: opts.verifiedRun ?? runOf([node("src/a.ts")]), complete });
+    if (opts.verifiedRun !== null) saveVerifiedRun(db, { runId: id, workspaceId, sessionId: opts.sessionId ?? SESSION, verified: opts.verifiedRun ?? runOf([node("src/a.ts")]), complete: { ...complete, sessionSnapshot: opts.snapshot ?? snapshot } });
   };
 
   /** A verified run whose files exist in `own` (and in `def`), with the hashes of what was written. */
@@ -219,6 +219,45 @@ describe("flow reading routes", () => {
     const r = await x.get(`/api/flows/${x.flowId("r1")}`);
     expect([r.statusCode, r.json()]).toEqual([500, { error: "internal_error" }]);
     expect(x.logs.some((l) => l.startsWith("api error /api/flows/"))).toBe(true);
+  });
+});
+
+describe("session view route", () => {
+  it("R134: the flow's part of the run's stored snapshot, with the edit paths of the run's own copy made relative", async () => {
+    const x = setup();
+    const unknown = { state: "unknown", reason: "no_base" } as const;
+    const act = (seq: number, toolName: string) => ({ seq, at: `t${seq}`, actor: { kind: "main" }, toolUseId: `toolu_${seq}`, toolName, input: { file_path: join(x.own, "src/a.ts") }, inputPreview: `p${seq}`, result: "ok", resultAt: null, instructionIndex: 1 });
+    const edit = (path: string) => ({ path, activitySeqs: [2], before: unknown, after: unknown, source: "edit_input", hunks: null, afterRanges: null, shellMentionAfterLastEdit: false, diffTimedOut: false });
+    const stored = { ...snapshot, activities: [act(1, "Read"), act(2, "Edit"), act(3, "Bash")], fileEdits: [edit("/elsewhere/b.ts"), edit(join(x.own, "src/a.ts"))] } as unknown as SessionRead;
+    const run = runOf([node("src/a.ts")], { activities: [{ seq: 2, kind: "edit", summary: "고침", targets: [], mappings: [{ flowIndex: 0, stepRef: "s0", verdict: "match" }] }] });
+    x.addRun("r1", { verifiedRun: run, snapshot: stored });
+    const r = await x.get(`/api/flows/${x.flowId("r1")}/session-view`);
+    expect([r.statusCode, r.headers["cache-control"], r.json()]).toEqual([200, "no-store", {
+      activities: [{ seq: 2, at: "t2", actor: { kind: "main" }, toolName: "Edit", inputPreview: "p2", result: "ok" }],
+      edits: [{ index: 1, repoKey: "shop", path: "src/a.ts", activitySeqs: [2], hunks: null, omittedLines: 0, cutLines: false, noDiff: "unknown_content", shellMentionAfterLastEdit: false }],
+      unmappedEdits: 1,
+      otherActivities: 2,
+    }]);
+    expect(r.body).not.toContain(x.own);
+  });
+
+  it("R134: a run without a snapshot gives an empty view", async () => {
+    const x = setup();
+    x.addRun("r1");
+    x.db.exec("UPDATE analysis_runs SET session_snapshot_json = NULL, code_state_json = NULL");
+    const r = await x.get(`/api/flows/${x.flowId("r1")}/session-view`);
+    expect([r.statusCode, r.json()]).toEqual([200, { activities: [], edits: [], unmappedEdits: 0, otherActivities: 0 }]);
+  });
+
+  it("R134: no cookie is 401; an unknown flow and an id that is not a number are 404 flow_not_found", async () => {
+    const x = setup();
+    x.addRun("r1");
+    const r = await x.app.inject({ url: `/api/flows/${x.flowId("r1")}/session-view`, headers: HOST });
+    expect([r.statusCode, r.json()]).toEqual([401, { error: "no_session" }]);
+    for (const id of ["999", "0", "abc"]) {
+      const no = await x.get(`/api/flows/${id}/session-view`);
+      expect([id, no.statusCode, no.json()]).toEqual([id, 404, { error: "flow_not_found" }]);
+    }
   });
 });
 

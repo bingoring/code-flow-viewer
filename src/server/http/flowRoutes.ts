@@ -1,9 +1,10 @@
 import { stat } from "node:fs/promises";
 import type { DatabaseSync } from "node:sqlite";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { CodeStatusFile, CodeStatusResponse, FlowGraphResponse, FlowListResponse } from "../../shared/api";
+import type { CodeStatusFile, CodeStatusResponse, FlowGraphResponse, FlowListResponse, SessionViewResponse } from "../../shared/api";
 import { computeStepVerdicts } from "../../shared/flowVerdicts";
 import { errorCode } from "../cli/errors";
+import { buildSessionView } from "../flow/sessionView";
 import { getAnalysisRun } from "../store/analysisStore";
 import { listFlowsByRun, listFlowsBySession, loadFlowFiles, loadFlowGraph } from "../store/mapStore";
 import { getWorkspace, listRepos } from "../store/workspaceStore";
@@ -57,7 +58,7 @@ async function currentState(copyRoot: string, relPath: string, stored: string | 
   }
 }
 
-/** R125, R126. */
+/** R125, R126, R134. */
 export function registerFlowRoutes(app: FastifyInstance, deps: FlowRouteDeps): void {
   const { db, log } = deps;
 
@@ -103,6 +104,15 @@ export function registerFlowRoutes(app: FastifyInstance, deps: FlowRouteDeps): v
     const flow = flowId === null ? null : loadFlowGraph(db, flowId);
     if (flow === null) return reply.code(404).send({ error: "flow_not_found" });
     const res: FlowGraphResponse = { flow, verdicts: computeStepVerdicts(flow) };
+    return res;
+  }));
+
+  app.get("/api/flows/:flowId/session-view", guarded(async (request, reply) => {
+    const flowId = flowIdOf(request);
+    const flow = flowId === null ? null : loadFlowGraph(db, flowId);
+    const run = flow === null ? null : getAnalysisRun(db, flow.runId);
+    if (flow === null || run === null) return reply.code(404).send({ error: "flow_not_found" });
+    const res: SessionViewResponse = buildSessionView(flow, run.sessionSnapshot, run.codeState?.repos ?? []);
     return res;
   }));
 
