@@ -1,0 +1,228 @@
+# 2-5 Flow Screen Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 2-4가 저장한 흐름 하나를 레인 흐름도, 세션 타임라인, 세부 패널로 보여 주는 화면을 만든다. 검증기의 판정과 이유, 「코드 바뀜」, 비율에 들지 않는 단계를 숨기지 않고 보인다.
+
+**Architecture:** API 응답을 순수 함수(`buildFlowModel` → `layoutFlow`)로 카드와 좌표로 바꾸고, React Flow는 화면 이동과 그리기에만 쓴다. 세부 패널의 코드와 diff는 새 읽기 API 두 개(`session-view`, `code`)가 준다. 주소는 해시(`#/flows/<id>`)다.
+
+**Tech Stack:** Node 24, TypeScript 7(strict, ESM), React 19.3.1, @xyflow/react 13.1.0, Vite 8, Fastify 5, `node:sqlite`, Vitest 5.
+
+**Spec:** [index.md](index.md), [domain-entities.md](domain-entities.md), [business-rules.md](business-rules.md)(R129~R171), [business-logic-model.md](business-logic-model.md), [frontend-components.md](frontend-components.md), [layout-reference.md](layout-reference.md). 모양은 [mockup/](mockup/)의 사진이다.
+
+## Global Constraints
+
+- 사용자에게 보이는 문구는 한국어, 코드 주석과 로그 문자열은 영어다. 문구는 business-rules와 frontend-components에 적힌 글자를 그대로 쓴다.
+- 로그에는 세션 원문, 코드 내용, 파일 경로, 해시, 접근 키를 쓰지 않는다(2-1 R23, 2-2 R60, R138).
+- `os.homedir()`와 `process.env`는 `src/server/cli/main.ts`만 읽는다(2-1 R1, R43). git을 부르는 함수는 `env`를 인자로 받는다.
+- 서버는 사본 밖 파일을 읽지 않는다. 화면이 준 경로는 흐름의 파일 목록과 대조하고 `resolveInCopy`를 거친다(R136).
+- CSP는 `default-src 'self'`다. 인라인 스크립트, 인라인 `<style>`, 외부·`data:` 주소를 쓰지 않는다(R170). React의 `style` 속성은 DOM 속성으로 들어가 CSP에 걸리지 않는다(목업에서 확인).
+- React Flow 13의 이름을 쓴다: `useReactFlow`, `useViewport`, `getNodeConnections`. v12의 `useStore`, `useStoreApi`, `useHandleConnections`, `colorMode`는 없다. 타입의 기준은 `node_modules/@xyflow/react/dist/index.d.ts`다.
+- 화면 코드는 `src/shared`만 함께 쓰고 `src/server`를 가져오지 않는다.
+- 자동 테스트는 `makeTestHome()`/`scratch()`, `examples/shop` 임시 git 레포, 가짜 `claude`만 쓴다. 진짜 `~/.claude`나 진짜 `claude`를 부르지 않는다(2-3 R105).
+- 테스트 이름은 규칙 번호로 시작한다(예: `it("R140: ...")`). 실제 레포 이름이나 경로를 쓰지 않는다(공개 레포).
+- 화면을 만드는 작업(7~11)은 `better-accessibility`, `better-layout`, `better-writing`, `better-typography`, `better-colors`, `better-ui` 가운데 해당하는 스킬을 먼저 읽는다.
+- 커밋 메시지는 conventional-commit 한 줄이고 공동작업 트레일러를 넣지 않는다. 작업마다 `sh scripts/check`가 통과한 뒤 커밋한다.
+
+## Review Focus
+
+1. **사본 밖 읽기 금지:** 코드 조각 API가 흐름의 파일 목록에 없는 짝을 거절하고, 심볼릭 링크로 사본을 벗어나지 않으며, git이 네트워크로 나가지 않는가 → 작업 5.
+2. **판정을 숨기지 않음:** 카드의 판정이 `computeStepVerdicts`와 같고, 합친 연결선 가운데 하나라도 안 됨이면 안 됨이며, 떨어진 단계와 숨긴 경로의 수가 맞는가 → 작업 2, 8, 9.
+3. **내보내는 칸:** 세션 보기 응답에 절대 경로(수정), 원래 입력, 파일 내용, `agentId`가 없는가 → 작업 4.
+4. **자리 유지:** 토글과 펼치기가 주 경로 카드의 가로 자리와 레인 순서를 바꾸지 않는가 → 작업 3.
+5. **키보드:** 포커스가 화면 밖에 남거나 사라지지 않는가(R163, R164) → 작업 11, 12.
+
+---
+
+### Task 1: 의존성, 테스트 설정, 공유 타입과 문구
+
+**Files:**
+- Modify: `package.json`, `pnpm-lock.yaml`(`pnpm add -E @xyflow/react@13.1.0`), `tsconfig.json`(`"exclude": ["test/web"]`), `vitest.config.ts`(`test/**/*.test.{ts,tsx}`), `src/shared/api.ts`, `src/shared/verdicts.ts`
+- Create: `test/web/tsconfig.json`, `src/shared/labels.ts`
+- Test: `test/shared/labels.test.ts`, `test/shared/verdicts.test.ts`
+
+**Interfaces:** Produces domain-entities §2.1의 타입(`FlowActivityDetail`, `FlowEdit`, `SessionViewResponse`, `CodeSnippetResponse`), §2.6의 `NODE_KIND_LABELS: Record<NodeKind, string>`, `LINK_KIND_LABELS: Record<LinkKind, string>`, `ACTIVITY_KIND_LABELS: Record<ActivityKind, string>`, `GROUP_LABEL = "묶음"`.
+
+- [ ] `test/web/tsconfig.json`을 만든다. `exclude`를 비워야 뿌리 설정의 `exclude`를 물려받지 않는다(계획 중 시험에서 확인).
+
+```json
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": { "lib": ["es2024", "dom", "dom.iterable"], "jsx": "react-jsx" },
+  "include": ["."],
+  "exclude": []
+}
+```
+
+- [ ] `package.json`의 `typecheck`를 `tsc -p tsconfig.json && tsc -p src/web/tsconfig.json && tsc -p test/web/tsconfig.json`으로 바꾼다. 일부러 틀린 타입을 `test/web`의 파일에 넣어 검사가 실패하는지 보고 되돌린다.
+- [ ] R154 테스트: 여섯 이유 문구가 business-rules의 글자와 같고, 모든 문구에 「노드」와 「위치자」가 없다. 이름표 세 개가 모든 종류를 담는다.
+- [ ] 구현하고 `sh scripts/check` 뒤 커밋한다.
+
+### Task 2: 흐름 모델과 수정 고르기
+
+**Files:**
+- Create: `src/web/flow/model.ts`, `src/web/flow/edits.ts`, `test/helpers/flowGraph.ts`(손으로 만든 `FlowGraph`를 짧게 쓰는 도우미)
+- Test: `test/web/model.test.ts`, `test/web/edits.test.ts`
+
+**Interfaces:**
+- Consumes: `computeStepVerdicts`, `FlowGraph`, `CodeStatusResponse`, Task 1의 타입. `CardScope`는 이 작업에서 `layout.ts`에 타입만 먼저 두거나 `model.ts`에 두고 Task 3이 가져온다.
+- Produces: domain-entities §2.3의 타입과 `visitOrder(flow: FlowGraph): number[]`, `buildFlowModel(flow: FlowGraph, codeStatus: CodeStatusResponse | null): FlowModel`, `stepReasons(flow: FlowGraph, model: FlowModel, stepId: number): string[]`, `hasMainEntry(flow): boolean`, `editsForStep(args: { step: FlowGraphStep; causes: FlowCause[]; view: SessionViewResponse; matchedSeqs: number[]; codeBasis: CodeBasis | null }): { edit: FlowEdit; causeLines: number[]; main: Hunk[]; rest: Hunk[] }[]`.
+
+- [ ] R139 테스트: 예제 shop 모양의 그래프에서 주 경로 단계는 `main`, 구독 경로 세 단계는 `other`, 진입에서 닿지 않는 단계는 `detached`. 다른 진입 두 개가 함께 쓰는 단계는 한쪽에서 확인됨이면 `confirmed`. 주 경로가 없으면 모두 `main`이고 닿지 않는 단계의 `mark`는 `unconfirmed`, `otherEntries`와 `detachedSteps`는 0. `ratio`가 `computeStepVerdicts`와 같다.
+- [ ] R140 테스트: 주인 → 묶음 → 다음 단계, 묶음 두 개를 가진 주인(사슬), 하위 단계에서 나가는 연결, 같은 두 카드 사이의 연결 둘(호출과 등록)이 한 선, 하나가 안 됨이면 `confirmed: false`, 연결 없는 사슬 선은 `links: []`이고 `confirmed: false`, 자기 자신으로 가는 연결은 선이 없음.
+- [ ] R141 테스트(`visitOrder`): 주 진입에서 너비 우선, 하위 단계가 주인 바로 뒤, 다른 진입과 떨어진 단계가 뒤. `lanes`는 `other`를 빼도 순서가 같다.
+- [ ] R148, R151, R152 테스트: 묶음의 `seen`(모두 봤을 때만), `error`, `stale`(섞이면 `changed`), `numbers`(하위 단계에서 모음). 「추정」 대응은 `numbers`에 없고 타임라인에 `match: "guess"`로 있다. 타임라인 번호가 순번 순서로 1부터다.
+- [ ] R150 테스트: 노드 이유, 들어오는 연결 이유(같은 문구 한 번), 연결 없음, 묶음, 떨어진 단계의 다섯 경우.
+- [ ] R160 테스트(`editsForStep`): 원인 줄이 든 부분이 `main`, 줄 범위가 겹치는 부분이 `main`, 나머지는 `rest`, `current_fallback`이면 줄 범위를 쓰지 않음, 다른 파일의 수정은 없음, `hunks: null`이면 `main`과 `rest`가 비고 수정은 남음.
+- [ ] 구현하고 커밋한다.
+
+### Task 3: 배치와 화면 이동 계산
+
+**Files:**
+- Create: `src/web/flow/layout.ts`, `src/web/flow/camera.ts`
+- Test: `test/web/layout.test.ts`, `test/web/camera.test.ts`
+
+**Interfaces:**
+- Produces: [layout-reference.md](layout-reference.md)의 모든 export, `cardHeight(childCount: number, open: boolean): number`, `startViewport(bounds, focusBox: Box | null, size: { width: number; height: number }): Viewport`, `revealViewport(box: { x; y; width; height }, viewport: Viewport, size): Viewport | null`(`Viewport = { x: number; y: number; zoom: number }`).
+
+- [ ] 검사 함수 `problemsOf(layout, cards)`를 테스트 파일에 만든다. 숫자가 아닌 좌표, 빠진 카드, 겹친 카드, `back`이 아닌 선이 출발·도착 말고 다른 카드를 지나가는 경우를 센다. 이 함수가 일부러 겹친 배치를 잡아내는지 먼저 시험한다.
+- [ ] R141~R147 테스트: 예제 shop(접힘, 묶음 펼침, 다른 경로 켬)에서 `problemsOf`가 0이고 주 경로 카드의 `x`가 세 경우 모두 같다. shop 전체 폭이 1,808px이다. 되돌아가는 연결이 있는 흐름에서 `back`이 하나다. 빈 흐름은 빈 배치다. 씨앗을 고정한 무작위 흐름 200개(단계 20~99개, 레인 2~6개, 다른 진입 단계 포함)에서 `problemsOf`가 0이다.
+- [ ] R163 테스트: 전체가 70% 이상으로 들어오는 크기, 안 들어오는 크기(에러 카드가 화면 안, 왼쪽 끝이 24px 이하), 320×265처럼 아주 좁은 크기에서도 에러 카드의 왼쪽이 화면 안이다. `revealViewport`는 안에 있으면 `null`, 네 방향 각각 필요한 만큼만 옮기고, 카드가 화면보다 넓으면 왼쪽을 맞춘다.
+- [ ] 참조 구현을 옮기고 커밋한다.
+
+### Task 4: 세션 보기 API
+
+**Files:**
+- Create: `src/server/flow/sessionView.ts`
+- Modify: `src/server/http/flowRoutes.ts`
+- Test: `test/server/flow/sessionView.test.ts`, `test/server/http/flowRoutes.test.ts`
+
+**Interfaces:** Consumes `loadFlowGraph`, `getAnalysisRun`, `mapFileEditToRepo`. Produces `buildSessionView(flow: FlowGraph, snapshot: SessionRead | null, repos: RepoCodeState[]): SessionViewResponse`(순수 함수)와 `GET /api/flows/:flowId/session-view`.
+
+- [ ] R134 테스트: 대응된 작업, 증상 작업, 원인 작업만 순번 순서로 나온다. 다른 흐름에만 걸리는 수정은 없다. 원인이 가리키는 수정은 작업이 겹치지 않아도 있다. 사본 밖 파일의 수정은 빠지고 `unmappedEdits`가 1이다. `index`가 스냅숏의 자리 번호다. 스냅숏이 `null`이면 빈 응답이다. `noDiff`의 세 값.
+- [ ] R135 테스트: 응답을 `JSON.stringify`한 글자에 스냅숏의 `input`에만 있는 표식, `toolUseId`, `agentId`, 파일 내용 표식, 수정의 절대 경로가 없다.
+- [ ] 경로 테스트: 쿠키 없음 401, 없는 흐름과 숫자가 아닌 id 404 `flow_not_found`.
+- [ ] 구현하고 커밋한다.
+
+### Task 5: 코드 조각 API
+
+**Files:**
+- Create: `src/server/flow/copies.ts`, `src/server/flow/snippet.ts`
+- Modify: `src/server/http/flowRoutes.ts`(사본 고르는 부분을 `chooseCopies`로 옮김), `src/server/git/git.ts`, `src/server/verify/codeReader.ts`(`readBlob`을 export), `src/server/serve.ts`(`flows: { db, log, env: opts.env }`)
+- Test: `test/server/flow/snippet.test.ts`, `test/server/git/git.test.ts`(있으면 더하고 없으면 만든다), `test/server/http/flowRoutes.test.ts`
+
+**Interfaces:**
+- `chooseCopies(db, run: AnalysisRunRow, repoKeys: Iterable<string>): Promise<Map<string, { root: string; isDefault: boolean } | null>>`
+- `readGitBlob(cwd: string, sha1: string, opts: { env: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<Buffer | null>`
+- `readSnippet(args: { copyRoot: string; baseCopyPath: string | null; file: FileStateRow; from: number; to: number; env: NodeJS.ProcessEnv }): Promise<CodeSnippetResponse>`
+
+- [ ] 먼저 `chooseCopies`만 빼고 기존 코드 상태 테스트가 그대로 통과하는지 확인한 뒤 커밋한다.
+- [ ] R138 테스트(`readGitBlob`): 커밋한 내용을 해시로 읽는다, 없는 해시와 커밋하지 않은 내용의 해시는 `null`, 트리나 커밋의 해시는 `null`, 8MiB를 넘으면 `null`, 16진수 40자가 아니면 git을 부르지 않고 `null`. 자식 프로세스의 환경에 `GIT_NO_LAZY_FETCH=1`이 있다(`PATH` 앞에 둔 가짜 `git`이 환경을 파일에 적게 한다).
+- [ ] R137 테스트: ① 파일이 그대로면 `analyzed`, ② 커밋한 뒤 파일을 바꾸면 `analyzed`이고 옛 내용, 파일을 지워도 옛 내용, 고른 사본에 없고 `baseCopyPath`에 있으면 그 내용, ③ 커밋하지 않은 내용을 다시 바꾸면 `current`, ④ 파일도 git 내용도 없으면 `missing`, 저장된 해시가 `null`이면 `current`.
+- [ ] R136 테스트: 흐름에 없는 경로(사본 안에 실제로 있는 파일)는 404 `file_not_in_flow`, `../` 경로 404, 흐름의 파일이 나중에 사본 밖을 가리키는 심볼릭 링크로 바뀌면 바깥 내용이 응답에 없음, 범위 400줄 초과·0·거꾸로·숫자 아님은 400 `invalid_range`, 등록이 지워진 레포는 `repo_missing`.
+- [ ] R138 테스트: NUL 바이트 파일과 8MiB 초과 파일은 `too_large_or_binary`, 500자를 넘는 줄은 잘리고 `cutLines: true`, CRLF의 CR 제거, `from`이 끝보다 크면 빈 `lines`.
+- [ ] 구현하고 커밋한다.
+
+### Task 6: 예제 실행 도우미와 데모 서버
+
+**Files:**
+- Create: `test/helpers/shopRun.ts`(`verifyShop.test.ts`의 `shopFlow`, `runShop`을 옮김), `test/helpers/bigFlow.ts`, `scripts/demo.mjs`(`scripts/crosscheck.mjs`와 같은 방식의 esbuild 묶음), `scripts/demo/main.ts`
+- Modify: `test/integration/verifyShop.test.ts`(옮긴 도우미를 씀, 단언은 그대로), `package.json`(`"demo": "node scripts/demo.mjs"`), `tsconfig.json`(`include`에 `scripts/demo`)
+- Test: `test/integration/flowScreenApi.test.ts`
+
+**Interfaces:**
+- `runShop(opts: { payBoundaryLine?; detachedStep?: boolean; keepOriginal?: boolean }): Promise<ShopRun>`. `ShopRun`은 지금 돌려주는 값에 `server`, `openUrl(): Promise<string>`, `stop(): Promise<void>`를 더한 것이다. vitest의 `expect`를 쓰지 않고 실패하면 `Error`를 던진다(데모에서도 부르기 때문이다).
+- `makeBigFlow(steps: number): { files; flow }`: 함수 이름과 호출 줄이 실제로 있는 생성 레포 세 개와 그 흐름 출력.
+- `pnpm demo [normal|gaps|big]`: 임시 HOME에서 가짜 `claude`로 분석까지 마친 서버를 띄우고, 흐름 화면을 여는 주소를 출력한다. Ctrl+C로 멈추고 임시 폴더를 지운다.
+
+- [ ] `runShop`을 옮기고 기존 통합 테스트가 그대로 통과하는지 확인한 뒤 커밋한다.
+- [ ] `gaps`: 결제 쪽 경계 연결이 확인 안 됨, 떨어진 단계 하나, 분석 뒤에 바꾼 파일 하나가 있다. `big`: 단계 100개, 묶음 4개 이상, 레포 3개다.
+- [ ] R134~R138 통합 테스트: `runShop()`의 흐름에서 세션 보기에 작업 3개와 수정 1개(원인 줄이 든 부분 포함)가 있고, 에러 단계의 코드 조각이 `analyzed`이며 `=== 'approved'` 줄을 담는다.
+- [ ] 데모를 실제로 띄워 주소가 열리는지 확인하고 커밋한다. 데모는 출력에 열기 토큰이 든 주소를 적으므로 그 출력을 문서나 커밋에 넣지 않는다.
+
+### Task 7: 화면 주소, 데이터 읽기, 최근 흐름
+
+**Files:**
+- Create: `src/web/route.ts`, `src/web/HomePage.tsx`(지금 `App.tsx`의 본문을 옮김), `src/web/RecentFlows.tsx`, `src/web/flow/data.ts`, `src/web/flow/FlowScreen.tsx`(읽기 상태와 제목만)
+- Modify: `src/web/App.tsx`, `src/web/api.ts`, `src/web/app.css`(색을 토큰으로)
+- Test: `test/web/route.test.ts`, `test/web/data.test.ts`, `test/web/recentFlows.test.tsx`
+
+**Interfaces:**
+- `parseRoute(hash: string): Route`
+- `getJson<T>(path: string, signal?: AbortSignal): Promise<{ kind: "ok"; value: T } | { kind: "no_session" } | { kind: "not_found" } | { kind: "error" }>`
+- `loadRecentFlows(get: typeof getJson): Promise<RecentFlow[] | "error" | "no_session">`(`RecentFlow = { flowId; title; workspaceName; finishedAt; confirmedSteps; countedSteps }`)
+
+- [ ] R129 테스트: `""`, `#/`, `#/flows/12`, `#/flows/0`, `#/flows/abc`, `#/flows/12/x`, `#other`.
+- [ ] R130 테스트: 401, 404, 500, 네트워크 실패, 취소된 요청. `code-status` 실패가 흐름 읽기를 실패로 만들지 않는다.
+- [ ] R131 테스트: `verified`가 아닌 실행과 `superseded` 흐름을 빼고 최근 순서로 나온다. 작업 폴더가 없을 때와 흐름이 없을 때의 문구.
+- [ ] 구현하고 데모로 첫 화면 → 흐름 주소 → 뒤로 가기를 확인한 뒤 커밋한다.
+
+### Task 8: 흐름도
+
+**Files:**
+- Create: `src/web/flow/FlowCanvas.tsx`, `src/web/flow/StepCard.tsx`, `src/web/flow/FlowEdge.tsx`, `src/web/flow/icons.tsx`, `src/web/flow/flow.css`
+- Modify: `src/web/flow/FlowScreen.tsx`
+- Test: `test/web/stepCard.test.tsx`, `test/web/build.test.ts`(기존 단언이 React Flow가 든 묶음에서도 통과)
+
+**Interfaces:** Consumes Task 2의 `FlowModel`, Task 3의 `layoutFlow`, `startViewport`, `revealViewport`. Produces frontend-components §2의 `FlowCanvas`, `StepCard`, `WireMark`의 props.
+
+- [ ] R148, R149, R151, R152, R162, R165 테스트(`renderToStaticMarkup`): 본 단계와 채운 단계의 클래스, 에러 글자, 「? 확인 안 됨」과 「? 떨어진 단계」, 번호 3개와 「+2」, 「코드 바뀜」 칩, 펼친 묶음의 하위 단계 버튼, `aria-pressed`, `aria-expanded`, 카드 이름 문장. 이름에 `<`가 있으면 글자로 나온다.
+- [ ] `FlowCanvas`를 만든다. 노드와 연결선 배열은 `useMemo`, `StepNode`는 `memo`, `nodeTypes`와 `edgeTypes`는 모듈 상수다. 연결선에는 `domAttributes: { "aria-hidden": true }`를 준다.
+- [ ] 데모 `normal`과 `gaps`를 1440×900에서 띄워 목업 사진 1, 3과 비교하고, 콘솔 메시지가 없는지 확인한 뒤 커밋한다.
+
+### Task 9: 머리글, 범례, 타임라인
+
+**Files:**
+- Create: `src/web/flow/FlowHeader.tsx`, `src/web/flow/Legend.tsx`, `src/web/flow/Timeline.tsx`
+- Modify: `src/web/flow/FlowScreen.tsx`, `src/web/flow/flow.css`
+- Test: `test/web/flowHeader.test.tsx`, `test/web/timeline.test.tsx`
+
+- [ ] R153, R132, R151 테스트: 비율 글자, 토글 두 개와 0일 때 없음, 경고 N개와 펼친 글, `current_fallback` 띠, `superseded` 문장과 링크, 「기본 사본과 비교함」, 코드 상태 실패 문장.
+- [ ] R152 테스트: 증상 항목, 번호, 「추정」, 「단계 없음」, 「실패」, 디버깅 경로가 없을 때, 작업이 없을 때, 세션 보기가 오기 전(시각 없음).
+- [ ] R155: 범례가 R148·R149·R151·R152의 표시를 모두 담는지 테스트한다.
+- [ ] 구현하고 커밋한다.
+
+### Task 10: 세부 패널
+
+**Files:**
+- Create: `src/web/flow/DetailPanel.tsx`, `StepPanel.tsx`, `WirePanel.tsx`, `ActivityPanel.tsx`, `CodeBlock.tsx`, `DiffView.tsx`
+- Modify: `src/web/flow/flow.css`
+- Test: `test/web/stepPanel.test.tsx`, `test/web/wirePanel.test.tsx`, `test/web/codeBlock.test.tsx`, `test/web/diffView.test.tsx`
+
+**Interfaces:** `CodeBlock`은 읽기를 맡는 바깥 컴포넌트와 그리기만 하는 `CodeView(props: { snippet: CodeSnippetResponse; marks; tone })`로 나눈다. 테스트는 `CodeView`를 그린다.
+
+- [ ] R157 테스트: 에러 단계의 절 순서, 없는 절이 빠짐, 묶음의 하위 단계 목록, 떨어진 단계의 문장.
+- [ ] R158 테스트: 확인 안 된 연결이 먼저, 근거 줄이 없는 포함 연결의 문장, 앞·다음 단계 버튼.
+- [ ] R159 테스트: 서브에이전트 종류, 세션 보기가 없을 때의 문장.
+- [ ] R160 테스트: 원인이 붙은 지운 줄, 접힌 「같은 파일의 다른 수정 N곳」, `noDiff` 세 문구, `shellMentionAfterLastEdit` 문구, `unresolved` 원인.
+- [ ] R161 테스트: `analyzed`의 강조, `current`의 문장과 강조 없음, `unavailable` 네 문구, 잘린 줄 문구, `<`가 글자로 나옴.
+- [ ] 구현하고 커밋한다.
+
+### Task 11: 조립
+
+**Files:**
+- Modify: `src/web/flow/FlowScreen.tsx`, `src/web/flow/FlowCanvas.tsx`, `src/web/flow/flow.css`
+- Create: `src/web/flow/screenState.ts`
+- Test: `test/web/screenState.test.ts`
+
+**Interfaces:** `screenReducer(state: ScreenState, action: ScreenAction, model: FlowModel): ScreenState`(순수 함수, business-logic-model §3의 표).
+
+- [ ] R156 테스트: 접힌 묶음의 하위 단계를 고르면 펼쳐짐, 숨긴 경로의 단계를 고르면 토글이 켜짐, 토글을 꺼서 고른 카드가 숨으면 선택이 지워짐, 단계 없는 작업은 작업 선택, Esc는 선택을 지움.
+- [ ] R164: 여는 요소의 `data-key`를 기억해 닫을 때 같은 키의 요소에 포커스를 준다. 키는 `card:<id>`, `child:<id>`, `wire:<id>`, `activity:<seq>`, `symptom`이다.
+- [ ] R166: 컨테이너 질의로 960px에서 패널 자리를 바꾼다. 안쪽 격자는 `minmax(0, 1fr)`이다.
+- [ ] 데모에서 키보드만으로 에러 단계 열기 → 앞 단계 → 연결 → 닫기를 해 보고 커밋한다.
+
+### Task 12: 브라우저 확인, 리뷰, 측정, 문서 반영
+
+**Files:**
+- Modify: `docs/waypoint/domain-model.md`(편차 2), `docs/waypoint/architecture.md`(편차 1과 4: §4.4의 6, §8의 배치, §10의 버전 표), `README.md`(데모 명령이 개발 문서에 있다면 그 자리), 스테이지 문서의 「확인 결과」
+- 고칠 것이 나오면 해당 화면 파일과 테스트
+
+- [ ] 데모 세 가지를 1440×900, 960×800, 520×820, 320×700에서 라이트와 다크로 열어 R163~R167을 확인한다. 320px에서 가로 스크롤이 없고 에러 카드가 확대 버튼에 가리지 않는지, 200% 확대에서 잘리는 것이 없는지 본다.
+- [ ] 키보드로 끝까지 가며 매번 포커스한 요소가 흐름도 안에 있는지 잰다. 빠르게 여러 번 누르는 경우도 본다(R163).
+- [ ] 접근성 트리에서 이름과 역할을 읽어 영어 이름이 없는지 확인한다(R165).
+- [ ] 색 대비를 토큰 쌍으로 계산한다(R167).
+- [ ] 반응 시간: 임시 프로필의 헤드리스 Chrome에서 데모 `big`을 열고, 카드 10개 선택과 모든 묶음 펼치기를 두 번의 `requestAnimationFrame` 뒤까지 잰다. 앱에 든 브라우저는 프레임이 늦어 쓰지 않는다. 가장 큰 값이 100ms 아래여야 한다(R169).
+- [ ] 콘솔에 메시지가 없고 네트워크 요청이 모두 자기 서버인지 확인한다(R133, R170).
+- [ ] `better-interface`로 화면 전체를 리뷰한다. HIGH는 모두 고치고 나머지는 처리와 이유를 스테이지 문서에 적는다.
+- [ ] 설계 문서를 고치고 `sh scripts/check`, `git log --merges origin/main..HEAD`(비어 있음)를 확인한 뒤 커밋한다.
