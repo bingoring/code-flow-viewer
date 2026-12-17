@@ -23,26 +23,31 @@ export const MARGIN_RIGHT = 64;
 export const MIN_ZOOM = 0.7;
 /** Where the focus card's middle goes when the flow does not fit, as a share of the width. */
 const FOCUS_AT = 0.72;
+/** Moves below this many px are rounding. */
+const EPSILON = 1e-6;
 
 /**
  * R163: the first view. The whole flow when it fits at 70% or more, else the focus card (the first card without an
  * error one) at 70% or more. Call `revealViewport` on the focus card afterwards so that the zoom buttons do not cover it.
  */
 export function startViewport(bounds: Rect, focusBox: Box | null, size: Size): Viewport {
-  const fit = Math.min(1, (size.width - 2 * MARGIN) / bounds.width, (size.height - MARGIN) / bounds.height);
+  const fitHeight = (size.height - MARGIN) / bounds.height;
+  // The whole flow has to clear the left margin and the zoom buttons, so that revealing a card afterwards moves nothing sideways.
+  const fit = Math.min(1, (size.width - MARGIN - MARGIN_RIGHT) / bounds.width, fitHeight);
   const whole = fit >= MIN_ZOOM;
-  const zoom = whole ? fit : Math.min(1, Math.max(MIN_ZOOM, (size.height - MARGIN) / bounds.height));
+  const zoom = whole ? fit : Math.min(1, Math.max(MIN_ZOOM, fitHeight));
   const leftEdge = MARGIN - bounds.x * zoom;
   const x = whole || focusBox === null ? leftEdge : Math.min(leftEdge, size.width * FOCUS_AT - (focusBox.x + focusBox.width / 2) * zoom);
   const centered = (size.height - bounds.height * zoom) / 2 - bounds.y * zoom;
-  const y = bounds.height * zoom <= size.height - MARGIN || focusBox === null ? centered : size.height / 2 - (focusBox.y + focusBox.height / 2) * zoom;
+  const y = zoom <= fitHeight || focusBox === null ? centered : size.height / 2 - (focusBox.y + focusBox.height / 2) * zoom;
   return { x, y, zoom };
 }
 
 /** One axis: how far to move so that [from, to] lies inside [low, high]; a span wider than the room is aligned to `low`. */
 function shiftOf(from: number, to: number, low: number, high: number): number {
-  if (to - from > high - low || from < low) return low - from;
-  return to > high ? high - to : 0;
+  const shift = to - from > high - low || from < low ? low - from : to > high ? high - to : 0;
+  // A box that was just revealed sits on the margin up to rounding: that is no move.
+  return Math.abs(shift) < EPSILON ? 0 : shift;
 }
 
 /**

@@ -11,6 +11,7 @@ const wires = model.wires.filter((w) => ids.has(w.from) && ids.has(w.to)).map((w
 const { bounds, boxes } = layoutFlow(model.lanes, cards, wires);
 /** The error step of the shop (13) is the last card of the worker lane. */
 const errorBox = boxes.get(13)!;
+const boxAt = (x: number, y: number): Box => ({ x, y, width: 184, height: 64, col: 0, row: 0 });
 
 /** Screen position of a box under a viewport. */
 const onScreen = (box: { x: number; y: number; width: number; height: number }, v: Viewport) => ({
@@ -21,14 +22,14 @@ const onScreen = (box: { x: number; y: number; width: number; height: number }, 
 });
 
 describe("R163: first view", () => {
-  it("R163: the whole flow at 70% or more when it fits: from the left margin, centered across", () => {
+  it("R163: the whole flow at 70% or more when it fits: from the left margin, centered vertically", () => {
     const size: Size = { width: 1440, height: 700 };
     const v = startViewport(bounds, errorBox, size);
-    expect(v.zoom).toBeCloseTo((1440 - 48) / bounds.width, 10);
+    expect(v.zoom).toBeCloseTo((1440 - MARGIN - MARGIN_RIGHT) / bounds.width, 10);
     expect(v.zoom).toBeGreaterThanOrEqual(0.7);
     const flow = onScreen(bounds, v);
     expect(flow.left).toBeCloseTo(MARGIN, 10);
-    expect(flow.right).toBeLessThanOrEqual(1440 - MARGIN + 1e-9);
+    expect(flow.right).toBeLessThanOrEqual(1440 - MARGIN_RIGHT + 1e-9);
     expect(flow.top + flow.bottom).toBeCloseTo(700, 10);
   });
 
@@ -49,7 +50,7 @@ describe("R163: first view", () => {
     expect(onScreen(bounds, v).left).toBeCloseTo(MARGIN, 10);
   });
 
-  it("R163: a flow taller than the screen centers the focus card across, a short one is centered whole", () => {
+  it("R163: a flow taller than the screen centers the focus card vertically, a short one is centered whole", () => {
     const tall: Size = { width: 960, height: 200 };
     const v = startViewport(bounds, errorBox, tall);
     const card = onScreen(errorBox, v);
@@ -76,9 +77,69 @@ describe("R163: first view", () => {
         expect(card.right).toBeLessThanOrEqual(width - MARGIN_RIGHT + 1e-9);
         expect(card.top).toBeGreaterThanOrEqual(MARGIN - 1e-9);
         expect(card.bottom).toBeLessThanOrEqual(height - MARGIN + 1e-9);
+        // Right after a reveal nothing is left to move: a second call is no move, not a move by rounding.
+        expect(revealViewport(errorBox, v, size)).toBeNull();
       });
     }
   }
+
+  it("R163: a second reveal right after a reveal is no move, for sizes and cards of every kind", () => {
+    for (let width = 300; width <= 1500; width += 17) {
+      for (let height = 200; height <= 900; height += 23) {
+        const size: Size = { width, height };
+        const start = startViewport(bounds, errorBox, size);
+        for (const [id, box] of boxes) {
+          const first = revealViewport(box, start, size);
+          if (first) expect([width, height, id, revealViewport(box, first, size)]).toEqual([width, height, id, null]);
+        }
+      }
+    }
+  });
+});
+
+describe("R163: first view, exact values", () => {
+  const flow = (x: number, width: number, height: number) => ({ x, y: 0, width, height });
+
+  it("R163: a small flow that fits stays at 100%, from the left margin and centered vertically", () => {
+    const small = flow(0, 500, 200);
+    const v = startViewport(small, null, { width: 1440, height: 700 });
+    expect(v).toEqual({ x: MARGIN, y: 250, zoom: 1 });
+  });
+
+  it("R163: a flow too wide for the screen but not too tall is shown at (height - 24) / its height when that is above 70%", () => {
+    const wide = flow(0, 3000, 800);
+    const v = startViewport(wide, boxAt(2000, 300), { width: 960, height: 700 });
+    expect(v.zoom).toBeCloseTo((700 - MARGIN) / 800, 10);
+  });
+
+  it("R163: a flow that starts left of 0 (cards added on the left) still starts at the left margin", () => {
+    const v = startViewport(flow(-300, 900, 400), null, { width: 1440, height: 700 });
+    expect(onScreen(flow(-300, 900, 400), v).left).toBeCloseTo(MARGIN, 10);
+    expect(v.x).toBeCloseTo(MARGIN + 300, 10);
+  });
+
+  it("R163: without a focus card a flow taller than the screen is centered whole", () => {
+    const tall = flow(0, 3000, 2000);
+    const v = startViewport(tall, null, { width: 960, height: 500 });
+    expect(v.zoom).toBe(0.7);
+    expect(v.y).toBeCloseTo((500 - 2000 * 0.7) / 2, 10);
+  });
+
+  it("R163: a flow that fits only because of its height limit is drawn whole and centered (rounding must not push it out)", () => {
+    // 300 * ((241 - 24) / 300) is a rounding step above 241 - 24.
+    const limited = flow(0, 400, 300);
+    const v = startViewport(limited, boxAt(0, 0), { width: 960, height: 241 });
+    const screen = onScreen(limited, v);
+    expect(v.zoom).toBeCloseTo((241 - MARGIN) / 300, 10);
+    expect(screen.top + screen.bottom).toBeCloseTo(241, 9);
+    expect(screen.top).toBeGreaterThan(0);
+  });
+
+  it("R163: when the whole shop fits, revealing any card moves nothing sideways", () => {
+    const size: Size = { width: 1440, height: 700 };
+    const v = startViewport(bounds, errorBox, size);
+    for (const [id, box] of boxes) expect([id, revealViewport(box, v, size)?.x ?? v.x]).toEqual([id, v.x]);
+  });
 });
 
 describe("R163: bringing a box into view", () => {
