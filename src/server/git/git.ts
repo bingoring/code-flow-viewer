@@ -1,15 +1,17 @@
 import { execFile } from "node:child_process";
 import { allowlistedEnv } from "../env";
 
-export type GitResult =
-  | { ok: true; stdout: string }
-  | { ok: false; reason: "exit" | "timeout" | "output_limit" | "spawn"; code: number | null };
+type GitFailure = { ok: false; reason: "exit" | "timeout" | "output_limit" | "spawn"; code: number | null };
+export type GitResult = { ok: true; stdout: string } | GitFailure;
+
+/** R138: content above this size is not read from git. */
+const MAX_BLOB_BYTES = 8 * 1024 * 1024;
 
 function execGit(
   args: string[],
-  opts: { env: NodeJS.ProcessEnv; timeoutMs?: number },
+  opts: { env: NodeJS.ProcessEnv; timeoutMs?: number; maxBuffer?: number },
   extraEnv: Record<string, string>,
-): Promise<GitResult> {
+): Promise<{ ok: true; stdout: Buffer } | GitFailure> {
   return new Promise((resolve) => {
     execFile(
       "git",
@@ -17,11 +19,12 @@ function execGit(
       {
         env: { ...allowlistedEnv(opts.env), ...extraEnv, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
         timeout: opts.timeoutMs ?? 10000,
-        maxBuffer: 1024 * 1024,
+        maxBuffer: opts.maxBuffer ?? 1024 * 1024,
         killSignal: "SIGKILL",
+        encoding: "buffer",
       },
       (err, stdout) => {
-        if (!err) return resolve({ ok: true, stdout: String(stdout) });
+        if (!err) return resolve({ ok: true, stdout });
         const e = err as NodeJS.ErrnoException & { killed?: boolean; signal?: string | null };
         if (e.code === "ENOENT") return resolve({ ok: false, reason: "spawn", code: null });
         if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return resolve({ ok: false, reason: "output_limit", code: null });
@@ -32,13 +35,18 @@ function execGit(
   });
 }
 
+async function execGitText(...args: Parameters<typeof execGit>): Promise<GitResult> {
+  const r = await execGit(...args);
+  return r.ok ? { ok: true, stdout: r.stdout.toString("utf8") } : r;
+}
+
 /** R49: read-only git call without a shell; failures are returned, never thrown. */
 export function runGit(
   cwd: string,
   args: string[],
   opts: { env: NodeJS.ProcessEnv; timeoutMs?: number },
 ): Promise<GitResult> {
-  return execGit(["--no-optional-locks", "-C", cwd, ...args], opts, { GIT_OPTIONAL_LOCKS: "0" });
+  return execGitText(["--no-optional-locks", "-C", cwd, ...args], opts, { GIT_OPTIONAL_LOCKS: "0" });
 }
 
 /** R90: git call that may write (worktree add/remove/prune); no shell, LFS smudge off, 30 s default timeout. Callers put any `-c` options first in args. */
@@ -47,5 +55,21 @@ export function runGitWrite(
   args: string[],
   opts: { env: NodeJS.ProcessEnv; timeoutMs?: number },
 ): Promise<GitResult> {
-  return execGit(["-C", cwd, ...args], { ...opts, timeoutMs: opts.timeoutMs ?? 30000 }, { GIT_LFS_SKIP_SMUDGE: "1" });
+  return execGitText(["-C", cwd, ...args], { ...opts, timeoutMs: opts.timeoutMs ?? 30000 }, { GIT_LFS_SKIP_SMUDGE: "1" });
+}
+
+/**
+ * R138: the bytes of the blob with this hash, or null when the repo at cwd does not give them for any reason.
+ * In a partial clone a missing blob is not fetched: GIT_NO_LAZY_FETCH stops git from trying, and protocol.allow=never
+ * stops the transport of a git that does not know that variable. git may answer a replaced object with other bytes, so
+ * the caller checks the hash.
+ */
+export async function readGitBlob(cwd: string, sha1: string, opts: { env: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<Buffer | null> {
+  if (!/^[0-9a-f]{40}$/i.test(sha1)) return null;
+  const r = await execGit(
+    ["-c", "protocol.allow=never", "--no-optional-locks", "-C", cwd, "cat-file", "blob", sha1],
+    { ...opts, maxBuffer: MAX_BLOB_BYTES },
+    { GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1" },
+  );
+  return r.ok ? r.stdout : null;
 }

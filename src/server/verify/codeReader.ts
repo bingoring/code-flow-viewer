@@ -36,7 +36,7 @@ interface Loaded {
   blobSha1: string | null;
 }
 
-interface BlobRead {
+export interface BlobRead {
   sha1: string;
   /** The whole content, or null when it is over the line limit or has a NUL byte. */
   content: Buffer | null;
@@ -52,7 +52,7 @@ export function splitLines(text: string): string[] {
 }
 
 /** Streams the file once: git blob sha1 of its bytes (R112), and the bytes when they are fit for line content (R111). */
-async function readBlob(absPath: string): Promise<BlobRead> {
+export async function readBlob(absPath: string): Promise<BlobRead> {
   // O_NONBLOCK: opening a FIFO must not wait for a writer; the isFile check below then rejects it.
   const fh = await open(absPath, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
@@ -77,9 +77,9 @@ async function readBlob(absPath: string): Promise<BlobRead> {
   }
 }
 
-/** R112: sha1("blob <size>\0" + bytes) as lowercase hex, streamed regardless of file size. */
-export async function blobSha1File(absPath: string): Promise<string> {
-  return (await readBlob(absPath)).sha1;
+/** R112: sha1("blob <size>\0" + bytes) as lowercase hex, for bytes in memory. readBlob gives the same hash for a file. */
+export function blobSha1OfBytes(bytes: Buffer): string {
+  return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 }
 
 export class CodeReader {

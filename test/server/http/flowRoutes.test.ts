@@ -2,9 +2,11 @@ import { describe, it, expect, afterEach } from "vitest";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { makeGitRepo } from "../../helpers/exampleRepos";
 import { scratch } from "../../helpers/scratch";
+import { makeTestHome, type TestHome } from "../../helpers/testHome";
 import { HOST, KEY, login, PORT } from "../../helpers/appSession";
 import { mapLimited } from "../../../src/server/http/flowRoutes";
 import { buildApp, type AppDeps } from "../../../src/server/http/app";
@@ -17,7 +19,11 @@ import type { CodeState, SessionRead } from "../../../src/shared/api";
 import type { FileStateRow, VerifiedNode, VerifiedRun } from "../../../src/server/verify/types";
 
 const s = scratch();
-afterEach(() => s.cleanup());
+const homes: TestHome[] = [];
+afterEach(() => {
+  s.cleanup();
+  for (const h of homes.splice(0)) h.cleanup();
+});
 
 const SESSION = "11111111-1111-4111-8111-111111111111";
 const OTHER_SESSION = "22222222-2222-4222-8222-222222222222";
@@ -55,6 +61,8 @@ function setup() {
   const register = (repoKey: string, defaultCopyPath: string, wsId = workspaceId) =>
     replaceRepos(db, wsId, { repos: [{ key: repoKey, displayName: repoKey, defaultCopyPath, defaultCopyBy: "auto", copies: [] }], skipped: [], truncated: false }, "2026-12-10T00:00:00Z");
   register("shop", def);
+  const testHome = makeTestHome();
+  homes.push(testHome);
 
   const addRun = (id: string, opts: { sessionId?: string; copyPath?: string; temp?: boolean; verifiedRun?: VerifiedRun | null; withState?: boolean; snapshot?: SessionRead } = {}) => {
     insertAnalysisRun(db, { id, workspaceId, sessionId: opts.sessionId ?? SESSION, sessionFile: "/f.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: "2026-12-10T00:00:01Z" });
@@ -83,7 +91,7 @@ function setup() {
     health: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", pid: 1, port: PORT, startedAt: "s", busy: false }),
     status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 4, sessionStartEvents: 0, probeRunning: false, lastProbe: null }),
     assets: new Map(), probe: { run: async () => { throw new Error("unused"); } }, onStopRequested: () => {}, log: (l) => logs.push(l),
-    flows: { db, log: (l) => void (logs.push(l), routeLogs.push(l)) },
+    flows: { db, log: (l) => void (logs.push(l), routeLogs.push(l)), env: testHome.env },
   };
   const app = buildApp(deps);
   const ready = login(app).then(({ cookie }) => cookie);
@@ -95,7 +103,8 @@ function setup() {
     return r.json() as { comparedWithDefault: boolean; files: { repoKey: string; path: string; state: string }[] };
   };
   const stateOf = (body: Awaited<ReturnType<typeof status>>) => Object.fromEntries(body.files.map((f) => [f.path, f.state]));
-  return { app, db, get, workspaceId, own, def, logs, routeLogs, addRun, withFiles, flowId, status, stateOf, register };
+  const code = (runId: string, query: string) => get(`/api/flows/${flowId(runId)}/code?${query}`);
+  return { app, db, env: testHome.env, get, workspaceId, own, def, logs, routeLogs, addRun, withFiles, flowId, status, stateOf, code, register };
 }
 
 describe("flow reading routes", () => {
@@ -418,6 +427,126 @@ describe("code status route", () => {
     expect(b.files).toHaveLength(40);
     expect(b.files.filter((f) => f.state === "changed").map((f) => f.path)).toEqual(["src/f07.ts"]);
     expect(b.files.filter((f) => f.state === "same")).toHaveLength(39);
+  });
+});
+
+describe("code snippet route", () => {
+  const A = "repo=shop&path=src/a.ts";
+
+  it("R136: gives the lines of a file of the flow, without any absolute path and without a log line", async () => {
+    const x = setup();
+    x.withFiles("r1", { "src/a.ts": "one\ntwo\nthree\n" });
+    const r = await x.code("r1", `${A}&from=2&to=3`);
+    expect([r.statusCode, r.headers["cache-control"], r.json()]).toEqual([200, "no-store", {
+      repoKey: "shop", path: "src/a.ts", content: "analyzed", from: 2, totalLines: 3, lines: ["two", "three"], cutLines: false,
+    }]);
+    expect(x.routeLogs).toEqual([]);
+  });
+
+  it("R136: a pair that is not exactly one of the flow's files is 404 file_not_in_flow, even when the copy has the file", async () => {
+    const x = setup();
+    x.withFiles("r1", { "src/a.ts": "one\n" });
+    put(x.own, "src/secret.ts", "SECRET\n");
+    put(x.def, "secret.ts", "SECRET\n");
+    const outside = `${basename(x.def)}/secret.ts`; // x.def is next to x.own
+    // A file that the run read for another flow.
+    x.db.prepare("INSERT INTO file_states (run_id, repo_key, path, state, blob_sha1) VALUES ('r1', 'shop', 'src/secret.ts', 'ok', ?)").run(blob("SECRET\n"));
+    const pairs: [string, string][] = [
+      ["shop", "src/secret.ts"], ["shop", `../${outside}`], ["shop", `src/../../${outside}`], ["shop", join(x.own, "src/a.ts")],
+      ["shop", "./src/a.ts"], ["shop", "src//a.ts"], ["shop", "src/a.ts/"], ["shop", "src/A.ts"], ["shop", "src/a.ts\0"], ["shop", ""],
+      ["other", "src/a.ts"], ["", "src/a.ts"],
+    ];
+    for (const [repo, path] of pairs) {
+      const r = await x.code("r1", `repo=${encodeURIComponent(repo)}&path=${encodeURIComponent(path)}&from=1&to=10`);
+      expect([repo, path, r.statusCode, r.json()]).toEqual([repo, path, 404, { error: "file_not_in_flow" }]);
+    }
+    expect(x.routeLogs).toEqual([]);
+  });
+
+  it("R136: a file of the flow that now is a link out of the copy is missing, and nothing from outside is in the answer", async () => {
+    const x = setup();
+    x.withFiles("r1", { "src/a.ts": "SECRET\n", "src/dir/b.ts": "SECRET\n" });
+    const outside = s.realDir("cfv-outside-");
+    put(outside, "secret.ts", "SECRET\n"); // same content: a followed link would be analyzed
+    put(outside, "b.ts", "changed SECRET\n");
+    unlinkSync(join(x.own, "src/a.ts"));
+    symlinkSync(join(outside, "secret.ts"), join(x.own, "src/a.ts"));
+    rmSync(join(x.own, "src/dir"), { recursive: true });
+    symlinkSync(outside, join(x.own, "src/dir"));
+    for (const path of ["src/a.ts", "src/dir/b.ts"]) {
+      const r = await x.code("r1", `repo=shop&path=${path}&from=1&to=10`);
+      expect([r.statusCode, r.json()]).toEqual([200, { repoKey: "shop", path, content: "unavailable", reason: "missing" }]);
+      expect(r.body).not.toContain("SECRET");
+    }
+  });
+
+  it("R136: a range that is wrong, and an argument that is missing or comes twice, are 400 invalid_range", async () => {
+    const x = setup();
+    x.withFiles("r1", { "src/a.ts": "one\n" });
+    const ranges = [
+      "from=1&to=401", "from=0&to=5", "from=5&to=4", "from=a&to=5", "from=1&to=b", "from=1.5&to=5", "from=-1&to=5", "from=1e1&to=20", "from=%201&to=5",
+      "from=01&to=5", "from=&to=5", "from=1&to=", "from=1&to=99999999999999999999", "from=1", "to=5", "", "from=1&from=1&to=5", "from=1&to=5&to=5",
+    ];
+    const queries = [...ranges.map((q) => `${A}&${q}`), "path=src/a.ts&from=1&to=5", "repo=shop&from=1&to=5", `${A}&repo=shop&from=1&to=5`, `${A}&path=src/a.ts&from=1&to=5`];
+    for (const q of queries) {
+      const r = await x.code("r1", q);
+      expect([q, r.statusCode, r.json()]).toEqual([q, 400, { error: "invalid_range" }]);
+    }
+    expect((await x.code("r1", `${A}&from=1&to=400`)).statusCode).toBe(200);
+    expect((await x.code("r1", `${A}&from=1000000&to=1000399`)).json()).toMatchObject({ from: 1000000, totalLines: 1, lines: [] });
+    expect(x.routeLogs).toEqual([]);
+  });
+
+  it("R137: a repo that is no longer registered, or that has no folder left, is repo_missing", async () => {
+    const x = setup();
+    x.withFiles("r1", { "src/a.ts": "one\n" });
+    const missing = { repoKey: "shop", path: "src/a.ts", content: "unavailable", reason: "repo_missing" };
+    x.register("other", x.def);
+    const r = await x.code("r1", `${A}&from=1&to=5`);
+    expect([r.statusCode, r.json()]).toEqual([200, missing]);
+    x.register("shop", x.def);
+    expect((await x.code("r1", `${A}&from=1&to=5`)).json()).toMatchObject({ content: "analyzed" });
+    rmSync(x.own, { recursive: true });
+    rmSync(x.def, { recursive: true });
+    expect((await x.code("r1", `${A}&from=1&to=5`)).json()).toEqual(missing);
+  });
+
+  it("R137: after a run on a temporary worktree the default copy is read, then the repo the worktree came from", async () => {
+    const x = setup();
+    const temp = s.realDir("cfv-temp-");
+    x.withFiles("r1", { "src/a.ts": "analyzed\n" }, {}, { copyPath: temp, temp: true });
+    put(x.def, "src/a.ts", "default copy\n");
+    expect((await x.code("r1", `${A}&from=1&to=5`)).json()).toMatchObject({ content: "current", lines: ["default copy"] });
+    // The default copy is another clone now; the run's base copy (x.def) still has the content in git.
+    makeGitRepo(x.def, { "src/a.ts": "analyzed\n" }, { env: x.env });
+    const moved = s.realDir("cfv-moved-");
+    put(moved, "src/a.ts", "moved copy\n");
+    x.register("shop", moved);
+    expect((await x.code("r1", `${A}&from=1&to=5`)).json()).toMatchObject({ content: "analyzed", lines: ["analyzed"] });
+  });
+
+  it("R136: no cookie is 401; an unknown flow and an id that is not a number are 404 flow_not_found", async () => {
+    const x = setup();
+    x.withFiles("r1", { "src/a.ts": "one\n" });
+    const r = await x.app.inject({ url: `/api/flows/${x.flowId("r1")}/code?${A}&from=1&to=5`, headers: HOST });
+    expect([r.statusCode, r.json()]).toEqual([401, { error: "no_session" }]);
+    for (const id of ["999", "0", "abc"]) {
+      const no = await x.get(`/api/flows/${id}/code?${A}&from=1&to=5`);
+      expect([id, no.statusCode, no.json()]).toEqual([id, 404, { error: "flow_not_found" }]);
+    }
+  });
+
+  it("R138: a failure is a fixed 500 that logs only the route and the code, never the asked path", async () => {
+    const x = setup();
+    x.withFiles("r1", { "src/a.ts": "one\n" });
+    // The session snapshot is not parsed for a piece of code.
+    x.db.exec("UPDATE analysis_runs SET session_snapshot_json = 'secret session text'");
+    expect((await x.code("r1", `${A}&from=1&to=5`)).statusCode).toBe(200);
+    expect(x.routeLogs).toEqual([]);
+    x.db.exec("UPDATE analysis_runs SET code_state_json = 'secret code state'");
+    const r = await x.code("r1", `${A}&from=1&to=5`);
+    expect([r.statusCode, r.json()]).toEqual([500, { error: "internal_error" }]);
+    expect(x.routeLogs).toEqual([`api error /api/flows/${x.flowId("r1")}/code SyntaxError`]);
   });
 });
 

@@ -12,6 +12,7 @@ import {
   failAnalysisRun,
   cancelAnalysisRun,
   getAnalysisRun,
+  loadRunCopies,
   listAnalysisRuns,
   listAnalysisRunSummaries,
   listUnfinishedRuns,
@@ -43,6 +44,17 @@ const base = (workspaceId: number, id: string, startedAt: string) => ({
 const codeState: CodeState = { basis: "session_copy", repos: [], missingEditFiles: [], skippedEditFiles: [] };
 
 describe("analysisStore", () => {
+  it("R136: loadRunCopies gives the workspace and the repos of the code state without parsing the session snapshot", () => {
+    const { db, workspaceId } = setup();
+    insertAnalysisRun(db, base(workspaceId, "a", "2026-12-10T00:00:01Z"));
+    expect(loadRunCopies(db, "a")).toEqual({ workspaceId, repos: [] });
+    const repo = { repoKey: "shop", displayName: "shop", copyPath: "/w/shop", baseCopyPath: "/w/shop", usedTempWorktree: false, commit: "c", branch: "main", targetBranch: null, dirty: false };
+    updateAnalysisPhase(db, "a", "verifying", { codeState: { ...codeState, repos: [repo] } });
+    db.exec("UPDATE analysis_runs SET session_snapshot_json = 'not json'");
+    expect(loadRunCopies(db, "a")).toEqual({ workspaceId, repos: [repo] });
+    expect(loadRunCopies(db, "zzz")).toBeNull();
+  });
+
   it("R101: creates, updates progress/pgids, completes with snapshot, integer durationMs, and output, lists in descending started_at order", () => {
     const { db, workspaceId } = setup();
     insertAnalysisRun(db, base(workspaceId, "a", "2026-12-10T00:00:01Z"));

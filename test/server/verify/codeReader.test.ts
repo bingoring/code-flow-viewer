@@ -3,13 +3,14 @@ import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { closeSync, constants, openSync } from "node:fs";
-import { CodeReader, blobSha1File, splitLines } from "../../../src/server/verify/codeReader";
+import { CodeReader, blobSha1OfBytes, readBlob, splitLines } from "../../../src/server/verify/codeReader";
 import { scratch } from "../../helpers/scratch";
 
 const s = scratch();
 afterEach(() => s.cleanup());
 
 const MIB = 1024 * 1024;
+const blobSha1File = async (absPath: string): Promise<string> => (await readBlob(absPath)).sha1;
 
 function gitHash(dir: string, file: string): string {
   const cfg = join(dir, "empty-gitconfig");
@@ -47,6 +48,13 @@ describe("blobSha1File", () => {
     for (const [name, bytes] of Object.entries(files)) writeFileSync(join(dir, name), bytes);
     for (const name of Object.keys(files)) {
       expect(await blobSha1File(join(dir, name))).toBe(gitHash(dir, name));
+    }
+  });
+  it("R112: blobSha1OfBytes gives the same hash for the same bytes", async () => {
+    const dir = s.realDir("cr-bytes-");
+    for (const bytes of [Buffer.alloc(0), Buffer.from("안녕\r\n"), Buffer.from([0xff, 0x00, 0x0a])]) {
+      writeFileSync(join(dir, "f"), bytes);
+      expect(blobSha1OfBytes(bytes)).toBe(await blobSha1File(join(dir, "f")));
     }
   });
 });
