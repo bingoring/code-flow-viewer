@@ -30,3 +30,10 @@ export const ACTIVITY_KIND_LABELS: Record<ActivityKind, string> = {
   edit: "수정",
   external: "외부 조회",
 };
+
+/** Chips of a step whose file differs from the analyzed one. "missing" is about now; a file missing at analysis time has the reason label 「파일 없음」. */
+export const STALE_LABELS: Record<"changed" | "missing" | "repo_missing", string> = {
+  changed: "코드 바뀜",
+  missing: "지금 파일 없음",
+  repo_missing: "지금 레포 없음",
+};
