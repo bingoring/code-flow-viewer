@@ -51,6 +51,7 @@ function setup() {
   const own = s.realDir("cfv-own-");
   const def = s.realDir("cfv-def-");
   const logs: string[] = [];
+  const routeLogs: string[] = []; // what the flow routes log themselves; logs also has the app's line for each request
   const register = (repoKey: string, defaultCopyPath: string, wsId = workspaceId) =>
     replaceRepos(db, wsId, { repos: [{ key: repoKey, displayName: repoKey, defaultCopyPath, defaultCopyBy: "auto", copies: [] }], skipped: [], truncated: false }, "2026-12-10T00:00:00Z");
   register("shop", def);
@@ -82,7 +83,7 @@ function setup() {
     health: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", pid: 1, port: PORT, startedAt: "s", busy: false }),
     status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 4, sessionStartEvents: 0, probeRunning: false, lastProbe: null }),
     assets: new Map(), probe: { run: async () => { throw new Error("unused"); } }, onStopRequested: () => {}, log: (l) => logs.push(l),
-    flows: { db, log: (l) => logs.push(l) },
+    flows: { db, log: (l) => void (logs.push(l), routeLogs.push(l)) },
   };
   const app = buildApp(deps);
   const ready = login(app).then(({ cookie }) => cookie);
@@ -94,7 +95,7 @@ function setup() {
     return r.json() as { comparedWithDefault: boolean; files: { repoKey: string; path: string; state: string }[] };
   };
   const stateOf = (body: Awaited<ReturnType<typeof status>>) => Object.fromEntries(body.files.map((f) => [f.path, f.state]));
-  return { app, db, get, workspaceId, own, def, logs, addRun, withFiles, flowId, status, stateOf, register };
+  return { app, db, get, workspaceId, own, def, logs, routeLogs, addRun, withFiles, flowId, status, stateOf, register };
 }
 
 describe("flow reading routes", () => {
@@ -239,6 +240,18 @@ describe("session view route", () => {
       otherActivities: 2,
     }]);
     expect(r.body).not.toContain(x.own);
+    expect(x.routeLogs).toEqual([]);
+  });
+
+  it("R134: a failure is a fixed 500 that logs only the path and the code, never the session's text", async () => {
+    const x = setup();
+    x.addRun("r1");
+    // The parser's message quotes the start of the stored text.
+    x.db.exec("UPDATE analysis_runs SET session_snapshot_json = 'secret session text'");
+    const path = `/api/flows/${x.flowId("r1")}/session-view`;
+    const r = await x.get(`${path}?q=secret`);
+    expect([r.statusCode, r.json()]).toEqual([500, { error: "internal_error" }]);
+    expect(x.routeLogs).toEqual([`api error ${path} SyntaxError`]);
   });
 
   it("R134: a run without a snapshot gives an empty view", async () => {

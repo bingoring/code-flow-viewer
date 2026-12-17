@@ -161,17 +161,27 @@ describe("R134: limits of a diff", () => {
     expect(hunks).toEqual([hunk("-".repeat(1000))]);
   });
 
-  it("R134: a cause hunk that gets little room still has its cause line", () => {
-    const { hunks, omittedLines } = viewOf([hunk("-".repeat(950)), hunk("-".repeat(300), 2000)], [1, 2199]);
-    expect(hunks.map((h) => h.lines.length)).toEqual([950, 50]);
-    expect(hunks[1]!.lines).toContain("-o2199");
-    expect(hunks.every(isNumberedRight)).toBe(true);
-    expect(omittedLines).toBe(250);
+  it("R134: a long hunk with a cause line leaves room for a shorter one with another, and the order of the hunks stays", () => {
+    const { hunks, omittedLines } = viewOf([hunk("-".repeat(1500)), hunk("-+", 3000)], [5, 3000]);
+    expect([hunks, omittedLines]).toEqual([[hunk("-".repeat(998)), hunk("-+", 3000)], 502]);
   });
 
-  it("R134: two cause lines of one long hunk are both kept when they fit", () => {
-    const { hunks } = viewOf([hunk("-".repeat(3000))], [1100, 500]);
-    expect([hunks[0]!.oldStart, hunks[0]!.lines.includes("-o500"), hunks[0]!.lines.includes("-o1100")]).toEqual([400, true, true]);
+  it("R134: a cause hunk that gets little room still has its cause line", () => {
+    const [long, short] = [hunk("-".repeat(1200)), hunk("-".repeat(950), 5000)];
+    const { hunks, omittedLines } = viewOf([long, short], [600, 5000]);
+    expect([hunks, omittedLines]).toEqual([[hunk("-".repeat(50), 551, 1), short], 1150]); // lines 551 to 600
+  });
+
+  it("R134: two cause lines of one long hunk are both kept when they fit, with up to 100 lines before the first", () => {
+    const shown = (causeLines: number[]) => {
+      const [h] = viewOf([hunk("-".repeat(3000))], causeLines).hunks;
+      return [h!.oldStart, h!.oldStart + h!.oldLines - 1];
+    };
+    expect(shown([1100, 500])).toEqual([400, 1399]);
+    expect(shown([101, 1051])).toEqual([52, 1051]);
+    expect(shown([501, 1451])).toEqual([452, 1451]);
+    expect(shown([501, 900, 1500])).toEqual([501, 1500]); // 1,000 lines from the first to the last
+    expect(shown([501, 1501])).toEqual([401, 1400]); // one line too far apart: the first cause line decides
   });
 
   it("R134: a line over 500 characters is cut and cutLines says so; one of 500 is not", () => {
@@ -188,19 +198,24 @@ describe("R134: limits of a diff", () => {
 
 describe("R135: what the session view leaves out", () => {
   it("R135: no raw input, tool use id, agent id or description, file content, instruction or absolute path", () => {
-    const actor = { kind: "subagent", agentId: "MARK-agent-id", agentType: "Explore", description: "MARK-description" } as const;
-    const activities = [
-      act(1, { toolUseId: "MARK-tool-use", input: { file_path: "/MARK-input-path", content: "MARK-input" }, toolName: "Write", actor, inputPreview: "Write src/a.ts" }),
-      act(2, { toolUseId: "MARK-tool-use", input: "MARK-input" }),
-    ];
+    const secrets = {
+      input: "SECRET-INPUT", toolUseId: "toolu_SECRET", agentId: "agent-SECRET", description: "SECRET-DESCRIPTION",
+      before: "SECRET-BEFORE", after: "SECRET-AFTER", instruction: "SECRET-INSTRUCTION",
+      "path in the copy": COPY, "path in the base copy": BASE, "path outside every repo": "/elsewhere",
+    };
+    const actor = { kind: "subagent", agentId: secrets.agentId, agentType: "Explore", description: secrets.description } as const;
+    const activities = [act(1, { toolUseId: secrets.toolUseId, input: { content: secrets.input }, toolName: "Write", actor, inputPreview: "Write src/a.ts" }), act(2)];
     const edits = [
-      fileEdit(`${COPY}/src/a.ts`, [1], { before: { state: "known", text: "MARK-before\nold\n" }, after: { state: "known", text: "MARK-after\nnew\n" }, hunks: [hunk("-+", 2)], afterRanges: [{ start: 2, end: 2 }] }),
-      fileEdit("/elsewhere/MARK-outside.md", [1], { hunks: [hunk("+")] }),
+      fileEdit(`${COPY}/src/a.ts`, [1], {
+        before: { state: "known", text: `${secrets.before}\nold\n` }, after: { state: "known", text: `${secrets.after}\nnew\n` }, hunks: [hunk("-+", 2)], afterRanges: [{ start: 2, end: 2 }],
+      }),
+      fileEdit(`${BASE}/src/b.ts`, [1], { hunks: [hunk("+")] }),
+      fileEdit("/elsewhere/notes.md", [1], { hunks: [hunk("+")] }),
     ];
-    const snapshot = { ...snapshotOf(activities, edits), instructions: [{ index: 1, at: null, source: "user", text: "MARK-instruction", preview: "MARK-instruction" }] } as SessionRead;
+    const snapshot = { ...snapshotOf(activities, edits), instructions: [{ index: 1, at: null, source: "user", text: secrets.instruction, preview: secrets.instruction }] } as SessionRead;
     const view = buildSessionView(flowOf([1], [{ line: editLine(0, 2), activitySeqs: [2] }]), snapshot, repos);
-    expect([view.activities.length, view.edits.length, view.unmappedEdits]).toEqual([2, 1, 1]);
+    expect([view.activities.length, view.edits.map((e) => e.path), view.unmappedEdits]).toEqual([2, ["src/a.ts", "src/b.ts"], 1]);
     const text = JSON.stringify(view);
-    for (const secret of ["MARK", COPY, BASE, "/elsewhere"]) expect([secret, text.includes(secret)]).toEqual([secret, false]);
+    expect(Object.entries(secrets).filter(([, secret]) => text.includes(secret)).map(([field]) => field)).toEqual([]);
   });
 });

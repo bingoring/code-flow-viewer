@@ -1,5 +1,6 @@
 import type { FileEdit, FlowActivityDetail, FlowEdit, FlowGraph, Hunk, RepoCodeState, SessionRead, SessionViewResponse } from "../../shared/api";
 import { mapFileEditToRepo } from "../analysis/inputs";
+import { isEditTool } from "../sessions/fileEdits";
 
 // R134, R135: the part of a run's session snapshot that belongs to one flow. The snapshot also holds raw inputs, tool
 // use ids, agent ids, file contents, instructions and absolute paths, so every object here is built field by field.
@@ -7,10 +8,8 @@ import { mapFileEditToRepo } from "../analysis/inputs";
 const MAX_DIFF_LINES = 1000;
 /** In UTF-16 units, the mark in front of a diff line included. */
 const MAX_LINE_LENGTH = 500;
-/** Lines kept before a cause line when its hunk is not cut from the top: fewer when little room is left, more near the end of the hunk. */
+/** Lines kept before the first cause line when its hunk is not cut from the top (sliceStart says when it is fewer or more). */
 const CAUSE_LEAD = 100;
-/** The tools that edit files (2-2 R68). */
-const EDIT_TOOLS: readonly string[] = ["Write", "Edit", "MultiEdit"];
 
 /** Pure. `repos` is the code state of the run that made the flow; a null snapshot gives an empty view. */
 export function buildSessionView(flow: FlowGraph, snapshot: SessionRead | null, repos: RepoCodeState[]): SessionViewResponse {
@@ -71,14 +70,15 @@ export function buildSessionView(flow: FlowGraph, snapshot: SessionRead | null, 
 function noDiffReason(edit: FileEdit, toolOf: Map<number, string>): FlowEdit["noDiff"] {
   if (edit.hunks !== null) return null;
   if (edit.diffTimedOut) return "timed_out";
-  return edit.activitySeqs.some((seq) => EDIT_TOOLS.includes(toolOf.get(seq) ?? "")) ? "unknown_content" : "other_tool";
+  return edit.activitySeqs.some((seq) => isEditTool(toolOf.get(seq) ?? "")) ? "unknown_content" : "other_tool";
 }
 
-/** At most MAX_DIFF_LINES lines of a diff: the hunks with a cause line first, then the others from the top. The hunks stay in order. */
+/** At most MAX_DIFF_LINES lines of a diff: the hunks with a cause line first, shortest first, then the others from the top. The hunks stay in order. */
 function limitDiff(hunks: Hunk[], causeLines: number[]): { hunks: Hunk[]; omittedLines: number; cutLines: boolean } {
   const parts = hunks.map((hunk) => ({ hunk, causeAt: causeIndexes(hunk, causeLines), kept: null as Hunk | null }));
   let room = MAX_DIFF_LINES;
-  for (const p of [...parts.filter((x) => x.causeAt.length > 0), ...parts.filter((x) => x.causeAt.length === 0)]) {
+  const withCause = parts.filter((p) => p.causeAt.length > 0).sort((a, b) => a.hunk.lines.length - b.hunk.lines.length);
+  for (const p of [...withCause, ...parts.filter((x) => x.causeAt.length === 0)]) {
     if (room === 0) break;
     p.kept = sliceHunk(p.hunk, sliceStart(p.hunk.lines.length, p.causeAt, room), room);
     room -= p.kept.lines.length;
@@ -91,7 +91,7 @@ function limitDiff(hunks: Hunk[], causeLines: number[]): { hunks: Hunk[]; omitte
   };
 }
 
-/** Where the given lines before the edit are in hunk.lines. Added lines have no number before the edit. */
+/** Where the given lines before the edit are in hunk.lines, ascending. Added lines have no number before the edit. */
 function causeIndexes(hunk: Hunk, causeLines: number[]): number[] {
   const out: number[] = [];
   let line = hunk.oldStart;
@@ -105,11 +105,16 @@ function causeIndexes(hunk: Hunk, causeLines: number[]): number[] {
 
 /**
  * The first line to keep of a hunk of `length` lines: the top, unless that leaves out a cause line. Then it is
- * CAUSE_LEAD lines before the first cause line, or earlier when the hunk would end before the room is full.
+ * CAUSE_LEAD lines before the first cause line: fewer when the last one (or the first, when both do not fit) would
+ * fall out of the room, more when the hunk would end before the room is full.
  */
 function sliceStart(length: number, causeAt: number[], room: number): number {
-  if (causeAt.every((i) => i < room)) return 0;
-  return Math.max(0, Math.min(Math.min(...causeAt) - Math.min(CAUSE_LEAD, room - 1), length - room));
+  const first = causeAt[0];
+  const last = causeAt.at(-1);
+  if (first === undefined || last === undefined || last < room) return 0;
+  const span = last - first;
+  const lead = Math.min(CAUSE_LEAD, room - 1 - (span < room ? span : 0));
+  return Math.max(0, Math.min(first - lead, length - room));
 }
 
 /** `count` lines of a hunk from `start` on, with a header that gives them their own line numbers. */
