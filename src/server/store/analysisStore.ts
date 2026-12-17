@@ -26,6 +26,8 @@ export interface AnalysisRunRow {
   sessionSnapshot: SessionRead | null;
   /** Merged analyzer output; its shape is owned by the analyzer, the store only round-trips JSON. */
   output: unknown;
+  /** R124: true only for runs whose verification result was stored (2-4); runs completed by 2-3 stay false. */
+  verified: boolean;
   startedAt: string;
   finishedAt: string | null;
   durationMs: number | null;
@@ -54,6 +56,7 @@ type Raw = {
   failure_detail: string | null;
   session_snapshot_json: string | null;
   output_json: string | null;
+  verified: number;
   started_at: string;
   finished_at: string | null;
   duration_ms: number | null;
@@ -82,6 +85,7 @@ const toRow = (r: Raw): AnalysisRunRow => ({
   failureDetail: r.failure_detail,
   sessionSnapshot: r.session_snapshot_json === null ? null : (JSON.parse(r.session_snapshot_json) as SessionRead),
   output: r.output_json === null ? null : (JSON.parse(r.output_json) as unknown),
+  verified: r.verified === 1,
   startedAt: r.started_at,
   finishedAt: r.finished_at,
   durationMs: r.duration_ms,
@@ -148,15 +152,36 @@ export function setAnalysisPgids(db: DatabaseSync, id: string, pgids: number[]):
   db.prepare("UPDATE analysis_runs SET pgids_json = ? WHERE id = ?").run(JSON.stringify(pgids), id);
 }
 
-/** R101: stores the session snapshot and the merged output together with the completed status. */
-export function completeAnalysisRun(
+/** The values R101 writes together with the completed status. */
+export type CompletePatch = { sessionSnapshot: SessionRead; output: unknown; finishedAt: string; durationMs: number };
+
+/**
+ * The one completion UPDATE, shared by completeAnalysisRun and the verified save (2-4 R122).
+ * `verified` also sets analysis_runs.verified; `appendWarnings` is added after the run's existing warnings.
+ * Returns the number of rows changed, so a caller can tell that the run is gone.
+ */
+export function writeRunCompletion(
   db: DatabaseSync,
   id: string,
-  r: { sessionSnapshot: SessionRead; output: unknown; finishedAt: string; durationMs: number },
-): void {
-  db.prepare(
-    `UPDATE analysis_runs SET status = 'completed', session_snapshot_json = ?, output_json = ?, pgids_json = '[]', finished_at = ?, duration_ms = ? WHERE id = ?`,
-  ).run(JSON.stringify(r.sessionSnapshot), JSON.stringify(r.output), r.finishedAt, Math.trunc(r.durationMs), id);
+  r: CompletePatch,
+  opts: { verified: boolean; appendWarnings?: string[] },
+): number {
+  let warningsJson: string | null = null;
+  if (opts.appendWarnings && opts.appendWarnings.length > 0) {
+    const cur = db.prepare("SELECT warnings_json FROM analysis_runs WHERE id = ?").get(id) as { warnings_json: string } | undefined;
+    if (cur) warningsJson = JSON.stringify([...(JSON.parse(cur.warnings_json) as string[]), ...opts.appendWarnings]);
+  }
+  const res = db
+    .prepare(
+      `UPDATE analysis_runs SET status = 'completed', session_snapshot_json = ?, output_json = ?, pgids_json = '[]', finished_at = ?, duration_ms = ?, verified = ?, warnings_json = COALESCE(?, warnings_json) WHERE id = ?`,
+    )
+    .run(JSON.stringify(r.sessionSnapshot), JSON.stringify(r.output), r.finishedAt, Math.trunc(r.durationMs), opts.verified ? 1 : 0, warningsJson, id);
+  return Number(res.changes);
+}
+
+/** R101: stores the session snapshot and the merged output together with the completed status. */
+export function completeAnalysisRun(db: DatabaseSync, id: string, r: CompletePatch): void {
+  writeRunCompletion(db, id, r, { verified: false });
 }
 
 /** R100: a failed run never keeps output. */
@@ -189,7 +214,7 @@ export function listAnalysisRuns(db: DatabaseSync, workspaceId: number): Analysi
 
 const SUMMARY_COLUMNS =
   "id, workspace_id, session_id, status, code_basis, warnings_json, analyzer_version, model, batch_size, concurrency, " +
-  "total_calls, completed_calls, tool_calls, failure_code, failure_detail, started_at, finished_at, duration_ms";
+  "total_calls, completed_calls, tool_calls, failure_code, failure_detail, verified, started_at, finished_at, duration_ms";
 
 /** R104: the list route's rows; never reads the large snapshot and output columns. */
 export function listAnalysisRunSummaries(db: DatabaseSync, workspaceId: number): AnalysisRunSummary[] {
@@ -212,6 +237,7 @@ export function listAnalysisRunSummaries(db: DatabaseSync, workspaceId: number):
     toolCalls: r.tool_calls,
     failureCode: r.failure_code as FailureCode | null,
     failureDetail: r.failure_detail,
+    verified: r.verified === 1,
     startedAt: r.started_at,
     finishedAt: r.finished_at,
     durationMs: r.duration_ms,

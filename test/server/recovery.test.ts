@@ -107,6 +107,22 @@ it("R102: marks unfinished analysis_runs as failed(server_restart), kills record
   }
 });
 
+it("R124: a run left in verifying becomes failed(server_restart)", async () => {
+  const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
+  const db = s.db(openDatabase(d.db)); migrate(db);
+  const wsId = insertWorkspace(db, { root: s.realDir("cfv-rcw-"), name: "w", registeredAt: "2026-12-10T00:00:00Z" });
+  insertAnalysisRun(db, { id: "run1", workspaceId: wsId, sessionId: "11111111-1111-4111-8111-111111111111", sessionFile: "/s.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: "2026-12-10T00:00:00Z" });
+  updateAnalysisPhase(db, "run1", "verifying");
+  const t = makeTestHome();
+  try {
+    const r = await recoverOnStart(d, db, () => {}, undefined, t.env);
+    expect(r.restartedRuns).toBe(1);
+    expect(getAnalysisRun(db, "run1")).toMatchObject({ status: "failed", failureCode: "server_restart", verified: false });
+  } finally {
+    t.cleanup();
+  }
+});
+
 it("R102: does not kill a recorded pid whose live process is not claude (pid reuse) and logs one line without its command", async () => {
   const t = makeTestHome();
   const other = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });

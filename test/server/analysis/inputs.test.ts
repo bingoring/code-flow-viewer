@@ -100,8 +100,15 @@ describe("analysis inputs", () => {
     expect(edits[1]).toMatchObject({ repoKey: null, repoPath: null });
   });
 
+  it("R121: file-edits.json gives an edit in a Claude Code worktree the repo's own path", async () => {
+    const runDir = join(s.realDir("cfv-in-"), "run3");
+    const edited = { ...session, fileEdits: [{ ...session.fileEdits[0]!, path: "/r/.claude/worktrees/w1/src/cart.ts" }] };
+    await writeRunInputs(runDir, { repos: [{ repoKey: "shop", displayName: "shop", copyPath: "/r", baseCopyPath: "/r" }], session: edited, resultTexts: new Map() });
+    expect(JSON.parse(readFileSync(join(runDir, "file-edits.json"), "utf8"))).toMatchObject([{ path: "/r/.claude/worktrees/w1/src/cart.ts", repoKey: "shop", repoPath: "src/cart.ts" }]);
+  });
+
   it("R94/R97: prompts restrict the analyzer to reading, name the input files, and keep out-of-copy files out of batch targets", () => {
-    expect(ANALYZER_VERSION).toBe("2.3.0-v1");
+    expect(ANALYZER_VERSION).toBe("2.4.0-v1");
     const p = buildFlowPrompt("/run/x", "/work");
     for (const w of ["Read", "Grep", "Glob", "StructuredOutput", "repos.json", "activities-summary.jsonl", "/run/x"]) expect(p).toContain(w);
     const b = buildBatchPrompt("/run/x", 2, 7);
@@ -109,5 +116,58 @@ describe("analysis inputs", () => {
     expect(b).toContain("flows-summary.json");
     expect(b).toContain("7");
     expect(b).toContain("Do not put files outside the repo copies in repos.json into targets.");
+  });
+
+  it("R106: the flow prompt teaches locators, evidence counts, test exclusion, server actions and named handlers", () => {
+    const p = buildFlowPrompt("/run/x", "/work");
+    for (const ex of [
+      "POST /orders/:id/pay",
+      "socket:order.updated",
+      "action:paymentRequested",
+      "cron:expireCarts",
+      "screen:/checkout",
+      "send:action:paymentRequested@src/orders/service.ts#OrderService.pay",
+      "send:http:POST /orders/:id/pay@src/pages/checkout.tsx#submitPayment",
+      "src/middleware/auth.ts#requireUser",
+      "src/gateway.ts#PaymentGateway.charge@http:pay.example.com",
+      "src/a.ts#Repo.find@db:orders",
+    ]) expect(p).toContain(ex);
+    expect(p).toContain("The file part of a locator must equal node.path");
+    expect(p).toContain("exactly one evidence line");
+    expect(p).toContain("no evidence line");
+    expect(p).toContain("A boundary link must have linkKey, equal to the link key in the send locator");
+    expect(p).toContain("Do not make steps from test code");
+    expect(p).toContain("only as the source of debug.symptom");
+    expect(p).toContain("server action");
+    expect(p).toContain("named handler");
+  });
+
+  it("R106: the flow prompt states what the verifier asks for (5 to 13)", () => {
+    const p = buildFlowPrompt("/run/x", "/work");
+    const line = (part: string): string => p.split("\n").find((l) => l.includes(part)) ?? `no line with: ${part}`;
+    // 5: a named handler of the same file too, and the kinds it may have
+    expect(line("registers a named handler")).toContain("in the same file or in another one");
+    expect(line("registers a named handler")).toContain("a `function` node, or a `db_query` or `external_call` node");
+    expect(line("registers a named handler")).toContain("`register` link");
+    expect(line("named handler registration (")).toContain("whose target is a `function`, `db_query` or `external_call`");
+    // 6: the node is the whole function, once
+    const query = line("node is the whole function that runs the query or the call");
+    for (const part of ["line range of that function", "no second `function` node", "`call` link", "several tables", "written directly in an unnamed handler"]) expect(query).toContain(part);
+    // 7: what each basis means
+    const basis = line("Use a basis only when it holds");
+    for (const part of ["error_request: symptom.requestPath", "message: symptom.messageAction", "stack: a file of symptom.stackFiles", "session_activity: the call basisActivitySeq", "otherwise none"]) expect(basis).toContain(part);
+    expect(line("symptom.requestPath is the path alone")).toContain("/orders/42/pay");
+    // 8: the first line of a range, and what is no start point
+    const first = line("lineStart is");
+    for (const part of ["the line with its name", "the line that registers it", "@Post(...)", "a type definition", "do not make a start point"]) expect(first).toContain(part);
+    // 9, 10, 11
+    expect(line("every child step of a group")).toContain("`register` link from the group's owner");
+    expect(line("every child step of a group")).toContain("never link child steps to each other");
+    expect(line("to a send inside it")).toContain("`contain`");
+    expect(line("without an incoming link")).toContain("the first step is the entry and has the basis");
+    // 12, 13
+    expect(line("A boundary link must have linkKey")).toContain("the same value as in the locator of the start point it reaches");
+    expect(line("letter for letter")).toContain("db:orderItems");
+    expect(line("letter for letter")).toContain("action:PaymentRequested");
   });
 });

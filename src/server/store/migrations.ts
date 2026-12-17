@@ -96,4 +96,84 @@ CREATE TABLE session_index (
 ) STRICT;
 CREATE INDEX idx_analysis_runs_workspace ON analysis_runs(workspace_id, started_at DESC)`,
   },
+  {
+    version: 4,
+    name: "verified_runs_and_map",
+    sql: `CREATE TABLE map_nodes (
+  id INTEGER PRIMARY KEY, workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  node_key TEXT NOT NULL, repo_key TEXT NOT NULL, kind TEXT NOT NULL, locator TEXT NOT NULL,
+  name TEXT NOT NULL, first_run_id TEXT NOT NULL, last_run_id TEXT NOT NULL,
+  UNIQUE (workspace_id, node_key)) STRICT;
+CREATE TABLE node_observations (
+  node_id INTEGER NOT NULL REFERENCES map_nodes(id) ON DELETE CASCADE, run_id TEXT NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE,
+  repo_key TEXT NOT NULL, path TEXT NOT NULL, line_start INTEGER NOT NULL, line_end INTEGER NOT NULL,
+  registration_end INTEGER, inputs_json TEXT NOT NULL, outputs_json TEXT NOT NULL,
+  verdict TEXT NOT NULL CHECK (verdict IN ('confirmed','unconfirmed')), reason TEXT,
+  PRIMARY KEY (node_id, run_id)) STRICT;
+CREATE TABLE map_links (
+  id INTEGER PRIMARY KEY, workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  from_node_id INTEGER NOT NULL REFERENCES map_nodes(id) ON DELETE CASCADE, to_node_id INTEGER NOT NULL REFERENCES map_nodes(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, UNIQUE (workspace_id, from_node_id, to_node_id, kind)) STRICT;
+CREATE TABLE link_observations (
+  link_id INTEGER NOT NULL REFERENCES map_links(id) ON DELETE CASCADE, run_id TEXT NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE,
+  evidence_json TEXT, claimed_line INTEGER, link_key_json TEXT,
+  verdict TEXT NOT NULL CHECK (verdict IN ('confirmed','unconfirmed')), reason TEXT,
+  PRIMARY KEY (link_id, run_id)) STRICT;
+CREATE TABLE flows (
+  id INTEGER PRIMARY KEY, workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  run_id TEXT NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE, session_id TEXT NOT NULL, flow_index INTEGER NOT NULL,
+  title TEXT NOT NULL, session_task_index INTEGER,
+  status TEXT NOT NULL CHECK (status IN ('latest','superseded')), UNIQUE (run_id, flow_index)) STRICT;
+CREATE INDEX flows_by_session ON flows (workspace_id, session_id, status);
+CREATE TABLE flow_steps (
+  id INTEGER PRIMARY KEY, flow_id INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE, ref TEXT NOT NULL,
+  node_id INTEGER REFERENCES map_nodes(id) ON DELETE CASCADE, group_name TEXT, owner_step_id INTEGER REFERENCES flow_steps(id) ON DELETE CASCADE,
+  group_step_id INTEGER REFERENCES flow_steps(id) ON DELETE CASCADE, child_order INTEGER, is_error INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (flow_id, ref)) STRICT;
+CREATE TABLE flow_links (
+  flow_id INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE, from_step_id INTEGER NOT NULL REFERENCES flow_steps(id) ON DELETE CASCADE,
+  to_step_id INTEGER NOT NULL REFERENCES flow_steps(id) ON DELETE CASCADE, map_link_id INTEGER NOT NULL REFERENCES map_links(id) ON DELETE CASCADE,
+  PRIMARY KEY (from_step_id, to_step_id, map_link_id)) STRICT;
+CREATE TABLE flow_entries (
+  id INTEGER PRIMARY KEY, flow_id INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE,
+  step_id INTEGER NOT NULL REFERENCES flow_steps(id) ON DELETE CASCADE, role TEXT NOT NULL CHECK (role IN ('main','other')),
+  basis TEXT NOT NULL, basis_activity_seq INTEGER,
+  basis_verdict TEXT CHECK (basis_verdict IN ('accepted','rejected'))) STRICT;
+CREATE TABLE debug_paths (
+  flow_id INTEGER PRIMARY KEY REFERENCES flows(id) ON DELETE CASCADE, symptom_json TEXT NOT NULL,
+  error_step_id INTEGER NOT NULL REFERENCES flow_steps(id) ON DELETE CASCADE) STRICT;
+CREATE TABLE debug_causes (
+  id INTEGER PRIMARY KEY, flow_id INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE,
+  step_id INTEGER NOT NULL REFERENCES flow_steps(id) ON DELETE CASCADE, line_json TEXT NOT NULL, name TEXT NOT NULL,
+  activity_seqs_json TEXT NOT NULL, verdict TEXT NOT NULL CHECK (verdict IN ('confirmed','unconfirmed')), reason TEXT) STRICT;
+CREATE TABLE run_activities (
+  run_id TEXT NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE, seq INTEGER NOT NULL, kind TEXT NOT NULL,
+  summary TEXT NOT NULL, targets_json TEXT NOT NULL, PRIMARY KEY (run_id, seq)) STRICT;
+CREATE TABLE activity_mappings (
+  flow_id INTEGER NOT NULL REFERENCES flows(id) ON DELETE CASCADE, seq INTEGER NOT NULL, step_id INTEGER REFERENCES flow_steps(id) ON DELETE CASCADE,
+  verdict TEXT CHECK (verdict IN ('match','guess')), PRIMARY KEY (flow_id, seq)) STRICT;
+CREATE TABLE file_states (
+  run_id TEXT NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE, repo_key TEXT NOT NULL, path TEXT NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('ok','missing','unreadable')), blob_sha1 TEXT, -- R112: ok with a hash also above 8 MiB
+  PRIMARY KEY (run_id, repo_key, path)) STRICT;
+CREATE INDEX flows_by_run ON flows (run_id);
+CREATE INDEX flow_links_by_flow ON flow_links (flow_id);
+CREATE INDEX flow_entries_by_flow ON flow_entries (flow_id);
+CREATE INDEX debug_causes_by_flow ON debug_causes (flow_id);
+-- Foreign key indexes: without them deleting a workspace or a run scans a whole table for every parent row.
+CREATE INDEX node_observations_by_run ON node_observations (run_id);
+CREATE INDEX map_links_by_from ON map_links (from_node_id);
+CREATE INDEX map_links_by_to ON map_links (to_node_id);
+CREATE INDEX link_observations_by_run ON link_observations (run_id);
+CREATE INDEX flow_steps_by_node ON flow_steps (node_id);
+CREATE INDEX flow_steps_by_owner ON flow_steps (owner_step_id);
+CREATE INDEX flow_steps_by_group ON flow_steps (group_step_id);
+CREATE INDEX flow_links_by_to ON flow_links (to_step_id);
+CREATE INDEX flow_links_by_map_link ON flow_links (map_link_id);
+CREATE INDEX flow_entries_by_step ON flow_entries (step_id);
+CREATE INDEX debug_paths_by_error_step ON debug_paths (error_step_id);
+CREATE INDEX debug_causes_by_step ON debug_causes (step_id);
+CREATE INDEX activity_mappings_by_step ON activity_mappings (step_id);
+ALTER TABLE analysis_runs ADD COLUMN verified INTEGER NOT NULL DEFAULT 0;`,
+  },
 ];

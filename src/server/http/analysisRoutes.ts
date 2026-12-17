@@ -56,6 +56,7 @@ export function toSummary(r: AnalysisRunRow): AnalysisRunSummary {
     toolCalls: r.toolCalls,
     failureCode: r.failureCode,
     failureDetail: r.failureDetail,
+    verified: r.verified,
     startedAt: r.startedAt,
     finishedAt: r.finishedAt,
     durationMs: r.durationMs,

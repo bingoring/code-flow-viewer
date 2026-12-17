@@ -1,0 +1,387 @@
+import { describe, it, expect, afterEach } from "vitest";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { scratch } from "../../helpers/scratch";
+import { HOST, KEY, login, PORT } from "../../helpers/appSession";
+import { mapLimited } from "../../../src/server/http/flowRoutes";
+import { buildApp, type AppDeps } from "../../../src/server/http/app";
+import { OpenTokens, WebSessions } from "../../../src/server/http/openTokens";
+import { migrate, openDatabase } from "../../../src/server/store/db";
+import { insertWorkspace, replaceRepos } from "../../../src/server/store/workspaceStore";
+import { insertAnalysisRun, updateAnalysisPhase } from "../../../src/server/store/analysisStore";
+import { saveVerifiedRun } from "../../../src/server/store/mapStore";
+import type { CodeState, SessionRead } from "../../../src/shared/api";
+import type { FileStateRow, VerifiedNode, VerifiedRun } from "../../../src/server/verify/types";
+
+const s = scratch();
+afterEach(() => s.cleanup());
+
+const SESSION = "11111111-1111-4111-8111-111111111111";
+const OTHER_SESSION = "22222222-2222-4222-8222-222222222222";
+const NO_SUCH = "00000000-0000-4000-8000-000000000000";
+const snapshot = { summary: { sessionId: "x" }, instructions: [], activities: [], fileEdits: [], info: {} } as unknown as SessionRead;
+const complete = { sessionSnapshot: snapshot, output: { flows: [] }, finishedAt: "2026-12-10T00:00:09Z", durationMs: 5 };
+const OK = { confirmed: true } as const;
+const blob = (text: string) => createHash("sha1").update(`blob ${Buffer.byteLength(text)}\0${text}`).digest("hex");
+
+function put(root: string, rel: string, text: string): void {
+  mkdirSync(dirname(join(root, rel)), { recursive: true });
+  writeFileSync(join(root, rel), text);
+}
+
+const node = (path: string, extra: Partial<VerifiedNode> = {}): VerifiedNode => ({
+  key: path, repoKey: "shop", kind: "function", locator: `${path}#f`, name: path, path, lineStart: 1, lineEnd: 2, inputs: [], outputs: [], verdict: OK, registrationEnd: null, ...extra,
+});
+
+function runOf(nodes: VerifiedNode[], extra: Partial<VerifiedRun> = {}): VerifiedRun {
+  return {
+    nodes, links: [],
+    flows: [{ index: 0, title: "흐름", sessionTaskIndex: null, steps: nodes.map((n, j) => ({ ref: `s${j}`, nodeKey: n.key, group: null, child: null, isError: false })), links: [], entries: [], debug: null }],
+    activities: [], fileStates: [], warnings: [], ...extra,
+  };
+}
+
+function setup() {
+  const db: DatabaseSync = s.db(openDatabase(join(s.dir("cfv-flow-"), "cfv.db")));
+  migrate(db);
+  const workspaceId = insertWorkspace(db, { root: "/w", name: "w", registeredAt: "2026-12-10T00:00:00Z" });
+  const own = s.realDir("cfv-own-");
+  const def = s.realDir("cfv-def-");
+  const logs: string[] = [];
+  const register = (repoKey: string, defaultCopyPath: string, wsId = workspaceId) =>
+    replaceRepos(db, wsId, { repos: [{ key: repoKey, displayName: repoKey, defaultCopyPath, defaultCopyBy: "auto", copies: [] }], skipped: [], truncated: false }, "2026-12-10T00:00:00Z");
+  register("shop", def);
+
+  const addRun = (id: string, opts: { sessionId?: string; copyPath?: string; temp?: boolean; verifiedRun?: VerifiedRun | null; withState?: boolean } = {}) => {
+    insertAnalysisRun(db, { id, workspaceId, sessionId: opts.sessionId ?? SESSION, sessionFile: "/f.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: "2026-12-10T00:00:01Z" });
+    const codeState: CodeState = {
+      basis: "latest" as CodeState["basis"],
+      repos: opts.withState === false ? [] : [{ repoKey: "shop", displayName: "shop", copyPath: opts.copyPath ?? own, baseCopyPath: def, usedTempWorktree: opts.temp ?? false, commit: "c", branch: "main", targetBranch: null, dirty: false }],
+      missingEditFiles: [], skippedEditFiles: [],
+    };
+    updateAnalysisPhase(db, id, "verifying", { codeState });
+    if (opts.verifiedRun !== null) saveVerifiedRun(db, { runId: id, workspaceId, sessionId: opts.sessionId ?? SESSION, verified: opts.verifiedRun ?? runOf([node("src/a.ts")]), complete });
+  };
+
+  /** A verified run whose files exist in `own` (and in `def`), with the hashes of what was written. */
+  const withFiles = (id: string, files: Record<string, string>, states: Record<string, FileStateRow["state"]> = {}, opts: { copyPath?: string; temp?: boolean } = {}) => {
+    const root = opts.copyPath ?? own;
+    for (const [rel, text] of Object.entries(files)) put(root, rel, text);
+    const fileStates: FileStateRow[] = Object.entries(files).map(([path, text]) => {
+      const state = states[path] ?? "ok";
+      return { repoKey: "shop", path, state, blobSha1: state === "ok" ? blob(text) : null };
+    });
+    addRun(id, { ...opts, verifiedRun: runOf(Object.keys(files).map((p) => node(p)), { fileStates }) });
+  };
+
+  const deps: AppDeps = {
+    key: KEY, port: () => PORT, tokens: new OpenTokens(), sessions: new WebSessions(),
+    health: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", pid: 1, port: PORT, startedAt: "s", busy: false }),
+    status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 4, sessionStartEvents: 0, probeRunning: false, lastProbe: null }),
+    assets: new Map(), probe: { run: async () => { throw new Error("unused"); } }, onStopRequested: () => {}, log: (l) => logs.push(l),
+    flows: { db, log: (l) => logs.push(l) },
+  };
+  const app = buildApp(deps);
+  const ready = login(app).then(({ cookie }) => cookie);
+  const get = async (url: string) => app.inject({ url, headers: { ...HOST, cookie: await ready } });
+  const flowId = (runId: string): number => (db.prepare("SELECT id FROM flows WHERE run_id = ?").get(runId) as { id: number }).id;
+  const status = async (runId: string) => {
+    const r = await get(`/api/flows/${flowId(runId)}/code-status`);
+    expect(r.statusCode).toBe(200);
+    return r.json() as { comparedWithDefault: boolean; files: { repoKey: string; path: string; state: string }[] };
+  };
+  const stateOf = (body: Awaited<ReturnType<typeof status>>) => Object.fromEntries(body.files.map((f) => [f.path, f.state]));
+  return { app, db, get, workspaceId, own, def, logs, addRun, withFiles, flowId, status, stateOf, register };
+}
+
+describe("flow reading routes", () => {
+  it("R125: a request without a cookie is refused on all four routes", async () => {
+    const x = setup();
+    x.withFiles("r1", { "src/a.ts": "a" });
+    for (const url of [`/api/analyses/r1/flows`, `/api/workspaces/${x.workspaceId}/sessions/${SESSION}/flows`, "/api/flows/1", "/api/flows/1/code-status"]) {
+      const r = await x.app.inject({ url, headers: HOST });
+      expect([url, r.statusCode, r.json()]).toEqual([url, 401, { error: "no_session" }]);
+    }
+  });
+
+  it("R125: lists the flows of a run in the analyzer's order, with step counts and the confirmed ratio", async () => {
+    const x = setup();
+    const nodes = [node("src/a.ts"), node("src/b.ts", { verdict: { confirmed: false, reason: "symbol_missing" } })];
+    const two = runOf(nodes);
+    two.flows[0]!.entries = [0, 1].map((j) => ({ stepRef: `s${j}`, role: "other" as const, basis: "none" as const, basisActivitySeq: null, basisVerdict: null }));
+    two.flows.push({ ...two.flows[0]!, index: 1, title: "두번째" });
+    x.addRun(NO_SUCH, { verifiedRun: two });
+    const r = await x.get(`/api/analyses/${NO_SUCH}/flows`);
+    expect(r.statusCode).toBe(200);
+    expect(r.headers["cache-control"]).toBe("no-store");
+    expect(r.json().flows.map((f: { title: string }) => f.title)).toEqual(["흐름", "두번째"]);
+    expect(r.json().flows[0]).toMatchObject({ runId: NO_SUCH, sessionId: SESSION, status: "latest", stepCount: 2, confirmedSteps: 1, countedSteps: 2 });
+  });
+
+  it("R125: lists the flows of a session newest first, superseded ones included; an unknown session is empty and an unknown workspace is 404", async () => {
+    const x = setup();
+    x.addRun("11111111-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    x.addRun("22222222-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    x.addRun("33333333-aaaa-4aaa-8aaa-aaaaaaaaaaaa", { sessionId: OTHER_SESSION });
+    const r = await x.get(`/api/workspaces/${x.workspaceId}/sessions/${SESSION}/flows`);
+    expect(r.statusCode).toBe(200);
+    expect(r.json().flows.map((f: { runId: string; status: string }) => `${f.runId.slice(0, 2)}:${f.status}`)).toEqual(["22:latest", "11:superseded"]);
+    const empty = await x.get(`/api/workspaces/${x.workspaceId}/sessions/${NO_SUCH}/flows`);
+    expect([empty.statusCode, empty.json()]).toEqual([200, { flows: [] }]);
+    const noWs = await x.get(`/api/workspaces/99/sessions/${SESSION}/flows`);
+    expect([noWs.statusCode, noWs.json()]).toEqual([404, { error: "workspace_not_found" }]);
+    // another workspace's flows of the same session never show up
+    const other = insertWorkspace(x.db, { root: "/o", name: "o", registeredAt: "t" });
+    expect((await x.get(`/api/workspaces/${other}/sessions/${SESSION}/flows`)).json()).toEqual({ flows: [] });
+  });
+
+  it("R125: a run that was not verified has an empty list whatever its status; an unknown run is 404 analysis_not_found", async () => {
+    const x = setup();
+    x.addRun("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", { verifiedRun: null });
+    x.db.prepare("UPDATE analysis_runs SET status = 'completed' WHERE id = ?").run("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    // flows hanging on a run that is not marked verified must not leak either
+    x.addRun("bbbbbbbb-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    x.db.prepare("UPDATE analysis_runs SET verified = 0 WHERE id = ?").run("bbbbbbbb-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    for (const id of ["aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "bbbbbbbb-aaaa-4aaa-8aaa-aaaaaaaaaaaa"]) {
+      const r = await x.get(`/api/analyses/${id}/flows`);
+      expect([r.statusCode, r.json()]).toEqual([200, { flows: [] }]);
+    }
+    const no = await x.get(`/api/analyses/${NO_SUCH}/flows`);
+    expect([no.statusCode, no.json()]).toEqual([404, { error: "analysis_not_found" }]);
+    expect((await x.get("/api/analyses/nope/flows")).json()).toEqual({ error: "invalid_id" });
+  });
+
+  it("R125: the flow graph carries groups, cause lines, activities (sessionSeen) and server-computed verdicts", async () => {
+    const x = setup();
+    const run: VerifiedRun = {
+      nodes: [node("src/route.ts", { kind: "endpoint", registrationEnd: 2 }), node("src/svc.ts"), node("src/boom.ts")],
+      links: [
+        { fromKey: "src/route.ts", toKey: "src/svc.ts", kind: "call", evidence: { repoKey: "shop", path: "src/route.ts", line: 2 }, claimedLine: 2, linkKey: null, verdict: OK },
+        { fromKey: "src/svc.ts", toKey: "src/boom.ts", kind: "call", evidence: null, claimedLine: null, linkKey: null, verdict: { confirmed: false, reason: "no_evidence" } },
+      ],
+      flows: [{
+        index: 0, title: "흐름 A", sessionTaskIndex: 1,
+        steps: [
+          { ref: "s1", nodeKey: "src/route.ts", group: null, child: null, isError: false },
+          { ref: "g", nodeKey: null, group: { name: "묶음", ownerRef: "s1" }, child: null, isError: false },
+          { ref: "s2", nodeKey: "src/svc.ts", group: null, child: null, isError: false },
+          { ref: "s3", nodeKey: "src/boom.ts", group: null, child: null, isError: true },
+        ],
+        links: [{ fromRef: "s1", toRef: "s2", linkIdx: 0 }, { fromRef: "s2", toRef: "s3", linkIdx: 1 }],
+        entries: [{ stepRef: "s1", role: "main", basis: "error_request", basisActivitySeq: null, basisVerdict: "accepted" }],
+        debug: {
+          symptom: { source: "web", errorType: "TypeError", message: "boom", stackFiles: [{ repo: "shop", path: "src/boom.ts" }] },
+          errorStepRef: "s3",
+          causes: [{ stepRef: "s3", line: { kind: "state", repoKey: "shop", path: "src/state.ts", line: 7 }, name: "상태 원인", activitySeqs: [1], verdict: OK }],
+        },
+      }],
+      activities: [{ seq: 1, kind: "read", summary: "읽음", targets: [], mappings: [{ flowIndex: 0, stepRef: "s2", verdict: "match" }] }],
+      fileStates: [], warnings: [],
+    };
+    x.addRun(NO_SUCH, { verifiedRun: run });
+    const r = await x.get(`/api/flows/${x.flowId(NO_SUCH)}`);
+    expect(r.statusCode).toBe(200);
+    const { flow, verdicts } = r.json();
+    expect(flow).toMatchObject({ runId: NO_SUCH, title: "흐름 A", status: "latest" });
+    const byRef = (ref: string) => flow.steps.find((st: { ref: string }) => st.ref === ref);
+    expect(byRef("g").group).toMatchObject({ name: "묶음", ownerStepId: byRef("s1").id });
+    expect(byRef("s2").sessionSeen).toBe(true);
+    expect(byRef("s1").sessionSeen).toBe(false);
+    expect(byRef("s3").isError).toBe(true);
+    expect(byRef("s3").node.verdict).toEqual({ confirmed: true });
+    expect(JSON.stringify(flow)).toContain("상태 원인");
+    expect(flow.links).toHaveLength(2);
+    expect(verdicts.scope).toBe("main");
+    expect(verdicts.countedSteps).toBeGreaterThan(0);
+    expect(typeof verdicts.stepVerdicts[byRef("s2").id]).toBe("boolean");
+    // R125: no absolute copy path in any answer
+    expect(r.body).not.toContain(x.own);
+  });
+
+  it("R125: an unknown flow, or a flow id that is not a positive integer, is 404 flow_not_found on both flow routes", async () => {
+    const x = setup();
+    x.withFiles("r1", { "src/a.ts": "a" });
+    for (const id of ["999", "0", "-1", "abc", "1.5", "01x", "12345678901234567890"]) {
+      for (const tail of ["", "/code-status"]) {
+        const r = await x.get(`/api/flows/${id}${tail}`);
+        expect([id + tail, r.statusCode, r.json()]).toEqual([id + tail, 404, { error: "flow_not_found" }]);
+      }
+    }
+  });
+
+  it("R125: an unexpected failure is a fixed 500 that logs only the path and the code", async () => {
+    const x = setup();
+    x.withFiles("r1", { "src/a.ts": "a" });
+    x.db.exec("DROP TABLE flow_steps");
+    const r = await x.get(`/api/flows/${x.flowId("r1")}`);
+    expect([r.statusCode, r.json()]).toEqual([500, { error: "internal_error" }]);
+    expect(x.logs.some((l) => l.startsWith("api error /api/flows/"))).toBe(true);
+  });
+});
+
+describe("code status route", () => {
+  it("R126: the same copy untouched is same; the answer holds repo keys and relative paths only", async () => {
+    const x = setup();
+    x.withFiles("r1", { "src/a.ts": "alpha\n", "src/b.ts": "beta\n" });
+    const r = await x.get(`/api/flows/${x.flowId("r1")}/code-status`);
+    expect(r.json()).toEqual({ comparedWithDefault: false, files: [{ repoKey: "shop", path: "src/a.ts", state: "same" }, { repoKey: "shop", path: "src/b.ts", state: "same" }] });
+    expect(r.body).not.toContain(x.own);
+    expect(r.body).not.toContain(x.def);
+  });
+
+  it("R126: an edited file is changed, a deleted file is missing, and the others stay same", async () => {
+    const x = setup();
+    x.withFiles("r1", { "src/a.ts": "alpha\n", "src/b.ts": "beta\n", "src/c.ts": "gamma\n" });
+    writeFileSync(join(x.own, "src/a.ts"), "alpha edited\n");
+    unlinkSync(join(x.own, "src/b.ts"));
+    const b = await x.status("r1");
+    expect(x.stateOf(b)).toEqual({ "src/a.ts": "changed", "src/b.ts": "missing", "src/c.ts": "same" });
+    expect(b.comparedWithDefault).toBe(false);
+  });
+
+  it("R126: a file replaced by a symlink that points outside the copy is missing and its content is never read", async () => {
+    const x = setup();
+    x.withFiles("r1", { "src/a.ts": "alpha\n", "src/dir/b.ts": "beta\n" });
+    const outside = s.realDir("cfv-outside-");
+    put(outside, "secret.ts", "alpha\n"); // same content: a followed link would read as same
+    unlinkSync(join(x.own, "src/a.ts"));
+    symlinkSync(join(outside, "secret.ts"), join(x.own, "src/a.ts"));
+    rmSync(join(x.own, "src/dir"), { recursive: true });
+    symlinkSync(outside, join(x.own, "src/dir")); // a directory link
+    put(outside, "b.ts", "beta\n");
+    const b = await x.status("r1");
+    expect(x.stateOf(b)).toEqual({ "src/a.ts": "missing", "src/dir/b.ts": "missing" });
+  });
+
+  it("R126: a path that is not a regular file (a directory) is missing, and a FIFO neither blocks nor reads", async () => {
+    const x = setup();
+    x.withFiles("r1", { "src/a.ts": "alpha\n", "src/b.ts": "beta\n" });
+    unlinkSync(join(x.own, "src/a.ts"));
+    mkdirSync(join(x.own, "src/a.ts"));
+    unlinkSync(join(x.own, "src/b.ts"));
+    execFileSync("mkfifo", [join(x.own, "src/b.ts")]);
+    const b = await x.status("r1");
+    expect(x.stateOf(b)).toEqual({ "src/a.ts": "missing", "src/b.ts": "missing" });
+  });
+
+  it("R126: a saved state of unreadable is unknown and a saved state of missing is missing, even when the file exists now", async () => {
+    const x = setup();
+    x.withFiles("r1", { "src/a.ts": "alpha\n", "src/b.ts": "beta\n", "src/c.ts": "gamma\n" }, { "src/a.ts": "unreadable", "src/b.ts": "missing" });
+    const b = await x.status("r1");
+    expect(x.stateOf(b)).toEqual({ "src/a.ts": "unknown", "src/b.ts": "missing", "src/c.ts": "same" });
+  });
+
+  it("R126: a file that exists but cannot be read now is unknown", async () => {
+    if (process.getuid?.() === 0) return; // root reads anything
+    const x = setup();
+    x.withFiles("r1", { "src/a.ts": "alpha\n" });
+    const { chmodSync } = await import("node:fs");
+    chmodSync(join(x.own, "src/a.ts"), 0o000);
+    try {
+      expect(x.stateOf(await x.status("r1"))).toEqual({ "src/a.ts": "unknown" });
+    } finally {
+      chmodSync(join(x.own, "src/a.ts"), 0o600);
+    }
+  });
+
+  it("R126: a run on a temporary worktree is compared with the default copy and says so", async () => {
+    const x = setup();
+    const temp = s.realDir("cfv-temp-");
+    const files = { "src/a.ts": "alpha\n", "src/b.ts": "beta\n" };
+    x.withFiles("r1", files, {}, { copyPath: temp, temp: true });
+    for (const [rel, text] of Object.entries(files)) put(x.def, rel, text);
+    rmSync(temp, { recursive: true, force: true }); // the temporary worktree is gone, as it is after a run
+    put(x.def, "src/a.ts", "alpha moved on\n");
+    const b = await x.status("r1");
+    expect(b.comparedWithDefault).toBe(true);
+    expect(x.stateOf(b)).toEqual({ "src/a.ts": "changed", "src/b.ts": "same" });
+  });
+
+  it("R126: a temporary-worktree run still compares with the default copy while its worktree folder exists", async () => {
+    const x = setup();
+    const temp = s.realDir("cfv-temp-");
+    x.withFiles("r1", { "src/a.ts": "alpha\n" }, {}, { copyPath: temp, temp: true });
+    put(x.def, "src/a.ts", "different default\n"); // the temp copy still matches, the default does not
+    const b = await x.status("r1");
+    expect(b).toMatchObject({ comparedWithDefault: true });
+    expect(x.stateOf(b)).toEqual({ "src/a.ts": "changed" });
+  });
+
+  it("R126: a run's own copy that is gone falls back to the default copy and says so", async () => {
+    const x = setup();
+    const gone = s.realDir("cfv-gone-");
+    x.withFiles("r1", { "src/a.ts": "alpha\n" }, {}, { copyPath: gone });
+    put(x.def, "src/a.ts", "alpha\n");
+    rmSync(gone, { recursive: true, force: true });
+    const b = await x.status("r1");
+    expect(b.comparedWithDefault).toBe(true);
+    expect(x.stateOf(b)).toEqual({ "src/a.ts": "same" });
+  });
+
+  it("R126: when the run's own copy is the default copy, comparedWithDefault stays false", async () => {
+    const x = setup();
+    x.register("shop", x.own);
+    x.withFiles("r1", { "src/a.ts": "alpha\n" });
+    expect((await x.status("r1")).comparedWithDefault).toBe(false);
+  });
+
+  it("R126: a repo that is no longer registered is repo_missing for all its files, without comparing anything", async () => {
+    const x = setup();
+    x.withFiles("r1", { "src/a.ts": "alpha\n" });
+    x.register("other", x.def); // the workspace now knows another repo only
+    const b = await x.status("r1");
+    expect(b).toEqual({ comparedWithDefault: false, files: [{ repoKey: "shop", path: "src/a.ts", state: "repo_missing" }] });
+  });
+
+  it("R126: neither the run's copy nor the default copy exists is repo_missing", async () => {
+    const x = setup();
+    const temp = s.realDir("cfv-temp-");
+    x.withFiles("r1", { "src/a.ts": "alpha\n" }, {}, { copyPath: temp, temp: true });
+    rmSync(temp, { recursive: true, force: true });
+    rmSync(x.def, { recursive: true, force: true });
+    expect(x.stateOf(await x.status("r1"))).toEqual({ "src/a.ts": "repo_missing" });
+  });
+
+  it("R126: only the files this flow uses are checked, and a changed file is not written anywhere", async () => {
+    const x = setup();
+    x.withFiles("r1", { "src/a.ts": "alpha\n" });
+    // another file state of the same run that no step of the flow uses
+    x.db.prepare("INSERT INTO file_states (run_id, repo_key, path, state, blob_sha1) VALUES ('r1', 'shop', 'src/unused.ts', 'ok', ?)").run("d".repeat(40));
+    writeFileSync(join(x.own, "src/a.ts"), "edited\n");
+    const before = x.db.prepare("SELECT * FROM file_states ORDER BY path").all();
+    expect(x.stateOf(await x.status("r1"))).toEqual({ "src/a.ts": "changed" });
+    expect(x.db.prepare("SELECT * FROM file_states ORDER BY path").all()).toEqual(before);
+  });
+
+  it("R126: many files are all answered in order", async () => {
+    const x = setup();
+    const files: Record<string, string> = {};
+    for (let i = 0; i < 40; i++) files[`src/f${String(i).padStart(2, "0")}.ts`] = `file ${i}\n`;
+    x.withFiles("r1", files);
+    writeFileSync(join(x.own, "src/f07.ts"), "edited\n");
+    const b = await x.status("r1");
+    expect(b.files).toHaveLength(40);
+    expect(b.files.filter((f) => f.state === "changed").map((f) => f.path)).toEqual(["src/f07.ts"]);
+    expect(b.files.filter((f) => f.state === "same")).toHaveLength(39);
+  });
+});
+
+describe("bounded hashing", () => {
+  it("R126: mapLimited never runs more than the limit at once and keeps the input order", async () => {
+    let running = 0;
+    let peak = 0;
+    const out = await mapLimited(Array.from({ length: 50 }, (_, i) => i), 8, async (i) => {
+      running++;
+      peak = Math.max(peak, running);
+      await new Promise((r) => setTimeout(r, 1));
+      running--;
+      return i * 2;
+    });
+    expect(peak).toBe(8);
+    expect(out).toEqual(Array.from({ length: 50 }, (_, i) => i * 2));
+    expect(await mapLimited([], 8, async (x) => x)).toEqual([]);
+  });
+});

@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import { join, relative } from "node:path";
 import type { Actor, FileEdit, SessionRead } from "../../shared/api";
 import type { FlowCallOutput } from "../../shared/analyzerSchema";
-import { isInsideOrEqual } from "../paths";
+import { isInsideOrEqual, stripClaudeWorktree } from "../paths";
 
 // R92, R93: the analyzer input files under runs/<runId>/ (domain-entities §2.5).
 
@@ -74,18 +74,26 @@ async function writePrivate(file: string, text: string): Promise<void> {
   await fs.writeFile(file, text, { mode: 0o600 });
 }
 
-function describeEdit(edit: FileEdit, repos: RunInputRepo[]) {
-  // The longest matching root wins; a repo matches through its copyPath or its baseCopyPath.
+/** R121: the repo and repo-relative path of an absolute edit path; the longest matching root wins and a repo matches through its copyPath or its baseCopyPath. An edit in a Claude Code worktree below that root has the path inside the worktree. */
+export function mapFileEditToRepo(
+  editPath: string,
+  repos: Pick<RunInputRepo, "repoKey" | "copyPath" | "baseCopyPath">[],
+): { repoKey: string; repoPath: string } | null {
   let best: { repoKey: string; root: string } | null = null;
   for (const r of repos) {
     for (const root of [r.copyPath, r.baseCopyPath]) {
-      if (root !== undefined && isInsideOrEqual(edit.path, root) && (best === null || root.length > best.root.length)) best = { repoKey: r.repoKey, root };
+      if (root !== undefined && isInsideOrEqual(editPath, root) && (best === null || root.length > best.root.length)) best = { repoKey: r.repoKey, root };
     }
   }
+  return best === null ? null : { repoKey: best.repoKey, repoPath: stripClaudeWorktree(relative(best.root, editPath)) };
+}
+
+function describeEdit(edit: FileEdit, repos: RunInputRepo[]) {
+  const mapped = mapFileEditToRepo(edit.path, repos);
   return {
     path: edit.path,
-    repoKey: best?.repoKey ?? null,
-    repoPath: best ? relative(best.root, edit.path) : null,
+    repoKey: mapped?.repoKey ?? null,
+    repoPath: mapped?.repoPath ?? null,
     activitySeqs: edit.activitySeqs,
     source: edit.source,
     hunks: edit.hunks,

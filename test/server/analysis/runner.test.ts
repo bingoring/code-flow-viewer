@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,12 +10,26 @@ import { SessionBuilder } from "../../helpers/sessionBuilder";
 import { waitFor } from "../../helpers/wait";
 import { dataDirPaths, ensureDataDir, type DataDir } from "../../../src/server/dataDir";
 import { migrate, openDatabase } from "../../../src/server/store/db";
-import { listAnalysisRuns } from "../../../src/server/store/analysisStore";
+import { listAnalysisRuns, listAnalysisRunSummaries } from "../../../src/server/store/analysisStore";
+import { listFlowsByRun, saveVerifiedRun } from "../../../src/server/store/mapStore";
+import { removeTempWorktree } from "../../../src/server/analysis/worktree";
+import { verifyRun } from "../../../src/server/verify/verifier";
 import { SessionIndex } from "../../../src/server/sessions/sessionIndex";
 import { WorkspaceRegistry } from "../../../src/server/workspaces/registry";
 import { AnalysisRunner, type AnalysisRunnerDeps } from "../../../src/server/analysis/runner";
 import { ANALYZER_VERSION } from "../../../src/server/analysis/prompts";
 import type { DatabaseSync } from "node:sqlite";
+
+// The real verifier, wrapped so a test can see what the runner passed it.
+vi.mock("../../../src/server/verify/verifier", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../src/server/verify/verifier")>();
+  return { ...actual, verifyRun: vi.fn(actual.verifyRun) };
+});
+
+vi.mock("../../../src/server/analysis/worktree", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../src/server/analysis/worktree")>();
+  return { ...actual, removeTempWorktree: vi.fn(actual.removeTempWorktree) };
+});
 
 const s = scratch();
 let t: TestHome | null = null;
@@ -424,5 +438,166 @@ describe("AnalysisRunner", () => {
     expect(worktreeCount()).toBe(1);
     expect(x.runner.get(d.run.id)).toMatchObject({ status: "cancelled", output: null, pgids: [] });
     expect(await x.runner.start({ workspaceId: x.workspaceId, sessionId })).toEqual({ ok: false, error: "server_stopping" });
+  });
+});
+
+describe("AnalysisRunner verifying stage", () => {
+  const MAP_TABLES = ["map_nodes", "node_observations", "map_links", "link_observations", "flows", "flow_steps", "flow_links", "flow_entries", "run_activities", "activity_mappings", "file_states"];
+  const mapRows = (db: DatabaseSync): Record<string, number> =>
+    Object.fromEntries(MAP_TABLES.map((tb) => [tb, (db.prepare(`SELECT COUNT(*) AS n FROM ${tb}`).get() as { n: number }).n]));
+  const EMPTY = Object.fromEntries(MAP_TABLES.map((tb) => [tb, 0]));
+
+  const node = (repo: string, name: string) => ({ repo, kind: "function", locator: `${API_FILE}#${name}`, name, path: API_FILE, lineStart: 1, lineEnd: 1, inputs: [], outputs: [] });
+
+  /** A session that wrote src/app.ts on branch "feature": the code to judge lives only in the temp worktree. */
+  function featureSetup(x: Setup, text: string): string {
+    git(x.shop.api, x.t.env, "checkout", "-q", "-b", "feature");
+    writeFileSync(join(x.shop.api, API_FILE), text);
+    git(x.shop.api, x.t.env, "commit", "-q", "-am", "feature work");
+    git(x.shop.api, x.t.env, "checkout", "-q", "main");
+    return writeSession(x, 2, { branch: "feature", write: text });
+  }
+
+  it("R124: goes analyzing -> verifying -> completed, judges the temp worktree code before it is removed, fills the map and sets verified", async () => {
+    const seen: { status: string; worktrees: string[] }[] = [];
+    const saveSpy = vi.fn(saveVerifiedRun);
+    const x = await setup(
+      { name: "analyzer" },
+      {
+        saveVerifiedRun: saveSpy,
+        beforeVerify: async () => {
+          const id = runner!.activeRunId!;
+          seen.push({ status: runner!.get(id)!.status, worktrees: readdirSync(x.dataDir.worktrees) });
+        },
+      },
+    );
+    const text = "export const onFeature = true;\n";
+    const sessionId = featureSetup(x, text);
+    // Activity 1 is an edit of a file the session never wrote: the merge appends a shell edit to the snapshot.
+    resetFake(x, {
+      name: "analyzer",
+      flows: [{ title: "기능", sessionTaskIndex: 1, steps: [{ ref: "s1", node: node(x.shop.api, "onFeature") }], links: [], entries: [{ step: "s1", basis: "none" }] }],
+      batchActivities: { 1: { kind: "edit", targets: [{ repo: x.shop.api, path: "src/added.ts" }] } },
+    });
+    vi.mocked(verifyRun).mockClear();
+
+    const started = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!started.ok) throw new Error(started.error);
+    await settle(x.runner);
+
+    const row = x.runner.get(started.run.id)!;
+    expect(row).toMatchObject({ status: "completed", verified: true, failureCode: null });
+    // The status was verifying while the hook ran, and the temp worktree was still there.
+    expect(seen).toEqual([{ status: "verifying", worktrees: [`${started.run.id}-0`] }]);
+    expect(readdirSync(x.dataDir.worktrees)).toEqual([]);
+    // The node exists only in the worktree's copy; a confirmed verdict means that copy was read.
+    const flows = listFlowsByRun(x.db, started.run.id);
+    expect(flows).toHaveLength(1);
+    expect(flows[0]).toMatchObject({ stepCount: 1, confirmedSteps: 1 });
+    expect(mapRows(x.db)).toMatchObject({ map_nodes: 1, node_observations: 1, flows: 1, flow_steps: 1, run_activities: 3 });
+    expect(mapRows(x.db).file_states).toBeGreaterThan(0);
+    expect(listAnalysisRunSummaries(x.db, x.workspaceId)[0]).toMatchObject({ id: started.run.id, status: "completed", verified: true });
+
+    // What verifyRun got: the stored snapshot (with the appended shell edit), the code state's repos, and a live signal.
+    expect(saveSpy).toHaveBeenCalledTimes(1);
+    expect(saveSpy.mock.calls[0]![1]).toMatchObject({ runId: started.run.id, workspaceId: x.workspaceId, sessionId });
+    expect(verifyRun).toHaveBeenCalledTimes(1);
+    const arg = vi.mocked(verifyRun).mock.calls[0]![0];
+    expect(arg.session).toEqual(row.sessionSnapshot);
+    expect(arg.session.fileEdits.map((e) => e.path)).toEqual([join(x.shop.api, API_FILE), join(x.shop.api, "src/added.ts")]);
+    expect(arg.repos).toEqual(row.codeState!.repos);
+    expect(arg.repos[0]!.copyPath).toBe(join(x.dataDir.worktrees, `${started.run.id}-0`));
+  });
+
+  it("R124: a cancel during the verifying stage ends as cancelled with empty map tables", async () => {
+    const x = await setup(
+      { name: "analyzer" },
+      {
+        beforeVerify: async () => {
+          void runner!.cancel(runner!.activeRunId!); // aborts at once; awaiting it here would wait for this very hook
+        },
+      },
+    );
+    const text = "export const onFeature = true;\n";
+    const sessionId = featureSetup(x, text);
+    resetFake(x, {
+      name: "analyzer",
+      flows: [{ title: "기능", sessionTaskIndex: 1, steps: [{ ref: "s1", node: node(x.shop.api, "onFeature") }], links: [], entries: [{ step: "s1", basis: "none" }] }],
+    });
+    vi.mocked(verifyRun).mockClear();
+    const started = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!started.ok) throw new Error(started.error);
+    await settle(x.runner);
+    expect(x.runner.get(started.run.id)).toMatchObject({ status: "cancelled", failureCode: "cancelled", verified: false, output: null, sessionSnapshot: null });
+    expect(mapRows(x.db)).toEqual(EMPTY);
+    expect(readdirSync(x.dataDir.worktrees)).toEqual([]);
+    expect(verifyRun).not.toHaveBeenCalled();
+  });
+
+  it("R103/R124: a cancel that arrives during cleanup still ends as cancelled with empty map tables", async () => {
+    const x = await setup({ name: "analyzer" });
+    const text = "export const onFeature = true;\n";
+    const sessionId = featureSetup(x, text);
+    resetFake(x, {
+      name: "analyzer",
+      flows: [{ title: "기능", sessionTaskIndex: 1, steps: [{ ref: "s1", node: node(x.shop.api, "onFeature") }], links: [], entries: [{ step: "s1", basis: "none" }] }],
+    });
+    const real = await vi.importActual<typeof import("../../../src/server/analysis/worktree")>("../../../src/server/analysis/worktree");
+    vi.mocked(removeTempWorktree).mockImplementationOnce(async (...a) => {
+      void runner!.cancel(runner!.activeRunId!); // verification is done; the cancel comes while the worktree is removed
+      return real.removeTempWorktree(...a);
+    });
+    const started = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!started.ok) throw new Error(started.error);
+    await settle(x.runner);
+    expect(vi.mocked(verifyRun)).toHaveBeenCalled();
+    expect(x.runner.get(started.run.id)).toMatchObject({ status: "cancelled", failureCode: "cancelled", verified: false, output: null, sessionSnapshot: null });
+    expect(mapRows(x.db)).toEqual(EMPTY);
+  });
+
+  it("R122: a failing verified save fails the run with process_exit and leaves the map tables empty", async () => {
+    const logs: string[] = [];
+    const x = await setup(
+      { name: "analyzer" },
+      {
+        log: (l) => logs.push(l),
+        // Fails after the nodes were written: the transaction has to roll them back.
+        saveVerifiedRun: (db, args) => saveVerifiedRun(db, { ...args, verified: { ...args.verified, links: args.verified.links.map((l) => ({ ...l, fromKey: "no such node" })) } }),
+      },
+    );
+    resetFake(x, {
+      name: "analyzer",
+      flows: [
+        {
+          title: "기능",
+          sessionTaskIndex: 1,
+          steps: [
+            { ref: "s1", node: node(x.shop.api, "app") },
+            { ref: "s2", node: { ...node(x.shop.api, "express"), lineStart: 2, lineEnd: 2 } },
+          ],
+          links: [{ from: "s1", to: "s2", kind: "call", evidence: [] }],
+          entries: [{ step: "s1", basis: "none" }],
+        },
+      ],
+    });
+    const sessionId = writeSession(x, 1);
+    const started = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!started.ok) throw new Error(started.error);
+    await settle(x.runner);
+    const row = x.runner.get(started.run.id)!;
+    expect(row).toMatchObject({ status: "failed", failureCode: "process_exit", verified: false, output: null, sessionSnapshot: null });
+    expect(row.failureDetail).toContain("분석 결과를 저장하지 못했습니다");
+    expect(mapRows(x.db)).toEqual(EMPTY);
+    expect(logs).toEqual(["analysis run final write failed Error"]);
+  });
+
+  it("R124: verified is false until the verified save and true after it", async () => {
+    const x = await setup({ name: "analyzer" });
+    const sessionId = writeSession(x, 1);
+    const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!r.ok) throw new Error(r.error);
+    expect(listAnalysisRunSummaries(x.db, x.workspaceId)[0]).toMatchObject({ verified: false });
+    await settle(x.runner);
+    expect(listAnalysisRunSummaries(x.db, x.workspaceId)[0]).toMatchObject({ status: "completed", verified: true });
   });
 });
