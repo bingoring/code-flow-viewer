@@ -11,16 +11,20 @@ updated: 2026-12-17
 
 ## 1. 시험한 범위와 결과 (2026-12-17)
 
-시험은 임시 폴더에서 했고 레포에는 코드를 넣지 않았다. 실행 환경은 Node 24다.
+시험은 임시 폴더에서 했고 레포에는 코드를 넣지 않았다. 실행 환경은 Node 24다. 계획 리뷰에서 「연결이 없는 두 카드가 화살표로 이어져 보인다」는 결함이 나와 코드를 고쳤고, 아래는 고친 코드의 결과다.
 
 | 시험 | 결과 |
 |---|---|
-| 예제 shop, 두 갈래가 오가는 흐름, 단계 100개 흐름 5개, 30개 흐름 2개 | 카드 겹침 0, 카드를 지나가는 연결선 0 |
-| 무작위 흐름 1,000개(단계 20~99개, 레인 2~6개, 다른 진입 단계 3~14개, 묶음 펼침 포함) | 겹침 0, 카드를 지나가는 연결선 0, 빠지거나 숫자가 아닌 좌표 0, 가장 오래 걸린 배치 8.2ms |
-| 예제 shop에서 묶음을 펼치거나 다른 진입 경로를 보일 때 | 주 경로 카드의 가로 위치 변화 0개 |
-| 아래 TypeScript 코드와 먼저 시험한 자바스크립트 코드의 비교(흐름 1,002개, 되돌아가는 연결이 있는 흐름 포함) | 카드, 연결선, 레인, 전체 크기가 모두 같음 |
+| 무작위 흐름 10,500개(단계 8~107개, 레인 1~4개. 기본, 레인 하나, 레인을 자주 오가는 흐름, 떨어진 단계가 많은 흐름, 주 경로가 없는 흐름, 합류가 많은 흐름, 연결 없는 하위 단계가 많은 흐름을 1,500개씩)를 네 가지 모습(처음, 토글 모두 켬, 묶음 모두 펼침, 섞음)으로 배치 | 카드 겹침 0, 카드를 지나가는 선 0, 빠지거나 숫자가 아닌 좌표 0, 연결이 없는 두 카드가 이어져 보이는 곳 0, 확인 안 된 선과 겹친 세로선 0, 가장 오래 걸린 배치 5.1ms |
+| 같은 시험에서 처음 모습과 나머지 세 모습의 비교 | 주 경로 카드의 가로 자리와 줄이 바뀐 경우 0 |
+| 같은 시험의 「?」 168,284개 | 다른 선에서 8px 안쪽 3,232개(1.9%), 카드를 조금이라도 가린 것 4,783개(2.8%), 「?」끼리 겹친 것 578개(0.3%) |
+| 되돌아가는 연결이 든 흐름을 섞은 무작위 흐름 1,000개(단계 20~99개에 다른 진입 단계 3~14개, 레인 2~6개) | 겹침, 관통, 이어져 보이는 곳 0. 되돌아가는 선 167개 |
+| 단계 100개 흐름 5개의 선 교차 수 | 16, 7, 15, 3, 13개(고치기 전 14, 8, 14, 3, 13개) |
+| 예제 shop | 폭 1,808px. 묶음을 펼치거나 다른 진입 경로를 보여도 주 경로의 가로 자리가 같다 |
+| 검사 함수의 대조 시험: 고치기 전 코드 | 무작위 흐름 1,500개 가운데 705개에서 이어져 보이는 곳을 찾아냈다 |
+| 레포와 같은 TypeScript 설정(strict) | 오류 없음 |
 
-카드를 지나가는지 검사할 때 되돌아가는 연결(`back`)은 뺐다. 되돌아가는 연결은 카드 아래로 돌지만, 여러 줄이 있는 레인에서는 아래 줄의 카드 뒤를 지날 수 있다. 이 경우는 business-rules §3의 남는 위험에 적었다.
+카드를 지나가는지 검사할 때 되돌아가는 연결(`back`)은 뺐다. 되돌아가는 연결과 빽빽한 흐름의 「?」는 business-rules §3의 남는 위험에 적었다.
 
 ## 2. 코드
 
@@ -39,6 +43,11 @@ export const LANE_GAP = 8;
 export const PORT_Y = 32;
 /** Drop links leave and enter a card this far right of its left edge. */
 export const DROP_X = 36;
+/** Side links turn between these distances left of the card they enter, at most 8px apart. */
+const TURN_FROM = 16;
+const TURN_TO = 40;
+/** Size of the round button on an unconfirmed link. */
+export const MARK_SIZE = 24;
 
 export type CardScope = "main" | "other" | "detached";
 export interface LayoutCard {
@@ -50,6 +59,7 @@ export interface LayoutCard {
 export interface LayoutWire {
   from: number;
   to: number;
+  confirmed: boolean;
 }
 export type Point = [x: number, y: number];
 export interface Box {
@@ -63,6 +73,7 @@ export interface Box {
 export interface Route {
   from: number;
   to: number;
+  confirmed: boolean;
   kind: "side" | "drop" | "back";
   points: Point[];
 }
@@ -189,6 +200,14 @@ function place(ctx: Ctx, drops: Set<string>): Placement {
     for (let c = Math.min(...[...ids].map((id) => col.get(id)!)); c <= last; c++) {
       // A wire that passes this column keeps its row free.
       for (const w of out) if (col.get(w.from)! < c && c < col.get(w.to)!) taken.get(laneOf(w.from))!.add(`${c},${row.get(w.from)}`);
+      // A wire that turns off right before this column keeps its row for the next steps of the card it leaves: any other
+      // card there would look like a next step too.
+      const turning = out.filter((w) => col.get(w.from)! < c && col.get(w.to)! === c);
+      const isFree = (id: number, r: number): boolean => {
+        if (taken.get(laneOf(id))!.has(`${c},${r}`)) return false;
+        const inRow = turning.filter((w) => laneOf(w.from) === laneOf(id) && row.get(w.from) === r);
+        return inRow.length === 0 || inRow.some((w) => w.to === id);
+      };
       const here = [...ids]
         .filter((id) => col.get(id) === c)
         .map((id) => {
@@ -200,7 +219,7 @@ function place(ctx: Ctx, drops: Set<string>): Placement {
       for (const { id, want } of here) {
         const lane = laneOf(id);
         let r = want;
-        while (taken.get(lane)!.has(`${c},${r}`)) r++;
+        while (!isFree(id, r)) r++;
         taken.get(lane)!.add(`${c},${r}`);
         row.set(id, r);
         rowCount.set(lane, Math.max(rowCount.get(lane)!, r + 1));
@@ -280,9 +299,20 @@ function draw(ctx: Ctx, p: Placement, wires: LayoutWire[], back: Set<string>): F
     laneY += height + LANE_GAP;
   }
 
-  // Wires into the same column turn at different x, 8px apart per target.
-  const turnsIn = new Map<number, number>();
-  const turnOf = new Map<number, number>();
+  // R147: the confirmed wires into one card share a turn; every unconfirmed wire gets its own. Turns of one gap never share an x.
+  const turnKey = (w: LayoutWire): string => (w.confirmed ? `${w.to}` : `${w.to}<${w.from}`);
+  const turnsIn = new Map<number, string[]>();
+  for (const w of wires) {
+    const t = boxes.get(w.to)!;
+    if (back.has(keyOf(w)) || boxes.get(w.from)!.col === t.col) continue;
+    const keys = turnsIn.get(t.col) ?? [];
+    if (!keys.includes(turnKey(w))) keys.push(turnKey(w));
+    turnsIn.set(t.col, keys);
+  }
+  const turnX = (w: LayoutWire, t: Box): number => {
+    const keys = turnsIn.get(t.col)!;
+    return t.x - TURN_FROM - keys.indexOf(turnKey(w)) * Math.min(8, (TURN_TO - TURN_FROM) / Math.max(1, keys.length - 1));
+  };
   const routes = wires.map((w): Route => {
     const s = boxes.get(w.from)!;
     const t = boxes.get(w.to)!;
@@ -296,12 +326,7 @@ function draw(ctx: Ctx, p: Placement, wires: LayoutWire[], back: Set<string>): F
       const x = s.x + DROP_X;
       return { ...w, kind: "drop", points: s.y < t.y ? [[x, s.y + s.height], [x, t.y]] : [[x, s.y], [x, t.y + t.height]] };
     }
-    if (!turnOf.has(w.to)) {
-      const n = turnsIn.get(t.col) ?? 0;
-      turnsIn.set(t.col, n + 1);
-      turnOf.set(w.to, n);
-    }
-    const x = t.x - 18 - (turnOf.get(w.to)! % 3) * 8;
+    const x = turnX(w, t);
     const y1 = s.y + PORT_Y;
     const y2 = t.y + PORT_Y;
     const end: Point = [t.x, y2];
@@ -312,5 +337,35 @@ function draw(ctx: Ctx, p: Placement, wires: LayoutWire[], back: Set<string>): F
   const minX = Math.min(...all.map((b) => b.x));
   const maxX = Math.max(...all.map((b) => b.x + b.width));
   return { boxes, lanes, routes, bounds: { x: minX, y: 0, width: maxX - minX, height: laneY - LANE_GAP } };
+}
+
+/**
+ * R147: where the "?" button of an unconfirmed wire sits: the point of its line nearest to the middle that is at least 8px
+ * away from every other line and leaves the cards uncovered. Without such a point only the lines count, then the middle.
+ */
+export function markPoint(layout: FlowLayout, route: Route): Point {
+  const others = layout.routes.filter((r) => r !== route).flatMap(segmentsOf);
+  const points = segmentsOf(route).flatMap(([a, b]): Point[] => {
+    const n = Math.max(1, Math.ceil((Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1])) / 4));
+    return Array.from({ length: n + 1 }, (_, i) => [a[0] + ((b[0] - a[0]) * i) / n, a[1] + ((b[1] - a[1]) * i) / n]);
+  });
+  const half = MARK_SIZE / 2;
+  const alone = (p: Point) => others.every((s) => distance(p, s) >= 8);
+  const uncovered = (p: Point) =>
+    [...layout.boxes.values()].every((b) => p[0] + half <= b.x || p[0] - half >= b.x + b.width || p[1] + half <= b.y || p[1] - half >= b.y + b.height);
+  const fromMiddle = points.map((p, i) => ({ p, d: Math.abs(i - (points.length - 1) / 2) })).sort((a, b) => a.d - b.d);
+  const found = fromMiddle.find(({ p }) => alone(p) && uncovered(p)) ?? fromMiddle.find(({ p }) => alone(p)) ?? fromMiddle[0]!;
+  return found.p;
+}
+
+function segmentsOf(r: Route): [Point, Point][] {
+  return r.points.slice(1).map((p, i) => [r.points[i]!, p]);
+}
+
+/** Distance of a point to a horizontal or vertical segment. */
+function distance([x, y]: Point, [a, b]: [Point, Point]): number {
+  const dx = Math.max(Math.min(a[0], b[0]) - x, 0, x - Math.max(a[0], b[0]));
+  const dy = Math.max(Math.min(a[1], b[1]) - y, 0, y - Math.max(a[1], b[1]));
+  return Math.hypot(dx, dy);
 }
 ```

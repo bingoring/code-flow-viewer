@@ -7,7 +7,7 @@ updated: 2026-12-17
 
 # Frontend Components: 2-5 Flow Screen
 
-> 인덱스: [index.md](index.md). 규칙은 [business-rules.md](business-rules.md), 타입은 [domain-entities.md](domain-entities.md)를 따른다. 화면 목업은 [mockup/](mockup/)의 사진 다섯 장이고, 모두 예제 shop 데이터로 만들었다.
+> 인덱스: [index.md](index.md). 규칙은 [business-rules.md](business-rules.md), 타입은 [domain-entities.md](domain-entities.md)를 따른다. 화면 목업은 [mockup/](mockup/)의 사진 일곱 장이고, 모두 예제 shop 데이터로 만들었다.
 
 ## 1. 컴포넌트 트리
 
@@ -43,32 +43,33 @@ App (src/web/App.tsx)
 - **소비 데이터:** W1의 API 네 개.
 
 ### FlowHeader
-- **props:** `flow`, `run`, `model`, `codeStatus`, 토글 값과 바꾸는 함수.
+- **props:** `flow`, `run`, `model`, `codeStatus`, `latestFlows`(대체된 흐름일 때의 최신 흐름 목록, 아직이거나 실패면 `null`), 토글 값과 바꾸는 함수.
 - 토글은 `<button aria-pressed>`이고 수가 0이면 그리지 않는다. 경고는 `<details>`다.
 - 비율의 숫자는 `tabular-nums`다.
 
 ### Legend
-- `<button aria-expanded>`와 바로 아래의 `<div>`다. Esc나 바깥을 누르면 닫히고 포커스는 버튼에 남는다.
+- `<button aria-expanded>`와 바로 아래의 `<div>`다. Esc나 바깥을 누르면 닫히고 포커스는 버튼에 남는다. 내용은 `LegendContent`로 따로 내보내 열지 않고도 정적 테스트로 볼 수 있게 한다.
 
 ### FlowCanvas
 - **props:** `model`, `layout`, `selection`, `openGroups`, `onSelect`, `onToggleGroup`.
 - **React Flow 설정:** `nodesDraggable`, `nodesConnectable`, `nodesFocusable`, `edgesFocusable`, `elementsSelectable`, `zoomOnDoubleClick`은 `false`, `panOnScroll`은 `true`, `minZoom={0.15}`, `maxZoom={1.5}`. 출처 표시(「React Flow」)는 지우지 않는다.
+- **누르기:** 위 설정에서는 React Flow가 노드 감싸개에 인라인 `pointer-events: none`을 붙이고 `ViewportPortal`도 `none`을 물려받는다. 그래서 카드 버튼, 하위 단계 버튼, 「?」에 `pointer-events: all`을 준다. 「?」에는 `nopan` 클래스를 더해 누르는 동작이 화면 끌기로 바뀌지 않게 한다. `Handle`에는 `isConnectable={false}`를 주고 보이지 않게 한다.
 - 노드는 `position`, `width`, `height`를 배치에서 받아 넘긴다. React Flow가 크기를 재어 다시 그리지 않게 한다.
 - 감싸는 `div`는 `overflow: clip`이다. 포커스 때 브라우저가 안쪽을 스크롤해 좌표가 어긋나는 일을 막는다.
 - 붙은 뒤 `.react-flow` 요소의 `role`을 `group`으로 바꾼다(R165). 13.1.0에서 다시 그려도 값이 유지됨을 목업에서 확인했다.
-- `onFocus`에서 카드나 「?」가 `:focus-visible`이면 `revealViewport`로 옮긴다.
+- 화면 이동은 훅 `useCamera` 하나가 맡는다: 처음 위치, 고른 것과 포커스를 받은 것(`onFocus`에서 `:focus-visible`일 때) 보이기, 토글 뒤 첫 카드 보이기, 흐름도의 크기 변화(`ResizeObserver`), 움직임 줄이기.
 
 ### StepCard
 - **props:** `card: FlowCard`, `open: boolean`, `selectedStepId: number | null`, `onSelect`, `onToggle`.
 - `Handle`과 React Flow의 문맥을 쓰지 않는 순수한 컴포넌트다. `StepNode`가 `Handle` 두 개와 함께 감싼다. 그래서 `renderToStaticMarkup`으로 시험할 수 있다.
-- 구조: 위 줄(에러 표시, 종류, 판정 배지), 아래 줄(이름, 등폭 글꼴), 오른쪽 아래 번호, 왼쪽 아래 「코드 바뀜」 칩. 펼친 묶음은 그 아래에 하위 단계 버튼이 36px 간격으로 온다.
+- 구조: 위 줄(에러 표시, 종류, 판정 배지), 아래 줄(이름, 등폭 글꼴), 오른쪽 아래 번호, 왼쪽 아래 「코드 바뀜」 칩. 펼친 묶음은 그 아래에 하위 단계 버튼이 36px 간격으로 온다(`childBox`와 같은 값).
 
 ### WireMark
-- **props:** `wire`, `at: Point`, `selected`, `onSelect`. 24px 동그란 버튼이고 이름은 「확인 안 된 연결: <이유>」다.
-- 자리는 꺾인 선이면 수직 부분의 가운데, 곧은 선이면 선의 가운데다.
+- **props:** `wire`, `at: Point`, `selected`, `onSelect`. 24px 동그란 버튼이고 이름은 R165를 따른다.
+- `at`은 `markPoint(layout, route)`의 값이고 버튼의 가운데다.
 
 ### Timeline
-- **props:** `items`, `symptom`, `details`(세션 보기가 오기 전에는 `null`), `selection`, `onSelect`.
+- **props:** `items`, `symptom`, `details`(세션 보기가 오기 전에는 `null`), `otherActivities`, `unmappedEdits`, `selection`, `onSelect`.
 - `<ol>` 안에 버튼을 둔다. 가로로 스크롤하며 `overscroll-behavior-x: contain`이다. 오른쪽 끝의 항목이 잘려 보여 더 있음을 알린다.
 - 고른 단계에 대응한 항목은 동그라미를 채운다. 시각은 `Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false })`로 적고, 날짜가 바뀌는 항목에는 날짜를 함께 적는다.
 
@@ -82,7 +83,7 @@ App (src/web/App.tsx)
 - `cause`는 빨간색, `evidence`는 중립색 강조다. 근거 줄이 문제 줄로 보이지 않게 하기 위해서다.
 
 ### DiffView
-- 줄 앞에 `+`/`-`를 글자로 두고 색을 더한다. 원인 줄에는 「원인」을 붙인다.
+- 줄 앞에 `+`/`-`를 글자로 두고 색을 더한다. 원인 줄에는 「원인」을 붙인다. 원인 줄이 문맥 줄이면 왼쪽에 빨간 선을 더한다. 위에 원인 이름과 찾은 작업 번호를 적는다.
 
 ### RecentFlows
 - **로컬 상태:** 읽는 중, 목록, 실패. 링크는 `<a href="#/flows/<id>">`다.
@@ -117,7 +118,7 @@ App (src/web/App.tsx)
 
 ## 6. 디자인 원본과 토큰
 
-목업이 모양의 원본이고, 값이 다르면 아래 표가 우선한다.
+목업이 모양의 원본이고, 목업과 규칙이나 아래 표가 다르면 규칙과 표가 우선한다.
 
 | 사진 | 보이는 것 |
 |---|---|
@@ -125,9 +126,11 @@ App (src/web/App.tsx)
 | [2-error-step.png](mockup/2-error-step.png) | 에러 단계를 골랐을 때의 패널(원인과 수정, 입출력, 코드, 앞 단계) |
 | [3-unconfirmed-link.png](mockup/3-unconfirmed-link.png) | 확인 안 된 연결, 다른 진입 경로와 떨어진 단계를 켠 모습, 「코드 바뀜」, 지금 코드로 분석한 띠 |
 | [4-narrow.png](mockup/4-narrow.png) | 좁은 창(520px)에서 아래에 열린 패널 |
-| [5-dark.png](mockup/5-dark.png) | 다크 모드와 범례 |
+| [5-dark.png](mockup/5-dark.png) | 다크 모드, 펼친 묶음, 범례 |
+| [6-filters.png](mockup/6-filters.png) | 펼친 묶음에서 확인 안 된 하위 단계를 고른 모습 |
+| [7-sent-values.png](mockup/7-sent-values.png) | 「보냄」 단계의 「보내는 값」 |
 
-목업에 없는 것은 「세션이 한 일로 건너뛰기」, 작업 패널, 최근 흐름 목록, 오류 화면이다.
+목업에 없는 것은 「세션이 한 일로 건너뛰기」, 작업 패널, 원인이 다른 단계에 있을 때의 버튼, 하위 단계 줄의 에러·번호·「코드 바뀜」, 대체된 흐름의 문장, 최근 흐름 목록, 오류 화면이다. 목업의 닫기 버튼 이름(「세부 정보 닫기」)은 「세부 닫기」로 바꾼다.
 
 ### 색 토큰
 
@@ -159,7 +162,7 @@ App (src/web/App.tsx)
 | 패널 절 제목(`h3`) | 0.8125rem / 600 / 1.4 |
 | 본문, 판정 | 0.875rem / 400 / 1.5 |
 | 카드 이름 | 0.8125rem / 600, 등폭 글꼴, 한 줄 |
-| 칩, 배지, 카드의 종류, 번호 | 0.75rem / 400~600. 목업의 칩은 0.6875rem이지만 R168에 맞춰 올린다 |
+| 칩, 배지, 카드의 종류, 번호 | 0.75rem / 400~700 |
 | 코드, diff | 0.8125rem / 400 / 1.6, 등폭 글꼴 |
 
 간격은 4px 단위다. 패널의 절 사이는 16px, 절 안은 8px이다. 모서리는 카드 10px, 버튼과 코드 블록 8px, 칩 6px이다. 글꼴은 시스템 글꼴만 쓴다. `body`에 `word-break: keep-all`과 `overflow-wrap: anywhere`를 둔다.
