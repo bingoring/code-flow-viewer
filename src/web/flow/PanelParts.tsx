@@ -6,8 +6,8 @@ import type { JsonOutcome } from "../api";
 import type { ReadSnippet } from "./data";
 import type { Selection } from "./FlowScreen";
 import { Icon } from "./icons";
-import { isSameFile, type FlowModel, type RepoFile, type StepMark } from "./model";
-import { Mark, MARK_LABELS } from "./StepCard";
+import { isSameFile, type FlowCard, type FlowModel, type RepoFile, type StepMark } from "./model";
+import { Mark, MARK_LABELS, titleOf } from "./StepCard";
 
 export interface PanelProps {
   flow: FlowGraph;
@@ -26,13 +26,22 @@ export interface PanelProps {
 
 export const PANEL_TITLE_ID = "panel-title";
 
-/** `isName`: the title is a name from the code and not a sentence. */
-export function PanelHead({ overline, title, isName, onClose, titleRef }: { overline: string; title: string; isName?: boolean } & Pick<PanelProps, "onClose" | "titleRef">) {
+/** The name of a card in the font of code; that of a group is not from the code. */
+export function CardName({ card }: { card: FlowCard }) {
+  return card.kind === "group" ? titleOf(card) : <span className="code-name">{card.name}</span>;
+}
+
+/** Values from the code or from the analyzer. */
+export const Chips = ({ values }: { values: string[] }) => (
+  <ul className="chips">{values.map((v, i) => <li key={i} className="code-name">{v}</li>)}</ul>
+);
+
+export function PanelHead({ overline, title, onClose, titleRef }: { overline: string; title: ReactNode } & Pick<PanelProps, "onClose" | "titleRef">) {
   return (
     <header className="panel-head">
       <div>
         <p className="panel-over">{overline}</p>
-        <h2 className={isName ? "panel-title is-name" : "panel-title"} id={PANEL_TITLE_ID} ref={titleRef} tabIndex={-1}>{title}</h2>
+        <h2 className="panel-title" id={PANEL_TITLE_ID} ref={titleRef} tabIndex={-1}>{title}</h2>
       </div>
       <button type="button" className="panel-close" aria-label="세부 닫기" onClick={onClose}><Icon name="close" /></button>
     </header>

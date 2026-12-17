@@ -2,20 +2,31 @@
 import type { FlowGraph, FlowGraphNode, FlowGraphStep } from "../../shared/api";
 import { STALE_LABELS } from "../../shared/labels";
 import { REASON_LABELS, type ReasonCode } from "../../shared/verdicts";
-import { CodeBlock, type CodeMark } from "./CodeBlock";
+import { CodeBlock, type CodeMark, type CodeSource } from "./CodeBlock";
 import { editsForStep, type FlowCause } from "./edits";
 import { findCard, isSameFile, stepReasons, type FlowCard } from "./model";
-import { PanelHead, Section, stateNow, VerdictLine, type PanelProps } from "./PanelParts";
-import { kindOf, seenText, titleOf } from "./StepCard";
+import { CardName, Chips, PanelHead, Section, stateNow, VerdictLine, type PanelProps } from "./PanelParts";
+import { causesElsewhere } from "./panelRows";
+import { kindOf, Mark, seenText } from "./StepCard";
 import { StepEdits } from "./StepEdits";
 import { ChildSteps, SeenBy, StepsBefore } from "./StepLists";
 
 /** R161: without a place in the repo there is no code to ask for. */
 const NO_CODE: readonly ReasonCode[] = ["path_outside_copy", "locator_invalid", "repo_missing"];
 
-/** R160: the causes that point at a line of the code the step is in. */
-export function causeMarks(node: FlowGraphNode, causes: FlowCause[]): CodeMark[] {
-  return causes.flatMap(({ line }) => (line.kind === "state" && isSameFile(line, node) ? [{ line: line.line, label: "원인" }] : []));
+/** The code block of a step; null when there is no place to ask for. R160: the causes that point at a line of the file are marked. */
+export function stepCode(node: FlowGraphNode, causes: FlowCause[], codeStatus: PanelProps["codeStatus"]): CodeSource | null {
+  const { verdict, repoKey, path, lineStart, lineEnd } = node;
+  if (!verdict.confirmed && NO_CODE.includes(verdict.reason)) return null;
+  return {
+    file: { repoKey, path },
+    place: path,
+    range: { from: lineStart, to: lineEnd },
+    around: 1,
+    marks: causes.flatMap(({ line }): CodeMark[] => (line.kind === "state" && isSameFile(line, node) ? [{ line: line.line, label: "원인" }] : [])),
+    tone: "cause",
+    fileState: stateNow(codeStatus, node),
+  };
 }
 
 export function StepPanel({ stepId, ...props }: PanelProps & { stepId: number }) {
@@ -26,7 +37,7 @@ export function StepPanel({ stepId, ...props }: PanelProps & { stepId: number })
   const state = codeText(card, nodes, codeStatus);
   return (
     <>
-      <PanelHead overline={`${repoName(card.lane)} · ${kindOf(card)}`} title={titleOf(card)} isName={card.kind !== "group"} onClose={onClose} titleRef={titleRef} />
+      <PanelHead overline={`${repoName(card.lane)} · ${kindOf(card)}`} title={<CardName card={card} />} onClose={onClose} titleRef={titleRef} />
       <div>
         <VerdictLine mark={card.mark} reasons={stepReasons(flow, model, stepId)} />
         <p className="panel-note">{seenText(card)}{state && ` · ${state}`}</p>
@@ -50,27 +61,14 @@ function NodeSections(props: PanelProps & { step: FlowGraphStep; node: FlowGraph
   // A guessed activity is no sign that its edit belongs here.
   const matchedSeqs = flow.activities.filter((a) => a.stepId === step.id && a.verdict === "match").map((a) => a.seq);
   const edits = view ? editsForStep({ step, causes, view, matchedSeqs, codeBasis: flow.codeBasis }) : [];
-  const { verdict } = node;
+  const code = stepCode(node, causes, codeStatus);
   return (
     <>
       {flow.debug?.errorStepId === step.id && <ErrorBox debug={flow.debug} model={model} onSelect={onSelect} />}
       <StepEdits model={model} repoName={repoName} onRetrySessionView={onRetrySessionView} node={node} causes={causes} edits={edits} view={view} failed={failed} />
       <Values node={node} />
       <Section title="코드">
-        {!verdict.confirmed && NO_CODE.includes(verdict.reason) ? (
-          <p>{REASON_LABELS[verdict.reason]}</p>
-        ) : (
-          <CodeBlock
-            file={node}
-            place={node.path}
-            range={{ from: node.lineStart, to: node.lineEnd }}
-            around={1}
-            marks={causeMarks(node, causes)}
-            tone="cause"
-            fileState={stateNow(codeStatus, node)}
-            readSnippet={readSnippet}
-          />
-        )}
+        {code ? <CodeBlock {...code} readSnippet={readSnippet} /> : !node.verdict.confirmed && <p>{REASON_LABELS[node.verdict.reason]}</p>}
       </Section>
       <StepsBefore {...props} stepId={step.id} />
       <SeenBy {...props} stepId={step.id} />
@@ -78,8 +76,8 @@ function NodeSections(props: PanelProps & { step: FlowGraphStep; node: FlowGraph
   );
 }
 
-function ErrorBox({ debug: { symptom, errorStepId, causes }, model, onSelect }: { debug: NonNullable<FlowGraph["debug"]> } & Pick<PanelProps, "model" | "onSelect">) {
-  const elsewhere = causes.filter((c) => c.stepId !== errorStepId);
+function ErrorBox({ debug, model, onSelect }: { debug: NonNullable<FlowGraph["debug"]> } & Pick<PanelProps, "model" | "onSelect">) {
+  const { symptom } = debug;
   return (
     <section className="error-box">
       <h3>에러</h3>
@@ -89,9 +87,10 @@ function ErrorBox({ debug: { symptom, errorStepId, causes }, model, onSelect }: 
         <span>{symptom.source}</span>
         {symptom.requestPath !== undefined && <span>{symptom.requestPath}</span>}
       </p>
-      {elsewhere.map((c, i) => (
-        <button key={i} type="button" className="panel-row" onClick={() => onSelect({ kind: "step", stepId: c.stepId })}>
-          <span>원인: {c.name} → {findCard(model, c.stepId)!.name}</span>
+      {causesElsewhere(debug, model).map(({ cause, card, target }, i) => (
+        <button key={i} type="button" className="panel-row" onClick={() => onSelect(target)}>
+          <span>원인: {cause.name} → <CardName card={card} /></span>
+          {!cause.verdict.confirmed && <Mark mark="unconfirmed" />}
         </button>
       ))}
     </section>
@@ -106,7 +105,7 @@ function Values({ node: { kind, inputs, outputs } }: { node: FlowGraphNode }) {
       <div className="panel-values">
         {groups.map(({ title, values }) => (
           <Section key={title} title={title}>
-            <ul className="chips">{values.map((v, i) => <li key={i}>{v}</li>)}</ul>
+            <Chips values={values} />
           </Section>
         ))}
       </div>

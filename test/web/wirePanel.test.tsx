@@ -3,7 +3,9 @@ import type { NodeKind } from "../../src/shared/analyzerSchema";
 import type { FlowGraph, FlowGraphLink } from "../../src/shared/api";
 import { entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
 import { textOf } from "../helpers/html";
-import { buttons, drawPanel, headings, section } from "./drawPanel";
+import type { DetailPanelProps } from "../../src/web/flow/DetailPanel";
+import { linkCode } from "../../src/web/flow/WirePanel";
+import { buttons, codeNames, drawPanel, headings, section } from "./drawPanel";
 
 const draw = (flow: FlowGraph, wireId: string) => drawPanel(flow, { kind: "wire", wireId });
 const at = (line: number, path = "src/f1.ts", repoKey = "r") => ({ repoKey, path, line });
@@ -21,6 +23,7 @@ describe("R158: one link", () => {
     expect(textOf(html)).toMatch(/^연결 · 서비스 경계 보냄 paymentRequested → 큐 액션 paymentRequested 확인됨 연결 값 paymentRequested 근거 줄 /);
     expect(headings(html, 2)).toEqual(["보냄 paymentRequested → 큐 액션 paymentRequested"]);
     expect(headings(html)).toEqual(["연결 값", "근거 줄"]);
+    expect(section(html, "연결 값")).toContain('<li class="code-name">paymentRequested</li>');
     expect(headings(draw(shopGraph(), "9>10"))).toEqual(["근거 줄"]);
   });
 
@@ -42,6 +45,34 @@ describe("R158: one link", () => {
     // The place kept free while the code is read is as high as the lines asked for.
     expect(draw(pair({ evidence: at(14) }), "1>2")).toContain("min-height:5lh"); // 12 to 16
     expect(draw(pair({ evidence: at(1) }), "1>2")).toContain("min-height:3lh"); // 1 to 3
+  });
+
+  describe("R158: what the code block of a link gets", () => {
+    const flow = pair({});
+    const status: DetailPanelProps["codeStatus"] = { kind: "ok", value: { comparedWithDefault: false, files: [{ repoKey: "r", path: "src/f2.ts", state: "changed" }] } };
+    const of = (l: Partial<FlowGraphLink>) => linkCode({ ...link(1, 2), ...l }, { flow, homeRepo: "r", repoName: (k) => `repo-${k}`, codeStatus: status });
+
+    it("R158: the line of the evidence, with the word, two lines around it and the state of its file", () => {
+      expect(of({ evidence: at(14, "src/f2.ts"), claimed: at(3) })).toEqual({
+        file: { repoKey: "r", path: "src/f2.ts" }, place: "src/f2.ts", range: { from: 14, to: 14 }, around: 2, marks: [{ line: 14, label: "근거" }], tone: "evidence", fileState: "changed",
+      });
+    });
+
+    it("R158: a line the analyzer only named is marked without the word: it is no evidence", () => {
+      expect(of({ claimed: at(7) })).toEqual({
+        file: { repoKey: "r", path: "src/f1.ts" }, place: "src/f1.ts", range: { from: 7, to: 7 }, around: 2, marks: [{ line: 7 }], tone: "evidence", fileState: "unknown",
+      });
+    });
+
+    it("R158: nothing for a file that is not one of the flow, and nothing without a line", () => {
+      expect(of({ claimed: at(7, "src/elsewhere.ts") })).toBeNull();
+      expect(of({})).toBeNull();
+    });
+  });
+
+  it("R158: the names of the steps and the place stand in the font of code, what is between them does not", () => {
+    expect(codeNames(draw(pair({ claimed: at(14, "src/f1.ts", "other") }), "1>2"))).toEqual(["from", "to", "repo-other · src/f1.ts:14"]);
+    expect(codeNames(draw(shopGraph(), "3>4").split("</h2>")[0]!)).toEqual(["POST /orders/:id/pay"]); // a group has no name of its own in the code
   });
 
   it("R158: without evidence, the line the analyzer named, when its file is one of the flow", () => {

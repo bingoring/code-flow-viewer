@@ -2,10 +2,11 @@ import { describe, it, expect } from "vitest";
 import type { CauseLine, CodeStatusFile, FlowGraph, SessionViewResponse } from "../../src/shared/api";
 import type { ReasonCode } from "../../src/shared/verdicts";
 import type { DetailPanelProps } from "../../src/web/flow/DetailPanel";
+import { stepCode } from "../../src/web/flow/StepPanel";
 import { activity, cause, child, entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
 import { textOf } from "../helpers/html";
 import { change, detail, editLine, fileEdit, hunk, sessionView } from "../helpers/sessionView";
-import { buttons, drawPanel, headings, section } from "./drawPanel";
+import { buttons, codeNames, drawPanel, headings, section } from "./drawPanel";
 
 type Cause = NonNullable<FlowGraph["debug"]>["causes"][number];
 const draw = (flow: FlowGraph, stepId: number, o: Partial<DetailPanelProps> = {}) => drawPanel(flow, { kind: "step", stepId }, o);
@@ -48,7 +49,7 @@ describe("R157: step panel", () => {
   it("R157: the panel is named by its title, which can take the focus, and has a button that closes it", () => {
     const html = draw(errorFlow(), 2);
     expect(html).toMatch(/^<aside[^>]*aria-labelledby="panel-title"/);
-    expect(html).toMatch(/<h2[^>]*id="panel-title"[^>]*tabindex="-1"[^>]*>parse<\/h2>/i);
+    expect(html).toMatch(/<h2[^>]*id="panel-title"[^>]*tabindex="-1"[^>]*><span class="code-name">parse<\/span><\/h2>/i);
     expect(html).toMatch(/<button[^>]*aria-label="세부 닫기"/);
   });
 
@@ -71,6 +72,12 @@ describe("R157: step panel", () => {
     expect(buttons(section(draw(errorFlow([cause(2, editLine(0, 12))]), 2), "에러"))).toEqual([]);
   });
 
+  it("R157: a cause on another step that is not confirmed says so in its button", () => {
+    const flow = errorFlow([named(cause(1, editLine(0, 12)), "첫째"), named(cause(3, { kind: "state", repoKey: "api", path: "src/b.ts", line: 900 }, "line_out_of_range"), "둘째")]);
+    expect(buttons(section(draw(flow, 2), "에러"))).toEqual(["원인: 첫째 → POST /pay", "원인: 둘째 → other 확인 안 됨"]);
+    expect(codeNames(section(draw(flow, 2), "에러"))).toEqual(["POST /pay", "other"]);
+  });
+
   it("R157: a cause has its name and the numbers, not the sequence numbers, of the activities that found it", () => {
     const of = (seqs: number[]) => textOf(section(draw(errorFlow([named(cause(2, editLine(0, 12)), "비교 오류", seqs)]), 2), "원인과 수정"));
     expect(of([15])).toContain("비교 오류 작업 2번에서 찾음");
@@ -85,6 +92,7 @@ describe("R157: step panel", () => {
     const CHECK = "분석기가 적은 값이며 코드와 대조하지 않았습니다.";
     const html = draw(errorFlow(), 2);
     expect(textOf(section(html, "출력"))).toBe(`출력 approved declined ${CHECK}`);
+    expect(section(html, "입력")).toContain('<li class="code-name">body.status</li>');
     const send = (inputs: string[]) => flowGraph({ steps: [step(1, "r", { kind: "send", inputs, outputs: ["orderId"] })], entries: [entry(1, "main")] });
     expect(headings(draw(send(["id"]), 1))).toEqual(["입력", "보내는 값", "코드"]);
     expect(textOf(draw(send([]), 1))).toContain(`보내는 값 orderId ${CHECK}`);
@@ -153,6 +161,7 @@ describe("R157: group panel", () => {
 
   it("R157: the verdict and the steps inside, in order, and nothing else", () => {
     const html = draw(flow, 4, { sessionView: came() });
+    expect(html).toMatch(/<h2[^>]*>필터 3개<\/h2>/); // no name from the code
     expect(textOf(html)).toMatch(/^repo-api · 묶음 필터 3개 확인 안 됨 하위 단계 1개가 확인 안 됨 분석기가 채운 단계 하위 단계 /);
     expect(headings(html)).toEqual(["하위 단계"]);
     expect(buttons(section(html, "하위 단계"))).toEqual(["requireUser 필터", "rateLimit 필터", "requireAdmin 필터 확인 안 됨"]);
@@ -238,7 +247,9 @@ describe("R160: causes and edits", () => {
 
 describe("R130: session view in the step panel", () => {
   const flow = errorFlow([named(cause(2, editLine(0, 12)), "비교 오류", [15])]);
-  const CAUSE = "원인과 수정 비교 오류 작업 2번에서 찾음 수정 전 12번 줄 확인됨";
+  // Whose line it is: only the session view knows the file of the edit.
+  const CAUSE = "원인과 수정 비교 오류 작업 2번에서 찾음 수정한 파일의 수정 전 12번 줄 확인됨";
+  const LOST = "세션 기록에 이 수정이 없어 diff를 보이지 못함";
 
   it("R130: until it comes the text of the causes stands and nothing is said about edits, times and results", () => {
     const html = draw(flow, 2);
@@ -252,6 +263,16 @@ describe("R130: session view in the step panel", () => {
     const html = draw(flow, 2, { sessionView: { kind } });
     expect(textOf(section(html, "원인과 수정"))).toBe(`${CAUSE} ${FAILED} ${RETRY}`);
     expect(textOf(section(html, "세션이 본 순서"))).toBe(`세션이 본 순서 2 읽기 작업 3 검색 작업 추정 ${FAILED} ${RETRY}`);
+  });
+
+  it("R160: when it came without the edit a cause names, that stands under the cause", () => {
+    const html = draw(flow, 2, { sessionView: came() });
+    expect(textOf(section(html, "원인과 수정"))).toBe(`${CAUSE} ${LOST}`);
+    const two = errorFlow([named(cause(2, editLine(0, 12)), "첫째"), named(cause(2, editLine(1, 12)), "둘째"), named(cause(2, { kind: "unresolved", repoKey: "api", path: "src/a.ts", beforeLine: 3 }, "edit_not_found"), "셋째")]);
+    const text = textOf(section(draw(two, 2, { sessionView: came({ edits: [fileEdit(1, [change(12)])] }) }), "원인과 수정"));
+    expect(text).toMatch(new RegExp(`^원인과 수정 첫째 수정한 파일의 수정 전 12번 줄 확인됨 ${LOST} 둘째 src/a.ts 수정 전 12번 줄 확인됨 src/a.ts `));
+    expect(text.split(LOST)).toHaveLength(2);
+    for (const sessionView of [null, { kind: "error" } as const]) expect(draw(flow, 2, { sessionView })).not.toContain(LOST);
   });
 
   it("R130: when it failed a step without a cause says so too: whether it was edited is not known", () => {
@@ -271,6 +292,30 @@ describe("R161: code of a step", () => {
     expect(textOf(section(draw(errorFlow(), 2), "코드"))).toBe("코드 src/a.ts:10–20 코드를 불러오는 중입니다.");
     const oneLine = flowGraph({ steps: [step(1, "r", { lines: [6, 6] })], entries: [entry(1, "main")] });
     expect(textOf(section(draw(oneLine, 1), "코드"))).toContain("src/f1.ts:6 ");
+  });
+
+  describe("R161: what the code block of a step gets", () => {
+    const { node } = step(1, "api", { path: "src/a.ts", lines: [10, 20] });
+    const state = (line: number, path = "src/a.ts", repoKey = "api") => cause(1, { kind: "state", repoKey, path, line });
+    const status: DetailPanelProps["codeStatus"] = { kind: "ok", value: { comparedWithDefault: false, files: [{ repoKey: "web", path: "src/a.ts", state: "same" }, { repoKey: "api", path: "src/a.ts", state: "changed" }] } };
+
+    it("R161: its lines, one more around them, the color of a cause and the state of its file", () => {
+      expect(stepCode(node!, [], status)).toEqual({
+        file: { repoKey: "api", path: "src/a.ts" }, place: "src/a.ts", range: { from: 10, to: 20 }, around: 1, marks: [], tone: "cause", fileState: "changed",
+      });
+      expect(stepCode(node!, [], null)!.fileState).toBeNull();
+    });
+
+    it("R160: the causes that point at a line of the step's own file", () => {
+      const causes = [state(3), state(12), state(4, "src/b.ts"), state(5, "src/a.ts", "web"), cause(1, editLine(0, 6)), cause(1, { kind: "unresolved", repoKey: "api", path: "src/a.ts", beforeLine: 7 })];
+      expect(stepCode(node!, causes, null)!.marks).toEqual([{ line: 3, label: "원인" }, { line: 12, label: "원인" }]);
+    });
+
+    it("R161: nothing for a step without a place in the repo", () => {
+      const of = (reason: ReasonCode) => stepCode(step(1, "api", { reason }).node!, [], null);
+      expect([of("path_outside_copy"), of("locator_invalid"), of("repo_missing")]).toEqual([null, null, null]);
+      expect(of("symbol_missing")).not.toBeNull();
+    });
   });
 
   it("R161: one line more is read in front and behind, but none in front of the first", () => {

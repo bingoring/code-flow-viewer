@@ -1,13 +1,23 @@
 // The lines of a code block and of a diff (2-5 R160, R161). Code comes from repos and sessions: it is only ever text.
 import type { CSSProperties, ReactNode, Ref } from "react";
 
-/** One block of lines up to the number `last`. It scrolls sideways inside, also by keyboard (R164). */
+/** One block of lines. `last` is the highest number in it or in what belongs to it. It scrolls sideways inside, also by keyboard (R164). */
 export function CodeLines({ name, last, linesRef, children }: { name: string; last: number; linesRef?: Ref<HTMLPreElement>; children: ReactNode }) {
   const style = { "--digits": String(last).length } as CSSProperties; // the numbers take no more room than they need
   return (
     <pre className="code-lines" role="group" tabIndex={0} aria-label={name} style={style} ref={linesRef}>
       <code>{children}</code>
     </pre>
+  );
+}
+
+/** A button for lines that are not shown, with the sentence about cause lines among them (R160, R161). */
+export function MoreLines({ label, missing, onShow }: { label: string; missing?: string | null; onShow: () => void }) {
+  return (
+    <div className="more-lines">
+      <button type="button" className="flow-button" onClick={onShow}>{label}</button>
+      {missing && <p>{missing}</p>}
+    </div>
   );
 }
 

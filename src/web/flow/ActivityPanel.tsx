@@ -1,7 +1,8 @@
 // One activity of the session (2-5 R159).
 import type { FlowActivityDetail } from "../../shared/api";
 import { ACTIVITY_KIND_LABELS } from "../../shared/labels";
-import { PanelHead, SessionProblem, type PanelProps } from "./PanelParts";
+import { CardName, PanelHead, Section, SessionProblem, type PanelProps } from "./PanelParts";
+import { stepOfActivity } from "./panelRows";
 import { activityWords } from "./StepCard";
 
 const RESULT_LABELS: Record<FlowActivityDetail["result"], string> = {
@@ -16,13 +17,24 @@ const actorText = (actor: FlowActivityDetail["actor"]): string =>
 const timeText = (at: string): string =>
   new Intl.DateTimeFormat("ko-KR", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(at));
 
-export function ActivityPanel({ model, sessionView, onRetrySessionView, onClose, titleRef, seq }: PanelProps & { seq: number }) {
-  const { number, kind, summary } = model.timeline.find((t) => t.seq === seq)!;
+export function ActivityPanel({ model, sessionView, onRetrySessionView, onSelect, onClose, titleRef, seq }: PanelProps & { seq: number }) {
+  const item = model.timeline.find((t) => t.seq === seq)!;
+  const { number, kind, summary, match } = item;
+  const step = stepOfActivity(model, item);
   const view = sessionView?.kind === "ok" ? sessionView.value : null;
   const detail = view?.activities.find((a) => a.seq === seq);
   return (
     <>
       <PanelHead overline={`${activityWords([number])} · ${ACTIVITY_KIND_LABELS[kind]}`} title={summary} onClose={onClose} titleRef={titleRef} />
+      {step && (
+        <Section title="단계">
+          <button type="button" className="panel-row" onClick={() => onSelect(step.target)}>
+            <CardName card={step.card} />
+            {match === "guess" && <span className="panel-note">추정</span>}
+          </button>
+        </Section>
+      )}
+      {view && !detail && <p>세션 기록에 이 작업이 없음</p>}
       {sessionView !== null && view === null && <SessionProblem onRetry={onRetrySessionView} />}
       {detail && (
         <>
@@ -36,10 +48,9 @@ export function ActivityPanel({ model, sessionView, onRetrySessionView, onClose,
             <dt>결과</dt>
             <dd className={detail.result === "error" ? "problem" : undefined}>{RESULT_LABELS[detail.result]}</dd>
           </dl>
-          <section>
-            <h3>입력 미리보기</h3>
-            <p className="panel-input">{detail.inputPreview}</p>
-          </section>
+          <Section title="입력 미리보기">
+            <p className="panel-input code-name">{detail.inputPreview}</p>
+          </Section>
         </>
       )}
     </>

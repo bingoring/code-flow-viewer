@@ -1,5 +1,5 @@
 // The causes on a step and the edits that belong to it (2-5 R160).
-import type { FlowGraphNode, SessionViewResponse } from "../../shared/api";
+import type { CauseLine, FlowGraphNode, SessionViewResponse } from "../../shared/api";
 import { DiffView } from "./DiffView";
 import type { FlowCause, StepEdit } from "./edits";
 import type { RepoFile, TimelineItem } from "./model";
@@ -34,11 +34,27 @@ function foundBy(seqs: number[], timeline: TimelineItem[]): string | null {
   return `${parts.join(", ")}에서 찾음`;
 }
 
-/** Where a cause is. Only the session view knows the file of a line before an edit. */
-function lineText({ line }: FlowCause, view: SessionViewResponse | null, place: (file: RepoFile) => string): string {
-  if (line.kind === "state") return `${place(line)} ${line.line}번 줄`;
-  const file = line.kind === "edit" ? view?.edits.find((e) => e.index === line.fileEditIndex) : line;
-  return `${file ? `${place(file)} ` : ""}수정 전 ${line.beforeLine}번 줄`;
+/** Where a cause is. Only the session view knows the file of a line before an edit: until then, or without the edit, it is no line of the step's own file. */
+function CausePlace({ line, edited, place }: { line: CauseLine; edited: RepoFile | undefined; place: (file: RepoFile) => string }) {
+  const file = line.kind === "edit" ? edited : line;
+  return (
+    <p className="panel-place">
+      {file ? <span className="code-name">{place(file)}</span> : "수정한 파일의"} {line.kind === "state" ? `${line.line}번 줄` : `수정 전 ${line.beforeLine}번 줄`}
+    </p>
+  );
+}
+
+function Cause({ cause: { name, activitySeqs, line, verdict }, model, view, place }: Pick<StepEditsProps, "model" | "view"> & { cause: FlowCause; place: (file: RepoFile) => string }) {
+  const found = foundBy(activitySeqs, model.timeline);
+  const edited = line.kind === "edit" ? view?.edits.find((e) => e.index === line.fileEditIndex) : undefined;
+  return (
+    <div className="cause">
+      <p><strong>{name}</strong>{found && <> <span className="panel-note">{found}</span></>}</p>
+      <CausePlace line={line} edited={edited} place={place} />
+      <VerdictLine {...verdictOf(verdict)} />
+      {view && line.kind === "edit" && !edited && <p>세션 기록에 이 수정이 없어 diff를 보이지 못함</p>}
+    </div>
+  );
 }
 
 export interface StepEditsProps extends Pick<PanelProps, "model" | "repoName" | "onRetrySessionView"> {
@@ -59,16 +75,7 @@ export function StepEdits({ model, repoName, onRetrySessionView, node, causes, e
       <h3>원인과 수정</h3>
       {blocksOf(causes, edits).map(({ causes, edit }, i) => (
         <div key={i} className="step-edit">
-          {causes.map((cause, j) => {
-            const found = foundBy(cause.activitySeqs, model.timeline);
-            return (
-              <div key={j} className="cause">
-                <p><strong>{cause.name}</strong>{found && <> <span className="panel-note">{found}</span></>}</p>
-                <p className="panel-place">{lineText(cause, view, place)}</p>
-                <VerdictLine {...verdictOf(cause.verdict)} />
-              </div>
-            );
-          })}
+          {causes.map((cause, j) => <Cause key={j} cause={cause} model={model} view={view} place={place} />)}
           {edit && <DiffView place={place(edit.edit)} stepEdit={edit} />}
         </div>
       ))}

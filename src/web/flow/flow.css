@@ -849,9 +849,8 @@
   line-height: 1.35;
 }
 
-.panel-title.is-name,
+.code-name,
 .panel-name,
-.panel-input,
 .code-lines {
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
 }
@@ -1082,7 +1081,7 @@
 }
 
 /* Two hunks of one file are not next to each other in it. */
-.code-lines + .code-lines,
+.hunk + .hunk,
 .code-rest {
   border-top: 1px solid var(--line);
 }
@@ -1166,6 +1165,12 @@
   cursor: pointer;
 }
 
-.flow-screen .code > .flow-button {
-  margin: 4px 10px 8px;
+/* The button for lines that are not shown, and what is to be said about them. */
+.more-lines {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 6px 10px;
+  font-size: 0.8125rem;
 }

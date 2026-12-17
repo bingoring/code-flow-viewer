@@ -7,24 +7,25 @@ import { buildFlowModel } from "../../src/web/flow/model";
 import { textOf } from "../helpers/html";
 
 /** The code status reaches the marks of the cards too, as on the screen. */
-export function drawPanel(flow: FlowGraph, selection: Selection, o: Partial<DetailPanelProps> = {}): string {
+export function panelProps(flow: FlowGraph, selection: Selection, o: Partial<DetailPanelProps> = {}): DetailPanelProps {
   const codeStatus = o.codeStatus?.kind === "ok" ? o.codeStatus.value : null;
-  return renderToStaticMarkup(
-    <DetailPanel
-      flow={flow}
-      model={buildFlowModel(flow, codeStatus)}
-      selection={selection}
-      repoName={(key) => `repo-${key}`}
-      codeStatus={null}
-      sessionView={null}
-      onRetrySessionView={() => {}}
-      readSnippet={() => new Promise(() => {})}
-      onSelect={() => {}}
-      onClose={() => {}}
-      {...o}
-    />,
-  );
+  return {
+    flow,
+    model: buildFlowModel(flow, codeStatus),
+    selection,
+    repoName: (key) => `repo-${key}`,
+    codeStatus: null,
+    sessionView: null,
+    onRetrySessionView: () => {},
+    readSnippet: () => new Promise(() => {}),
+    onSelect: () => {},
+    onClose: () => {},
+    titleRef: { current: null },
+    ...o,
+  };
 }
+
+export const drawPanel = (...args: Parameters<typeof panelProps>): string => renderToStaticMarkup(<DetailPanel {...panelProps(...args)} />);
 
 /** The texts of the headings of one level, top to bottom. */
 export const headings = (html: string, level = 3): string[] => [...html.matchAll(new RegExp(`<h${level}[^>]*>(.*?)</h${level}>`, "g"))].map((m) => textOf(m[1]!));
@@ -34,8 +35,11 @@ export const buttons = (html: string): string[] => [...html.matchAll(/<button[^>
 
 /** The HTML from the heading with this text to the next one of its level, or to the end. */
 export function section(html: string, heading: string, level = 3): string {
-  const from = html.search(new RegExp(`<h${level}[^>]*>${heading}</h${level}>`));
-  if (from < 0) throw new Error(`no heading ${heading}`);
+  const from = [...html.matchAll(new RegExp(`<h${level}[^>]*>(.*?)</h${level}>`, "g"))].find((m) => textOf(m[1]!) === heading)?.index;
+  if (from === undefined) throw new Error(`no heading ${heading}`);
   const next = html.indexOf(`<h${level}`, from + 1);
   return html.slice(from, next < 0 ? undefined : next);
 }
+
+/** The texts that stand in the font of code. */
+export const codeNames = (html: string): string[] => [...html.matchAll(/<span class="code-name">(.*?)<\/span>/g)].map((m) => textOf(m[1]!));

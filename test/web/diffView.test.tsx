@@ -5,6 +5,7 @@ import { DiffView } from "../../src/web/flow/DiffView";
 import type { StepEdit } from "../../src/web/flow/edits";
 import { codeLines, textOf } from "../helpers/html";
 import { change, fileEdit, hunk, hunkAt } from "../helpers/sessionView";
+import { buttons } from "./drawPanel";
 
 const draw = (main: Hunk[], o: Partial<Omit<StepEdit, "main" | "edit">> & { edit?: Partial<FlowEdit> } = {}) => {
   const rest = o.rest ?? [];
@@ -48,6 +49,34 @@ describe("R160: what a diff leaves out", () => {
     expect(html).toContain("line 80<");
     expect(html).not.toContain("line 81<");
     expect(draw([long(80)])).not.toContain("더 보기");
+    expect(html).not.toContain("앞의");
+  });
+
+  const kept = (n: number, start = 1) => hunk(start, ...Array.from({ length: n }, (_, i) => ` line ${start + i}`));
+  const hidden = (lines: string) => `원인 줄(수정 전 ${lines} 줄)은 지금 보이지 않는 줄에 있음`;
+
+  it("R160: a cause behind the first 80 lines is among the 80 that are shown, with a button for each side", () => {
+    const html = draw([kept(200)], { causeLines: [101] });
+    const lines = codeLines(html);
+    expect([lines[0]![1], lines[20], lines.at(-1)![1]]).toEqual(["81 81 line 81", ["is-cause", "101 101 line 101 원인"], "160 160 line 160"]);
+    expect(buttons(html)).toEqual(["앞의 80줄 보기", "40줄 더 보기"]);
+    expect(html.indexOf("앞의 80줄")).toBeLessThan(html.indexOf("<pre"));
+    expect(html).toContain('aria-label="src/a.ts diff, 81번 줄부터"');
+    expect(html).not.toContain("보이지 않는");
+  });
+
+  it("R160: the cause lines that stay hidden are told beside the button that shows them", () => {
+    expect(textOf(draw([kept(400)], { causeLines: [10, 300] }))).toMatch(/320줄 더 보기 원인 줄\(수정 전 300번 줄\)은 지금 보이지 않는 줄에 있음$/);
+    expect(textOf(draw([kept(400)], { causeLines: [10, 300, 350] }))).toContain(`320줄 더 보기 ${hidden("300번, 350번")}`);
+    expect(textOf(draw([kept(400), kept(5, 900)], { causeLines: [902] }))).not.toContain("보이지 않는");
+  });
+
+  it("R160: a cause line that the server left out is told where the left out lines are counted", () => {
+    const text = textOf(draw([kept(5, 10)], { causeLines: [12, 700], edit: { omittedLines: 240 } }));
+    expect(text).toContain(`240줄은 보이지 않음 ${hidden("700번")}`);
+    expect(text.match(/원인 줄\(/g)).toHaveLength(1);
+    // It is looked for in the folded parts too.
+    expect(textOf(draw([kept(5, 10)], { rest: [kept(5, 700)], causeLines: [700], edit: { omittedLines: 240 } }))).not.toContain(hidden("700번"));
   });
 
   it("R160: the other parts of the file are folded, with their number", () => {

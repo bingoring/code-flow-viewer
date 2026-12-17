@@ -3,16 +3,39 @@ import type { NodeKind } from "../../shared/analyzerSchema";
 import type { FlowGraphLink } from "../../shared/api";
 import { usesNoEvidence } from "../../shared/evidence";
 import { LINK_KIND_LABELS } from "../../shared/labels";
-import { CodeBlock } from "./CodeBlock";
+import { CodeBlock, type CodeSource } from "./CodeBlock";
 import { findCard, isFlowFile, type FlowCard } from "./model";
-import { PanelHead, placeOf, stateNow, VerdictLine, verdictOf, type PanelProps } from "./PanelParts";
+import { CardName, Chips, PanelHead, placeOf, stateNow, VerdictLine, verdictOf, type PanelProps } from "./PanelParts";
+import { endsOf } from "./panelRows";
 import { kindOf, titleOf } from "./StepCard";
 
 /** How many lines of code stand before the evidence and after it. */
 const AROUND = 2;
 
-const cardText = (card: FlowCard): string => `${kindOf(card)} ${titleOf(card)}`;
-const pathText = (from: FlowCard, to: FlowCard): string => `${cardText(from)} → ${cardText(to)}`;
+/** 「앞 단계 → 다음 단계」, each with its kind. */
+const Path = ({ from, to }: { from: FlowCard; to: FlowCard }) => <>{kindOf(from)} <CardName card={from} /> → {kindOf(to)} <CardName card={to} /></>;
+
+/**
+ * The code block of a link, around the line it was judged by or else the one the analyzer named; null without a line and
+ * for a file that is not one of the flow. Only evidence is called so: a line that is only named is marked without a word.
+ */
+export function linkCode(
+  { evidence, claimed }: Pick<FlowGraphLink, "evidence" | "claimed">,
+  { flow, homeRepo, repoName, codeStatus }: Pick<PanelProps, "flow" | "repoName" | "codeStatus"> & { homeRepo: string },
+): CodeSource | null {
+  const at = evidence ?? claimed;
+  if (at === null || !isFlowFile(flow, at)) return null;
+  const { repoKey, path, line } = at;
+  return {
+    file: { repoKey, path },
+    place: placeOf(at, homeRepo, repoName),
+    range: { from: line, to: line },
+    around: AROUND,
+    marks: [evidence ? { line, label: "근거" } : { line }],
+    tone: "evidence",
+    fileState: stateNow(codeStatus, at),
+  };
+}
 
 export function WirePanel({ wireId, ...props }: PanelProps & { wireId: string }) {
   const { flow, model, onSelect, onClose, titleRef } = props;
@@ -27,7 +50,7 @@ export function WirePanel({ wireId, ...props }: PanelProps & { wireId: string })
     const [from, to] = [cardOf(wire.from), cardOf(wire.to)];
     return (
       <>
-        <PanelHead overline="연결" title={pathText(from, to)} {...head} />
+        <PanelHead overline="연결" title={<Path from={from} to={to} />} {...head} />
         <VerdictLine {...verdictOf({ confirmed: false, reason: "no_evidence" })} />
         <EndButtons from={from} to={to} onSelect={onSelect} />
       </>
@@ -36,7 +59,7 @@ export function WirePanel({ wireId, ...props }: PanelProps & { wireId: string })
   if (links.length === 1) {
     return (
       <>
-        <PanelHead overline={`연결 · ${LINK_KIND_LABELS[only.kind]}`} title={pathText(cardOf(only.fromStepId), cardOf(only.toStepId))} {...head} />
+        <PanelHead overline={`연결 · ${LINK_KIND_LABELS[only.kind]}`} title={<Path from={cardOf(only.fromStepId)} to={cardOf(only.toStepId)} />} {...head} />
         <VerdictLine {...verdictOf(only.verdict)} />
         <LinkDetail {...props} link={only} heading="h3" />
       </>
@@ -44,11 +67,11 @@ export function WirePanel({ wireId, ...props }: PanelProps & { wireId: string })
   }
   return (
     <>
-      <PanelHead overline={`연결 ${links.length}개`} title={pathText(cardOf(wire.from), cardOf(wire.to))} {...head} />
+      <PanelHead overline={`연결 ${links.length}개`} title={<Path from={cardOf(wire.from)} to={cardOf(wire.to)} />} {...head} />
       {links.map((link, i) => (
         <section key={i} className="panel-link">
           <div>
-            <h3>{pathText(cardOf(link.fromStepId), cardOf(link.toStepId))}</h3>
+            <h3><Path from={cardOf(link.fromStepId)} to={cardOf(link.toStepId)} /></h3>
             <p className="panel-note">{LINK_KIND_LABELS[link.kind]}</p>
             <VerdictLine {...verdictOf(link.verdict)} />
           </div>
@@ -69,7 +92,7 @@ function LinkDetail({ heading: Heading, ...props }: LinkProps & { heading: "h3" 
       {link.linkKey && (
         <section>
           <Heading>연결 값</Heading>
-          <ul className="chips"><li>{link.linkKey.value}</li></ul>
+          <Chips values={[link.linkKey.value]} />
         </section>
       )}
       <section>
@@ -87,34 +110,23 @@ function Evidence({ flow, model, repoName, codeStatus, readSnippet, link }: Link
     // By kind and not by what is stored: an unconfirmed link has no evidence either.
     return <p>{usesNoEvidence(link.kind, findCard(model, link.toStepId)!.kind as NodeKind) ? "근거 줄을 쓰지 않는 연결" : "저장된 근거 줄이 없음"}</p>;
   }
-  const place = placeOf(at, findCard(model, link.fromStepId)!.lane, repoName);
-  if (!isFlowFile(flow, at)) {
-    return (
-      <>
-        <p className="panel-place">{place}:{at.line}</p>
-        <p>이 흐름의 파일이 아니어서 코드를 보이지 않음</p>
-      </>
-    );
-  }
+  const homeRepo = findCard(model, link.fromStepId)!.lane;
+  const code = linkCode(link, { flow, homeRepo, repoName, codeStatus });
+  if (code) return <CodeBlock {...code} readSnippet={readSnippet} />;
   return (
-    <CodeBlock
-      file={at}
-      place={place}
-      range={{ from: at.line, to: at.line }}
-      around={AROUND}
-      marks={[{ line: at.line, label: "근거" }]}
-      tone="evidence"
-      fileState={stateNow(codeStatus, at)}
-      readSnippet={readSnippet}
-    />
+    <>
+      <p className="panel-place"><span className="code-name">{placeOf(at, homeRepo, repoName)}:{at.line}</span></p>
+      <p>이 흐름의 파일이 아니어서 코드를 보이지 않음</p>
+    </>
   );
 }
 
 function EndButtons({ from, to, onSelect }: { from: FlowCard; to: FlowCard } & Pick<PanelProps, "onSelect">) {
   return (
     <div className="panel-buttons">
-      <button type="button" className="flow-button" aria-label={`앞 단계 보기: ${cardText(from)}`} onClick={() => onSelect({ kind: "step", stepId: from.id })}>앞 단계 보기</button>
-      <button type="button" className="flow-button" aria-label={`다음 단계 보기: ${cardText(to)}`} onClick={() => onSelect({ kind: "step", stepId: to.id })}>다음 단계 보기</button>
+      {endsOf(from, to).map(({ label, card, target }) => (
+        <button key={label} type="button" className="flow-button" aria-label={`${label}: ${kindOf(card)} ${titleOf(card)}`} onClick={() => onSelect(target)}>{label}</button>
+      ))}
     </div>
   );
 }

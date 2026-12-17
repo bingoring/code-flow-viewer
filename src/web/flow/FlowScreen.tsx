@@ -123,6 +123,10 @@ function LoadedFlow({ load: { graph, run }, extras, onRetrySessionView, headingR
     return layoutFlow(model.lanes, boxes, wires);
   }, [model, openGroups, showOther, showDetached]);
 
+  const panelTitle = useRef<HTMLHeadingElement>(null);
+  /** A button of the panel goes with its panel, unlike a card or an item of the timeline, so it has its own way to select. */
+  const selectFromPanel = useCallback((next: Selection) => setSelection(next), []);
+
   const readSnippet = useMemo(() => snippetReader(getJson, flow.id), [flow.id]);
 
   const toggleGroup = useCallback((id: number) => {
@@ -173,8 +177,9 @@ function LoadedFlow({ load: { graph, run }, extras, onRetrySessionView, headingR
           sessionView={extras.sessionView}
           onRetrySessionView={onRetrySessionView}
           readSnippet={readSnippet}
-          onSelect={setSelection}
+          onSelect={selectFromPanel}
           onClose={() => setSelection(null)}
+          titleRef={panelTitle}
         />
       )}
       <Timeline

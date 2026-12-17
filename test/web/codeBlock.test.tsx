@@ -1,15 +1,14 @@
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { CodeSnippetResponse } from "../../src/shared/api";
-import { CodeBlockView, CodeView, nextRange, withAnswer, type CodeBlockViewProps, type CodeViewProps, type SnippetRead } from "../../src/web/flow/CodeBlock";
-import { causeMarks } from "../../src/web/flow/StepPanel";
-import { cause, step } from "../helpers/flowGraph";
+import { CodeBlockView, CodeView, type CodeBlockViewProps, type CodeViewProps } from "../../src/web/flow/CodeBlock";
+import { withAnswer, type SnippetRead } from "../../src/web/flow/codeReader";
 import { codeLines, textOf } from "../helpers/html";
 
 type Lines = Extract<CodeSnippetResponse, { lines: string[] }>;
 /** Lines 9 to 12 of a file of 40. */
 const snippet = (o: Partial<Lines> = {}): Lines => ({ repoKey: "api", path: "src/a.ts", content: "analyzed", from: 9, totalLines: 40, lines: ["// before", "function a() {", "}", "// after"], cutLines: false, ...o });
-const draw = (o: Partial<CodeViewProps> = {}) => renderToStaticMarkup(<CodeView snippet={snippet()} marks={[]} tone="cause" range={{ from: 10, to: 11 }} fileState="same" {...o} />);
+const draw = (o: Partial<CodeViewProps> = {}) => renderToStaticMarkup(<CodeView snippet={snippet()} marks={[]} tone="cause" range={{ from: 10, to: 11 }} last={12} fileState="same" {...o} />);
 
 const ANALYZED = "분석할 때의 코드입니다. 지금 파일과 다릅니다.";
 const CURRENT = "지금 파일입니다. 분석 뒤에 바뀌어 줄이 다를 수 있습니다.";
@@ -23,6 +22,10 @@ describe("R161: lines of code", () => {
   it("R161: a marked line of the analyzed code has the color of its tone and the word", () => {
     expect(codeLines(draw({ marks: [{ line: 11, label: "원인" }] }))[2]).toEqual(["is-marked is-cause", "11 } 원인"]);
     expect(codeLines(draw({ marks: [{ line: 10, label: "근거" }], tone: "evidence" }))[1]).toEqual(["is-marked is-evidence", "10 function a() { 근거"]);
+  });
+
+  it("R158: a line can be marked without a word", () => {
+    expect(codeLines(draw({ marks: [{ line: 10 }], tone: "evidence" }))[1]).toEqual(["is-marked is-evidence", "10 function a() {"]);
   });
 
   it("R160: a mark outside the lines shown is not drawn", () => {
@@ -57,9 +60,11 @@ describe("R161: lines of code", () => {
     expect(draw()).toMatch(/<pre[^>]*tabindex="0"[^>]*aria-label="src\/a\.ts 코드"/i);
   });
 
-  it("R161: an empty file, and lines behind the end of a file, which are not the same", () => {
-    expect(textOf(draw({ snippet: snippet({ lines: [], totalLines: 0 }) }))).toBe("파일이 비어 있습니다.");
-    expect(textOf(draw({ snippet: snippet({ lines: [], totalLines: 5 }) }))).toBe("줄 범위 밖");
+  it.each([[0, "파일이 비어 있습니다."], [5, "이 줄 번호가 파일에 없음"]])("R161: without any line (the file has %i) it says so, behind what the code is", (totalLines, text) => {
+    const none = { lines: [], totalLines };
+    expect(textOf(draw({ snippet: snippet(none) }))).toBe(text);
+    expect(textOf(draw({ snippet: snippet(none), fileState: "changed" }))).toBe(`${ANALYZED} ${text}`);
+    expect(textOf(draw({ snippet: snippet({ ...none, content: "current" }), fileState: "changed" }))).toBe(`${CURRENT} ${text}`);
   });
 
   it.each([["missing", "파일이 없음"], ["repo_missing", "레포가 없음"], ["unreadable", "파일을 읽지 못함"], ["too_large_or_binary", "파일이 너무 크거나 글이 아님"]] as const)("R161: unavailable code (%s) has its reason", (reason, text) => {
@@ -103,15 +108,6 @@ describe("R161: code block", () => {
     expect(reading).not.toContain(MORE);
     expect(textOf(block({ read: { ...part, status: "failed" }, span: { from: 9, to: 13 } }))).toContain("// after 코드를 불러오지 못했습니다. 다시 시도");
   });
-});
-
-describe("R161: reading in parts", () => {
-  it("R161: at most 400 lines at a time, from the first line that is missing", () => {
-    expect(nextRange({ from: 9, to: 12 }, [])).toEqual({ from: 9, to: 12 });
-    expect(nextRange({ from: 1, to: 1000 }, [])).toEqual({ from: 1, to: 400 });
-    expect(nextRange({ from: 9, to: 1000 }, [snippet()])).toEqual({ from: 13, to: 412 });
-    expect(nextRange({ from: 9, to: 1000 }, [snippet(), snippet({ from: 13 })])).toEqual({ from: 17, to: 416 });
-  });
 
   it("R161: the next lines come behind the ones that are there and say for themselves what they are: the file may have changed in between", () => {
     const now = snippet({ from: 13, content: "current" });
@@ -120,20 +116,20 @@ describe("R161: reading in parts", () => {
     expect(textOf(block({ read }))).toContain(`// after ${CURRENT} 13 // before`);
   });
 
-  it("R161: a failure keeps what is there", () => {
-    expect(withAnswer([], { kind: "error" })).toEqual({ status: "failed", parts: [] });
-    expect(withAnswer([snippet()], { kind: "no_session" })).toEqual({ status: "failed", parts: [snippet()] });
-    expect(withAnswer([], { kind: "not_found" })).toEqual({ status: "not_in_flow", parts: [] });
+  it("R161: a cause line that is not read yet is told beside the button that brings it", () => {
+    const MISSING = "원인 줄(14번 줄)은 지금 보이지 않는 줄에 있음";
+    const of = (status: SnippetRead["status"], o: Partial<Lines> = {}) =>
+      textOf(block({ read: { status, parts: [snippet(o)] }, span: { from: 9, to: 20 }, marks: [{ line: 11, label: "원인" }, { line: 14, label: "원인" }, { line: 30, label: "원인" }] }));
+    expect(of("read")).toMatch(new RegExp(`다음 줄 더 보기 ${MISSING.replace(/[()]/g, "\\$&")}$`));
+    expect(of("failed")).toContain(`다시 시도 ${MISSING}`);
+    expect(of("reading")).not.toContain("보이지 않는");
+    expect(of("read", { content: "current" })).not.toContain("보이지 않는");
+    expect(textOf(block({ read: { status: "read", parts: [snippet()] }, marks: [{ line: 14, label: "원인" }] }))).not.toContain("보이지 않는");
   });
-});
 
-describe("R160: causes in the code of a step", () => {
-  it("R160: those that point at a line of the step's own file", () => {
-    const s = step(1, "api", { path: "src/a.ts" });
-    const state = (line: number, path = "src/a.ts", repoKey = "api") => cause(1, { kind: "state", repoKey, path, line });
-    expect(causeMarks(s.node!, [state(3), state(9), state(4, "src/b.ts"), state(5, "src/a.ts", "web"), cause(1, { kind: "edit", fileEditIndex: 0, beforeLine: 6 }), cause(1, { kind: "unresolved", repoKey: "api", path: "src/a.ts", beforeLine: 7 })])).toEqual([
-      { line: 3, label: "원인" },
-      { line: 9, label: "원인" },
-    ]);
+  it("R161: the numbers of all parts have the width of the last line of the block", () => {
+    const of = (parts: Lines[], to: number) => [...block({ read: { status: "read", parts }, span: { from: 9, to } }).matchAll(/--digits:(\d)/g)].map((m) => m[1]);
+    expect(of([snippet({ totalLines: 2000 }), snippet({ from: 13, totalLines: 2000 })], 1200)).toEqual(["4", "4"]);
+    expect(of([snippet({ totalLines: 120 })], 1200)).toEqual(["3"]); // the file ends before the step
   });
 });
