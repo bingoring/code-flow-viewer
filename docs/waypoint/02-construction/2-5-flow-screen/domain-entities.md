@@ -27,7 +27,7 @@ updated: 2026-12-17
 ### 2.0 분석기가 근거로 댄 줄 (2-4 계약 확장, R172)
 
 ```ts
-// src/shared/api.ts, FlowGraphLink에 더한다. src/server/verify/types.ts의 LinkVerdict에도 같은 칸을 더한다.
+// src/shared/api.ts의 FlowGraphLink와 src/server/verify/types.ts의 VerifiedLink에 더한다.
 /** Where the analyzer said the evidence is, whatever the verdict. null: no evidence given, a kind that uses none, a path outside the copies, or a run from before migration 5. */
 claimed: { repoKey: string; path: string; line: number } | null;
 ```
@@ -37,7 +37,7 @@ claimed: { repoKey: string; path: string; line: number } | null;
 ALTER TABLE link_observations ADD COLUMN claimed_json TEXT;
 ```
 
-지금은 확인 안 된 연결의 `evidence`가 거의 늘 `null`이고 줄 번호(`claimed_line`)만 저장되므로, 화면이 「분석기가 무엇을 보고 이었다고 했는지」를 보일 수 없다. `claimed_line`은 그대로 둔다.
+지금은 확인 안 된 연결의 `evidence`가 거의 늘 `null`이고 줄 번호(`claimed_line`)만 저장되므로, 화면이 「분석기가 무엇을 보고 이었다고 했는지」를 보일 수 없다. `claimed_line`은 그대로 둔다. 값은 `links.ts`의 새 함수 `claimedEvidence(link: LinkClaim, to: VerifiedNode, pathIssues: Set<string>)`가 구하고 `verifier.ts`가 담는다. `LinkVerdict`와 `verifyLink`는 바꾸지 않는다.
 
 ### 2.1 새 API 타입 (`src/shared/api.ts`)
 
@@ -145,7 +145,7 @@ export interface TimelineItem {
 }
 
 export interface FlowModel {
-  lanes: string[]; // repo keys, top to bottom
+  lanes: string[]; // repo keys, top to bottom: those of the main cards first (R141)
   cards: FlowCard[]; // every card of the flow, in visit order
   wires: FlowWire[];
   timeline: TimelineItem[];

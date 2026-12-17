@@ -34,7 +34,7 @@ updated: 2026-12-17
 3. 스냅숏의 `activities`에서 그 순번만 골라 허용한 칸만 옮긴다.
 4. 스냅숏의 `fileEdits`를 자리 번호와 함께 보며, 원인의 `fileEditIndex`이거나 `activitySeqs`가 그래프의 `activities`와 겹치는 것을 고른다.
 5. `mapFileEditToRepo(edit.path, codeState.repos)`가 `null`이면 `unmappedEdits`에 더하고, 아니면 상대 경로로 바꿔 담는다.
-6. diff를 1,000줄에서 자른다. 원인의 `beforeLine`이 든 부분을 먼저 담고 남은 자리를 앞에서부터 채운 뒤, 원래 순서로 돌려놓는다. 부분 하나가 남은 자리보다 길면 앞쪽만 담는다.
+6. diff를 1,000줄에서 자른다. 원인의 `beforeLine`이 든 부분을 먼저 담고 남은 자리를 앞에서부터 채운 뒤, 원래 순서로 돌려놓는다. 부분 하나가 남은 자리보다 길면 앞쪽만 담는다. 다만 그 부분에 원인 줄이 있고 앞쪽만으로는 빠지면, 원인 줄보다 100줄 앞에서 시작해 담고 `oldStart`와 `newStart`를 건너뛴 줄만큼 옮긴다.
 7. `otherActivities` = 스냅숏의 작업 수 − 이 흐름에 대응된 작업 수.
 
 ### W4. 코드 조각 읽기 (R136~R138)
@@ -71,7 +71,7 @@ snippet(content, kind):
 2. 너비 우선으로 연결을 따라가며 단계를 담는다. 묶음의 주인을 담을 때 그 묶음과 하위 단계를 바로 이어 담는다.
 3. 다른 진입 경로에서 같은 방식으로 이어 담고, 마지막에 남은 단계를 흐름의 순서대로 담는다.
 
-레인 순서는 이 순서의 단계들이 처음 쓰는 레포 순서다. 묶음은 주인 단계의 레포를 쓴다.
+레인 순서는 단계가 아니라 카드로 정한다(§2.2의 8). 하위 단계가 주인과 다른 레포에 있을 수 있기 때문이다.
 
 ### 2.2 흐름 모델 `buildFlowModel(graph, codeStatus)` (R139, R140, R148~R152)
 
@@ -86,6 +86,7 @@ snippet(content, kind):
    사슬의 선은 연결이 없어도 만든다.
 6. `confirmed` = 담은 연결이 하나 이상이고 모두 확인됨.
 7. `main` 카드에서 선을 따라 닿는 카드의 `scope`를 `main`으로 바꾼다. `mark`는 바꾸지 않는다.
+8. `lanes` = `scope`가 `main`인 카드의 레포를 방문 순서로, 이어서 나머지 카드의 레포를 방문 순서로(중복 없이). 묶음 카드의 레포는 주인 단계의 레포다.
 
 ### 2.3 화면에 보이는 카드와 배치
 
@@ -120,7 +121,7 @@ viewport 값은 `useReactFlow().getViewport()`에서 읽는다. DOM의 `getBound
 
 입력은 단계, 그 단계의 원인, 세션 보기, 「일치」 작업 순번, `codeBasis`다. 출력은 수정마다 `{ edit, causeLines, main: Hunk[], rest: Hunk[] }`다.
 
-1. 같은 (레포 키, 경로)의 수정과, 원인 줄이 가리키는 수정을 고른다.
+1. 같은 (레포 키, 경로)의 수정과, 원인 줄이 가리키는 수정(파일이 달라도)을 고른다.
 2. 원인 줄(`beforeLine`)이 `oldStart ≤ beforeLine < oldStart + oldLines`인 부분은 `main`이다.
 3. `codeBasis`가 `current_fallback`이 아니면 `afterRangesOf([hunk])`(실제로 바뀐 줄의 범위)가 단계의 줄 범위와 겹치는 부분도 `main`이다. 이 함수는 `src/shared/hunks.ts`로 옮겨 서버와 화면이 함께 쓴다.
 4. `main`이 비었고 「일치」 작업이 그 수정의 작업이면 모든 부분이 `main`이다. 나머지 부분은 `rest`다.

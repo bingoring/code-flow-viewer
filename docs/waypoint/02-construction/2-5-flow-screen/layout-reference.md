@@ -11,17 +11,19 @@ updated: 2026-12-17
 
 ## 1. 시험한 범위와 결과 (2026-12-17)
 
-시험은 임시 폴더에서 했고 레포에는 코드를 넣지 않았다. 실행 환경은 Node 24다. 계획 리뷰에서 「연결이 없는 두 카드가 화살표로 이어져 보인다」는 결함이 나와 코드를 고쳤고, 아래는 고친 코드의 결과다.
+시험은 임시 폴더에서 했고 레포에는 코드를 넣지 않았다. 실행 환경은 Node 24다. 1차 계획 리뷰에서 「연결이 없는 두 카드가 화살표로 이어져 보인다」는 결함이, 2차 리뷰에서 레인 순서와 꺾이는 순서의 결함이 나와 코드를 고쳤고, 아래는 고친 코드의 결과다.
 
 | 시험 | 결과 |
 |---|---|
-| 무작위 흐름 10,500개(단계 8~107개, 레인 1~4개. 기본, 레인 하나, 레인을 자주 오가는 흐름, 떨어진 단계가 많은 흐름, 주 경로가 없는 흐름, 합류가 많은 흐름, 연결 없는 하위 단계가 많은 흐름을 1,500개씩)를 네 가지 모습(처음, 토글 모두 켬, 묶음 모두 펼침, 섞음)으로 배치 | 카드 겹침 0, 카드를 지나가는 선 0, 빠지거나 숫자가 아닌 좌표 0, 연결이 없는 두 카드가 이어져 보이는 곳 0, 확인 안 된 선과 겹친 세로선 0, 가장 오래 걸린 배치 5.1ms |
+| 무작위 흐름 10,500개(단계 8~107개, 레인 1~4개. 기본, 레인 하나, 레인을 자주 오가는 흐름, 떨어진 단계가 많은 흐름, 주 경로가 없는 흐름, 합류가 많은 흐름, 연결 없는 하위 단계가 많은 흐름을 1,500개씩. 하위 단계의 30%는 다른 레포에 둔다)를 네 가지 모습(처음, 토글 모두 켬, 묶음 모두 펼침, 섞음)으로 배치 | 카드 겹침 0, 카드를 지나가는 선 0, 빠지거나 숫자가 아닌 좌표 0, 연결이 없는 두 카드가 이어져 보이는 곳 0, 확인 안 된 선과 겹친 세로선 0, 가장 오래 걸린 배치 3.9ms |
 | 같은 시험에서 처음 모습과 나머지 세 모습의 비교 | 주 경로 카드의 가로 자리와 줄이 바뀐 경우 0 |
-| 같은 시험의 「?」 168,284개 | 다른 선에서 8px 안쪽 3,232개(1.9%), 카드를 조금이라도 가린 것 4,783개(2.8%), 「?」끼리 겹친 것 578개(0.3%) |
+| 같은 시험의 「?」 168,836개 | 다른 선에서 8px 안쪽 3,088개(1.8%), 카드를 조금이라도 가린 것 2,986개(1.8%), 「?」끼리 겹친 것 619개(0.4%) |
+| 두 선이 같은 높이를 함께 써서 연결이 없는 카드로 이어져 읽히는 흐름 | 기본 1,500개 가운데 0개, 합류가 많은 흐름 1,500개 가운데 12개. 단계 20~99개인 흐름 200개에서는 기본 0개, 레인 2개와 6개에서 1개씩, 합류가 많은 흐름에서 3개 |
 | 되돌아가는 연결이 든 흐름을 섞은 무작위 흐름 1,000개(단계 20~99개에 다른 진입 단계 3~14개, 레인 2~6개) | 겹침, 관통, 이어져 보이는 곳 0. 되돌아가는 선 167개 |
 | 단계 100개 흐름 5개의 선 교차 수 | 16, 7, 15, 3, 13개(고치기 전 14, 8, 14, 3, 13개) |
 | 예제 shop | 폭 1,808px. 묶음을 펼치거나 다른 진입 경로를 보여도 주 경로의 가로 자리가 같다 |
 | 검사 함수의 대조 시험: 고치기 전 코드 | 무작위 흐름 1,500개 가운데 705개에서 이어져 보이는 곳을 찾아냈다 |
+| 레인 순서의 대조 시험: 하위 단계까지 넣어 방문 순서로만 정한 옛 순서 | 무작위 흐름 3,000개 가운데 18개에서 토글이 주 경로 카드를 옆으로 옮겼다. 지금 순서(R141)는 0개 |
 | 레포와 같은 TypeScript 설정(strict) | 오류 없음 |
 
 카드를 지나가는지 검사할 때 되돌아가는 연결(`back`)은 뺐다. 되돌아가는 연결과 빽빽한 흐름의 「?」는 business-rules §3의 남는 위험에 적었다.
@@ -309,6 +311,20 @@ function draw(ctx: Ctx, p: Placement, wires: LayoutWire[], back: Set<string>): F
     if (!keys.includes(turnKey(w))) keys.push(turnKey(w));
     turnsIn.set(t.col, keys);
   }
+  const turning = wires.filter((w) => !back.has(keyOf(w)) && boxes.get(w.from)!.col !== boxes.get(w.to)!.col);
+  for (const [c, keys] of turnsIn) {
+    const enters = new Map<string, number>();
+    const leaves = new Map<string, Set<number>>();
+    for (const w of turning) {
+      const s = boxes.get(w.from)!;
+      const t = boxes.get(w.to)!;
+      if (t.col !== c) continue;
+      const k = turnKey(w);
+      enters.set(k, t.y);
+      if (s.y !== t.y) (leaves.get(k) ?? leaves.set(k, new Set()).get(k)!).add(s.y);
+    }
+    turnsIn.set(c, orderTurns(keys, enters, leaves));
+  }
   const turnX = (w: LayoutWire, t: Box): number => {
     const keys = turnsIn.get(t.col)!;
     return t.x - TURN_FROM - keys.indexOf(turnKey(w)) * Math.min(8, (TURN_TO - TURN_FROM) / Math.max(1, keys.length - 1));
@@ -337,6 +353,20 @@ function draw(ctx: Ctx, p: Placement, wires: LayoutWire[], back: Set<string>): F
   const minX = Math.min(...all.map((b) => b.x));
   const maxX = Math.max(...all.map((b) => b.x + b.width));
   return { boxes, lanes, routes, bounds: { x: minX, y: 0, width: maxX - minX, height: laneY - LANE_GAP } };
+}
+
+/**
+ * R147: the turns of one gap from right to left. A turn that enters a row stays right of every turn that leaves that row:
+ * the two lines then never share a stretch, which would read as a link between their far ends.
+ */
+function orderTurns(keys: string[], enters: Map<string, number>, leaves: Map<string, Set<number>>): string[] {
+  const left = [...keys];
+  const sorted: string[] = [];
+  while (left.length > 0) {
+    const next = left.findIndex((k) => left.every((o) => o === k || !leaves.get(k)?.has(enters.get(o)!)));
+    sorted.push(...left.splice(Math.max(0, next), 1));
+  }
+  return sorted;
 }
 
 /**

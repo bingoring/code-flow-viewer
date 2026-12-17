@@ -71,10 +71,10 @@
 
 - [ ] R139 테스트: 예제 shop 모양의 그래프에서 주 경로 단계는 `main`, 구독 경로 세 단계는 `other`, 진입에서 닿지 않는 단계는 `detached`. 다른 진입 두 개가 함께 쓰는 단계는 한쪽에서 확인됨이면 `confirmed`. 그때 묶음의 `mark`도 하위 단계에서 다시 나온다. 주 경로가 없으면 모두 `main`이고 `otherEntries`와 `detachedSteps`는 0. 닿지 않는 두 단계가 확인된 연결로 이어져 있으면 앞은 `unconfirmed`, 뒤는 `confirmed`다(`computeStepVerdicts`의 값). 연결이 없는 하위 단계에서 나가는 연결의 도착 단계는 `scope: "main"`, `mark: "detached"`다. 비율에 드는 단계 가운데 `confirmed`인 카드와 하위 단계의 수(묶음 제외)가 `ratio.confirmed`와 같다.
 - [ ] R140 테스트: 주인 → 묶음 → 다음 단계, 묶음 두 개를 가진 주인(사슬), 하위 단계에서 나가는 연결, 같은 두 카드 사이의 연결 둘(호출과 등록)이 한 선, 하나가 안 됨이면 `confirmed: false`, 연결 없는 사슬 선은 `links: []`이고 `confirmed: false`, 자기 자신으로 가는 연결은 선이 없음.
-- [ ] R141 테스트(`visitOrder`): 주 진입에서 너비 우선, 하위 단계가 주인 바로 뒤, 다른 진입과 떨어진 단계가 뒤. `lanes`는 `other`를 빼도 순서가 같다.
+- [ ] R141 테스트(`visitOrder`): 주 진입에서 너비 우선, 하위 단계가 주인 바로 뒤, 다른 진입과 떨어진 단계가 뒤. `lanes`는 주 경로 카드의 레포가 먼저다. 다른 진입 경로의 카드나 하위 단계만 쓰는 레포가 방문 순서로는 주 경로의 두 레포 사이에 있어도 그 둘 사이에 끼지 않고, 하위 단계만 쓰는 레포는 `lanes`에 없다.
 - [ ] R148, R151, R152 테스트: 묶음의 `seen`(모두 봤을 때만, 하위 단계가 없으면 아님), `error`, `stale`(섞이면 `changed`), `numbers`(하위 단계에서 모음). 「추정」 대응은 `numbers`에 없고 타임라인에 `match: "guess"`로 있다. 타임라인 번호가 순번 순서로 1부터다.
 - [ ] R150 테스트: 노드 이유, 들어오는 연결 이유(「들어오는 연결: 」이 붙고 같은 문구 한 번), 연결 없음, 묶음, 떨어진 단계(들어오는 연결이 비율에 드는 단계에서 오는 경우와 아닌 경우)의 여섯 경우.
-- [ ] R160 테스트(`editsForStep`): 원인 줄이 든 부분이 `main`, 바뀐 줄이 줄 범위와 겹치는 부분이 `main`, 문맥 줄만 겹치는 이웃 함수의 부분은 아님, 나머지는 `rest`, `current_fallback`이면 줄 범위를 쓰지 않음, 다른 파일의 수정은 없음, `hunks: null`이면 `main`과 `rest`가 비고 수정은 남음.
+- [ ] R160 테스트(`editsForStep`): 원인 줄이 든 부분이 `main`, 바뀐 줄이 줄 범위와 겹치는 부분이 `main`, 문맥 줄만 겹치는 이웃 함수의 부분은 아님, 나머지는 `rest`, `current_fallback`이면 줄 범위를 쓰지 않음, 다른 파일의 수정은 원인이 가리킬 때만 있음, `hunks: null`이면 `main`과 `rest`가 비고 수정은 남음.
 - [ ] 구현하고 커밋한다.
 
 ### Task 3: 배치와 화면 이동 계산
@@ -86,9 +86,9 @@
 **Interfaces:**
 - Produces: [layout-reference.md](layout-reference.md)의 모든 export(`markPoint` 포함), `cardHeight(childCount: number, open: boolean): number`, `childBox(card: Box, index: number): { x; y; width; height }`(펼친 묶음에서 하위 단계 줄의 자리), `startViewport(bounds, focusBox: Box | null, size: { width: number; height: number }): Viewport`, `revealViewport(box: { x; y; width; height }, viewport: Viewport, size): Viewport | null`(`Viewport = { x: number; y: number; zoom: number }`).
 
-- [ ] 검사 함수 `problemsOf(layout, cards)`를 테스트 파일에 만든다. 숫자가 아닌 좌표, 빠진 카드, 겹친 카드, `back`이 아닌 선이 출발·도착 말고 다른 카드를 지나가는 경우, **연결이 없는 두 카드가 이어진 가로선과 화살표로 보이는 경우**(한 카드의 오른쪽 끝에서 다른 카드의 왼쪽 끝까지 같은 높이의 선분이 끊기지 않음), 확인 안 된 선의 세로 부분이 다른 선의 세로 부분과 겹치는 경우를 센다. 이 함수가 일부러 망가뜨린 배치를 종류마다 잡아내는지 먼저 시험한다.
-- [ ] 계획 리뷰의 재현 입력 세 개를 테스트로 둔다. ① 레인 `api, worker`, 카드 `1:api 2:worker 3:worker 4:worker`, 연결 `1>2 2>4 1>3`: 3과 4가 다른 줄이다. ② 카드 `1:api 2:api 3:api 4:worker`, 연결 `1>2 1>3 2>4`와 확인 안 된 `3>4`: 두 선이 꺾이는 x가 다르고 「?」가 `2>4` 선에서 8px 이상 떨어진다. ③ 카드 `1:L1 2:L0 3:L0 4:L0 5:L1 6:L1`, 연결 `1>2 1>3`과 확인 안 된 `3>4 3>5 3>6`: 「?」 세 개의 자리가 모두 다르다.
-- [ ] R141~R147 테스트: 예제 shop(접힘, 묶음 펼침, 다른 경로 켬)에서 `problemsOf`가 0이고 주 경로 카드의 `x`가 세 경우 모두 같다. shop 전체 폭이 1,808px이다. 되돌아가는 연결이 있는 흐름에서 `back`이 하나다. 빈 흐름은 빈 배치다. 씨앗을 고정한 무작위 흐름 200개(단계 20~99개, 레인 2~6개, 다른 진입 단계와 떨어진 단계 포함)에서 `problemsOf`가 0이고, 토글을 켜기 전과 켠 뒤, 묶음을 펼치기 전과 펼친 뒤에 주 경로 카드의 `x`가 같다. 무작위 흐름은 `buildFlowModel`을 거쳐 만든다(R139의 범위 규칙까지 함께 시험하기 위해서다).
+- [ ] 검사 함수 `problemsOf(layout, cards)`를 테스트 파일에 만든다. 숫자가 아닌 좌표, 빠진 카드, 겹친 카드, `back`이 아닌 선이 출발·도착 말고 다른 카드를 지나가는 경우, **연결이 없는 두 카드가 이어진 가로선과 화살표로 보이는 경우**(한 카드의 오른쪽 끝에서 다른 카드의 왼쪽 끝까지 같은 높이의 선분이 끊기지 않음), 확인 안 된 선의 세로 부분이 다른 선의 세로 부분과 겹치는 경우, **출발과 도착이 모두 다른 두 선이 같은 방향으로 같은 높이나 같은 x를 함께 쓰고 첫 선의 출발과 둘째 선의 도착 사이에 연결이 없는 경우**를 센다. 이 함수가 일부러 망가뜨린 배치를 종류마다 잡아내는지 먼저 시험한다.
+- [ ] 계획 리뷰의 재현 입력 다섯 개를 테스트로 둔다. ① 레인 `api, worker`, 카드 `1:api 2:worker 3:worker 4:worker`, 연결 `1>2 2>4 1>3`: 3과 4가 다른 줄이다. ② 카드 `1:api 2:api 3:api 4:worker`, 연결 `1>2 1>3 2>4`와 확인 안 된 `3>4`: 두 선이 꺾이는 x가 다르고 「?」가 `2>4` 선에서 8px 이상 떨어진다. ③ 카드 `1:L1 2:L0 3:L0 4:L0 5:L1 6:L1`, 연결 `1>2 1>3`과 확인 안 된 `3>4 3>5 3>6`: 「?」 세 개의 자리가 모두 다르다. ④ 카드 `4:L0 11:L0 5:L0 6:L0 14:L0 7:L0 8:L1 9:L1 10:L1`, 연결 `4>11 6>14 11>5 11>6 7>8 8>6 9>5`: `9>5`와 `11>6`이 함께 쓰는 부분이 없다. ⑤ `buildFlowModel`을 거친 흐름: 주 경로 `api → worker`에 레포 `auth`의 다른 진입 단계가 있고 `auth`가 하위 단계로도 쓰일 때, 토글을 켜도 `worker` 카드의 `x`가 그대로다.
+- [ ] R141~R147 테스트: 예제 shop(접힘, 묶음 펼침, 다른 경로 켬)에서 `problemsOf`가 0이고 주 경로 카드의 `x`가 세 경우 모두 같다. shop 전체 폭이 1,808px이다. 되돌아가는 연결이 있는 흐름에서 `back`이 하나다. 빈 흐름은 빈 배치다. 씨앗을 고정한 무작위 흐름 200개(단계 20~99개, 레인 2~6개, 다른 진입 단계와 떨어진 단계 포함)에서 `problemsOf`가 0이고, 토글을 켜기 전과 켠 뒤, 묶음을 펼치기 전과 펼친 뒤에 주 경로 카드의 `x`가 같다. 무작위 흐름은 `buildFlowModel`을 거쳐 만든다(R139의 범위 규칙과 R141의 레인 순서까지 함께 시험하기 위해서다). 하위 단계의 일부는 주인과 다른 레포에 둔다. 함께 쓰는 부분을 찾는 검사만은 0이 아니라 200개 가운데 5개 이하를 기대한다(남는 위험. 계획 중 시험에서 0~3개).
 - [ ] R163 테스트: 전체가 70% 이상으로 들어오는 크기, 안 들어오는 크기(에러 카드가 화면 안, 왼쪽 끝이 24px 이하), 320×265처럼 아주 좁은 크기에서도 `startViewport` 뒤에 `revealViewport`를 적용하면 에러 카드가 왼쪽 24px, 오른쪽 64px 여백 안이다(폭 320, 360, 420, 520, 576, 960, 1440px). `revealViewport`는 안에 있으면 `null`, 네 방향 각각 필요한 만큼만 옮기고, 카드가 화면보다 넓으면 왼쪽을 맞춘다.
 - [ ] 참조 구현을 옮기고 커밋한다.
 
@@ -96,13 +96,13 @@
 
 **Files:**
 - Create: `src/server/flow/sessionView.ts`
-- Modify: `src/server/http/flowRoutes.ts`, `src/server/verify/links.ts`, `src/server/verify/types.ts`, `src/server/store/migrations.ts`, `src/server/store/mapStore.ts`
-- Test: `test/server/flow/sessionView.test.ts`, `test/server/http/flowRoutes.test.ts`, `test/server/verify/links.test.ts`, `test/server/store/mapStore.test.ts`, `test/server/store.test.ts`(스키마 버전 5)
+- Modify: `src/server/http/flowRoutes.ts`, `src/server/verify/links.ts`, `src/server/verify/verifier.ts`, `src/server/verify/types.ts`, `src/server/store/migrations.ts`, `src/server/store/mapStore.ts`
+- Test: `test/server/flow/sessionView.test.ts`, `test/server/http/flowRoutes.test.ts`, `test/server/verify/links.test.ts`(`claimedEvidence`), `test/server/verify/verifier.test.ts`, `test/server/store/mapStore.test.ts`, `test/shared/flowVerdicts.test.ts`(`claimed` 칸), `test/server/store.test.ts`(스키마 버전 5)
 
 **Interfaces:** Consumes `loadFlowGraph`, `getAnalysisRun`, `mapFileEditToRepo`. Produces `buildSessionView(flow: FlowGraph, snapshot: SessionRead | null, repos: RepoCodeState[]): SessionViewResponse`(순수 함수)와 `GET /api/flows/:flowId/session-view`.
 
-- [ ] R172 테스트: 확인된 연결, 줄이 출발 코드 밖이라 실패한 연결, 다른 파일을 대서 실패한 연결은 `claimed`가 있고, `contain`, 근거가 빈 호출, 사본 밖 경로를 댄 연결은 `null`이다. 저장하고 읽어도 같다. 버전 4의 데이터베이스를 올리면 옛 관찰의 `claimed`가 `null`이다. 기존 판정 테스트는 그대로 통과한다. 여기까지 먼저 커밋한다.
-- [ ] R134 테스트: 대응된 작업, 증상 작업, 원인 작업만 순번 순서로 나온다. 다른 흐름에만 걸리는 수정은 없다. 원인이 가리키는 수정은 작업이 겹치지 않아도 있다. 사본 밖 파일의 수정은 빠지고 `unmappedEdits`가 1이다. `index`가 스냅숏의 자리 번호다. 스냅숏이 `null`이면 빈 응답이다. `noDiff`의 세 값, 빈 `hunks`. 1,200줄짜리 새 파일은 1,000줄과 `omittedLines: 200`이고, 뒤쪽 부분에 원인 줄이 있으면 그 부분이 먼저 담긴다. 500자를 넘는 줄은 잘리고 `cutLines: true`다. `otherActivities`의 수.
+- [ ] R172 테스트: 확인된 연결, 줄이 출발 코드 밖이라 실패한 연결, 다른 파일을 대서 실패한 연결은 `claimed`가 있고, `contain`, 근거가 빈 호출, 사본 밖 경로를 댄 연결은 `null`이다. 저장하고 읽어도 같다. 버전 4의 데이터베이스를 올리면 옛 관찰의 `claimed`가 `null`이다. `verifyLink`의 기존 테스트는 고치지 않고 통과한다. `VerifiedLink`나 `FlowGraphLink`를 손으로 만드는 테스트에는 `claimed` 칸만 더한다. 여기까지 먼저 커밋한다.
+- [ ] R134 테스트: 대응된 작업, 증상 작업, 원인 작업만 순번 순서로 나온다. 다른 흐름에만 걸리는 수정은 없다. 원인이 가리키는 수정은 작업이 겹치지 않아도 있다. 사본 밖 파일의 수정은 빠지고 `unmappedEdits`가 1이다. `index`가 스냅숏의 자리 번호다. 스냅숏이 `null`이면 빈 응답이다. `noDiff`의 세 값, 빈 `hunks`. 1,200줄짜리 새 파일은 1,000줄과 `omittedLines: 200`이고, 뒤쪽 부분에 원인 줄이 있으면 그 부분이 먼저 담긴다. 1,200줄짜리 한 부분의 1,100번째 줄이 원인이면 그 줄이 담기고 줄 번호가 맞는다. 500자를 넘는 줄은 잘리고 `cutLines: true`다. `otherActivities`의 수.
 - [ ] R135 테스트: 응답을 `JSON.stringify`한 글자에 스냅숏의 `input`에만 있는 표식, `toolUseId`, 서브에이전트의 `agentId`와 `description` 표식, 파일 내용 표식, 수정의 절대 경로가 없다.
 - [ ] 경로 테스트: 쿠키 없음 401, 없는 흐름과 숫자가 아닌 id 404 `flow_not_found`.
 - [ ] 구현하고 커밋한다.
@@ -135,16 +135,21 @@
 - Test: `test/integration/flowScreenApi.test.ts`
 
 **Interfaces:**
-- `runShop(opts: { payBoundaryLine?; detachedStep?: boolean; codeBasis?: "fix_missing"; webDir?: string; scenario?: { repos: Record<string, Record<string, string>>; flow: (paths: Record<string, string>) => unknown } }): Promise<ShopRun>`. `detachedStep`은 어느 진입에서도 닿지 않는 단계 하나를 더하고, `codeBasis: "fix_missing"`은 워커 사본을 고치지 않은 채 두어 `current_fallback`으로 분석하게 한다. `webDir`이 없으면 지금처럼 화면 없이 띄운다. `scenario`가 있으면 shop 대신 그 레포(이름 → 파일 → 내용)와 흐름을 쓴다. `ShopRun`은 지금 돌려주는 값에 `server`, `openUrl(): Promise<string>`, `stop(): Promise<void>`를 더한 것이다. vitest의 `expect`를 쓰지 않고 실패하면 `Error`를 던진다(데모에서도 부르기 때문이다).
-- `makeBigFlow(steps: number)`는 `runShop`의 `scenario` 값을 준다: 함수 이름과 호출 줄이 실제로 있는 생성 레포 세 개와 그 흐름 출력.
+- `runAnalysis(args: { t: TestHome; workspaceDir: string; sessionId: string; flows: unknown[]; batchActivities: NonNullable<FakeScenario["batchActivities"]>; webDir?: string }): Promise<AnalysisRun>`: 가짜 `claude`를 놓고, 서버를 띄우고, 작업 폴더를 등록하고, 한 번 분석한다. 지금 `runShop`의 뒤쪽 절반이다. `AnalysisRun`은 `{ server, workspaceId, sessionId, runId, analysis, list, graph, flowId, get, call, analyzeAgain, openUrl, stop }`이다. `analyzeAgain(): Promise<{ runId: string; flowId: number }>`는 같은 세션을 `confirm: true`로 다시 분석하고, `openUrl(flowId: number): Promise<string>`는 열기 주소 끝에 `#/flows/<id>`를 붙인다. `/open`은 늘 `/`로 보내지만 브라우저가 해시를 이어받는다(헤드리스 Chrome에서 확인).
+- `runShop(opts: { payBoundaryLine?; fix?: boolean; worktree?: boolean; webDir?: string; extend?: (parts: ShopParts) => void }): Promise<ShopRun>`: 예제 레포, 세션, 흐름을 만들어 `runAnalysis`를 부른다. `ShopParts`는 `{ shop: { web; api; worker }; session: SessionBuilder; flow: ReturnType<typeof shopFlow>; batch: NonNullable<FakeScenario["batchActivities"]> }`이고, `extend`는 기본 값을 모두 만든 뒤 세션 파일을 쓰기 전에 이 값들을 고친다. `ShopRun`은 `AnalysisRun`에 `shop`과 `causeBeforeLine`을 더한 것이다. 인자가 없으면 지금과 결과가 같다.
+  - `fix: false`는 워커 사본을 고치지 않은 채 두어 `current_fallback`으로 분석하게 한다.
+  - `worktree: true`는 워커 레포 안의 `.claude/worktrees/fix`에 브랜치 `fix`의 worktree를 만들어 세션을 거기서 돌린다. 레포 옆에 짧은 이름으로 만들면 그 worktree가 기본 사본으로 뽑혀, 지운 뒤에 `repo_missing`이 된다(계획 리뷰에서 실행해 확인).
+  - `extend`로 더하는 작업에는 시각을 꼭 적는다. 적지 않으면 순번이 섞여 「일치」가 「추정」으로 바뀐다.
+- 도우미는 vitest의 `expect`를 쓰지 않고 실패하면 `Error`를 던진다(데모에서도 부르기 때문이다). 중간에 실패해도 띄운 서버와 임시 폴더를 정리한다. `webDir`이 없으면 지금처럼 화면 없이 띄운다.
+- `runBig(opts: { steps: number; webDir?: string }): Promise<AnalysisRun>`(`bigFlow.ts`): `makeGitRepo`로 함수 이름과 호출 줄이 실제로 있는 레포 세 개를 만들고, 첫 레포를 작업 위치로 하는 `SessionBuilder` 세션(읽기 작업 여섯 개와 수정 하나), 그 작업들의 `batchActivities`, 흐름 하나를 만들어 `runAnalysis`를 부른다.
 - `scripts/demo.mjs`는 esbuild 묶음을 `test/.demo/main.mjs`에, 화면 빌드(`buildWeb`)를 `test/.demo/web`에 쓴다. 테스트 도우미가 예제와 가짜 `claude`를 `import.meta.url`에서 두 단계 위와 한 단계 위로 찾으므로, 묶음이 `test/` 바로 아래 폴더에 있어야 한다. `scripts/crosscheck.mjs`처럼 `node_modules/.cache`에 두면 `ENOENT`가 난다(계획 리뷰에서 찾고, 이 자리에서는 되는 것을 시험으로 확인).
 - `pnpm demo [normal|gaps|fallback|big]`: 임시 HOME에서 가짜 `claude`로 분석까지 마친 서버를 띄우고, 흐름 화면을 여는 주소를 출력한다. Ctrl+C로 멈추고 임시 폴더를 지운다.
 
 - [ ] `runShop`을 옮기고 기존 통합 테스트가 그대로 통과하는지 확인한 뒤 커밋한다.
-- [ ] 데모마다 아래 상태가 실제로 화면에 나오는지 확인한다. 작업 8~12의 브라우저 확인이 이 상태에 기댄다.
-  - `normal`: 모든 단계에 입력·출력 값, 하위 단계에 대응한 작업, 「추정」 작업 하나, 실패한 작업 하나, 단계 없는 작업 하나, 원인이 에러 단계와 다른 단계에 있는 원인 하나.
-  - `gaps`: 결제 쪽 경계 연결이 확인 안 됨(근거 줄이 앞 단계의 코드 밖), 떨어진 단계 하나, 분석 뒤에 바꾼 파일 하나(커밋한 것)와 지운 파일 하나, 세션이 일한 worktree를 지워 「기본 사본과 비교함」.
-  - `fallback`: 세션의 수정이 사본에 없다. 같은 세션을 두 번 분석해 앞의 흐름이 `superseded`다.
+- [ ] 데모마다 아래 상태가 흐름, 코드 상태, 세션 보기 API의 응답에 있는지 통합 테스트로 확인한다(화면은 아직 없다). 작업 8~12의 브라우저 확인이 이 상태에 기댄다. 앞의 세 데모는 계획 리뷰에서 실제로 만들어 보았다.
+  - `normal`: 모든 단계에 입력·출력 값, 하위 단계에 대응한 작업, 「추정」 작업 하나, 실패한 작업 하나, 단계 없는 작업 하나, 에러 단계가 아닌 단계를 가리키는 원인 하나. 모두 `extend`로 더한다.
+  - `gaps`: 결제 쪽 경계 연결이 확인 안 됨(근거 줄이 앞 단계의 코드 밖), 떨어진 단계 하나(`extend`), 분석 뒤에 API 레포에서 바꾼 파일 하나(커밋한 것)와 지운 파일 하나, 세션이 일한 worktree를 분석 뒤에 지워 「기본 사본과 비교함」(`worktree: true`).
+  - `fallback`: 세션의 수정이 사본에 없다(`fix: false`). `analyzeAgain`으로 두 번 분석해 앞의 흐름이 `superseded`다. 여는 주소는 앞의 흐름이다(띠와 최신 흐름 링크를 함께 본다).
   - `big`: 단계 100개, 묶음 4개 이상, 레포 3개.
 - [ ] R134~R138 통합 테스트: `runShop()`의 흐름에서 세션 보기에 작업 3개와 수정 1개(원인 줄이 든 부분 포함)가 있고, 에러 단계의 코드 조각이 `analyzed`이며 `=== 'approved'` 줄을 담는다.
 - [ ] 데모를 실제로 띄워 주소가 열리는지 확인하고 커밋한다. 데모는 출력에 열기 토큰이 든 주소를 적으므로 그 출력을 문서나 커밋에 넣지 않는다.
@@ -160,9 +165,11 @@
 - `parseRoute(hash: string): Route`
 - `getJson<T>(path: string, signal?: AbortSignal): Promise<{ kind: "ok"; value: T } | { kind: "no_session" } | { kind: "not_found" } | { kind: "error" }>`
 - `loadRecentFlows(get: typeof getJson): Promise<RecentFlow[] | "error" | "no_session">`(`RecentFlow = { flowId; title; workspaceName; finishedAt; confirmedSteps; countedSteps }`)
+- `loadLatestFlows(get: typeof getJson, run: { workspaceId: number; sessionId: string }): Promise<FlowListItem[] | null>`(`latest`인 흐름만. 실패하면 `null`)
 
 - [ ] R129 테스트: `""`, `#/`, `#/flows/12`, `#/flows/0`, `#/flows/abc`, `#/flows/12/x`, `#other`.
 - [ ] R130 테스트: 401, 404, 500, 네트워크 실패, 취소된 요청. `code-status` 실패가 흐름 읽기를 실패로 만들지 않는다.
+- [ ] R132 테스트: `superseded` 흐름일 때만 최신 흐름을 읽고, 대체된 흐름을 빼며, 실행 정보를 못 읽었거나 요청이 실패하면 `null`이다.
 - [ ] R131 테스트: `verified`가 아닌 실행과 `superseded` 흐름을 빼고, 작업 폴더 두 개의 실행이 섞여 최근 순서로 나오며, 실행 12개 가운데 10개만 읽는다. 작업 폴더가 없을 때와 흐름이 없을 때의 문구.
 - [ ] 구현하고 데모로 첫 화면 → 흐름 주소 → 뒤로 가기를 확인한 뒤 커밋한다.
 
@@ -176,7 +183,7 @@
 **Interfaces:** Consumes Task 2의 `FlowModel`, Task 3의 `layoutFlow`, `markPoint`, `childBox`, `startViewport`, `revealViewport`. Produces frontend-components §2의 `FlowCanvas`, `StepCard`, `WireMark`의 props와 훅 `useCamera`(`src/web/flow/useCamera.ts`).
 
 - [ ] R148, R149, R151, R152, R162, R165 테스트(`renderToStaticMarkup`): 본 단계와 채운 단계의 클래스, 에러 글자, 「? 확인 안 됨」과 「? 떨어진 단계」, 번호 3개와 「+2」, 「코드 바뀜」 칩, 펼친 묶음의 하위 단계 버튼(에러, 본 단계와 채운 단계, 「코드 바뀜」 기호와 버튼 이름의 글), `aria-pressed`, `aria-expanded`, 카드와 「?」의 이름 문장. 이름에 `<`가 있으면 글자로 나온다.
-- [ ] `FlowCanvas`를 만든다. 노드와 연결선 배열은 `useMemo`, `StepNode`는 `memo`, `nodeTypes`와 `edgeTypes`는 모듈 상수다. 연결선에는 `domAttributes: { "aria-hidden": true }`를, 노드에는 `aria-roledescription`을 지우는 `domAttributes`를 준다. 붙은 뒤 `role`을 `group`으로 바꾸고 출처 표시의 글자를 R168에 맞춘다.
+- [ ] `FlowCanvas`를 만든다. 노드와 연결선 배열은 `useMemo`, `StepNode`는 `memo`, `nodeTypes`와 `edgeTypes`는 모듈 상수다. 연결선에는 `domAttributes: { "aria-hidden": true }`를 주고 배열을 확인된 선, 확인 안 된 선 순서로 둔다(R147). 노드에는 `aria-roledescription`을 지우는 `domAttributes`를 준다. 붙은 뒤 `role`을 `group`으로 바꾸고 출처 표시의 글자를 R168에 맞춘다.
 - [ ] `useCamera`를 만든다: 처음 위치, 고른 것과 포커스를 받은 것 보이기, 토글 뒤 첫 카드 보이기, `ResizeObserver`, `prefers-reduced-motion`(R163, R167).
 - [ ] **실제 마우스 입력으로** 카드, 하위 단계, 「?」를 눌러 선택되는지 확인한다. `element.click()`은 `pointer-events: none`을 지나치므로 쓰지 않고, 브라우저의 좌표 클릭(DevTools의 `Input.dispatchMouseEvent`)을 쓴다. 빈 곳과 카드 위에서 끌면 흐름도가 움직이는지도 본다.
 - [ ] 데모 `normal`과 `gaps`를 1440×900에서 띄워 목업 사진 1, 3의 카드, 레인, 연결선, 「?」와 비교하고(머리글, 타임라인, 패널은 작업 9~11에서 비교한다), 콘솔 메시지가 없는지 확인한 뒤 커밋한다.
@@ -205,7 +212,7 @@
 - [ ] R157 테스트: 에러 단계의 절 순서, 없는 절이 빠짐, 묶음의 하위 단계 목록, 떨어진 단계의 문장, 원인이 다른 단계에 있을 때의 버튼, 원인 이름과 작업 번호, 「보내는 값」과 칩 아래의 문장, 「다른 진입 경로」로 나뉜 앞 단계, 「추정」이 붙은 작업 버튼, 코드 상태.
 - [ ] R158 테스트: 확인 안 된 연결이 먼저, `evidence`가 있을 때, `claimed`만 있을 때(같은 흐름의 파일과 아닌 파일), 둘 다 없는 포함 연결과 호출 연결의 문장, 앞·다음 단계 버튼.
 - [ ] R159 테스트: 서브에이전트 종류, 세션 보기가 없을 때의 문장.
-- [ ] R160 테스트: 원인이 붙은 지운 줄, 줄을 더하기만 한 수정에서 원인이 붙은 문맥 줄, 80줄을 넘는 부분의 「N줄 더 보기」, 빠진 줄 수, 빈 diff의 문장, 접힌 「같은 파일의 다른 수정 N곳」, `noDiff` 세 문구, `shellMentionAfterLastEdit` 문구, `unresolved` 원인.
+- [ ] R160 테스트: 원인이 붙은 지운 줄, 줄을 더하기만 한 수정에서 원인이 붙은 문맥 줄, 80줄을 넘는 부분의 「N줄 더 보기」, 빠진 줄 수, 빈 diff의 문장, 접힌 「같은 파일의 다른 수정 N곳」, `noDiff` 세 문구, `shellMentionAfterLastEdit` 문구. 원인의 글: 확인된 수정 전 줄, `edit_not_found`와 `path_outside_copy`인 `unresolved`, 줄이 파일 밖이라 확인 안 된 상태 모양, 단계의 줄 범위 밖이나 다른 파일에 있는 상태 모양(강조 없이 글만).
 - [ ] R161 테스트: `analyzed`의 강조, 코드가 바뀐 `analyzed`의 문장, `current`의 문장과 강조 없음, `unavailable` 네 문구, 잘린 줄 문구, `file_not_in_flow`의 문구, 요청하지 않는 세 이유, `<`가 글자로 나옴.
 - [ ] 구현하고 커밋한다.
 
@@ -230,7 +237,7 @@
 - Modify: `docs/waypoint/domain-model.md`(편차 2, 5, 7: §5.6의 이유 문구), `docs/waypoint/architecture.md`(편차 1과 4: §4.4의 6, §8의 배치, §10의 버전 표), `README.md`(데모 명령이 개발 문서에 있다면 그 자리), 스테이지 문서의 「확인 결과」
 - 고칠 것이 나오면 해당 화면 파일과 테스트
 
-- [ ] 데모 세 가지를 1440×900, 960×800, 520×820, 320×700에서 라이트와 다크로 열어 R163~R167을 확인한다. 320px에서 가로 스크롤이 없고 에러 카드가 확대 버튼에 가리지 않는지, 200% 확대에서 잘리는 것이 없는지 본다.
+- [ ] 데모 `normal`, `gaps`, `fallback`을 1440×900, 960×800, 520×820, 320×700에서 라이트와 다크로 열어 R163~R167을 확인한다. 320px에서 가로 스크롤이 없고 에러 카드가 확대 버튼에 가리지 않는지, 200% 확대에서 잘리는 것이 없는지 본다.
 - [ ] 키보드로 끝까지 가며 매번 포커스한 요소가 흐름도 안에 있는지 잰다. 빠르게 여러 번 누르는 경우도 본다(R163).
 - [ ] 접근성 트리에서 이름과 역할을 읽어 영어 이름이 없는지 확인한다(R165).
 - [ ] 색 대비를 토큰 쌍으로 계산한다(R167).

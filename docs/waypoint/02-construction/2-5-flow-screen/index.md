@@ -53,14 +53,14 @@ elkjs는 넣지 않는다(결정 2). 테스트용 패키지도 더하지 않는�
 | 공유 타입과 문구 | `src/shared/api.ts`, `src/shared/labels.ts`, `src/shared/verdicts.ts`, `src/shared/hunks.ts` | 새 API 타입, 종류 이름표, 이유 문구(R154), 바뀐 줄 범위 계산(`src/server/sessions/diff.ts`에서 옮김) |
 | 세션 보기 | `src/server/flow/sessionView.ts` | 스냅숏에서 허용한 칸만 골라내는 순수 함수(R134, R135) |
 | 사본 고르기 | `src/server/flow/copies.ts` | 코드 상태 API에서 빼낸 `chooseCopies`(2-4 R126, R136) |
-| 근거로 댄 줄 | `src/server/verify/links.ts`, `src/server/verify/types.ts`, `src/server/store/migrations.ts`, `src/server/store/mapStore.ts` | `claimed` 저장과 조회(R172) |
+| 근거로 댄 줄 | `src/server/verify/links.ts`, `src/server/verify/verifier.ts`, `src/server/verify/types.ts`, `src/server/store/migrations.ts`, `src/server/store/mapStore.ts` | `claimed` 저장과 조회(R172) |
 | 코드 조각 | `src/server/flow/snippet.ts`, `src/server/git/git.ts`, `src/server/verify/codeReader.ts` | 해시로 내용 찾기, 줄 자르기, `readGitBlob`(R137, R138) |
 | HTTP | `src/server/http/flowRoutes.ts` | 경로 두 개(R134, R136) |
 | 흐름 모델 | `src/web/flow/model.ts`, `src/web/flow/edits.ts` | 카드·연결선·번호·이유·수정 고르기(R139, R140, R148~R152, R160) |
 | 배치와 화면 이동 | `src/web/flow/layout.ts`, `src/web/flow/camera.ts` | 좌표 계산(R141~R147, R163) |
 | 주소와 읽기 | `src/web/route.ts`, `src/web/flow/data.ts`, `src/web/api.ts` | 해시 읽기, API 호출(R129, R130) |
 | 첫 화면 | `src/web/App.tsx`, `src/web/HomePage.tsx`, `src/web/RecentFlows.tsx` | 서버 상태, 최근 흐름(R131) |
-| 흐름도 | `src/web/flow/FlowCanvas.tsx`, `StepCard.tsx`, `FlowEdge.tsx`, `icons.tsx` | 그리기(R146~R152, R162~R165) |
+| 흐름도 | `src/web/flow/FlowCanvas.tsx`, `useCamera.ts`, `StepCard.tsx`, `FlowEdge.tsx`, `icons.tsx` | 그리기(R146~R152, R162~R165) |
 | 머리글과 타임라인 | `src/web/flow/FlowHeader.tsx`, `Legend.tsx`, `Timeline.tsx` | R132, R152, R153, R155 |
 | 세부 패널 | `src/web/flow/DetailPanel.tsx`, `StepPanel.tsx`, `WirePanel.tsx`, `ActivityPanel.tsx`, `CodeBlock.tsx`, `DiffView.tsx` | R157~R161 |
 | 조립 | `src/web/flow/FlowScreen.tsx`, `src/web/flow/flow.css` | 선택, 포커스, 좁은 화면, 색(R156, R164, R166, R167) |
