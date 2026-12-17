@@ -1,0 +1,74 @@
+import { describe, it, expect } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { stepNodes, wireEdges } from "../../src/web/flow/FlowCanvas";
+import { wirePath } from "../../src/web/flow/FlowEdge";
+import { FlowScreenView } from "../../src/web/flow/FlowScreen";
+import { CARD_W, cardHeight, layoutFlow, PORT_Y, type FlowLayout } from "../../src/web/flow/layout";
+import { buildFlowModel, visibleFlow, type FlowModel } from "../../src/web/flow/model";
+import { entry, flowGraph, link, shopGraph, step } from "../helpers/flowGraph";
+
+const layoutOf = (model: FlowModel, open = false): FlowLayout => {
+  const { cards, wires } = visibleFlow(model, { showOther: false, showDetached: false });
+  return layoutFlow(model.lanes, cards.map((c) => ({ id: c.id, lane: c.lane, scope: c.scope, height: cardHeight(c.children.length, open) })), wires);
+};
+
+describe("R164: nodes", () => {
+  const model = buildFlowModel(shopGraph(), null);
+  const layout = layoutOf(model, true);
+  const nodes = stepNodes(model, layout);
+
+  it("R164: the drawn cards in visit order, which is the order of Tab", () => {
+    expect(nodes.map((n) => n.id)).toEqual(["1", "2", "3", "4", "8", "9", "10", "11", "12", "13"]);
+  });
+
+  it("R169: place, size and handles come from the layout, so nothing is measured before it is drawn", () => {
+    for (const n of nodes) {
+      const { x, y, width, height } = layout.boxes.get(Number(n.id))!;
+      expect([n.position, n.width, n.height]).toEqual([{ x, y }, width, height]);
+      expect(n.handles!.map((h) => [h.type, h.x, h.y])).toEqual([["target", 0, PORT_Y], ["source", CARD_W, PORT_Y]]);
+    }
+  });
+
+  it("R165: the library's English role description is taken off", () => {
+    for (const n of nodes) expect(n.domAttributes).toEqual({ "aria-roledescription": undefined });
+  });
+});
+
+describe("R147: edges", () => {
+  it("R147: confirmed lines first, unconfirmed ones after them, each group in layout order", () => {
+    const flow = flowGraph({
+      steps: [step(1, "L1"), step(2, "L0"), step(3, "L0"), step(4, "L1")],
+      links: [link(1, 4, "string_missing"), link(1, 2), link(1, 3), link(3, 4)],
+      entries: [entry(1, "main")],
+    });
+    const edges = wireEdges(layoutOf(buildFlowModel(flow, null)));
+    expect(edges.map((e) => e.id)).toEqual(["1>2", "1>3", "3>4", "1>4"]);
+    expect(edges.map((e) => [e.source, e.target, e.data!.confirmed])).toEqual([["1", "2", true], ["1", "3", true], ["3", "4", true], ["1", "4", false]]);
+  });
+
+  it("R165: lines are hidden from assistive technology", () => {
+    for (const e of wireEdges(layoutOf(buildFlowModel(shopGraph(), null)))) expect(e.domAttributes).toEqual({ "aria-hidden": true });
+  });
+
+  it("R147: a line runs through the points of its route with round corners and ends in an arrow tip at the card", () => {
+    expect(wirePath([[0, 32], [48, 32]])).toEqual({ line: "M0,32L41,32", tip: "M40,27L47,32L40,37z" });
+    expect(wirePath([[0, 0], [20, 0], [20, 60], [48, 60]]).line).toBe("M0,0L12,0Q20,0 20,8L20,52Q20,60 28,60L41,60");
+    // Down into a card, and up into one from below (a line that goes back).
+    expect(wirePath([[36, 0], [36, 100]])).toEqual({ line: "M36,0L36,93", tip: "M31,92L36,99L41,92z" });
+    expect(wirePath([[36, 100], [36, 0]])).toEqual({ line: "M36,100L36,7", tip: "M41,8L36,1L31,8z" });
+  });
+
+  it("R147: corners closer than two radii share the room between them", () => {
+    expect(wirePath([[0, 0], [20, 0], [20, 6], [48, 6]]).line).toBe("M0,0L17,0Q20,0 20,3L20,3Q20,6 23,6L41,6");
+  });
+});
+
+describe("a flow without steps", () => {
+  it("says so instead of drawing an empty canvas", () => {
+    const graph = { flow: flowGraph({}), verdicts: { scope: "main" as const, stepVerdicts: {}, confirmedSteps: 0, countedSteps: 0 } };
+    const never = new Promise<never>(() => {});
+    const html = renderToStaticMarkup(<FlowScreenView state={{ kind: "ok", graph, run: null, codeStatus: never, sessionView: never, latest: never }} onRetry={() => {}} />);
+    expect(html).toContain("이 흐름에는 단계가 없습니다.");
+    expect(html).not.toContain("flow-canvas");
+  });
+});

@@ -1,6 +1,6 @@
 // Turns a flow read from the API into cards, wires, lanes and timeline items (2-5 R139~R141, R148~R152). Pure.
 import type { ActivityKind, NodeKind } from "../../shared/analyzerSchema";
-import type { CodeStatusResponse, FlowGraph, FlowGraphStep, StepVerdicts } from "../../shared/api";
+import type { AnalysisRunDetail, CodeStatusResponse, FlowGraph, FlowGraphStep, StepVerdicts } from "../../shared/api";
 import { computeStepVerdicts } from "../../shared/flowVerdicts";
 import { REASON_LABELS } from "../../shared/verdicts";
 import type { CardScope } from "./layout";
@@ -241,6 +241,23 @@ export function buildFlowModel(flow: FlowGraph, codeStatus: CodeStatusResponse |
     ratio: { confirmed: main.confirmedSteps, counted: main.countedSteps },
     cardOf,
   };
+}
+
+/**
+ * R139: the cards on the screen, in visit order, and the wires between them. The cards of the main path always show, and
+ * a flow without one has no others; the two toggles add the rest.
+ */
+export function visibleFlow(model: FlowModel, show: { showOther: boolean; showDetached: boolean }): Pick<FlowModel, "cards" | "wires"> {
+  const shown: Record<CardScope, boolean> = { main: true, other: show.showOther, detached: show.showDetached };
+  const cards = model.cards.filter((c) => shown[c.scope]);
+  const ids = new Set(cards.map((c) => c.id));
+  return { cards, wires: model.wires.filter((w) => ids.has(w.from) && ids.has(w.to)) };
+}
+
+/** W1 step 3: what a repo is called on the screen: its display name in the run, or the last piece of its key when the run could not be read. */
+export function repoNameOf(run: AnalysisRunDetail | null): (repoKey: string) => string {
+  const names = new Map(run?.codeState?.repos.map((r) => [r.repoKey, r.displayName]));
+  return (repoKey) => names.get(repoKey) ?? repoKey.slice(repoKey.lastIndexOf("/") + 1);
 }
 
 /**

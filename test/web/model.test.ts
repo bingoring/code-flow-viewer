@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { buildFlowModel, hasMainEntry, stepReasons, visitOrder, type FlowCard, type FlowModel } from "../../src/web/flow/model";
+import { buildFlowModel, hasMainEntry, repoNameOf, stepReasons, visibleFlow, visitOrder, type FlowCard, type FlowModel } from "../../src/web/flow/model";
 import { computeStepVerdicts } from "../../src/shared/flowVerdicts";
-import type { CodeStatusFile, CodeStatusResponse } from "../../src/shared/api";
+import type { AnalysisRunDetail, CodeStatusFile, CodeStatusResponse } from "../../src/shared/api";
 import { activity, child, entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
 
 /** Every card and child line of the model by step id. */
@@ -431,5 +431,45 @@ describe("R150: step reasons", () => {
   it("R150: a detached step with an unconfirmed place gives the place's reason separately", () => {
     const of = reasonsOf(flowGraph({ steps: [step(1), step(2, "r", { reason: "file_missing" })], entries: [entry(1, "main")] }));
     expect(of(2)).toEqual(["시작점에서 이어지지 않음", "파일 없음"]);
+  });
+});
+
+describe("R139: what the toggles show", () => {
+  const m = buildFlowModel(shopGraph({ steps: [step(17, "worker"), step(18, "worker")], links: [link(17, 18)] }), null);
+  const main = [1, 2, 3, 4, 8, 9, 10, 11, 12, 13];
+  const shown = (showOther: boolean, showDetached: boolean) => {
+    const v = visibleFlow(m, { showOther, showDetached });
+    return { cards: v.cards.map((c) => c.id), wires: v.wires.map((w) => w.id) };
+  };
+
+  it("R139: without a toggle only the main path, and only the lines between its cards", () => {
+    const v = shown(false, false);
+    expect(v.cards).toEqual(main);
+    expect(v.wires).toEqual(["3>4", "1>2", "2>3", "4>8", "8>9", "9>10", "10>11", "11>12", "12>13"]);
+  });
+
+  it("R139: each toggle adds its own cards, in visit order, and the lines that now have both ends", () => {
+    expect(shown(true, false).cards).toEqual([...main, 14, 15, 16]);
+    expect(shown(true, false).wires).toEqual(expect.arrayContaining(["14>15", "15>16", "16>10"]));
+    expect(shown(true, false).wires).not.toContain("17>18");
+    expect(shown(false, true).cards).toEqual([...main, 17, 18]);
+    expect(shown(false, true).wires).toContain("17>18");
+    expect(shown(true, true).cards).toEqual(m.cards.map((c) => c.id));
+  });
+
+  it("R139: a flow without a main path shows every card", () => {
+    const flow = flowGraph({ steps: [step(1), step(2), step(3)], links: [link(1, 2)], entries: [entry(1, "other")] });
+    expect(visibleFlow(buildFlowModel(flow, null), { showOther: false, showDetached: false }).cards.map((c) => c.id)).toEqual([1, 2, 3]);
+  });
+});
+
+describe("W1: repo names", () => {
+  const run = { codeState: { repos: [{ repoKey: "example.com/acme/api", displayName: "example-api" }] } } as unknown as AnalysisRunDetail;
+
+  it("W1: the display name of the run, else the last piece of the key", () => {
+    expect(repoNameOf(run)("example.com/acme/api")).toBe("example-api");
+    expect(repoNameOf(run)("example.com/acme/web")).toBe("web");
+    expect(repoNameOf(null)("example.com/acme/api")).toBe("api");
+    expect(repoNameOf({ ...run, codeState: null })("local")).toBe("local");
   });
 });
