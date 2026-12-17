@@ -572,7 +572,7 @@
   border-style: dashed;
 }
 
-/* The padding gives way to the border, so that the text stays where it was. */
+/* The padding gives way to the border. Where 1.5px is laid out as 1px, on a screen without finer pixels, the text still moves by half a pixel. */
 .flow-canvas .child[aria-pressed="true"] {
   padding-inline: 4.5px;
   border-width: 3px;

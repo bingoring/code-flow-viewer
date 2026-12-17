@@ -262,10 +262,14 @@ export function visibleFlow(model: FlowModel, show: { showOther: boolean; showDe
   return { cards, wires: model.wires.filter((w) => ids.has(w.from) && ids.has(w.to)) };
 }
 
-/** W1 step 3: what a repo is called on the screen: its display name in the run, or the last piece of its key when the run could not be read. */
+/**
+ * W1 step 3: what a repo is called on the screen: its display name in the run, or the last piece of its key when the run
+ * could not be read. The key of a repo without a remote is only a hash, so of that the start has to do.
+ */
 export function repoNameOf(run: AnalysisRunDetail | null): (repoKey: string) => string {
   const names = new Map(run?.codeState?.repos.map((r) => [r.repoKey, r.displayName]));
-  return (repoKey) => names.get(repoKey) ?? repoKey.slice(repoKey.lastIndexOf("/") + 1);
+  const nameOfKey = (repoKey: string): string => (repoKey.startsWith("root:") ? `레포 ${repoKey.slice(5, 12)}` : repoKey.slice(repoKey.lastIndexOf("/") + 1));
+  return (repoKey) => names.get(repoKey) ?? nameOfKey(repoKey);
 }
 
 /** The card of a step, or the child line of it in its group. */

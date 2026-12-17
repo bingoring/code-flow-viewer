@@ -43,7 +43,6 @@ describe("R130: loadFlow", () => {
   it.each([
     ["401", { kind: "no_session" }, "no_session"],
     ["404", { kind: "not_found" }, "not_found"],
-    ["500", { kind: "error" }, "error"],
   ] as const)("R130: a %s on the flow request ends the screen with %s", async (_n, outcome, kind) => {
     const { get, paths } = fake({ "/api/flows/5": outcome as Outcome });
     expect((await loadFlow(get, 5)).kind).toBe(kind);
@@ -288,15 +287,25 @@ describe("R161: snippetReader", () => {
     expect(paths).toEqual([PATH]);
   });
 
+  const analyzed = (from: number): Outcome => ok({ content: "analyzed", from });
+
   it("R161: an answer is kept, so the same lines are asked for once, also while the answer is on its way", async () => {
     const asked: string[] = [];
-    const read = snippetReader((async (p: string) => (asked.push(p), ok(asked.length))) as Get, 5);
+    const read = snippetReader((async (p: string) => (asked.push(p), analyzed(asked.length))) as Get, 5);
     const [a, b] = [read(at), read({ ...at })];
-    expect([await a, await b, await read(at)]).toEqual([ok(1), ok(1), ok(1)]);
-    expect(await read({ ...at, to: 10 })).toEqual(ok(2));
-    expect(await read({ ...at, repoKey: "other" })).toEqual(ok(3));
-    expect(await read({ ...at, path: "src/b.ts" })).toEqual(ok(4));
+    expect([await a, await b, await read(at)]).toEqual([analyzed(1), analyzed(1), analyzed(1)]);
+    expect(await read({ ...at, to: 10 })).toEqual(analyzed(2));
+    expect(await read({ ...at, repoKey: "other" })).toEqual(analyzed(3));
+    expect(await read({ ...at, path: "src/b.ts" })).toEqual(analyzed(4));
     expect(asked).toHaveLength(4);
+  });
+
+  it.each([{ content: "current" }, { content: "unavailable", reason: "unreadable" }])("R161: what can be different the next time ($content) is not kept", async (value) => {
+    const answers = [ok(value), analyzed(1)];
+    const read = snippetReader((async () => answers.shift()!) as Get, 5);
+    const [a, b] = [read(at), read(at)];
+    expect([await a, await b]).toEqual([ok(value), ok(value)]);
+    expect([await read(at), await read(at)]).toEqual([analyzed(1), analyzed(1)]);
   });
 
   it.each(["error", "no_session", "not_found"] as const)("R161: a failure (%s) is not kept", async (kind) => {

@@ -521,6 +521,12 @@ describe("R130: repo names", () => {
     expect(repoNameOf(null)("example.com/acme/api")).toBe("api");
     expect(repoNameOf({ ...run, codeState: null })("local")).toBe("local");
   });
+
+  it("R130: a repo without a remote has a hash as its key: the start of it stands for the name that the run would give", () => {
+    const key = "root:29aeddedc44d0123456789abcdef0123456789ab";
+    expect(repoNameOf(null)(key)).toBe("레포 29aedde");
+    expect(repoNameOf({ codeState: { repos: [{ repoKey: key, displayName: "example-api" }] } } as unknown as AnalysisRunDetail)(key)).toBe("example-api");
+  });
 });
 
 describe("R157: incoming links of a step", () => {

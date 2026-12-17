@@ -1,6 +1,7 @@
 // A piece of code of the flow (2-5 R161): reads it and shows it, with the lines that matter marked.
 import { useEffect, useRef, useState } from "react";
 import type { CodeSnippetResponse, CodeStatusFile } from "../../shared/api";
+import { NO_SESSION_TEXT } from "../format";
 import { outOfViewText } from "./causeLines";
 import { CodeLine, CodeLines, MoreLines } from "./CodeLines";
 import { hasMore, lastLine, linesToCome, nextRange, NOTHING_READ, openCode, type CodeReader, type Range, type SnippetRead } from "./codeReader";
@@ -20,8 +21,18 @@ export interface CodeMark {
   label?: string;
 }
 
+/** What stands above the lines of a part when the analyzed code and the file now may differ. */
+function warningOf(snippet: CodeSnippetResponse, fileState: CodeViewProps["fileState"]): string | null {
+  if (snippet.content === "current") return "지금 파일입니다. 분석 뒤에 바뀌어 줄이 다를 수 있습니다.";
+  return snippet.content === "analyzed" && (fileState === "changed" || fileState === "missing") ? "분석할 때의 코드입니다. 지금 파일과 다릅니다." : null;
+}
+
+const hasCutLines = (snippet: CodeSnippetResponse): boolean => snippet.content !== "unavailable" && snippet.cutLines;
+
 export interface CodeViewProps {
   snippet: CodeSnippetResponse;
+  /** The part right above this one: what it says of its lines is not said again. */
+  before?: CodeSnippetResponse;
   marks: CodeMark[];
   /** The color of a marked line: a cause is a problem, evidence is not. */
   tone: "cause" | "evidence";
@@ -34,9 +45,10 @@ export interface CodeViewProps {
 }
 
 /** Lines that were read, or why there are none. */
-export function CodeView({ snippet, marks, tone, range, last, fileState }: CodeViewProps) {
+export function CodeView({ snippet, before, marks, tone, range, last, fileState }: CodeViewProps) {
   if (snippet.content === "unavailable") return <p className="code-note">{UNAVAILABLE_LABELS[snippet.reason]}</p>;
-  const { path, content, from, totalLines, lines, cutLines } = snippet;
+  const { path, content, from, totalLines, lines } = snippet;
+  const warning = warningOf(snippet, fileState);
 
   // In the file as it is now the numbers of the analysis may be those of other lines.
   const isAnalyzed = content === "analyzed";
@@ -47,8 +59,7 @@ export function CodeView({ snippet, marks, tone, range, last, fileState }: CodeV
   };
   return (
     <>
-      {isAnalyzed && (fileState === "changed" || fileState === "missing") && <p className="code-warning">분석할 때의 코드입니다. 지금 파일과 다릅니다.</p>}
-      {!isAnalyzed && <p className="code-warning">지금 파일입니다. 분석 뒤에 바뀌어 줄이 다를 수 있습니다.</p>}
+      {warning && !(before && warningOf(before, fileState) === warning) && <p className="code-warning">{warning}</p>}
       {lines.length === 0 ? (
         <p className="code-note">{totalLines === 0 ? "파일이 비어 있습니다." : "이 줄 번호가 파일에 없음"}</p>
       ) : (
@@ -56,7 +67,7 @@ export function CodeView({ snippet, marks, tone, range, last, fileState }: CodeV
           {lines.map((text, i) => <CodeLine key={i} className={classOf(from + i)} numbers={[from + i]} text={text} label={marked.get(from + i)?.label} />)}
         </CodeLines>
       )}
-      {cutLines && <p className="code-note">긴 줄은 500자까지 보임</p>}
+      {hasCutLines(snippet) && !(before && hasCutLines(before)) && <p className="code-note">긴 줄은 500자까지 보임</p>}
     </>
   );
 }
@@ -65,10 +76,11 @@ const STATUS_TEXTS: Record<SnippetRead["status"], string | null> = {
   reading: "코드를 불러오는 중입니다.",
   read: null,
   failed: "코드를 불러오지 못했습니다.",
+  no_session: NO_SESSION_TEXT,
   not_in_flow: "이 흐름의 파일 목록에 없는 파일",
 };
 
-export interface CodeBlockViewProps extends Omit<CodeViewProps, "snippet" | "last"> {
+export interface CodeBlockViewProps extends Omit<CodeViewProps, "snippet" | "before" | "last"> {
   /** Where the code is: the path, with the repo in front where it needs one. */
   place: string;
   /** The lines that are shown in all. */
@@ -87,10 +99,12 @@ export function CodeBlockView({ place, span, read: { status, parts }, onRead, ..
   return (
     <figure className="code" ref={block} tabIndex={-1}>
       <figcaption><span className="code-name">{place}:{from === to ? from : `${from}–${to}`}</span></figcaption>
-      {parts.map((snippet, i) => <CodeView key={i} snippet={snippet} last={lastLine(span, parts)} {...view} />)}
+      {parts.map((snippet, i) => <CodeView key={i} snippet={snippet} before={parts[i - 1]} last={lastLine(span, parts)} {...view} />)}
       {/* As high as the lines that are on their way, so that what is below stays where it is. */}
       <p className={status === "failed" ? "code-note problem" : "code-note"} role="status" style={status === "reading" ? { minHeight: `${ask.to - ask.from + 1}lh` } : undefined}>
         {STATUS_TEXTS[status]}
+        {/* There is no button that it could stand beside. */}
+        {status === "no_session" && missing && <><br />{missing}</>}
       </p>
       {button && (
         <MoreLines
@@ -108,7 +122,7 @@ export function CodeBlockView({ place, span, read: { status, parts }, onRead, ..
   );
 }
 
-export interface CodeBlockProps extends Omit<CodeViewProps, "snippet" | "last"> {
+export interface CodeBlockProps extends Omit<CodeViewProps, "snippet" | "before" | "last"> {
   file: RepoFile;
   place: string;
   /** How many lines to show in front of the range and behind it. */

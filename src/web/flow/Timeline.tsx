@@ -2,6 +2,7 @@
 import { useMemo, useRef, type FocusEvent } from "react";
 import type { FlowActivityDetail, FlowGraph, SessionViewResponse } from "../../shared/api";
 import { ACTIVITY_KIND_LABELS } from "../../shared/labels";
+import { NO_TIME } from "../../shared/noTime";
 import type { JsonOutcome } from "../api";
 import type { Selection } from "./FlowScreen";
 import { Icon } from "./icons";
@@ -34,7 +35,7 @@ export function selectionOf({ stepId, seq }: Pick<TimelineItem, "stepId" | "seq"
 export function timeLabels(items: Pick<TimelineItem, "seq">[], details: Pick<FlowActivityDetail, "seq" | "at">[], timeZone?: string): Map<number, string> {
   const clock = new Intl.DateTimeFormat("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone });
   const date = new Intl.DateTimeFormat("ko-KR", { month: "long", day: "numeric", timeZone });
-  const times = new Map(details.map((d) => [d.seq, new Date(d.at)]));
+  const times = new Map(details.filter((d) => d.at !== NO_TIME).map((d) => [d.seq, new Date(d.at)]));
   const labels = new Map<number, string>();
   let before: string | null = null;
   for (const { seq } of items) {

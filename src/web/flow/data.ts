@@ -136,7 +136,7 @@ export function openFlow(get: Get, flowId: number, on: { onLoad: (load: FlowLoad
 /** Reads the lines from..to, at most 400 (R136), of a file of the flow. */
 export type ReadSnippet = (lines: { repoKey: string; path: string; from: number; to: number }) => Promise<JsonOutcome<CodeSnippetResponse>>;
 
-/** W2 step 4: reads code for one flow on the screen and keeps the answers, so that a step opened again is there at once. Failures are not kept. */
+/** W2 step 4: reads code for one flow on the screen and keeps the answers, so that a step opened again is there at once. Only analyzed content is kept: the file as it is now and what could not be read can be different the next time. */
 export function snippetReader(get: Get, flowId: number): ReadSnippet {
   const kept = new Map<string, ReturnType<ReadSnippet>>();
   return ({ repoKey, path, from, to }) => {
@@ -145,8 +145,8 @@ export function snippetReader(get: Get, flowId: number): ReadSnippet {
     let answer = kept.get(url);
     if (!answer) {
       kept.set(url, (answer = get<CodeSnippetResponse>(url)));
-      void answer.then(({ kind }) => {
-        if (kind !== "ok") kept.delete(url);
+      void answer.then((a) => {
+        if (a.kind !== "ok" || a.value.content !== "analyzed") kept.delete(url);
       });
     }
     return answer;

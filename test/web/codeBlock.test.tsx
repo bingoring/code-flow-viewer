@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { CodeSnippetResponse } from "../../src/shared/api";
 import { CodeBlockView, CodeView, type CodeBlockViewProps, type CodeViewProps } from "../../src/web/flow/CodeBlock";
 import { withAnswer, type SnippetRead } from "../../src/web/flow/codeReader";
+import { NO_SESSION_TEXT } from "../../src/web/format";
 import { codeLines, textOf } from "../helpers/html";
 
 type Lines = Extract<CodeSnippetResponse, { lines: string[] }>;
@@ -43,6 +44,20 @@ describe("R161: lines of code", () => {
     expect(html).not.toContain(ANALYZED);
     expect(codeLines(html).map(([classes]) => classes)).toEqual(["", "", "", ""]);
     expect(html).not.toContain("원인");
+  });
+
+  it("R161: a part does not say again what the part right above it says", () => {
+    const of = (o: Partial<Lines>, before: CodeSnippetResponse, fileState: CodeViewProps["fileState"] = "changed") => textOf(draw({ snippet: snippet({ from: 13, lines: ["next"], ...o }), before, fileState }));
+    const now: Partial<Lines> = { content: "current" };
+    expect(of({}, snippet())).toBe("13 next");
+    expect(of(now, snippet(now))).toBe("13 next");
+    expect(of({ cutLines: true }, snippet({ cutLines: true }))).toBe("13 next");
+    // Another kind, or the first one with the note, says it.
+    expect(of(now, snippet())).toBe(`${CURRENT} 13 next`);
+    expect(of({}, snippet(now))).toBe(`${ANALYZED} 13 next`);
+    expect(of(now, snippet(), "same")).toBe(`${CURRENT} 13 next`);
+    expect(of({ cutLines: true }, snippet())).toBe(`13 next ${LONG}`);
+    expect(of({ cutLines: true }, { repoKey: "api", path: "src/a.ts", content: "unavailable", reason: "missing" })).toBe(`${ANALYZED} 13 next ${LONG}`);
   });
 
   it("R161: cut lines are told", () => {
@@ -91,6 +106,15 @@ describe("R161: code block", () => {
     expect(html).toMatch(/<button[^>]*aria-label="다시 시도: src\/a\.ts 코드"[^>]*>다시 시도<\/button>/);
   });
 
+  it("R161: without a session it says how to open the screen and has nothing to try again; a cause line that is not there yet is told", () => {
+    const html = block({ read: { status: "no_session", parts: [] } });
+    expect(textOf(html)).toBe(`src/a.ts:10–11 ${NO_SESSION_TEXT}`);
+    expect(html).not.toContain("<button");
+    const more = block({ read: { status: "no_session", parts: [snippet()] }, span: { from: 9, to: 20 }, marks: [{ line: 14, label: "원인" }] });
+    expect(textOf(more)).toContain(`// after ${NO_SESSION_TEXT} 원인 줄(14번 줄)은 지금 보이지 않는 줄에 있음`);
+    expect(more).not.toContain("<button");
+  });
+
   it("R161: a file that is not one of the flow says so and has nothing to try again", () => {
     const html = block({ read: { status: "not_in_flow", parts: [] } });
     expect(textOf(html)).toBe("src/a.ts:10–11 이 흐름의 파일 목록에 없는 파일");
@@ -115,6 +139,13 @@ describe("R161: code block", () => {
     const read = withAnswer([snippet()], { kind: "ok", value: now });
     expect(read).toEqual({ status: "read", parts: [snippet(), now] });
     expect(textOf(block({ read }))).toContain(`// after ${CURRENT} 13 // before`);
+  });
+
+  it("R161: of several parts of one kind only the first has the notes, and the next kind has its own", () => {
+    const parts = [snippet({ cutLines: true }), snippet({ from: 13, cutLines: true }), snippet({ from: 17, content: "current" }), snippet({ from: 21, content: "current" })];
+    const text = textOf(block({ read: { status: "read", parts }, fileState: "changed" }));
+    expect([ANALYZED, LONG, CURRENT].map((note) => text.split(note).length - 1)).toEqual([1, 1, 1]);
+    expect(text).toContain(`${CURRENT} 17 // before`);
   });
 
   it("R161: a cause line that is not read yet is told beside the button that brings it", () => {

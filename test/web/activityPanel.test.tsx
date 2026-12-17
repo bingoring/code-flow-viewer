@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { FlowActivityDetail } from "../../src/shared/api";
+import { NO_TIME } from "../../src/shared/noTime";
 import type { DetailPanelProps } from "../../src/web/flow/DetailPanel";
 import { activity, entry, flowGraph, group, step } from "../helpers/flowGraph";
 import { textOf } from "../helpers/html";
@@ -17,6 +18,12 @@ describe("R159: activity panel", () => {
     expect(textOf(html)).toMatch(new RegExp(`^작업 4번 · 외부 조회 ${LONG} 시각 7월 \\d일 \\d\\d:\\d\\d 도구 mcp__errors__search 행위자 본 세션 결과 성공 입력 미리보기 `));
     expect(html).toContain('<time dateTime="2026-07-03T05:02:00.000Z">');
     expect(html).toContain("{&quot;query&quot;:&quot;&lt;b&gt;pay&lt;/b&gt;&quot;}");
+  });
+
+  it("R159: an activity without a time in the session's records says so in the place of the time", () => {
+    const html = draw(came({ at: NO_TIME }));
+    expect(textOf(html)).toContain("시각 세션 기록에 시각이 없음 도구 mcp__errors__search");
+    expect(html).not.toContain("<time");
   });
 
   it("R159: an activity of a subagent names its type", () => {

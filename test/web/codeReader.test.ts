@@ -20,9 +20,10 @@ describe("R161: reading in parts", () => {
     expect(nextRange({ from: 9, to: 1000 }, [part(9, 4), part(13, 4)])).toEqual({ from: 17, to: 416 });
   });
 
-  it("R161: a failure keeps what is there", () => {
+  it("R161: a failure keeps what is there, and without a session it is no failure to try again", () => {
     expect(withAnswer([], { kind: "error" })).toEqual({ status: "failed", parts: [] });
-    expect(withAnswer([part(9, 4)], { kind: "no_session" })).toEqual({ status: "failed", parts: [part(9, 4)] });
+    expect(withAnswer([part(9, 4)], { kind: "error" })).toEqual({ status: "failed", parts: [part(9, 4)] });
+    expect(withAnswer([part(9, 4)], { kind: "no_session" })).toEqual({ status: "no_session", parts: [part(9, 4)] });
     expect(withAnswer([], { kind: "not_found" })).toEqual({ status: "not_in_flow", parts: [] });
   });
 
@@ -85,7 +86,7 @@ describe("R161: openCode", () => {
     reader.readNext();
     await asked[1]!.answer(ok(part(1, 400)));
     reader.readNext();
-    await asked[2]!.answer({ kind: "no_session" });
+    await asked[2]!.answer({ kind: "error" });
     reader.readNext();
     expect(asked.map(({ from }) => from)).toEqual([1, 1, 401, 401]);
     expect(seen).toEqual(["reading", "failed", "reading", "read 1", "reading 1", "failed 1", "reading 1"]);

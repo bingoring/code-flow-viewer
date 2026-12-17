@@ -1,6 +1,7 @@
 // One activity of the session (2-5 R159).
 import type { FlowActivityDetail } from "../../shared/api";
 import { ACTIVITY_KIND_LABELS } from "../../shared/labels";
+import { NO_TIME } from "../../shared/noTime";
 import { CardName, PanelHead, Section, SessionProblem, type PanelProps } from "./PanelParts";
 import { stepOfActivity } from "./panelRows";
 import { activityWords } from "./StepCard";
@@ -40,7 +41,7 @@ export function ActivityPanel({ model, sessionView, onRetrySessionView, onSelect
         <>
           <dl className="panel-facts">
             <dt>시각</dt>
-            <dd><time dateTime={detail.at}>{timeText(detail.at)}</time></dd>
+            <dd>{detail.at === NO_TIME ? "세션 기록에 시각이 없음" : <time dateTime={detail.at}>{timeText(detail.at)}</time>}</dd>
             <dt>도구</dt>
             <dd>{detail.toolName}</dd>
             <dt>행위자</dt>

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { FlowActivityDetail, FlowGraph, SessionViewResponse } from "../../src/shared/api";
+import { NO_TIME } from "../../src/shared/noTime";
 import type { Selection } from "../../src/web/flow/FlowScreen";
 import { buildFlowModel } from "../../src/web/flow/model";
 import { selectionOf, timeLabels, Timeline, type TimelineProps } from "../../src/web/flow/Timeline";
@@ -158,6 +159,13 @@ describe("R152: times", () => {
     expect(labels(at, "Asia/Seoul")).toEqual([[1, "14:02"], [2, "14:06"]]);
     expect(labels(at, "UTC")).toEqual([[1, "05:02"], [2, "05:06"]]);
     expect(labels([detail(1, { at: "2026-07-03T00:00:00.000Z" })], "UTC")).toEqual([[1, "00:00"]]);
+  });
+
+  it("R152: an activity without a time in the session's records has none, and the next one does not count as another day", () => {
+    const at = [detail(1, { at: NO_TIME }), detail(2, { at: "2026-07-03T05:02:00.000Z" }), detail(3, { at: NO_TIME }), detail(4, { at: "2026-07-03T05:06:00.000Z" })];
+    expect(labels(at, "UTC")).toEqual([[2, "05:02"], [4, "05:06"]]);
+    const flow = flowGraph({ steps: [step(1)], entries: [entry(1, "main")], activities: [activity(12, 1)] });
+    expect(textOf(keyedButton(draw(flow, { sessionView: came([detail(12, { at: NO_TIME })]) }), "activity:12").content)).toBe("1 activity 12 읽기 · f1");
   });
 
   it("R152: the date stands where the day changes in that zone", () => {

@@ -11,7 +11,8 @@ export interface Range {
 }
 
 export interface SnippetRead {
-  status: "reading" | "read" | "failed" | "not_in_flow";
+  /** no_session: the server was started again, so asking once more cannot help (R130). */
+  status: "reading" | "read" | "failed" | "no_session" | "not_in_flow";
   /** The answers so far, one below the other. */
   parts: CodeSnippetResponse[];
 }
@@ -44,6 +45,7 @@ export function linesToCome(span: Range, parts: CodeSnippetResponse[], lines: nu
 
 export function withAnswer(parts: CodeSnippetResponse[], answer: JsonOutcome<CodeSnippetResponse>): SnippetRead {
   if (answer.kind === "ok") return { status: "read", parts: [...parts, answer.value] };
+  if (answer.kind === "no_session") return { status: "no_session", parts };
   // The flow itself is on the screen, so what was not found is the file (R136).
   return { status: answer.kind === "not_found" ? "not_in_flow" : "failed", parts };
 }
