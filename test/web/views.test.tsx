@@ -1,16 +1,16 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { FlowGraph, FlowListItem, SessionViewResponse } from "../../src/shared/api";
+import type { AnalysisRunDetail, FlowGraph, FlowListItem, SessionViewResponse } from "../../src/shared/api";
 import { NO_EXTRAS, type FlowExtras } from "../../src/web/flow/data";
 import { FlowScreenView, SkipButton, type State } from "../../src/web/flow/FlowScreen";
 import { UnknownPage } from "../../src/web/App";
 import { entry, flowGraph, shopGraph, step } from "../helpers/flowGraph";
 import { textOf } from "../helpers/html";
 
-const view = (state: State, extras: FlowExtras = NO_EXTRAS) => renderToStaticMarkup(<FlowScreenView state={state} extras={extras} onRetry={() => {}} onRetrySessionView={() => {}} />);
+const view = (state: State, extras: FlowExtras = NO_EXTRAS) => renderToStaticMarkup(<FlowScreenView state={state} extras={extras} onRetry={() => {}} onRetryPart={() => {}} />);
 const never = new Promise<never>(() => {});
 const loaded = (flow: FlowGraph): State => ({
-  kind: "ok", graph: { flow, verdicts: { scope: "main", stepVerdicts: {}, confirmedSteps: 0, countedSteps: 0 } }, run: null, codeStatus: never, sessionView: never, latest: never,
+  kind: "ok", graph: { flow, verdicts: { scope: "main", stepVerdicts: {}, confirmedSteps: 0, countedSteps: 0 } }, run: { kind: "error" }, codeStatus: never, sessionView: never, latest: never,
 });
 
 describe("R130: FlowScreen reading states", () => {
@@ -48,11 +48,21 @@ describe("R130: FlowScreen with a flow", () => {
     expect(before).not.toMatch(/<time/);
     expect(before).not.toContain(FAILED);
     const activities: SessionViewResponse["activities"] = [{ seq: 2, at: "2026-07-03T05:02:00.000Z", actor: { kind: "main" }, toolName: "Read", inputPreview: "", result: "ok" }];
-    const after = view(loaded(shopGraph()), { codeStatus: { kind: "error" }, sessionView: { kind: "ok", value: { activities, edits: [], unmappedEdits: 2, otherActivities: 3 } }, latest: null });
+    const after = view(loaded(shopGraph()), { ...NO_EXTRAS, codeStatus: { kind: "error" }, sessionView: { kind: "ok", value: { activities, edits: [], unmappedEdits: 2, otherActivities: 3 } } });
     expect(after).toContain(FAILED);
     expect(after).toContain('<time dateTime="2026-07-03T05:02:00.000Z">');
     expect(after).toContain("이 흐름과 이어지지 않은 작업 3개");
     expect(after).toContain("이 분석에 쓰지 않은 폴더의 수정 2개는 보이지 않음");
+  });
+
+  it("R130: the run counts as it was read last, not as it came with the flow", () => {
+    const NO_RUN = "실행 정보를 불러오지 못함";
+    const run = { id: "run", warnings: ["a warning"], codeState: null } as unknown as AnalysisRunDetail;
+    expect(view(loaded(shopGraph()), { ...NO_EXTRAS, run: { kind: "error" } })).toContain(NO_RUN);
+    expect(view(loaded(shopGraph()))).not.toContain(NO_RUN);
+    const read = view(loaded(shopGraph()), { ...NO_EXTRAS, run: { kind: "ok", value: { analysis: run } } });
+    expect(read).toContain("<li>a warning</li>");
+    expect(read).not.toContain(NO_RUN);
   });
 
   it("R132: the latest flows of the session reach the header of a superseded flow", () => {

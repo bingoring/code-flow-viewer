@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { getJson } from "../../src/web/api";
-import { loadFlow, loadLatestFlows, loadRecentFlows, openFlow, snippetReader, type FlowExtras, type FlowLoad } from "../../src/web/flow/data";
+import { loadFlow, loadLatestFlows, loadRecentFlows, openFlow, snippetReader, type FlowExtras, type FlowLoad, type FlowPart } from "../../src/web/flow/data";
 import type { AnalysisRunSummary, FlowListItem } from "../../src/shared/api";
 import { shopGraph } from "../helpers/flowGraph";
 
@@ -34,7 +34,7 @@ describe("R130: loadFlow", () => {
     const r = await loadFlow(get, 5);
     expect(r.kind).toBe("ok");
     if (r.kind !== "ok") return;
-    expect(r.run?.id).toBe("run-a");
+    expect(r.run).toEqual(ok(detail));
     expect((await r.codeStatus).kind).toBe("ok");
     expect((await r.sessionView).kind).toBe("ok");
     expect(paths[0]).toBe("/api/flows/5");
@@ -54,10 +54,10 @@ describe("R130: loadFlow", () => {
     expect((await loadFlow((async () => ({ kind: "error" })) as Get, 5)).kind).toBe("error");
   });
 
-  it("R130: a failing run request keeps the flow, with no run", async () => {
+  it("R130: a failing run request keeps the flow, with the failure", async () => {
     const { get } = fake({ "/api/flows/5": ok(graph()), "/api/analyses/run-a": { kind: "error" } });
     const r = await loadFlow(get, 5);
-    expect(r.kind === "ok" && r.run).toBeNull();
+    expect(r.kind === "ok" && r.run).toEqual({ kind: "error" });
   });
 
   it("R130: failing code-status and session-view do not fail the flow", async () => {
@@ -116,14 +116,19 @@ describe("R130: loadFlow", () => {
 });
 
 describe("R130: openFlow", () => {
-  /** Opens flow 5 with a `get` whose answers are released by hand, and records what it hands on. */
-  function opened(status: "latest" | "superseded" = "latest") {
+  const RUN = "/api/analyses/run-a";
+  const CODE_STATUS = "/api/flows/5/code-status";
+  const VIEW = "/api/flows/5/session-view";
+  const LATEST = "/api/workspaces/3/sessions/S1/flows";
+
+  /** Opens flow 5 with a `get` whose answers are released by hand, but for the flow and the first one for its run, and records what it hands on. */
+  function opened({ status = "latest", run = ok(detail) }: { status?: "latest" | "superseded"; run?: Outcome } = {}) {
     const asked: string[] = [];
     const answers = new Map<string, ((o: Outcome) => void)[]>();
     const get = ((path: string, signal?: AbortSignal) => {
       asked.push(path);
       if (path === "/api/flows/5") return Promise.resolve(ok(graph(status)));
-      if (path === "/api/analyses/run-a") return Promise.resolve(ok(detail));
+      if (path === RUN && asked.filter((p) => p === RUN).length === 1) return Promise.resolve(run);
       // Like getJson: an aborted request is an "error".
       return new Promise<Outcome>((resolve) => {
         answers.set(path, [...(answers.get(path) ?? []), resolve]);
@@ -132,35 +137,46 @@ describe("R130: openFlow", () => {
     }) as Get;
     const loads: FlowLoad[] = [];
     let extras: Partial<FlowExtras> = {};
-    const reader = openFlow(get, 5, { onLoad: (r) => loads.push(r), onExtras: (e) => (extras = { ...extras, ...e }) });
+    /** What had come when the screen draws the flow: React draws once for all that is handed on in one step. */
+    let drawnWith: Partial<FlowExtras> | null = null;
+    const onLoad = (r: FlowLoad): void => {
+      loads.push(r);
+      queueMicrotask(() => (drawnWith = extras));
+    };
+    const reader = openFlow(get, 5, { onLoad, onExtras: (e) => (extras = { ...extras, ...e }) });
     const settle = () => new Promise((r) => setTimeout(r, 0));
-    /** Answers the newest request for the path, or the nth. */
+    /** Answers the newest request for the path, or the nth of those that wait for it. */
     const answer = async (path: string, o: Outcome, nth = -1) => {
       answers.get(path)!.at(nth)!(o);
       await settle();
     };
-    return { reader, asked, loads, extras: () => extras, answer, settle };
+    return { reader, asked, loads, extras: () => extras, drawnWith: () => drawnWith, answer, settle };
   }
-  const VIEW = "/api/flows/5/session-view";
 
   it("R130: hands on the flow first and the rest as it comes", async () => {
-    const o = opened("superseded");
+    const o = opened({ status: "superseded" });
     await o.settle();
     expect(o.loads.map((l) => l.kind)).toEqual(["ok"]);
-    expect(o.extras()).toEqual({});
-    await o.answer("/api/flows/5/code-status", { kind: "error" });
-    expect(o.extras()).toEqual({ codeStatus: { kind: "error" } });
+    expect(o.extras()).toEqual({ run: ok(detail) });
+    await o.answer(CODE_STATUS, { kind: "error" });
+    expect(o.extras()).toEqual({ run: ok(detail), codeStatus: { kind: "error" } });
     await o.answer(VIEW, ok("view"));
-    await o.answer("/api/workspaces/3/sessions/S1/flows", ok({ flows: [] }));
-    expect(o.extras()).toEqual({ codeStatus: { kind: "error" }, sessionView: ok("view"), latest: [] });
+    await o.answer(LATEST, ok({ flows: [] }));
+    expect(o.extras()).toEqual({ run: ok(detail), codeStatus: { kind: "error" }, sessionView: ok("view"), latest: [] });
+  });
+
+  it("R130: the run is there when the flow is drawn first, so that no lane changes its name", async () => {
+    const o = opened();
+    await o.settle();
+    expect(o.drawnWith()).toEqual({ run: ok(detail) });
   });
 
   it("R130: once closed it hands on nothing more: an aborted request would look like a failure", async () => {
-    const o = opened("superseded");
+    const o = opened({ status: "superseded" });
     await o.settle();
     o.reader.close();
     await o.settle();
-    expect(o.extras()).toEqual({});
+    expect(o.extras()).toEqual({ run: ok(detail) });
   });
 
   it("R130: closed before the flow came, it does not hand on the flow", async () => {
@@ -168,57 +184,97 @@ describe("R130: openFlow", () => {
     o.reader.close();
     await o.settle();
     expect(o.loads).toEqual([]);
+    expect(o.extras()).toEqual({});
   });
 
-  it("R130: the session view can be read again alone, and is not known while it is", async () => {
+  describe.each([
+    ["run", RUN, ok(detail)],
+    ["codeStatus", CODE_STATUS, ok({ comparedWithDefault: true, files: [] })],
+    ["sessionView", VIEW, ok("view")],
+  ] as [FlowPart, string, Outcome][])("R130: reading the %s again", (part, path, good) => {
+    /** A flow whose part could not be read. */
+    const failed = async (o: Parameters<typeof opened>[0] = {}) => {
+      const flow = opened({ run: part === "run" ? { kind: "error" } : ok(detail), ...o });
+      await flow.settle();
+      if (part !== "run") await flow.answer(path, { kind: "error" });
+      return flow;
+    };
+
+    it("R130: only that request is sent again, and the part is not known while it is", async () => {
+      const o = await failed();
+      expect(o.extras()[part]).toEqual({ kind: "error" });
+      const before = o.asked.length;
+      o.reader.retry(part);
+      expect(o.asked.slice(before)).toEqual([path]);
+      expect(o.extras()[part]).toBeNull();
+      await o.answer(path, good);
+      expect(o.extras()[part]).toEqual(good);
+      expect(o.asked).toHaveLength(before + 1);
+      expect(o.loads).toHaveLength(1);
+    });
+
+    it("R130: it can fail again", async () => {
+      const o = await failed();
+      o.reader.retry(part);
+      await o.answer(path, { kind: "error" });
+      expect(o.extras()[part]).toEqual({ kind: "error" });
+    });
+
+    it("R130: of several reads only the newest counts, whichever answers first", async () => {
+      const late = await failed();
+      late.reader.retry(part);
+      late.reader.retry(part);
+      await late.answer(path, good);
+      await late.answer(path, { kind: "error" }, -2);
+      expect(late.extras()[part]).toEqual(good);
+
+      const early = await failed();
+      early.reader.retry(part);
+      early.reader.retry(part);
+      await early.answer(path, { kind: "error" }, -2);
+      expect(early.extras()[part]).toBeNull();
+    });
+
+    it("R130: once closed it neither reads again nor forgets what it had", async () => {
+      const o = await failed();
+      o.reader.close();
+      const before = o.asked.length;
+      o.reader.retry(part);
+      await o.settle();
+      expect(o.extras()[part]).toEqual({ kind: "error" });
+      expect(o.asked).toHaveLength(before);
+    });
+
+    it("R130: closing drops what is being read again too", async () => {
+      const o = await failed();
+      o.reader.retry(part);
+      o.reader.close();
+      await o.settle();
+      expect(o.extras()[part]).toBeNull();
+    });
+  });
+
+  it("R130: before the flow has come there is nothing to read again", async () => {
     const o = opened();
+    for (const part of ["run", "codeStatus", "sessionView"] as const) o.reader.retry(part);
+    expect(o.asked).toEqual(["/api/flows/5"]);
+    expect(o.extras()).toEqual({});
     await o.settle();
-    await o.answer(VIEW, { kind: "error" });
-    expect(o.extras().sessionView).toEqual({ kind: "error" });
-    const before = o.asked.length;
-    o.reader.retrySessionView();
-    expect(o.asked.slice(before)).toEqual([VIEW]);
-    expect(o.extras().sessionView).toBeNull();
-    await o.answer(VIEW, ok("view"));
-    expect(o.extras().sessionView).toEqual(ok("view"));
-    expect(o.loads).toHaveLength(1);
+    expect(o.extras()).toEqual({ run: ok(detail), latest: null });
   });
 
-  it("R130: of two reads of the session view only the newest counts, whichever answers first", async () => {
-    const late = opened();
-    await late.settle();
-    late.reader.retrySessionView();
-    await late.answer(VIEW, ok("view"));
-    await late.answer(VIEW, { kind: "error" }, 0);
-    expect(late.extras().sessionView).toEqual(ok("view"));
-
-    const early = opened();
-    await early.settle();
-    early.reader.retrySessionView();
-    await early.answer(VIEW, { kind: "error" }, 0);
-    expect(early.extras().sessionView).toBeNull();
-  });
-
-  it("R130: once closed it neither reads the session view again nor forgets the one it had", async () => {
-    const o = opened();
+  it("R132: a run that is read at last brings the latest flows of a superseded flow, once and for the newest read", async () => {
+    const o = opened({ status: "superseded", run: { kind: "error" } });
     await o.settle();
-    await o.answer(VIEW, ok("view"));
-    o.reader.close();
-    const before = o.asked.length;
-    o.reader.retrySessionView();
-    await o.settle();
-    expect(o.extras().sessionView).toEqual(ok("view"));
-    expect(o.asked).toHaveLength(before);
-  });
-
-  it("R130: closing drops the session view that is being read again too", async () => {
-    const o = opened();
-    await o.settle();
-    await o.answer(VIEW, { kind: "error" });
-    o.reader.retrySessionView();
-    o.reader.close();
-    await o.settle();
-    expect(o.extras().sessionView).toBeNull();
+    expect(o.asked).not.toContain(LATEST);
+    o.reader.retry("run");
+    o.reader.retry("run");
+    await o.answer(RUN, ok(detail), -2);
+    expect(o.asked).not.toContain(LATEST);
+    await o.answer(RUN, ok(detail));
+    expect(o.asked.filter((p) => p === LATEST)).toHaveLength(1);
+    await o.answer(LATEST, ok({ flows: [{ id: 9, status: "latest" }] }));
+    expect(o.extras().latest).toEqual([{ id: 9, status: "latest" }]);
   });
 });
 

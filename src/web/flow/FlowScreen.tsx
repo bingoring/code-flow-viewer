@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type Ref, type RefObject } from "react";
 import type { FlowGraph } from "../../shared/api";
 import { getJson } from "../api";
-import { NO_EXTRAS, openFlow, snippetReader, type FlowExtras, type FlowLoad, type FlowReader } from "./data";
+import { NO_EXTRAS, openFlow, snippetReader, type FlowExtras, type FlowLoad, type FlowPart, type FlowReader } from "./data";
 import { DetailPanel } from "./DetailPanel";
 import { FlowCanvas } from "./FlowCanvas";
 import { FlowHeader } from "./FlowHeader";
@@ -20,7 +20,7 @@ export type Selection =
 
 const BASE_TITLE = "code-flow-viewer";
 
-/** Reads one flow and what comes after it (R130). `retrySessionView` reads the session view alone again. */
+/** Reads one flow and what comes after it (R130). `retry` reads all of it again, `retryPart` one part alone. */
 function useFlow(flowId: number) {
   const [state, setState] = useState<State>({ kind: "loading" });
   const [extras, setExtras] = useState<FlowExtras>(NO_EXTRAS);
@@ -36,13 +36,13 @@ function useFlow(flowId: number) {
   }, [flowId, attempt]);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  const retrySessionView = useCallback(() => reader.current?.retrySessionView(), []);
-  return { state, extras, retry, retrySessionView };
+  const retryPart = useCallback((part: FlowPart) => reader.current?.retry(part), []);
+  return { state, extras, retry, retryPart };
 }
 
 /** R129, R130: reads one flow and shows its header, diagram and timeline, and a panel for what is selected. */
 export function FlowScreen({ flowId }: { flowId: number }) {
-  const { state, extras, retry, retrySessionView } = useFlow(flowId);
+  const { state, extras, retry, retryPart } = useFlow(flowId);
   const heading = useRef<HTMLHeadingElement>(null);
   const main = useRef<HTMLElement>(null);
 
@@ -62,20 +62,20 @@ export function FlowScreen({ flowId }: { flowId: number }) {
     retry();
   }, [retry]);
 
-  return <FlowScreenView state={state} extras={extras} onRetry={onRetry} onRetrySessionView={retrySessionView} mainRef={main} headingRef={heading} />;
+  return <FlowScreenView state={state} extras={extras} onRetry={onRetry} onRetryPart={retryPart} mainRef={main} headingRef={heading} />;
 }
 
 export interface FlowScreenViewProps {
   state: State;
   extras: FlowExtras;
   onRetry: () => void;
-  /** Reads the session view alone again (R130). */
-  onRetrySessionView: () => void;
+  /** Reads a part alone again (R130). */
+  onRetryPart: (part: FlowPart) => void;
   mainRef?: Ref<HTMLElement>;
   headingRef?: RefObject<HTMLHeadingElement | null>;
 }
 
-export function FlowScreenView({ state, extras, onRetry, onRetrySessionView, mainRef, headingRef }: FlowScreenViewProps) {
+export function FlowScreenView({ state, extras, onRetry, onRetryPart, mainRef, headingRef }: FlowScreenViewProps) {
   return (
     <main className={state.kind === "ok" ? "flow-screen" : "page"} ref={mainRef} tabIndex={-1}>
       {state.kind === "loading" && <p role="status">흐름을 불러오는 중입니다.</p>}
@@ -92,7 +92,7 @@ export function FlowScreenView({ state, extras, onRetry, onRetrySessionView, mai
           <button type="button" onClick={onRetry}>다시 시도</button>
         </>
       )}
-      {state.kind === "ok" && <LoadedFlow load={state} extras={extras} onRetrySessionView={onRetrySessionView} headingRef={headingRef} />}
+      {state.kind === "ok" && <LoadedFlow load={state} extras={extras} onRetryPart={onRetryPart} headingRef={headingRef} />}
     </main>
   );
 }
@@ -134,10 +134,10 @@ export function SkipButton() {
 }
 
 /** A flow on the screen, with what is selected, opened and shown in it. */
-function LoadedFlow({ load: { graph, run }, extras, onRetrySessionView, headingRef }: { load: Extract<FlowLoad, { kind: "ok" }> } & Pick<FlowScreenViewProps, "extras" | "onRetrySessionView" | "headingRef">) {
-  const { flow } = graph;
+function LoadedFlow({ load: { graph: { flow } }, extras, onRetryPart, headingRef }: { load: Extract<FlowLoad, { kind: "ok" }> } & Pick<FlowScreenViewProps, "extras" | "onRetryPart" | "headingRef">) {
   // R130: the cards are drawn without the chips of changed code first and get them when the answer comes.
   const codeStatus = extras.codeStatus?.kind === "ok" ? extras.codeStatus.value : null;
+  const run = extras.run?.kind === "ok" ? extras.run.value.analysis : null;
   const repoName = useMemo(() => repoNameOf(run), [run]);
   const model = useMemo(() => buildFlowModel(flow, codeStatus), [flow, codeStatus]);
 
@@ -167,18 +167,20 @@ function LoadedFlow({ load: { graph, run }, extras, onRetrySessionView, headingR
   }, [model, openGroups, showOther, showDetached]);
 
   const readSnippet = useMemo(() => snippetReader(getJson, flow.id), [flow.id]);
+  const retrySessionView = (): void => onRetryPart("sessionView");
 
   return (
     <div className="flow-grid">
       <FlowHeader
         flow={flow}
-        run={run}
+        run={extras.run}
         model={model}
         codeStatus={extras.codeStatus}
         latestFlows={extras.latest}
         showOther={showOther}
         showDetached={showDetached}
         onShow={showScope}
+        onRetry={onRetryPart}
         legendOpen={legendOpen}
         onLegendOpen={setLegendOpen}
         headingRef={headingRef}
@@ -209,7 +211,7 @@ function LoadedFlow({ load: { graph, run }, extras, onRetrySessionView, headingR
           repoName={repoName}
           codeStatus={extras.codeStatus}
           sessionView={extras.sessionView}
-          onRetrySessionView={onRetrySessionView}
+          onRetrySessionView={retrySessionView}
           readSnippet={readSnippet}
           onSelect={select}
           onClose={close}
@@ -220,7 +222,7 @@ function LoadedFlow({ load: { graph, run }, extras, onRetrySessionView, headingR
         flow={flow}
         items={model.timeline}
         sessionView={extras.sessionView}
-        onRetrySessionView={onRetrySessionView}
+        onRetrySessionView={retrySessionView}
         selection={selection}
         onSelect={select}
       />

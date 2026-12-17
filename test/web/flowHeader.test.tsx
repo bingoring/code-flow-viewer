@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
-import type { ReactElement } from "react";
+import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AnalysisRunDetail, CodeStatusResponse, FlowGraph, FlowListItem } from "../../src/shared/api";
 import { FlowHeader, type FlowHeaderProps } from "../../src/web/flow/FlowHeader";
+import type { RetryButtonProps } from "../../src/web/flow/RetryButton";
 import { Wire } from "../../src/web/flow/FlowEdge";
 import { Legend, LegendContent } from "../../src/web/flow/Legend";
 import { buildFlowModel } from "../../src/web/flow/model";
@@ -12,15 +13,20 @@ import { child, entry, flowGraph, group, link, shopGraph, step } from "../helper
 import { textOf } from "../helpers/html";
 
 const NONE = () => {};
-const run = (o: Partial<AnalysisRunDetail> = {}) => ({ id: "run", warnings: [], ...o }) as unknown as AnalysisRunDetail;
+const run = (o: Partial<AnalysisRunDetail> = {}): FlowHeaderProps["run"] => ({ kind: "ok", value: { analysis: { id: "run", warnings: [], ...o } as unknown as AnalysisRunDetail } });
+const FAILED = { kind: "error" } as const;
 const status = (o: Partial<CodeStatusResponse> = {}): FlowHeaderProps["codeStatus"] => ({ kind: "ok", value: { comparedWithDefault: false, files: [], ...o } });
-const draw = (flow: FlowGraph, o: Partial<FlowHeaderProps> = {}): string =>
-  renderToStaticMarkup(
-    <FlowHeader
-      flow={flow} model={buildFlowModel(flow, null)} run={run()} codeStatus={null} latestFlows={null}
-      showOther={false} showDetached={false} onShow={NONE} legendOpen={false} onLegendOpen={NONE} {...o}
-    />,
-  );
+const propsOf = (flow: FlowGraph, o: Partial<FlowHeaderProps> = {}): FlowHeaderProps => ({
+  flow, model: buildFlowModel(flow, null), run: run(), codeStatus: null, latestFlows: null,
+  showOther: false, showDetached: false, onShow: NONE, onRetry: NONE, legendOpen: false, onLegendOpen: NONE, ...o,
+});
+const draw = (flow: FlowGraph, o: Partial<FlowHeaderProps> = {}): string => renderToStaticMarkup(<FlowHeader {...propsOf(flow, o)} />);
+/** The props of the elements in a tree that have the given one, in order. */
+function withProp<P>(node: ReactNode, name: keyof P & string): P[] {
+  if (Array.isArray(node)) return node.flatMap((n: ReactNode) => withProp<P>(n, name));
+  if (!isValidElement<{ children?: ReactNode }>(node)) return [];
+  return [...(name in node.props ? [node.props as P] : []), ...withProp<P>(node.props.children, name)];
+}
 /** The text and the pressed state of every toggle. */
 const toggles = (html: string): [string, string][] => [...html.matchAll(/<button[^>]*aria-pressed="(\w+)"[^>]*>(.*?)<\/button>/g)].map((m) => [textOf(m[2]!), m[1]!]);
 
@@ -96,13 +102,13 @@ describe("R153: warnings and the band", () => {
 
   it("R153: no warnings, nothing to unfold", () => {
     expect(draw(shopGraph())).not.toContain("<details");
-    expect(draw(shopGraph(), { run: null })).not.toContain("<details");
+    for (const none of [null, FAILED]) expect(draw(shopGraph(), { run: none })).not.toContain("<details");
   });
 
   it("R153: a flow analyzed from the present code always says so, with and without warnings", () => {
     const flow: FlowGraph = { ...shopGraph(), codeBasis: "current_fallback" };
     expect(textOf(draw(flow))).toContain(BAND);
-    expect(textOf(draw(flow, { run: null }))).toContain(BAND);
+    expect(textOf(draw(flow, { run: FAILED }))).toContain(BAND);
     const both = draw(flow, { run: run({ warnings: WARNINGS }) });
     expect(textOf(both)).toContain(BAND);
     expect(both).toContain("분석 경고 2개</summary>");
@@ -137,7 +143,10 @@ describe("R132: superseded flow", () => {
 
 describe("R130, R151: what is known about the code and the run", () => {
   const COMPARED = "기본 사본과 비교함";
-  const FAILED = "코드가 바뀌었는지 확인하지 못함";
+  const NO_CODE_STATUS = "코드가 바뀌었는지 확인하지 못함";
+  const NO_RUN = "실행 정보를 불러오지 못함";
+  /** The names of the buttons that read something again. */
+  const retries = (html: string): string[] => [...html.matchAll(/<button[^>]*aria-label="([^"]*)"[^>]*>다시 시도<\/button>/g)].map((m) => m[1]!);
 
   it("R151: says when the code was compared with the default copy", () => {
     expect(textOf(draw(shopGraph(), { codeStatus: status({ comparedWithDefault: true }) }))).toContain(COMPARED);
@@ -145,19 +154,44 @@ describe("R130, R151: what is known about the code and the run", () => {
   });
 
   it("R130: a code status that could not be read says so, whatever the reason", () => {
-    for (const kind of ["error", "no_session", "not_found"] as const) expect(textOf(draw(shopGraph(), { codeStatus: { kind } }))).toContain(FAILED);
+    for (const kind of ["error", "no_session", "not_found"] as const) expect(textOf(draw(shopGraph(), { codeStatus: { kind } }))).toContain(NO_CODE_STATUS);
   });
 
   it("R130: before the code status comes nothing is claimed, and its place is a status that can announce it", () => {
     const html = draw(shopGraph());
     expect(textOf(html)).not.toContain(COMPARED);
-    expect(textOf(html)).not.toContain(FAILED);
+    expect(textOf(html)).not.toContain(NO_CODE_STATUS);
     expect(html).toMatch(/<span[^>]*role="status"[^>]*><\/span>/);
   });
 
-  it("R130: a run that could not be read says so", () => {
-    expect(textOf(draw(shopGraph(), { run: null }))).toContain("실행 정보를 불러오지 못함");
-    expect(textOf(draw(shopGraph()))).not.toContain("실행 정보를 불러오지 못함");
+  it("R130: a run that could not be read says so, whatever the reason, but not while it is read again", () => {
+    for (const kind of ["error", "no_session", "not_found"] as const) expect(textOf(draw(shopGraph(), { run: { kind } }))).toContain(NO_RUN);
+    for (const other of [run(), null]) expect(textOf(draw(shopGraph(), { run: other }))).not.toContain(NO_RUN);
+  });
+
+  it("R130, R165: beside each of the two stands a button, and its name says what it reads again", () => {
+    expect(retries(draw(shopGraph(), { run: FAILED, codeStatus: FAILED }))).toEqual(["다시 시도: 실행 정보", "다시 시도: 코드가 바뀌었는지 확인"]);
+    expect(retries(draw(shopGraph(), { run: FAILED }))).toEqual(["다시 시도: 실행 정보"]);
+    expect(retries(draw(shopGraph(), { codeStatus: FAILED }))).toEqual(["다시 시도: 코드가 바뀌었는지 확인"]);
+    for (const codeStatus of [null, status(), status({ comparedWithDefault: true })]) expect(retries(draw(shopGraph(), { run: null, codeStatus }))).toEqual([]);
+    expect(textOf(draw(shopGraph(), { run: FAILED, codeStatus: FAILED }))).toContain(`${NO_RUN} 다시 시도 ${NO_CODE_STATUS} 다시 시도`);
+  });
+
+  it("R130: both texts are announced when they come again, the buttons are no part of them", () => {
+    const html = draw(shopGraph(), { run: FAILED, codeStatus: FAILED });
+    expect([...html.matchAll(/role="status"[^>]*>(.*?)<\/span>/g)].map((m) => m[1])).toEqual([NO_RUN, NO_CODE_STATUS]);
+    expect(draw(shopGraph()).match(/role="status"[^>]*><\/span>/g)).toHaveLength(2);
+  });
+
+  it("R130: each button reads its own part again, after the focus has gone to the title, as the button disappears", () => {
+    const done: string[] = [];
+    const headingRef = { current: { focus: () => done.push("title") } as unknown as HTMLHeadingElement };
+    const tree = FlowHeader(propsOf(shopGraph(), { run: FAILED, codeStatus: FAILED, headingRef, onRetry: (part) => done.push(part) }));
+    for (const { what, onRetry } of withProp<RetryButtonProps>(tree, "what")) {
+      done.push(what);
+      onRetry();
+    }
+    expect(done).toEqual(["실행 정보", "title", "run", "코드가 바뀌었는지 확인", "title", "codeStatus"]);
   });
 });
 

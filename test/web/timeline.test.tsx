@@ -130,7 +130,7 @@ describe("R130: a session view that could not be read", () => {
     for (const kind of ["error", "no_session", "not_found"] as const) {
       const html = draw(flow, { sessionView: { kind } });
       expect(textOf(html)).toMatch(new RegExp(`^세션이 한 일 ${SENTENCE} 다시 시도 `));
-      expect(html).toMatch(/<button type="button"[^>]*>다시 시도<\/button>/);
+      expect(html).toMatch(/<button type="button"[^>]*aria-label="다시 시도: 세션 기록"[^>]*>다시 시도<\/button>/);
       expect(html).not.toMatch(/<time|실패</);
     }
   });

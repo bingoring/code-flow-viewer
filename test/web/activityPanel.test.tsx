@@ -53,6 +53,7 @@ describe("R159: activity panel", () => {
     const html = draw({ kind: "error" });
     expect(textOf(html)).toBe(`작업 4번 · 외부 조회 ${LONG} 세션 기록을 불러오지 못했습니다. 다시 시도`);
     expect(buttons(html)).toEqual(["", "다시 시도"]);
+    expect(html).toContain('aria-label="다시 시도: 세션 기록"');
     expect(buttons(draw({ kind: "error" }, 12))).toEqual(["", "f1", "다시 시도"]);
   });
 });

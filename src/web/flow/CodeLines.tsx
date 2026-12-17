@@ -11,11 +11,11 @@ export function CodeLines({ name, last, linesRef, children }: { name: string; la
   );
 }
 
-/** A button for lines that are not shown, with the sentence about cause lines among them (R160, R161). */
-export function MoreLines({ label, missing, onShow }: { label: string; missing?: string | null; onShow: () => void }) {
+/** A button for lines that are not shown, with the sentence about cause lines among them (R160, R161). `name`: where the label does not say which lines. */
+export function MoreLines({ label, name, missing, onShow }: { label: string; name?: string; missing?: string | null; onShow: () => void }) {
   return (
     <div className="more-lines">
-      <button type="button" className="flow-button" onClick={onShow}>{label}</button>
+      <button type="button" className="flow-button" aria-label={name} onClick={onShow}>{label}</button>
       {missing && <p>{missing}</p>}
     </div>
   );

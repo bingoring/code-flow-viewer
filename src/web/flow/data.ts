@@ -1,7 +1,6 @@
 import type {
   AnalysisDetailResponse,
   AnalysisListResponse,
-  AnalysisRunDetail,
   CodeSnippetResponse,
   CodeStatusResponse,
   FlowGraphResponse,
@@ -31,8 +30,8 @@ export type FlowLoad =
   | {
       kind: "ok";
       graph: FlowGraphResponse;
-      /** Null when the run could not be read (W1 step 3). */
-      run: AnalysisRunDetail | null;
+      /** The flow is drawn without it when it could not be read (W1 step 3). */
+      run: JsonOutcome<AnalysisDetailResponse>;
       /**
        * These never reject and never hold the drawing back (R130). After an abort they resolve as "error" (null for
        * latest); openFlow drops those.
@@ -43,37 +42,44 @@ export type FlowLoad =
       latest: Promise<FlowListItem[] | null>;
     };
 
+const readRun = (get: Get, { flow }: FlowGraphResponse, signal?: AbortSignal) => get<AnalysisDetailResponse>(`/api/analyses/${encodeURIComponent(flow.runId)}`, signal);
+const readCodeStatus = (get: Get, flowId: number, signal?: AbortSignal) => get<CodeStatusResponse>(`/api/flows/${flowId}/code-status`, signal);
 const readSessionView = (get: Get, flowId: number, signal?: AbortSignal) => get<SessionViewResponse>(`/api/flows/${flowId}/session-view`, signal);
+
+/** R132: only a superseded flow asks for them, and only its run says where they are. */
+function readLatest(get: Get, { flow }: FlowGraphResponse, run: JsonOutcome<AnalysisDetailResponse>, signal?: AbortSignal): Promise<FlowListItem[] | null> {
+  return flow.status === "superseded" && run.kind === "ok" ? loadLatestFlows(get, run.value.analysis, signal) : Promise.resolve(null);
+}
 
 /** W1 steps 2, 3, 5, 6: the flow first, then its run, with code-status and session-view started beside it. */
 export async function loadFlow(get: Get, flowId: number, signal?: AbortSignal): Promise<FlowLoad> {
   const flow = await get<FlowGraphResponse>(`/api/flows/${flowId}`, signal);
   if (flow.kind !== "ok") return { kind: flow.kind };
   const graph = flow.value;
-  const codeStatus = get<CodeStatusResponse>(`/api/flows/${flowId}/code-status`, signal);
+  const codeStatus = readCodeStatus(get, flowId, signal);
   const sessionView = readSessionView(get, flowId, signal);
-  const runResult = await get<AnalysisDetailResponse>(`/api/analyses/${encodeURIComponent(graph.flow.runId)}`, signal);
-  const run = runResult.kind === "ok" ? runResult.value.analysis : null;
-  const latest =
-    graph.flow.status === "superseded" && run !== null
-      ? loadLatestFlows(get, { workspaceId: run.workspaceId, sessionId: run.sessionId }, signal)
-      : Promise.resolve(null);
-  return { kind: "ok", graph, run, codeStatus, sessionView, latest };
+  const run = await readRun(get, graph, signal);
+  return { kind: "ok", graph, run, codeStatus, sessionView, latest: readLatest(get, graph, run, signal) };
 }
 
-/** What comes after the flow (R130); null until then. */
+/** What is read beside the flow (R130); null until it is there, and while it is read again. */
 export interface FlowExtras {
+  /** Comes with the flow. */
+  run: JsonOutcome<AnalysisDetailResponse> | null;
   codeStatus: JsonOutcome<CodeStatusResponse> | null;
   sessionView: JsonOutcome<SessionViewResponse> | null;
   /** Also null when not asked for or not readable (R132). */
   latest: FlowListItem[] | null;
 }
 
-export const NO_EXTRAS: FlowExtras = { codeStatus: null, sessionView: null, latest: null };
+export const NO_EXTRAS: FlowExtras = { run: null, codeStatus: null, sessionView: null, latest: null };
+
+/** What can be read again alone, without the flow. */
+export type FlowPart = "run" | "codeStatus" | "sessionView";
 
 export interface FlowReader {
-  /** Reads the session view again, without the flow. It counts as not come yet until the answer is there. Nothing after close. */
-  retrySessionView(): void;
+  /** Reads a part again, and only that. It counts as not come yet until the answer is there. Nothing before the flow has come or after close. */
+  retry(part: FlowPart): void;
   /** Aborts what is still being read. Nothing is handed on afterwards. */
   close(): void;
 }
@@ -89,27 +95,39 @@ export function openFlow(get: Get, flowId: number, on: { onLoad: (load: FlowLoad
     });
   };
 
-  let reads = 0;
-  /** Of several reads of the session view only the newest counts. */
-  const followSessionView = (promise: Promise<JsonOutcome<SessionViewResponse>>): void => {
-    const read = ++reads;
-    follow(promise, (sessionView) => {
-      if (read === reads) on.onExtras({ sessionView });
+  const reads = { run: 0, codeStatus: 0, sessionView: 0 };
+  /** Of several reads of a part only the newest counts. */
+  const followPart = <T>(part: FlowPart, promise: Promise<T>, use: (value: T) => void): void => {
+    const read = ++reads[part];
+    follow(promise, (value) => {
+      if (read === reads[part]) use(value);
     });
   };
 
+  let graph: FlowGraphResponse | null = null;
   follow(loadFlow(get, flowId, signal), (load) => {
     on.onLoad(load);
     if (load.kind !== "ok") return;
-    follow(load.codeStatus, (codeStatus) => on.onExtras({ codeStatus }));
-    followSessionView(load.sessionView);
+    graph = load.graph;
+    // In the same step as the flow, so that the lanes are drawn with their names.
+    on.onExtras({ run: load.run });
+    followPart("codeStatus", load.codeStatus, (codeStatus) => on.onExtras({ codeStatus }));
+    followPart("sessionView", load.sessionView, (sessionView) => on.onExtras({ sessionView }));
     follow(load.latest, (latest) => on.onExtras({ latest }));
   });
   return {
-    retrySessionView() {
-      if (signal.aborted) return;
-      on.onExtras({ sessionView: null });
-      followSessionView(readSessionView(get, flowId, signal));
+    retry(part) {
+      const loaded = graph;
+      if (signal.aborted || loaded === null) return;
+      on.onExtras({ [part]: null });
+      if (part === "codeStatus") followPart(part, readCodeStatus(get, flowId, signal), (codeStatus) => on.onExtras({ codeStatus }));
+      if (part === "sessionView") followPart(part, readSessionView(get, flowId, signal), (sessionView) => on.onExtras({ sessionView }));
+      if (part === "run") {
+        followPart(part, readRun(get, loaded, signal), (run) => {
+          on.onExtras({ run });
+          follow(readLatest(get, loaded, run, signal), (latest) => on.onExtras({ latest }));
+        });
+      }
     },
     close: () => abort.abort(),
   };

@@ -87,7 +87,8 @@ describe("R161: code block", () => {
   it("R161: a failed read can be tried again", () => {
     const html = block({ read: { status: "failed", parts: [] } });
     expect(textOf(html)).toBe("src/a.ts:10–11 코드를 불러오지 못했습니다. 다시 시도");
-    expect(html).toMatch(/<button[^>]*>다시 시도<\/button>/);
+    // Two blocks of one panel can fail.
+    expect(html).toMatch(/<button[^>]*aria-label="다시 시도: src\/a\.ts 코드"[^>]*>다시 시도<\/button>/);
   });
 
   it("R161: a file that is not one of the flow says so and has nothing to try again", () => {

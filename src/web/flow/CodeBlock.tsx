@@ -95,6 +95,7 @@ export function CodeBlockView({ place, span, read: { status, parts }, onRead, ..
       {button && (
         <MoreLines
           label={button}
+          name={status === "failed" ? `${button}: ${place} 코드` : undefined}
           missing={missing}
           onShow={() => {
             // The button disappears; keep keyboard focus on an element that stays.

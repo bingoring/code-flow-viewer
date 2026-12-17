@@ -7,6 +7,7 @@ import type { ReadSnippet } from "./data";
 import type { Selection } from "./FlowScreen";
 import { Icon } from "./icons";
 import { isSameFile, type FlowCard, type FlowModel, type RepoFile, type StepMark } from "./model";
+import { RetryButton } from "./RetryButton";
 import { Mark, MARK_LABELS, titleOf } from "./StepCard";
 
 export interface PanelProps {
@@ -81,7 +82,7 @@ export function SessionProblem({ onRetry }: { onRetry: () => void }) {
   return (
     <div className="panel-problem">
       <p className="problem">세션 기록을 불러오지 못했습니다.</p>
-      <button type="button" className="flow-button" onClick={onRetry}>다시 시도</button>
+      <RetryButton what="세션 기록" onRetry={onRetry} />
     </div>
   );
 }

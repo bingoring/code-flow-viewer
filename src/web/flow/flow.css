@@ -150,6 +150,19 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Without a button the text is an item of the row itself. */
+.flow-part {
+  display: contents;
+}
+
+/* More room behind the button than in front of it: it belongs to the text. */
+.flow-part:has(button) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-end: 8px;
+}
+
 /* Out of the row while it is empty, so that it takes no gap; `display: none` would take it from screen readers. */
 .flow-note:empty {
   position: absolute;

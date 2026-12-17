@@ -6,6 +6,7 @@ import type { JsonOutcome } from "../api";
 import type { Selection } from "./FlowScreen";
 import { Icon } from "./icons";
 import type { TimelineItem } from "./model";
+import { RetryButton } from "./RetryButton";
 
 export interface TimelineProps {
   /** Gives the symptom and the names of the steps. */
@@ -88,7 +89,7 @@ export function Timeline({ flow, items, sessionView, onRetrySessionView, selecti
         {view !== null && view.unmappedEdits > 0 && <p>이 분석에 쓰지 않은 폴더의 수정 {view.unmappedEdits}개는 보이지 않음</p>}
         {/* R130: without it a failed activity looks like one that worked. Always there, so that a screen reader announces the text. */}
         <p className="problem" role="status">{failed && "세션 기록을 불러오지 못했습니다."}</p>
-        {failed && <button type="button" className="flow-button" onClick={onRetry}>다시 시도</button>}
+        {failed && <RetryButton what="세션 기록" onRetry={onRetry} />}
       </div>
       {(debug || items.length > 0) && (
         <ol className="timeline-items" onFocus={showFocused}>

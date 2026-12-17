@@ -1,32 +1,44 @@
 // The header of the flow screen (2-5 R130, R132, R151, R153): what went wrong, how much is confirmed and what to know first.
-import type { Ref } from "react";
-import type { AnalysisRunDetail, CodeStatusResponse, FlowGraph, FlowListItem } from "../../shared/api";
+import type { RefObject } from "react";
+import type { AnalysisDetailResponse, CodeStatusResponse, FlowGraph, FlowListItem } from "../../shared/api";
 import type { JsonOutcome } from "../api";
+import type { FlowPart } from "./data";
 import { Icon } from "./icons";
 import { Legend } from "./Legend";
 import type { FlowModel } from "./model";
+import { RetryButton, type RetryButtonProps } from "./RetryButton";
 import type { ToggledScope } from "./screenState";
 import { ErrorTag } from "./StepCard";
 
 export interface FlowHeaderProps {
   flow: FlowGraph;
-  /** Null when it could not be read. */
-  run: AnalysisRunDetail | null;
+  /** Null while it is read again. */
+  run: JsonOutcome<AnalysisDetailResponse> | null;
   model: FlowModel;
-  /** Null until it comes. */
+  /** Null until it comes, and while it is read again. */
   codeStatus: JsonOutcome<CodeStatusResponse> | null;
   /** Of a superseded flow: the latest flows of its session; null until they come and when they could not be read. */
   latestFlows: FlowListItem[] | null;
   showOther: boolean;
   showDetached: boolean;
   onShow: (scope: ToggledScope, show: boolean) => void;
+  /** Reads a part again that could not be read (R130). */
+  onRetry: (part: FlowPart) => void;
   legendOpen: boolean;
   onLegendOpen: (open: boolean) => void;
-  headingRef?: Ref<HTMLHeadingElement>;
+  headingRef?: RefObject<HTMLHeadingElement | null>;
 }
 
-export function FlowHeader({ flow, run, model, codeStatus, latestFlows, showOther, showDetached, onShow, legendOpen, onLegendOpen, headingRef }: FlowHeaderProps) {
-  const warnings = run && run.warnings.length > 0 && <Warnings texts={run.warnings} />;
+const isFailed = (outcome: JsonOutcome<unknown> | null): boolean => outcome !== null && outcome.kind !== "ok";
+
+export function FlowHeader({ flow, run, model, codeStatus, latestFlows, showOther, showDetached, onShow, onRetry, legendOpen, onLegendOpen, headingRef }: FlowHeaderProps) {
+  const texts = run?.kind === "ok" ? run.value.analysis.warnings : [];
+  const warnings = texts.length > 0 && <Warnings texts={texts} />;
+  const retry = (part: FlowPart) => (): void => {
+    // The button disappears; keep keyboard focus on an element that stays.
+    headingRef?.current?.focus();
+    onRetry(part);
+  };
   return (
     <header className="flow-header">
       <div className="flow-heading">
@@ -37,9 +49,8 @@ export function FlowHeader({ flow, run, model, codeStatus, latestFlows, showOthe
         <span className="flow-ratio"><strong>{model.ratio.confirmed}/{model.ratio.counted}</strong> 단계 확인됨</span>
         <ScopeToggle scope="other" label="다른 진입 경로" count={model.otherEntries} show={showOther} model={model} onShow={onShow} />
         <ScopeToggle scope="detached" label="떨어진 단계" count={model.detachedSteps} show={showDetached} model={model} onShow={onShow} />
-        {run === null && <span className="flow-note">실행 정보를 불러오지 못함</span>}
-        {/* Always there, so that a screen reader announces the text that comes into it later. */}
-        <span className="flow-note" role="status">{codeNote(codeStatus)}</span>
+        <PartNote text={isFailed(run) ? "실행 정보를 불러오지 못함" : null} failed={isFailed(run)} what="실행 정보" onRetry={retry("run")} />
+        <PartNote text={codeNote(codeStatus)} failed={isFailed(codeStatus)} what="코드가 바뀌었는지 확인" onRetry={retry("codeStatus")} />
         <Legend open={legendOpen} onOpen={onLegendOpen} />
       </div>
       {flow.status === "superseded" && <Superseded latestFlows={latestFlows ?? []} />}
@@ -50,6 +61,17 @@ export function FlowHeader({ flow, run, model, codeStatus, latestFlows, showOthe
         </div>
       ) : warnings}
     </header>
+  );
+}
+
+/** R130: what the header says about a part of the flow, with a way to read it again when it failed. */
+function PartNote({ text, failed, what, onRetry }: { text: string | null; failed: boolean } & RetryButtonProps) {
+  return (
+    <span className="flow-part">
+      {/* Always there, so that a screen reader announces the text that comes into it later. The button is no part of that text. */}
+      <span className="flow-note" role="status">{text}</span>
+      {failed && <RetryButton what={what} onRetry={onRetry} />}
+    </span>
   );
 }
 
