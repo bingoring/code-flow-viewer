@@ -105,7 +105,7 @@ snippet(content, kind):
 
 ```ts
 startViewport(bounds, focusBox, size): Viewport
-// z = min(1, (w - 48) / bounds.width, (h - 24) / bounds.height)
+// z = min(1, (w - 88) / bounds.width, (h - 24) / bounds.height)   88 = 왼쪽 24 + 확대 버튼 자리 64
 // z >= 0.7: 전체가 보이게 왼쪽 24px에서 시작하고 세로로 가운데.
 // 아니면 z = min(1, max(0.7, (h - 24) / bounds.height))이고, focusBox의 가운데가 폭의 72% 자리에 온다.
 // 흐름의 왼쪽 끝이 24px보다 오른쪽으로 가지 않는다. 세로는 전체가 들어오면 가운데, 아니면 focusBox가 가운데.
