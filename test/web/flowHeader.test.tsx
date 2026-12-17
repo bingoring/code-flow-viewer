@@ -18,7 +18,7 @@ const draw = (flow: FlowGraph, o: Partial<FlowHeaderProps> = {}): string =>
   renderToStaticMarkup(
     <FlowHeader
       flow={flow} model={buildFlowModel(flow, null)} run={run()} codeStatus={null} latestFlows={null}
-      showOther={false} showDetached={false} onShowOther={NONE} onShowDetached={NONE} legendOpen={false} onLegendOpen={NONE} {...o}
+      showOther={false} showDetached={false} onShow={NONE} legendOpen={false} onLegendOpen={NONE} {...o}
     />,
   );
 /** The text and the pressed state of every toggle. */

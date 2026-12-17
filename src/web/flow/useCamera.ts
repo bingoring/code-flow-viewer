@@ -52,11 +52,12 @@ export function firstView(scene: Scene, size: Size): Viewport {
 const isEmpty = (size: Size): boolean => size.width === 0 || size.height === 0;
 
 /**
- * R163: the view that shows `box`. When the box is inside right now this is `now` and not "no move": a slide to somewhere
- * else may be running, and it has to stop here before it carries the box out. Null for a canvas without a size.
+ * R163: the view that shows the boxes; without room for all of them it is the last one that is inside. When they are inside
+ * right now this is `now` and not "no move": a slide to somewhere else may be running, and it has to stop here before it
+ * carries them out. Null for a canvas without a size.
  */
-export function viewShowing(box: Rect, now: Viewport, size: Size): Viewport | null {
-  return isEmpty(size) ? null : (revealViewport(box, now, size) ?? now);
+export function viewShowing(boxes: Rect[], now: Viewport, size: Size): Viewport | null {
+  return isEmpty(size) ? null : boxes.reduce((view, box) => revealViewport(box, view, size) ?? view, now);
 }
 
 /** What decides about the view when the canvas gets another size. */
@@ -80,7 +81,7 @@ export function viewAfterResize({ scene, selection, focusKey, acted, now }: Look
   if (now === null || !acted) return firstView(scene, size);
   const target = focusKey === null ? selection : focusTarget(focusKey);
   const box = target && selectionBox(target, scene);
-  return box && viewShowing(box, now, size);
+  return box && viewShowing([box], now, size);
 }
 
 const sizeOf = (el: HTMLElement): Size => ({ width: el.clientWidth, height: el.clientHeight });
@@ -108,9 +109,10 @@ export function useCamera(canvas: RefObject<HTMLDivElement | null>, scene: Scene
     const still = instantly || matchMedia("(prefers-reduced-motion: reduce)").matches;
     void flow.setViewport(to, still ? undefined : { duration: MOVE_MS, interpolate: "linear" });
   };
-  const reveal = (target: Rect | null, instantly: boolean): void => {
+  const reveal = (targets: (Rect | null)[], instantly: boolean): void => {
+    const boxes = targets.filter((t) => t !== null);
     const now = flow.getViewport();
-    const to = target && viewShowing(target, now, sizeOf(canvas.current!));
+    const to = boxes.length === 0 ? null : viewShowing(boxes, now, sizeOf(canvas.current!));
     if (to) move(to, instantly || to === now);
   };
 
@@ -121,9 +123,10 @@ export function useCamera(canvas: RefObject<HTMLDivElement | null>, scene: Scene
     const shown = model.cards.find((c) => layout.boxes.has(c.id) && !before.layout.boxes.has(c.id));
     if (selection !== before.selection || openGroups !== before.openGroups || shown) acted.current = true;
     const byKeyboard = document.activeElement?.matches(":focus-visible") ?? false;
-    if (selection !== before.selection) reveal(box, byKeyboard);
-    else if (shown) reveal(layout.boxes.get(shown.id)!, byKeyboard);
-    else if (!isSameBox(box, before.box)) reveal(box, byKeyboard);
+    if (selection !== before.selection) reveal([box], byKeyboard);
+    // The new cards move others: what is selected stays inside too if there is room.
+    else if (shown) reveal([box, layout.boxes.get(shown.id)!], byKeyboard);
+    else if (!isSameBox(box, before.box)) reveal([box], byKeyboard);
   }, [selection, layout]);
 
   const onResize = useRef<() => void>(() => {});
@@ -148,7 +151,7 @@ export function useCamera(canvas: RefObject<HTMLDivElement | null>, scene: Scene
     const { key } = e.target.dataset;
     if (!key) return;
     acted.current = true;
-    if (e.target.matches(":focus-visible")) reveal(selectionBox(focusTarget(key), scene), true);
+    if (e.target.matches(":focus-visible")) reveal([selectionBox(focusTarget(key), scene)], true);
   };
 
   /** For React Flow's move events, which have no event of the browser when the camera itself moved the view. */

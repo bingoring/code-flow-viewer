@@ -79,18 +79,26 @@ describe("R163: showing a box while the view may be sliding", () => {
 
   it("R163: a box outside comes in, as revealViewport says", () => {
     const now = { x: -72, y: 100, zoom: 1 };
-    expect(viewShowing(box, now, size)).toEqual(revealViewport(box, now, size));
-    expect(viewShowing(box, now, size)).toEqual({ x: 24, y: 100, zoom: 1 });
+    expect(viewShowing([box], now, size)).toEqual(revealViewport(box, now, size));
+    expect(viewShowing([box], now, size)).toEqual({ x: 24, y: 100, zoom: 1 });
   });
 
   it("R163: for a box that is inside right now the view is told to stay, so that a running slide does not carry it out", () => {
     const now = { x: 60, y: 100, zoom: 1 };
-    expect(viewShowing(box, now, size)).toEqual(now);
+    expect(viewShowing([box], now, size)).toEqual(now);
+  });
+
+  it("R163: two boxes both come in where they have room, and without it the last one does", () => {
+    const now = { x: 60, y: 100, zoom: 1 };
+    const below = (y: number) => ({ ...box, y });
+    expect(viewShowing([below(680), box], now, size)).toEqual({ x: 60, y: 32, zoom: 1 });
+    expect(viewShowing([below(900), box], now, size)).toEqual({ x: 60, y: 24, zoom: 1 });
+    expect(viewShowing([box, below(900)], now, size)).toEqual({ x: 60, y: -188, zoom: 1 });
   });
 
   it("R163: a canvas without a size is left alone", () => {
-    expect(viewShowing(box, { x: -72, y: 100, zoom: 1 }, { width: 0, height: 800 })).toBeNull();
-    expect(viewShowing(box, { x: -72, y: 100, zoom: 1 }, { width: 1440, height: 0 })).toBeNull();
+    expect(viewShowing([box], { x: -72, y: 100, zoom: 1 }, { width: 0, height: 800 })).toBeNull();
+    expect(viewShowing([box], { x: -72, y: 100, zoom: 1 }, { width: 1440, height: 0 })).toBeNull();
   });
 });
 
@@ -98,7 +106,7 @@ describe("R163: the view after the canvas got another size", () => {
   const wide = firstView(closed, size);
   const small = { width: 700, height: 440 };
   const look = (o: Partial<Look> = {}): Look => ({ scene: closed, selection: null, focusKey: null, acted: true, now: wide, ...o });
-  const showing = (stepId: number) => viewShowing(selectionBox({ kind: "step", stepId }, closed)!, wide, small);
+  const showing = (stepId: number) => viewShowing([selectionBox({ kind: "step", stepId }, closed)!], wide, small);
 
   it("R163: the first view is taken at the first size that is not zero", () => {
     const none = look({ acted: false, now: null });

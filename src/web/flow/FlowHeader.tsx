@@ -3,9 +3,9 @@ import type { Ref } from "react";
 import type { AnalysisRunDetail, CodeStatusResponse, FlowGraph, FlowListItem } from "../../shared/api";
 import type { JsonOutcome } from "../api";
 import { Icon } from "./icons";
-import type { CardScope } from "./layout";
 import { Legend } from "./Legend";
 import type { FlowModel } from "./model";
+import type { ToggledScope } from "./screenState";
 import { ErrorTag } from "./StepCard";
 
 export interface FlowHeaderProps {
@@ -19,15 +19,13 @@ export interface FlowHeaderProps {
   latestFlows: FlowListItem[] | null;
   showOther: boolean;
   showDetached: boolean;
-  onShowOther: (show: boolean) => void;
-  onShowDetached: (show: boolean) => void;
+  onShow: (scope: ToggledScope, show: boolean) => void;
   legendOpen: boolean;
   onLegendOpen: (open: boolean) => void;
   headingRef?: Ref<HTMLHeadingElement>;
 }
 
-export function FlowHeader({ flow, run, model, codeStatus, latestFlows, showOther, showDetached, onShowOther, onShowDetached, legendOpen, onLegendOpen, headingRef }: FlowHeaderProps) {
-  const hasCards = (scope: CardScope): boolean => model.cards.some((c) => c.scope === scope);
+export function FlowHeader({ flow, run, model, codeStatus, latestFlows, showOther, showDetached, onShow, legendOpen, onLegendOpen, headingRef }: FlowHeaderProps) {
   const warnings = run && run.warnings.length > 0 && <Warnings texts={run.warnings} />;
   return (
     <header className="flow-header">
@@ -37,8 +35,8 @@ export function FlowHeader({ flow, run, model, codeStatus, latestFlows, showOthe
       </div>
       <div className="flow-facts">
         <span className="flow-ratio"><strong>{model.ratio.confirmed}/{model.ratio.counted}</strong> 단계 확인됨</span>
-        <ScopeToggle label="다른 진입 경로" count={model.otherEntries} hasCards={hasCards("other")} show={showOther} onShow={onShowOther} />
-        <ScopeToggle label="떨어진 단계" count={model.detachedSteps} hasCards={hasCards("detached")} show={showDetached} onShow={onShowDetached} />
+        <ScopeToggle scope="other" label="다른 진입 경로" count={model.otherEntries} show={showOther} model={model} onShow={onShow} />
+        <ScopeToggle scope="detached" label="떨어진 단계" count={model.detachedSteps} show={showDetached} model={model} onShow={onShow} />
         {run === null && <span className="flow-note">실행 정보를 불러오지 못함</span>}
         {/* Always there, so that a screen reader announces the text that comes into it later. */}
         <span className="flow-note" role="status">{codeNote(codeStatus)}</span>
@@ -62,11 +60,11 @@ function codeNote(codeStatus: FlowHeaderProps["codeStatus"]): string | null {
 }
 
 /** R153: shows the cards of a scope. Text when no card waits for it: all of them are on the screen already. */
-function ScopeToggle({ label, count, hasCards, show, onShow }: { label: string; count: number; hasCards: boolean; show: boolean; onShow: (show: boolean) => void }) {
+function ScopeToggle({ scope, label, count, show, model, onShow }: { scope: ToggledScope; label: string; count: number; show: boolean } & Pick<FlowHeaderProps, "model" | "onShow">) {
   if (count === 0) return null;
   const text = `${label} ${count}개`;
-  if (!hasCards) return <span className="flow-note">{text}</span>;
-  return <button type="button" className="flow-button" aria-pressed={show} onClick={() => onShow(!show)}>{text}</button>;
+  if (!model.cards.some((c) => c.scope === scope)) return <span className="flow-note">{text}</span>;
+  return <button type="button" className="flow-button" aria-pressed={show} onClick={() => onShow(scope, !show)}>{text}</button>;
 }
 
 /** R132 */

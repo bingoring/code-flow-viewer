@@ -15,8 +15,11 @@ export interface TimelineProps {
   sessionView: JsonOutcome<SessionViewResponse> | null;
   onRetrySessionView: () => void;
   selection: Selection | null;
-  onSelect: (selection: Selection) => void;
+  /** With the data-key of the item that was pressed (R164). */
+  onSelect: (selection: Selection, openerKey: string) => void;
 }
+
+export const TIMELINE_TITLE_ID = "timeline-title";
 
 /** R156: what a press on an activity selects: its step, matched or guessed, or itself without one. */
 export function selectionOf({ stepId, seq }: Pick<TimelineItem, "stepId" | "seq">): Selection {
@@ -78,9 +81,9 @@ export function Timeline({ flow, items, sessionView, onRetrySessionView, selecti
   };
 
   return (
-    <section className="timeline" aria-labelledby="timeline-title">
+    <section className="timeline" aria-labelledby={TIMELINE_TITLE_ID}>
       <div className="timeline-head">
-        <h2 className="timeline-title" id="timeline-title" ref={title} tabIndex={-1}>세션이 한 일</h2>
+        <h2 className="timeline-title" id={TIMELINE_TITLE_ID} ref={title} tabIndex={-1}>세션이 한 일</h2>
         {view !== null && view.otherActivities > 0 && <p>이 흐름과 이어지지 않은 작업 {view.otherActivities}개</p>}
         {view !== null && view.unmappedEdits > 0 && <p>이 분석에 쓰지 않은 폴더의 수정 {view.unmappedEdits}개는 보이지 않음</p>}
         {/* R130: without it a failed activity looks like one that worked. Always there, so that a screen reader announces the text. */}
@@ -91,7 +94,7 @@ export function Timeline({ flow, items, sessionView, onRetrySessionView, selecti
         <ol className="timeline-items" onFocus={showFocused}>
           {debug && (
             <li>
-              <button type="button" className="activity" data-key="symptom" aria-pressed={selectedSteps.has(debug.errorStepId)} onClick={() => onSelect({ kind: "step", stepId: debug.errorStepId })}>
+              <button type="button" className="activity" data-key="symptom" aria-pressed={selectedSteps.has(debug.errorStepId)} onClick={() => onSelect({ kind: "step", stepId: debug.errorStepId }, "symptom")}>
                 <span className="dot is-error"><Icon name="error" /></span>
                 <span className="activity-name">{debug.symptom.errorType}</span>
                 <span className="activity-meta">
@@ -104,14 +107,15 @@ export function Timeline({ flow, items, sessionView, onRetrySessionView, selecti
           {items.map((item) => {
             const detail = detailOf.get(item.seq);
             const time = times.get(item.seq);
+            const key = `activity:${item.seq}`;
             return (
               <li key={item.seq}>
                 <button
                   type="button"
                   className="activity"
-                  data-key={`activity:${item.seq}`}
+                  data-key={key}
                   aria-pressed={item.seq === selectedSeq || (item.stepId !== null && selectedSteps.has(item.stepId))}
-                  onClick={() => onSelect(selectionOf(item))}
+                  onClick={() => onSelect(selectionOf(item), key)}
                 >
                   <Dot number={item.number} guess={item.match === "guess"} />
                   <span className="activity-name">{item.summary}</span>

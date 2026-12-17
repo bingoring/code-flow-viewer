@@ -1,26 +1,34 @@
 /* The flow screen. Outside any cascade layer, so it wins over the stylesheet of React Flow (2-5 R167). */
 
-/* A full-height page: header, canvas, timeline. The canvas takes what the other two leave, but never less than 200px: then the page scrolls (R166). */
+/* What the widths below are measured against: an element cannot ask for its own (R166). */
 .flow-screen {
+  container-type: inline-size;
+}
+
+/* A full-height page: header, canvas, panel, timeline. The canvas takes what the others leave, but never less than 200px: then the page scrolls (R166). */
+.flow-grid {
+  position: relative;
   display: grid;
-  grid-template-rows: auto minmax(200px, 1fr) auto;
+  grid-template-rows: auto minmax(200px, 1fr);
   grid-template-columns: minmax(0, 1fr);
   min-height: 100dvh;
 }
 
 /* The panel beside the diagram and the timeline (R166). The screen has the height of the window then: a long panel scrolls inside. */
-@media (width >= 960px) {
-  .flow-screen:has(> .panel) {
+@container (width >= 960px) {
+  .flow-grid:has(> .panel) {
     grid-template-columns: minmax(0, 1fr) 24rem;
     height: 100dvh;
   }
 
-  .flow-screen:has(> .panel) > .flow-header {
+  .flow-grid:has(> .panel) > .flow-header {
     grid-column: 1 / -1;
   }
 
-  .flow-screen > .panel {
+  .flow-grid > .panel {
     grid-area: 2 / 2 / span 2;
+    max-height: none;
+    border-block-start: 0;
     border-inline-start: 1px solid var(--line);
   }
 }
@@ -61,6 +69,22 @@
   .flow-screen .flow-button:not([aria-pressed="true"]):hover {
     background: var(--lane);
   }
+}
+
+/* Over the corner of the diagram while it has the focus, and neither seen nor in the way otherwise (R164). */
+.flow-screen .skip-button {
+  position: absolute;
+  z-index: 1;
+  grid-area: 2 / 1;
+  align-self: start;
+  justify-self: start;
+  margin: 12px var(--space);
+  font-size: 0.8125rem;
+}
+
+.skip-button:not(:focus) {
+  clip-path: inset(50%);
+  pointer-events: none;
 }
 
 .flow-empty {
@@ -793,7 +817,7 @@
 
 /* Panel */
 
-/* Positioned, so that it also holds the empty statuses inside, which are out of the row. */
+/* Below the diagram, unless the screen is wide (R166). Positioned, so that it also holds the empty statuses inside, which are out of the row. */
 .panel {
   position: relative;
   display: grid;
@@ -801,7 +825,9 @@
   align-content: start;
   gap: 16px;
   min-width: 0;
+  max-height: 44dvh;
   padding: var(--space);
+  border-block-start: 1px solid var(--line);
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--surface);

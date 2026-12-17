@@ -20,7 +20,8 @@ export interface StepCardProps {
   /** The selected step when it is this card or one of its children, else null. */
   selectedStepId: number | null;
   repoName: (repoKey: string) => string;
-  onSelect: (stepId: number) => void;
+  /** With the data-key of the button that was pressed (R164). */
+  onSelect: (stepId: number, openerKey: string) => void;
   onToggle: (groupId: number) => void;
 }
 
@@ -79,6 +80,7 @@ export function Numbers({ numbers, max }: { numbers: number[]; max: number }) {
 
 export const StepCard = memo(function StepCard({ card, open, selectedStepId, repoName, onSelect, onToggle }: StepCardProps) {
   const isGroup = card.kind === "group";
+  const key = `card:${card.id}`;
   const classes = [frameOf(card), isGroup && "is-group", open && "is-open", selectedStepId !== null && "is-selected"];
   return (
     <div className={classes.filter(Boolean).join(" ")}>
@@ -86,13 +88,13 @@ export const StepCard = memo(function StepCard({ card, open, selectedStepId, rep
         type="button"
         className="card-button"
         style={{ height: CARD_H }}
-        data-key={`card:${card.id}`}
+        data-key={key}
         aria-label={cardLabel(card, repoName)}
         aria-pressed={selectedStepId === card.id}
         aria-expanded={isGroup ? open : undefined}
         onClick={() => {
           if (isGroup) onToggle(card.id);
-          onSelect(card.id);
+          onSelect(card.id, key);
         }}
       >
         <span className="card-top">
@@ -119,15 +121,16 @@ export const StepCard = memo(function StepCard({ card, open, selectedStepId, rep
 /** R162: a child step of an opened group. Its place comes from childBox, as for the camera. */
 function ChildLine({ card, index, selected, repoName, onSelect }: { card: FlowCard; index: number; selected: boolean } & Pick<StepCardProps, "repoName" | "onSelect">) {
   const { x, y, width, height } = childBox(OWN_CARD, index);
+  const key = `child:${card.id}`;
   return (
     <button
       type="button"
       className={`child ${borderOf(card)}`}
       style={{ left: x, top: y, width, height }}
-      data-key={`child:${card.id}`}
+      data-key={key}
       aria-label={cardLabel(card, repoName)}
       aria-pressed={selected}
-      onClick={() => onSelect(card.id)}
+      onClick={() => onSelect(card.id, key)}
     >
       {card.error && <ErrorTag />}
       <span className="child-name">{card.name}</span>

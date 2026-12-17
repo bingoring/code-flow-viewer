@@ -4,10 +4,14 @@ import type { FlowGraph, FlowListItem, SessionViewResponse } from "../../src/sha
 import { NO_EXTRAS, type FlowExtras } from "../../src/web/flow/data";
 import { FlowScreenView, type State } from "../../src/web/flow/FlowScreen";
 import { UnknownPage } from "../../src/web/App";
-import { flowGraph, shopGraph } from "../helpers/flowGraph";
+import { entry, flowGraph, shopGraph, step } from "../helpers/flowGraph";
 import { textOf } from "../helpers/html";
 
 const view = (state: State, extras: FlowExtras = NO_EXTRAS) => renderToStaticMarkup(<FlowScreenView state={state} extras={extras} onRetry={() => {}} onRetrySessionView={() => {}} />);
+const never = new Promise<never>(() => {});
+const loaded = (flow: FlowGraph): State => ({
+  kind: "ok", graph: { flow, verdicts: { scope: "main", stepVerdicts: {}, confirmedSteps: 0, countedSteps: 0 } }, run: null, codeStatus: never, sessionView: never, latest: never,
+});
 
 describe("R130: FlowScreen reading states", () => {
   it("R130: loading", () => expect(view({ kind: "loading" })).toContain('<p role="status">흐름을 불러오는 중입니다.</p>'));
@@ -25,10 +29,6 @@ describe("R130: FlowScreen reading states", () => {
 });
 
 describe("R130: FlowScreen with a flow", () => {
-  const never = new Promise<never>(() => {});
-  const loaded = (flow: FlowGraph): State => ({
-    kind: "ok", graph: { flow, verdicts: { scope: "main", stepVerdicts: {}, confirmedSteps: 0, countedSteps: 0 } }, run: null, codeStatus: never, sessionView: never, latest: never,
-  });
   const FAILED = "코드가 바뀌었는지 확인하지 못함";
 
   it("R130: the header, the diagram and the timeline, one below the other", () => {
@@ -73,10 +73,24 @@ describe("R130: FlowScreen with a flow", () => {
 
 describe("R156: FlowScreen before anything is selected", () => {
   it("R156: there is no panel", () => {
-    const never = new Promise<never>(() => {});
-    const flow = shopGraph();
-    const html = view({ kind: "ok", graph: { flow, verdicts: { scope: "main", stepVerdicts: {}, confirmedSteps: 0, countedSteps: 0 } }, run: null, codeStatus: never, sessionView: never, latest: never });
-    expect(html).not.toContain("<aside");
+    expect(view(loaded(shopGraph()))).not.toContain("<aside");
+  });
+});
+
+describe("R139, R164: the flow screen puts its parts together", () => {
+  it("R139: the toggle of the path with the error step is on from the start, the other one is off", () => {
+    const toggles = (errorStepId: number) => {
+      const steps = [step(1), step(2, "r", { error: errorStepId === 2 }), step(3, "r", { error: errorStepId === 3 })];
+      const html = view(loaded(flowGraph({ steps, entries: [entry(1, "main"), entry(2, "other")] })));
+      return [...html.matchAll(/aria-pressed="(\w+)">(다른 진입 경로|떨어진 단계)/g)].map((m) => [m[2], m[1]]);
+    };
+    expect(toggles(2)).toEqual([["다른 진입 경로", "true"], ["떨어진 단계", "false"]]);
+    expect(toggles(3)).toEqual([["다른 진입 경로", "false"], ["떨어진 단계", "true"]]);
+  });
+
+  it("R164: a button to the timeline stands between the header and the diagram, and it is no link", () => {
+    expect(view(loaded(shopGraph()))).toMatch(/<\/header><button type="button"[^>]*>세션이 한 일로 건너뛰기<\/button><div class="flow-canvas"/);
+    expect(view(loaded(flowGraph({})))).not.toContain("건너뛰기");
   });
 });
 

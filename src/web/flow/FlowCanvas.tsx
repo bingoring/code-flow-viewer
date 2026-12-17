@@ -21,7 +21,10 @@ export interface FlowCanvasProps {
   selection: Selection | null;
   openGroups: ReadonlySet<number>;
   repoName: (repoKey: string) => string;
-  onSelect: (selection: Selection | null) => void;
+  /** With the data-key of the card, child line or 「?」 that was pressed (R164). */
+  onSelect: (selection: Selection, openerKey: string) => void;
+  /** A press on an empty part of the diagram. */
+  onClose: () => void;
   onToggleGroup: (groupId: number) => void;
 }
 
@@ -98,7 +101,7 @@ export function FlowCanvas(props: FlowCanvasProps) {
   return <ReactFlowProvider><Canvas {...props} /></ReactFlowProvider>;
 }
 
-function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect, onToggleGroup }: FlowCanvasProps) {
+function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect, onClose, onToggleGroup }: FlowCanvasProps) {
   const canvas = useRef<HTMLDivElement>(null);
   const { start, onFocus, onUserMove } = useCamera(canvas, { model, layout, openGroups }, selection);
   const nodes = useMemo(() => stepNodes(model, layout), [model, layout]);
@@ -113,7 +116,7 @@ function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect
 
   const selectedStepId = selection?.kind === "step" ? selection.stepId : null;
   const selectedWireId = selection?.kind === "wire" ? selection.wireId : null;
-  const selectStep = useCallback((stepId: number) => onSelect({ kind: "step", stepId }), [onSelect]);
+  const selectStep = useCallback((stepId: number, key: string) => onSelect({ kind: "step", stepId }, key), [onSelect]);
   const cards = useMemo(() => ({ openGroups, selectedStepId, repoName, onSelect: selectStep, onToggleGroup }), [openGroups, selectedStepId, repoName, selectStep, onToggleGroup]);
 
   // The cards are buttons, so every key belongs to them. `disableKeyboardA11y` also keeps the nodes from pointing at the
@@ -148,12 +151,12 @@ function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect
               panActivationKeyCode={null}
               onMoveStart={onUserMove}
               onMove={onUserMove}
-              onPaneClick={() => onSelect(null)}
+              onPaneClick={onClose}
             >
               <Lanes lanes={layout.lanes} repoName={repoName} />
               <ViewportPortal>
                 {marks.map(({ wire, at, name }) => (
-                  <WireMark key={wire.id} wire={wire} at={at} name={name} selected={wire.id === selectedWireId} onSelect={(wireId) => onSelect({ kind: "wire", wireId })} />
+                  <WireMark key={wire.id} wire={wire} at={at} name={name} selected={wire.id === selectedWireId} onSelect={(wireId, key) => onSelect({ kind: "wire", wireId }, key)} />
                 ))}
               </ViewportPortal>
               <ZoomButtons bounds={layout.bounds} onZoom={onUserMove} />

@@ -75,20 +75,22 @@ export interface WireMarkProps {
   at: Point;
   name: string;
   selected: boolean;
-  onSelect: (wireId: string) => void;
+  /** With the data-key of the button (R164). */
+  onSelect: (wireId: string, openerKey: string) => void;
 }
 
 /** R149. `nopan` keeps React Flow from turning a press into a drag of the canvas. */
 export function WireMark({ wire, at, name, selected, onSelect }: WireMarkProps) {
+  const key = `wire:${wire.id}`;
   return (
     <button
       type="button"
       className="wire-mark nopan"
       style={markStyle(at)}
-      data-key={`wire:${wire.id}`}
+      data-key={key}
       aria-label={name}
       aria-pressed={selected}
-      onClick={() => onSelect(wire.id)}
+      onClick={() => onSelect(wire.id, key)}
     >
       <Icon name="question" />
     </button>
