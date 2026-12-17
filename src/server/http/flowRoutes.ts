@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { CodeSnippetResponse, CodeStatusFile, CodeStatusResponse, FlowGraphResponse, FlowListResponse, SessionViewResponse } from "../../shared/api";
 import { computeStepVerdicts } from "../../shared/flowVerdicts";
+import { MAX_SNIPPET_LINES } from "../../shared/limits";
 import { errorCode } from "../cli/errors";
 import { chooseCopies } from "../flow/copies";
 import { buildSessionView } from "../flow/sessionView";
@@ -21,8 +22,6 @@ const WORKSPACE_ID = /^[1-9][0-9]{0,15}$/;
 const FLOW_ID = /^[1-9][0-9]{0,15}$/;
 /** A line number, 1 or more; always a safe integer. */
 const LINE_NUMBER = /^[1-9][0-9]{0,14}$/;
-/** R138: at most this many lines per request. */
-const MAX_SNIPPET_LINES = 400;
 /** R126: at most this many files are hashed at once. */
 const HASH_CONCURRENCY = 8;
 

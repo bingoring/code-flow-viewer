@@ -1,4 +1,5 @@
 import type { LinkKey, LinkKind, NodeKind } from "../../shared/analyzerSchema";
+import { HANDLER_KINDS, usesNoEvidence } from "../../shared/evidence";
 import { isParam, lastName, needleIndex, normalizeLocator, parseLocator, registrationStrings, type Needle } from "../../shared/locator";
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
 import type { CodeReader } from "./codeReader";
@@ -41,8 +42,6 @@ export function findNearLine(
 }
 
 const START_KINDS: readonly NodeKind[] = ["endpoint", "socket_event", "queue_action", "cron", "screen"];
-/** What a start point can register by name as its handler; a filter is the other thing it registers. */
-const HANDLER_KINDS: readonly NodeKind[] = ["function", "db_query", "external_call"];
 const LINK_KEY_TARGET: Record<LinkKey["type"], NodeKind> = { action: "queue_action", http: "endpoint", socket: "socket_event" };
 
 /** The rows of the R118 link-kind table. */
@@ -248,7 +247,7 @@ function filterSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], ori
  * `pathIssues` holds the "repoKey\0path" keys that failed R108 (from sanitizeFlows).
  */
 export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: VerifiedNode, reader: CodeReader, pathIssues: Set<string>): Promise<LinkVerdict> {
-  const ignoresEvidence = link.kind === "contain" || (link.kind === "register" && HANDLER_KINDS.includes(to.kind));
+  const ignoresEvidence = usesNoEvidence(link.kind, to.kind);
   const claim = ignoresEvidence ? undefined : link.evidence[0];
   const claimedLine = claim?.line ?? null;
   const confirmed = (evidence: LinkVerdict["evidence"]): LinkVerdict => ({ verdict: { confirmed: true }, evidence, claimedLine });
@@ -307,7 +306,7 @@ export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: Verifi
 
 /** R172: the place the analyzer gave as evidence, whatever the verdict. null for a link without evidence, a kind that ignores it (as in verifyLink) and a path that failed R108. */
 export function claimedEvidence(link: LinkClaim, to: VerifiedNode, pathIssues: Set<string>): VerifiedLink["claimed"] {
-  if (link.kind === "contain" || (link.kind === "register" && HANDLER_KINDS.includes(to.kind))) return null;
+  if (usesNoEvidence(link.kind, to.kind)) return null;
   const claim = link.evidence[0];
   if (claim === undefined) return null;
   const path = stripDot(claim.path);

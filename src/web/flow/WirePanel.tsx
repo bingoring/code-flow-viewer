@@ -1,14 +1,12 @@
 // One line of the diagram: the links on it, why each is or is not confirmed, and the code that shows it (2-5 R158).
 import type { NodeKind } from "../../shared/analyzerSchema";
 import type { FlowGraphLink } from "../../shared/api";
+import { usesNoEvidence } from "../../shared/evidence";
 import { LINK_KIND_LABELS } from "../../shared/labels";
 import { CodeBlock } from "./CodeBlock";
 import { findCard, isFlowFile, type FlowCard } from "./model";
 import { PanelHead, placeOf, stateNow, VerdictLine, verdictOf, type PanelProps } from "./PanelParts";
 import { kindOf, titleOf } from "./StepCard";
-
-/** The verifier looks at no line for a `contain` link and for a `register` link to one of these (R158, 2-4 R113). */
-const HANDLER_KINDS: readonly NodeKind[] = ["function", "db_query", "external_call"];
 
 /** How many lines of code stand before the evidence and after it. */
 const AROUND = 2;
@@ -87,8 +85,7 @@ function Evidence({ flow, model, repoName, codeStatus, readSnippet, link }: Link
   const at = link.evidence ?? link.claimed;
   if (at === null) {
     // By kind and not by what is stored: an unconfirmed link has no evidence either.
-    const usesNone = link.kind === "contain" || (link.kind === "register" && HANDLER_KINDS.includes(findCard(model, link.toStepId)!.kind as NodeKind));
-    return <p>{usesNone ? "근거 줄을 쓰지 않는 연결" : "저장된 근거 줄이 없음"}</p>;
+    return <p>{usesNoEvidence(link.kind, findCard(model, link.toStepId)!.kind as NodeKind) ? "근거 줄을 쓰지 않는 연결" : "저장된 근거 줄이 없음"}</p>;
   }
   const place = placeOf(at, findCard(model, link.fromStepId)!.lane, repoName);
   if (!isFlowFile(flow, at)) {

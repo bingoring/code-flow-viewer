@@ -1,13 +1,11 @@
 // A piece of code of the flow (2-5 R161): reads it and shows it, with the lines that matter marked.
 import { useEffect, useRef, useState } from "react";
 import type { CodeSnippetResponse, CodeStatusFile } from "../../shared/api";
+import { MAX_SNIPPET_LINES } from "../../shared/limits";
 import type { JsonOutcome } from "../api";
 import { CodeLine, CodeLines } from "./CodeLines";
 import type { ReadSnippet } from "./data";
 import type { RepoFile } from "./model";
-
-/** At most this many lines come with one answer (R136). */
-const MAX_LINES = 400;
 
 const UNAVAILABLE_LABELS: Record<Extract<CodeSnippetResponse, { content: "unavailable" }>["reason"], string> = {
   missing: "파일이 없음",
@@ -73,7 +71,7 @@ export interface SnippetRead {
 export function nextRange(span: Range, parts: CodeSnippetResponse[]): Range {
   const last = parts.at(-1);
   const from = last && last.content !== "unavailable" ? last.from + last.lines.length : span.from;
-  return { from, to: Math.min(span.to, from + MAX_LINES - 1) };
+  return { from, to: Math.min(span.to, from + MAX_SNIPPET_LINES - 1) };
 }
 
 function hasMore(span: Range, parts: CodeSnippetResponse[]): boolean {
