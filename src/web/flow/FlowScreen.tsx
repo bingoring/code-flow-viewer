@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type Ref, type RefObject } from "react";
 import type { FlowGraph } from "../../shared/api";
 import { getJson } from "../api";
+import { NO_SESSION_TEXT } from "../format";
 import { NO_EXTRAS, openFlow, snippetReader, type FlowExtras, type FlowLoad, type FlowPart, type FlowReader } from "./data";
 import { DetailPanel } from "./DetailPanel";
 import { FlowCanvas } from "./FlowCanvas";
@@ -79,7 +80,7 @@ export function FlowScreenView({ state, extras, onRetry, onRetryPart, mainRef, h
   return (
     <main className={state.kind === "ok" ? "flow-screen" : "page"} ref={mainRef} tabIndex={-1}>
       {state.kind === "loading" && <p role="status">흐름을 불러오는 중입니다.</p>}
-      {state.kind === "no_session" && <p role="status">화면을 열려면 열기 명령을 실행하세요.</p>}
+      {state.kind === "no_session" && <p role="status">{NO_SESSION_TEXT}</p>}
       {state.kind === "not_found" && (
         <>
           <p role="alert">흐름을 찾을 수 없습니다.</p>
