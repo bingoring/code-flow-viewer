@@ -44,7 +44,8 @@ App (src/web/App.tsx)
 - **소비 데이터:** W1의 API 네 개.
 
 ### FlowHeader
-- **props:** `flow`, `run`, `model`, `codeStatus`, `latestFlows`(대체된 흐름일 때의 최신 흐름 목록, 아직이거나 실패면 `null`), 토글 값, `onShow(scope, show)`, `legendOpen`, `onLegendOpen`.
+- **props:** `flow`, `run`과 `codeStatus`(요청의 결과. 다시 읽는 동안에는 `null`), `model`, `latestFlows`(대체된 흐름일 때의 최신 흐름 목록, 아직이거나 실패면 `null`), 토글 값, `onShow(scope, show)`, `onRetry(part)`, `legendOpen`, `onLegendOpen`.
+- 읽지 못한 것의 글과 「다시 시도」(`RetryButton`)는 한 묶음이다. 화면의 「다시 시도」는 모두 무엇을 다시 읽는지 이름에 적는다(예: 「다시 시도: 실행 정보」).
 - 토글은 `<button aria-pressed>`이고 수가 0이면 그리지 않는다. 경고는 `<details>`다.
 - 비율의 숫자는 `tabular-nums`다.
 
