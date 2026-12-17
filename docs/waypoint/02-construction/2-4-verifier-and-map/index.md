@@ -3,7 +3,7 @@ build-spec: 2-4-verifier-and-map
 stage: 02-construction/2-4-verifier-and-map
 status: IMPLEMENTED
 depth: comprehensive
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # Build Spec: 2-4 Verifier and Map

@@ -2,7 +2,7 @@
 artifact: business-rules
 build-spec: 2-4-verifier-and-map
 status: IMPLEMENTED
-updated: 2026-12-16
+updated: 2026-12-17
 ---
 
 # Business Rules: 2-4 Verifier and Map
@@ -88,7 +88,7 @@ updated: 2026-12-16
 ## 2. 남는 위험 (domain-model §5.7에 요약)
 
 - 경로가 매개변수로 끝나는 엔드포인트(`DELETE /orders/:id`)는 메서드만 찾으므로, 같은 파일에 같은 메서드의 다른 라우트가 있으면 구별하지 못한다.
-- 보내는 쪽에서 GET은 메서드를 찾지 않으므로, 경로 조각만 같은 다른 메서드의 송신 줄이 통과할 수 있다. 경로가 매개변수로 끝나는 송신은 마지막 정적 조각(`/orders`)만 찾는다. 그래서 GET은 그 조각이 같은 다른 송신이나 화면 이동 줄(`` router.push(`/orders/${id}`) ``)과, 다른 메서드는 그 조각과 메서드가 같은 다른 송신(`DELETE /api/orders/:id`와 `` api.delete(`/admin/orders/${id}`) ``)과 구별하지 못한다. 경로에 매개변수가 없는 송신도 마지막 조각만 찾으므로 같은 한계가 있다. 정적 조각이 없는 송신(`DELETE /:id`)은 메서드만 찾는다.
+- 보내는 쪽에서 GET은 메서드를 찾지 않으므로, 경로 조각만 같은 다른 메서드의 송신 줄이 통과할 수 있다. 경로가 매개변수로 끝나는 송신은 마지막 정적 조각(`/orders`)만 찾고, 그 앞뒤에 다른 조각이 있어도 맞는 것으로 본다. 그래서 그 조각과 메서드 이름이 들어 있는 줄이면 다른 경로의 송신이거나 송신이 아니어도 통과한다. `DELETE /api/orders/:id`는 `` api.delete(`/admin/orders/${id}`) ``, `` api.delete(`/orders/${id}/items/${itemId}`) ``, `` cache.delete(`/orders/${id}`) ``와 구별하지 못한다. GET은 메서드도 찾지 않으므로 화면 이동 줄(`` router.push(`/orders/${id}`) ``)이나 `import('../features/orders/Detail')`과도 구별하지 못한다. 경로에 매개변수가 없는 송신도 앞부분은 확인하지 않는다. 정적 조각이 없는 송신(`DELETE /:id`)은 메서드만 찾는다.
 - 라우터의 뿌리에 등록한 엔드포인트(`router.get('/')`, `@Get()`)는 메서드만 찾으므로, 매개변수가 없는 다른 경로를 적어도 통과한다.
 - 경로가 `/` 하나뿐인 위치자(`GET /`)는 메서드만 찾으므로 같은 메서드의 아무 등록에나 맞는다.
 - 주 경로가 있는 흐름에서 주 경로로 도달하지 않는 단계는 확인 비율에 들지 않는다(R127). 단계 다섯 가운데 셋이 떨어져 있어도 비율은 2/2로 보이고, 실행 경고에만 그 수가 나온다(R110 ⑤).
@@ -108,6 +108,7 @@ updated: 2026-12-16
   - 코드의 ORM 식별자(`orderItems`)가 아니라 SQL 테이블 이름(`order_items`)을 적은 DB 조회 노드. R106 ⑥으로 피한다.
   - 끝 줄을 파일의 마지막 줄보다 하나 크게 적은 노드(`line_out_of_range`), `packages/@scope/`처럼 폴더 이름에 `@`가 있는 파일의 보내기(`locator_invalid`).
   - NestJS의 클래스 전체에 건 가드와 전역 가드, 라우트 데코레이터보다 윗줄에 적은 가드(`@UseGuards(…)` 다음 줄에 `@Get('profile')`).
+  - 마지막 정적 조각까지 기본 주소나 상수에 있는 송신. 위치자가 `DELETE /api/orders/:id`인데 코드는 `` api.delete(`${ORDERS_URL}/${id}`) ``이거나, `baseURL: '/api/orders'`를 두고 `` api.delete(`/${id}`) ``로 쓴 경우다. `` api.delete(`orders/${id}`) ``처럼 앞에 `/`가 없는 경로도 맞지 않는다.
   - 비공개 필드 라우터(`this.#router`)로 여러 줄에 걸쳐 쓴 등록의 필터와 본문 호출.
   - 매개변수가 있는 경로에 붙인 라우터의 뿌리 등록(`@Controller('users/:userId/orders')`의 `@Get()`), `router.route('/').get(…)`, `export { GET } from '…'`로 다시 내보낸 라우트 파일.
   - `fetch(url, {` 다음 줄에 `method: 'POST'`, `'PUT'`, `'PATCH'`, `'DELETE'`가 있는 송신(찾을 문자열은 모두 한 줄에 있어야 한다, domain-model §5.3). 경로가 매개변수로 끝나는 PUT·PATCH·DELETE 송신은 메서드만 찾던 때에는 통과했고, 판정 20 뒤로 「확인 안 됨」이 된다.
