@@ -4,10 +4,11 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { CodeStatusFile, CodeStatusResponse, FlowGraphResponse, FlowListResponse, SessionViewResponse } from "../../shared/api";
 import { computeStepVerdicts } from "../../shared/flowVerdicts";
 import { errorCode } from "../cli/errors";
+import { chooseCopies } from "../flow/copies";
 import { buildSessionView } from "../flow/sessionView";
 import { getAnalysisRun } from "../store/analysisStore";
 import { listFlowsByRun, listFlowsBySession, loadFlowFiles, loadFlowGraph } from "../store/mapStore";
-import { getWorkspace, listRepos } from "../store/workspaceStore";
+import { getWorkspace } from "../store/workspaceStore";
 import { blobSha1File } from "../verify/codeReader";
 import { resolveInCopy } from "../verify/sanitize";
 
@@ -21,14 +22,6 @@ const WORKSPACE_ID = /^[1-9][0-9]{0,15}$/;
 const FLOW_ID = /^[1-9][0-9]{0,15}$/;
 /** R126: at most this many files are hashed at once. */
 const HASH_CONCURRENCY = 8;
-
-async function isDirectory(path: string): Promise<boolean> {
-  try {
-    return (await stat(path)).isDirectory();
-  } catch {
-    return false;
-  }
-}
 
 /** Runs fn over items with at most `limit` in flight; results keep the input order. */
 export async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
@@ -123,26 +116,7 @@ export function registerFlowRoutes(app: FastifyInstance, deps: FlowRouteDeps): v
     const run = getAnalysisRun(db, stored.runId);
     if (!run) return reply.code(404).send({ error: "flow_not_found" });
 
-    const registered = new Map(listRepos(db, run.workspaceId).map((r) => [r.key, r.defaultCopyPath]));
-    const runCopies = new Map((run.codeState?.repos ?? []).map((r) => [r.repoKey, r]));
-
-    // Per repo: the copy to compare with. The run's own copy only when it was not a temporary worktree and still exists.
-    const copyOf = new Map<string, { root: string; isDefault: boolean } | null>();
-    for (const repoKey of new Set(stored.files.map((f) => f.repoKey))) {
-      const defaultCopy = registered.get(repoKey);
-      if (defaultCopy === undefined) {
-        copyOf.set(repoKey, null); // no longer registered in the workspace
-        continue;
-      }
-      const own = runCopies.get(repoKey);
-      if (own !== undefined && !own.usedTempWorktree && (await isDirectory(own.copyPath))) {
-        copyOf.set(repoKey, { root: own.copyPath, isDefault: false });
-      } else if (await isDirectory(defaultCopy)) {
-        copyOf.set(repoKey, { root: defaultCopy, isDefault: defaultCopy !== own?.copyPath });
-      } else {
-        copyOf.set(repoKey, null);
-      }
-    }
+    const copyOf = await chooseCopies(db, { workspaceId: run.workspaceId, repos: run.codeState?.repos ?? [] }, stored.files.map((f) => f.repoKey));
 
     let comparedWithDefault = false;
     const files = await mapLimited(stored.files, HASH_CONCURRENCY, async (f): Promise<CodeStatusFile> => {
