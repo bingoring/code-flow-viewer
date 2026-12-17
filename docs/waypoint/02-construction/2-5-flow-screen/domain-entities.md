@@ -157,7 +157,7 @@ export interface FlowModel {
 }
 ```
 
-### 2.4 선택과 화면 상태 (`src/web/flow/FlowScreen.tsx`)
+### 2.4 선택과 화면 상태 (`src/web/flow/screenState.ts`, `Selection`은 `FlowScreen.tsx`)
 
 ```ts
 export type Selection =

@@ -39,19 +39,20 @@ App (src/web/App.tsx)
 - **역할:** 데이터 읽기, 화면 상태, 선택을 맡는다.
 - **props:** `flowId: number`.
 - **로컬 상태:** 읽기 결과(흐름, 실행 정보, 코드 상태, 세션 보기), `ScreenState`, 패널을 연 요소의 키.
-- **이벤트:** `select(Selection | null, openerKey?)`, `toggleGroup(id)`, `setShowOther`, `setShowDetached`. Esc는 `keydown` 하나로 듣는다.
+- **이벤트:** 고르기와 닫기는 어디서 했는지에 따라 네 함수(흐름도, 타임라인, 패널, 닫기)로 나눈다. 여는 요소의 키와 포커스가 갈 곳이 다르기 때문이다. 모두 `screenReducer`로 모이고, 토글은 `onShow(범위, 켬)` 하나를 쓴다. Esc는 `keydown` 하나로 듣는다.
+- 바깥 `main.flow-screen`이 컨테이너 질의의 기준이고 안쪽 `div.flow-grid`가 격자다(R166).
 - **소비 데이터:** W1의 API 네 개.
 
 ### FlowHeader
-- **props:** `flow`, `run`, `model`, `codeStatus`, `latestFlows`(대체된 흐름일 때의 최신 흐름 목록, 아직이거나 실패면 `null`), 토글 값과 바꾸는 함수.
+- **props:** `flow`, `run`, `model`, `codeStatus`, `latestFlows`(대체된 흐름일 때의 최신 흐름 목록, 아직이거나 실패면 `null`), 토글 값, `onShow(scope, show)`, `legendOpen`, `onLegendOpen`.
 - 토글은 `<button aria-pressed>`이고 수가 0이면 그리지 않는다. 경고는 `<details>`다.
 - 비율의 숫자는 `tabular-nums`다.
 
 ### Legend
-- `<button aria-expanded>`와 바로 아래의 `<div>`다. Esc나 바깥을 누르면 닫히고 포커스는 버튼에 남는다. 내용은 `LegendContent`로 따로 내보내 열지 않고도 정적 테스트로 볼 수 있게 한다.
+- `<button aria-expanded>`와 바로 아래의 `<div>`다. Esc나 바깥을 누르면 닫히고 포커스는 버튼에 남는다. 포커스가 범례 밖의 요소로 옮겨 가도 닫히며, 이때 포커스는 그 요소에 둔다. 내용은 `LegendContent`로 따로 내보내 열지 않고도 정적 테스트로 볼 수 있게 한다.
 
 ### FlowCanvas
-- **props:** `flow`, `model`, `layout`, `selection`, `openGroups`, `repoName`, `onSelect`, `onToggleGroup`. `flow`와 `repoName`은 R165의 이름(레포, 이유)과 레인 이름에 쓴다.
+- **props:** `flow`, `model`, `layout`, `selection`, `openGroups`, `repoName`, `onSelect(selection, openerKey)`, `onClose`(빈 곳 누르기), `onToggleGroup`. `flow`와 `repoName`은 R165의 이름(레포, 이유)과 레인 이름에 쓴다.
 - **React Flow 설정:** `nodesDraggable`, `nodesConnectable`, `nodesFocusable`, `edgesFocusable`, `elementsSelectable`, `zoomOnDoubleClick`은 `false`, `panOnScroll`은 `true`, `minZoom={0.15}`, `maxZoom={1.5}`. 출처 표시(「React Flow」)는 지우지 않는다.
 - **누르기:** 위 설정에서는 React Flow가 노드 감싸개에 인라인 `pointer-events: none`을 붙이고 `ViewportPortal`도 `none`을 물려받는다. 그래서 카드 버튼, 하위 단계 버튼, 「?」에 `pointer-events: all`을 준다. 「?」에는 `nopan` 클래스를 더해 누르는 동작이 화면 끌기로 바뀌지 않게 한다. `Handle`에는 `isConnectable={false}`를 주고 보이지 않게 한다.
 - 연결선 배열은 확인된 선, 확인 안 된 선 순서다(R147). 나중에 그린 선이 위에 보인다.

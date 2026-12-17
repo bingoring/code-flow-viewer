@@ -63,7 +63,7 @@ elkjs는 넣지 않는다(결정 2). 테스트용 패키지도 더하지 않는�
 | 흐름도 | `src/web/flow/FlowCanvas.tsx`, `useCamera.ts`, `StepCard.tsx`, `FlowEdge.tsx`, `icons.tsx` | 그리기(R146~R152, R162~R165) |
 | 머리글과 타임라인 | `src/web/flow/FlowHeader.tsx`, `Legend.tsx`, `Timeline.tsx` | R132, R152, R153, R155 |
 | 세부 패널 | `src/web/flow/DetailPanel.tsx`, `StepPanel.tsx`, `StepEdits.tsx`, `StepLists.tsx`, `WirePanel.tsx`, `ActivityPanel.tsx`, `PanelParts.tsx`, `panelRows.ts`, `CodeBlock.tsx`, `CodeLines.tsx`, `codeReader.ts`, `DiffView.tsx`, `causeLines.ts`, `src/shared/evidence.ts`, `src/shared/limits.ts` | R157~R161 |
-| 조립 | `src/web/flow/FlowScreen.tsx`, `src/web/flow/flow.css` | 선택, 포커스, 좁은 화면, 색(R156, R164, R166, R167) |
+| 조립 | `src/web/flow/FlowScreen.tsx`, `screenState.ts`, `flow.css` | 선택, 포커스, 좁은 화면, 색(R156, R164, R166, R167) |
 | 데모 | `scripts/demo.mjs`, `scripts/demo/main.ts`, `test/helpers/shopRun.ts` | 예제 흐름으로 서버 띄우기(R171) |
 
 ## §2. 아티팩트 인덱스 (Manifest)
