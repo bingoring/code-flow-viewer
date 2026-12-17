@@ -15,7 +15,7 @@ updated: 2026-12-17
 
 1. `parseRoute(location.hash)`가 `{ page: "flow", flowId }`를 준다.
 2. `GET /api/flows/:flowId`를 읽는다. 실패하면 R130의 오류 화면을 보이고 멈춘다.
-3. `GET /api/analyses/:runId`를 읽는다. 레인 이름(`codeState.repos[].displayName`), 경고, `workspaceId`가 여기서 나온다. 이 요청만 실패하면 레인 이름으로 레포 키의 마지막 조각을 쓰고, 머리글에 「실행 정보를 불러오지 못함」과 「다시 시도」를 두고 계속 그린다.
+3. `GET /api/analyses/:runId`를 읽는다. 레인 이름(`codeState.repos[].displayName`), 경고, `workspaceId`가 여기서 나온다. 이 요청만 실패하면 레인 이름으로 레포 키의 마지막 조각을 쓰고(원격이 없는 레포의 키 `root:<sha1>`은 「레포 <앞 7자>」), 머리글에 「실행 정보를 불러오지 못함」과 「다시 시도」를 두고 계속 그린다.
 4. `buildFlowModel(graph, null)`과 배치를 계산해 그리고, 처음 위치(R163)를 정한다.
 5. 4와 함께 `code-status`와 `session-view`를 읽는다. 도착하면 칩, 시각, 결과, diff를 채운다. 카드의 크기와 자리는 바뀌지 않는다.
 6. 흐름이 `superseded`면 `GET /api/workspaces/:workspaceId/sessions/:sessionId/flows`를 읽어 최신 흐름의 링크를 채운다(R132). `workspaceId`는 3의 응답에서 얻으므로, 3이 실패했으면 읽지 않고 문장만 보인다.
@@ -25,7 +25,7 @@ updated: 2026-12-17
 1. 단계가 하위 단계이고 묶음이 접혀 있으면 펼친다. `other`나 `detached`인데 숨겨져 있으면 토글을 켠다. 이때만 배치를 다시 계산한다.
 2. 패널을 열고 제목에 포커스를 둔다. 타임라인에서 골랐으면 포커스를 옮기지 않는다. 패널을 연 요소의 키(`data-key`)를 기억한다. 요소가 다시 만들어질 수 있으므로 DOM 노드가 아니라 키로 기억한다.
 3. 패널 때문에 흐름도의 크기가 바뀐 뒤(`ResizeObserver`) 카드나 하위 단계의 줄을 흐름도 안으로 옮긴다.
-4. 코드 블록이 `GET /api/flows/:flowId/code`를 읽는다. 같은 범위를 다시 고르면 화면 메모리의 결과를 쓴다.
+4. 코드 블록이 `GET /api/flows/:flowId/code`를 읽는다. 같은 범위를 다시 고르면 화면 메모리의 결과를 쓴다. `analyzed`인 답만 기억한다. 지금 파일의 내용이나 읽지 못한 결과는 그사이에 달라질 수 있다.
 
 ### W3. 세션 보기 만들기 (R134, R135)
 
@@ -34,7 +34,7 @@ updated: 2026-12-17
 3. 스냅숏의 `activities`에서 그 순번만 골라 허용한 칸만 옮긴다.
 4. 스냅숏의 `fileEdits`를 자리 번호와 함께 보며, 원인의 `fileEditIndex`이거나 `activitySeqs`가 그래프의 `activities`와 겹치는 것을 고른다.
 5. `mapFileEditToRepo(edit.path, codeState.repos)`가 `null`이면 `unmappedEdits`에 더하고, 아니면 상대 경로로 바꿔 담는다.
-6. diff를 1,000줄에서 자른다. 원인의 `beforeLine`이 든 부분을 먼저(여럿이면 짧은 것부터) 담고 남은 자리를 앞에서부터 채운 뒤, 원래 순서로 돌려놓는다. 부분 하나가 남은 자리보다 길면 앞쪽만 담는다. 다만 그 부분에 원인 줄이 있고 앞쪽만으로는 빠지면, 원인 줄보다 100줄 앞에서 시작해 담는다. 거기서부터 끝까지가 남은 자리보다 짧으면, 남은 자리를 다 채우도록 시작을 더 앞으로 당긴다. 원인 줄이 여럿이면 첫 원인 줄에서 100줄 앞이 기준이고, 마지막 원인 줄까지 담을 수 있으면 앞의 100줄을 그만큼 줄인다. 원인 줄끼리 1,000줄 이상 떨어져 있으면 뒤의 것은 빠질 수 있다. 자른 부분은 머리 값 네 개를 다시 구한다: `oldStart`는 건너뛴 문맥 줄과 지운 줄의 수만큼, `newStart`는 건너뛴 문맥 줄과 더한 줄의 수만큼 더하고, `oldLines`와 `newLines`는 담은 줄에서 다시 센다. 원인 줄 찾기와 `afterRangesOf`가 이 값을 쓴다(§2.6).
+6. 자르기 전의 diff에서 `afterRangesOf`로 바뀐 줄의 범위를 구해 `afterRanges`에 넣는다. 그다음 diff를 1,000줄에서 자른다. 원인의 `beforeLine`이 든 부분을 먼저(여럿이면 짧은 것부터) 담고 남은 자리를 앞에서부터 채운 뒤, 원래 순서로 돌려놓는다. 부분 하나가 남은 자리보다 길면 앞쪽만 담는다. 다만 그 부분에 원인 줄이 있고 앞쪽만으로는 빠지면, 원인 줄보다 100줄 앞에서 시작해 담는다. 거기서부터 끝까지가 남은 자리보다 짧으면, 남은 자리를 다 채우도록 시작을 더 앞으로 당긴다. 원인 줄이 여럿이면 첫 원인 줄에서 100줄 앞이 기준이고, 마지막 원인 줄까지 담을 수 있으면 앞의 100줄을 그만큼 줄인다. 원인 줄끼리 1,000줄 이상 떨어져 있으면 뒤의 것은 빠질 수 있다. 자른 부분은 머리 값 네 개를 다시 구한다: `oldStart`는 건너뛴 문맥 줄과 지운 줄의 수만큼, `newStart`는 건너뛴 문맥 줄과 더한 줄의 수만큼 더하고, `oldLines`와 `newLines`는 담은 줄에서 다시 센다. 원인 줄을 찾을 때와 바뀐 줄이 보이는지 따질 때 이 값을 쓴다(§2.6).
 7. `otherActivities` = 스냅숏의 작업 수 − 이 흐름에 대응된 작업 수.
 
 ### W4. 코드 조각 읽기 (R136~R138)
@@ -119,13 +119,13 @@ viewport 값은 `useReactFlow().getViewport()`에서 읽는다. DOM의 `getBound
 
 ### 2.6 단계에 걸리는 수정 `editsForStep` (R160)
 
-입력은 단계, 그 단계의 원인, 세션 보기, 「일치」 작업 순번, `codeBasis`다. 출력은 수정마다 `{ edit, causeLines, main: Hunk[], rest: Hunk[] }`다.
+입력은 단계, 그 단계의 원인, 세션 보기, 「일치」 작업 순번, `codeBasis`다. 출력은 수정마다 `{ edit, causeLines, main: Hunk[], rest: Hunk[], changeHidden: boolean }`다.
 
 1. 같은 (레포 키, 경로)의 수정과, 원인 줄이 가리키는 수정(파일이 달라도)을 고른다.
 2. 원인 줄(`beforeLine`)이 `oldStart ≤ beforeLine < oldStart + oldLines`인 부분은 `main`이다.
-3. `codeBasis`가 `current_fallback`이 아니면 `afterRangesOf([hunk])`(실제로 바뀐 줄의 범위)가 단계의 줄 범위와 겹치는 부분도 `main`이다. 이 함수는 `src/shared/hunks.ts`로 옮겨 서버와 화면이 함께 쓴다.
+3. `codeBasis`가 `current_fallback`이 아니면 수정의 `afterRanges`(실제로 바뀐 줄의 범위)와 단계의 줄 범위가 겹치는 줄을 구한다. 그 줄이 든 부분도 `main`이다(부분의 수정 뒤 줄 범위는 `newStart`부터 `newLines`줄). 겹치는 줄은 있는데 보이는 부분 어디에도 들어 있지 않으면 `changeHidden`이 참이다.
 4. `main`이 비었고 「일치」 작업이 그 수정의 작업이면 모든 부분이 `main`이다. 나머지 부분은 `rest`다.
-5. 원인 줄도, `main`도, 「일치」 작업도 없는 수정은 뺀다.
+5. 원인 줄도, `main`도, 「일치」 작업도 없고 `changeHidden`도 거짓인 수정은 뺀다.
 
 ## 3. 상태 전이
 

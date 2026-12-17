@@ -62,6 +62,8 @@ export interface FlowEdit {
   hunks: Hunk[] | null;
   omittedLines: number;
   cutLines: boolean;
+  /** Lines after the edit that changed, from the whole diff and not from what the limit leaves of it. Null when hunks is null. */
+  afterRanges: LineRange[] | null;
   /** Why hunks is null. other_tool: no file edit tool call touched the file (shell commands, notebooks, MCP tools). */
   noDiff: "other_tool" | "unknown_content" | "timed_out" | null;
   shellMentionAfterLastEdit: boolean;
@@ -97,6 +99,7 @@ export type CodeSnippetResponse =
 | `edits` | 원인 줄의 `fileEditIndex`가 가리키는 수정과, 이 흐름에 대응된 작업의 순번이 `activitySeqs`에 든 수정(R134) |
 | `noDiff` | `hunks`가 있으면 `null`. 없을 때: `diffTimedOut`이면 `timed_out`, 그 수정의 작업에 파일 수정 도구(2-2 R68)가 하나도 없으면 `other_tool`, 나머지(수정 전이나 뒤의 내용을 모름)는 `unknown_content` |
 | `omittedLines` | 1,000줄을 넘어서 뺀 줄 수. 원인 줄이 든 부분부터 담는다 |
+| `afterRanges` | 자르기 전의 diff에 `afterRangesOf`를 쓴 값. 잘린 부분으로는 바뀐 줄을 알 수 없어서 따로 준다(R160 ③) |
 | `otherActivities` | 스냅숏의 작업 수에서 이 흐름에 대응된 작업 수를 뺀 값 |
 | `lines` | `from`부터의 줄. 한 번에 400줄까지, 한 줄은 500자까지(R138) |
 

@@ -12,7 +12,7 @@ updated: 2026-12-17
 ## 1. 컴포넌트 트리
 
 ```
-App (src/web/App.tsx)
+App (src/web/App.tsx)           화면마다 ErrorBoundary로 감싼다(R129)
 ├─ HomePage                       지금의 서버 상태 화면
 │  └─ RecentFlows                 최근 흐름 (2-6이 대신한다)
 └─ FlowScreen (src/web/flow/)
@@ -26,7 +26,7 @@ App (src/web/App.tsx)
    │  └─ ZoomButtons
    ├─ Timeline                    세션이 한 일
    └─ DetailPanel
-      ├─ StepPanel                └─ StepEdits(DiffView), CodeBlock, StepsBefore, SeenBy, 묶음의 하위 단계 목록
+      ├─ StepPanel                └─ StepEdits(DiffView), CodeBlock, StepsBefore, SeenBy(묶음에도), 묶음의 하위 단계 목록
       ├─ WirePanel                └─ CodeBlock
       └─ ActivityPanel            대응한 단계로 가는 버튼
 ```
