@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { FlowEdit, Hunk } from "../../src/shared/api";
-import { DiffView } from "../../src/web/flow/DiffView";
+import { DiffView, keepInPlace } from "../../src/web/flow/DiffView";
 import type { StepEdit } from "../../src/web/flow/edits";
 import { codeLines, textOf } from "../helpers/html";
 import { change, fileEdit, hunk, hunkAt } from "../helpers/sessionView";
@@ -34,8 +34,10 @@ describe("R160: lines of a diff", () => {
     expect(html).not.toContain("<script");
   });
 
-  it("R160: the lines scroll by keyboard and have a name", () => {
-    expect(draw([change(10)])).toMatch(/<pre[^>]*tabindex="0"[^>]*aria-label="src\/a\.ts diff, 7번 줄부터"/i);
+  it("R160: the lines scroll by keyboard and have a name with the side its number is from", () => {
+    expect(draw([change(10)])).toMatch(/<pre[^>]*tabindex="0"[^>]*aria-label="src\/a\.ts diff, 수정 전 7번 줄부터"/i);
+    // An added line has only a number after the edit.
+    expect(draw([hunkAt(60, ["+x", " a"], 70)])).toContain('aria-label="src/a.ts diff, 수정 뒤 70번 줄부터"');
   });
 });
 
@@ -61,7 +63,7 @@ describe("R160: what a diff leaves out", () => {
     expect([lines[0]![1], lines[20], lines.at(-1)![1]]).toEqual(["81 81 line 81", ["is-cause", "101 101 line 101 원인"], "160 160 line 160"]);
     expect(buttons(html)).toEqual(["앞의 80줄 보기", "40줄 더 보기"]);
     expect(html.indexOf("앞의 80줄")).toBeLessThan(html.indexOf("<pre"));
-    expect(html).toContain('aria-label="src/a.ts diff, 81번 줄부터"');
+    expect(html).toContain('aria-label="src/a.ts diff, 수정 전 81번 줄부터"');
     expect(html).not.toContain("보이지 않는");
   });
 
@@ -113,5 +115,32 @@ describe("R160: what a diff leaves out", () => {
     const SHELL = "이 수정 뒤에 셸 명령이 같은 파일을 다룸";
     expect(textOf(draw([change(10)], { edit: { shellMentionAfterLastEdit: true } }))).toContain(SHELL);
     expect(draw([change(10)])).not.toContain(SHELL);
+  });
+});
+
+describe("R160: lines that come in above those on the screen", () => {
+  /** A line in a panel that is scrolled by `scrollTop`; `above` is the height of what is above it. */
+  const panel = (above: number, scrollTop: number) => {
+    const scroller = { scrollTop };
+    const at = { above };
+    return { scroller, at, line: { getBoundingClientRect: () => ({ top: at.above - scroller.scrollTop }) as DOMRect } };
+  };
+
+  it("R160: the panel scrolls by their height, so that the line stays where it is", () => {
+    const { scroller, at, line } = panel(900, 400);
+    keepInPlace(line, scroller, () => (at.above += 1660));
+    expect(scroller.scrollTop).toBe(2060);
+    expect(line.getBoundingClientRect().top).toBe(500);
+  });
+
+  it("R160: it does not scroll for lines that come in below, nor twice when the browser has kept the place", () => {
+    const { scroller, at, line } = panel(900, 400);
+    keepInPlace(line, scroller, () => {});
+    expect(scroller.scrollTop).toBe(400);
+    keepInPlace(line, scroller, () => {
+      at.above += 100;
+      scroller.scrollTop += 100;
+    });
+    expect(scroller.scrollTop).toBe(500);
   });
 });

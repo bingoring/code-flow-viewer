@@ -1,5 +1,6 @@
 // One file edit of the session as a diff (2-5 R160).
 import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { FlowEdit, Hunk } from "../../shared/api";
 import { causesLeftOut, hunkWindow, numbersBefore, outOfViewText } from "./causeLines";
 import { CodeLine, CodeLines, MoreLines, type CodeLineProps } from "./CodeLines";
@@ -11,8 +12,9 @@ const NO_DIFF_LABELS: Record<NonNullable<FlowEdit["noDiff"]>, string> = {
   timed_out: "파일이 커서 diff를 만들지 못함",
 };
 
-/** In front of line numbers that are those before the edit. */
+/** In front of a line number: whether it is the one before the edit or the one after it. */
 const BEFORE = "수정 전 ";
+const AFTER = "수정 뒤 ";
 
 /** The lines of a hunk with their numbers before and after the edit. */
 function linesOf(hunk: Hunk, causeLines: number[]): CodeLineProps[] {
@@ -27,6 +29,18 @@ function linesOf(hunk: Hunk, causeLines: number[]): CodeLineProps[] {
   });
 }
 
+/** The name of the lines from `first` on. Only an added line has no number before the edit. */
+function nameOf(place: string, [before, after]: CodeLineProps["numbers"]): string {
+  return `${place} diff, ${before == null ? `${AFTER}${after}` : `${BEFORE}${before}`}번 줄부터`;
+}
+
+/** Does `change` and scrolls so that `line` stays where it is on the screen, also where the browser itself does that. */
+export function keepInPlace(line: Pick<Element, "getBoundingClientRect">, scroller: Pick<Element, "scrollTop">, change: () => void): void {
+  const before = line.getBoundingClientRect().top;
+  change();
+  scroller.scrollTop += line.getBoundingClientRect().top - before;
+}
+
 function HunkLines({ place, hunk, causeLines }: { place: string; hunk: Hunk; causeLines: number[] }) {
   const [opened, setOpened] = useState({ above: false, below: false });
   const block = useRef<HTMLPreElement>(null);
@@ -36,12 +50,16 @@ function HunkLines({ place, hunk, causeLines }: { place: string; hunk: Hunk; cau
   const show = (side: "above" | "below") => (): void => {
     // The button disappears; keep keyboard focus on an element that stays.
     block.current?.focus({ preventScroll: true });
-    setOpened((o) => ({ ...o, [side]: true }));
+    const open = (): void => setOpened((o) => ({ ...o, [side]: true }));
+    const line = block.current?.querySelector(".code-line");
+    const panel = block.current?.closest(".panel");
+    if (line && panel) keepInPlace(line, panel, () => flushSync(open));
+    else open();
   };
   return (
     <div className="hunk">
       {from > 0 && <MoreLines label={`앞의 ${from}줄 보기`} onShow={show("above")} />}
-      <CodeLines name={`${place} diff, ${lines[0]?.numbers.find((n) => n !== null)}번 줄부터`} last={Math.max(hunk.oldStart + hunk.oldLines, hunk.newStart + hunk.newLines) - 1} linesRef={block}>
+      <CodeLines name={nameOf(place, lines[0]?.numbers ?? [])} last={Math.max(hunk.oldStart + hunk.oldLines, hunk.newStart + hunk.newLines) - 1} linesRef={block}>
         {lines.map((line, i) => <CodeLine key={from + i} {...line} />)}
       </CodeLines>
       {below > 0 && <MoreLines label={`${below}줄 더 보기`} missing={outOfViewText(causesBelow, BEFORE)} onShow={show("below")} />}
