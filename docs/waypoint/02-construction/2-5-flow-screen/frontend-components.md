@@ -19,7 +19,7 @@ App (src/web/App.tsx)
    ├─ FlowHeader                  제목, 증상, 비율, 토글, 경고, 대체됨
    │  └─ Legend                   표시 설명
    ├─ FlowCanvas                  ReactFlowProvider 안
-   │  ├─ LaneBands, LaneNames     레인 바탕, 왼쪽에 붙어 있는 레포 이름
+   │  ├─ Lanes                    레인 바탕, 왼쪽에 붙어 있는 레포 이름
    │  ├─ StepNode → StepCard      React Flow 노드, 그 안의 카드 본문
    │  ├─ FlowEdge                 연결선
    │  ├─ WireMark                 확인 안 된 연결의 「?」 버튼
