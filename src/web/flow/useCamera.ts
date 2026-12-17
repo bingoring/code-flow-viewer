@@ -66,7 +66,7 @@ export interface Look {
   selection: Selection | null;
   /** The data-key of the element with the keyboard focus, when it is on the canvas. */
   focusKey: string | null;
-  /** Whether the user has moved the view, selected, focused or opened something since the flow opened. */
+  /** Whether the user has moved the view, selected, focused or opened something or brought cards in with a toggle since the flow opened. */
   acted: boolean;
   /** Null as long as nothing is drawn, for want of a size. */
   now: Viewport | null;

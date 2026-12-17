@@ -608,7 +608,7 @@ describe("R141~R147: layout of random flows", () => {
       }
       if (shares) sharing++;
     }
-    // A known remaining risk (business-rules §3): the planning tests found 0 to 3 of 200.
+    // A known remaining risk (business-rules §3): none of these 200 today, and at most one of 200 with the seeds 1 to 10.
     expect(sharing, `flows with a shared stretch, seed ${SEED}`).toBeLessThanOrEqual(5);
     // R147: a mark sits 8px off the other lines when it can. Today 1.6% do not; the plain middle of the line gives 21%.
     expect(crowded / marks, `marks within 8px of another line: ${crowded} of ${marks}`).toBeLessThanOrEqual(0.03);

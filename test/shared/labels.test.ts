@@ -1,4 +1,6 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
+import * as labels from "../../src/shared/labels";
 import { ACTIVITY_KIND_LABELS, GROUP_LABEL, LINK_KIND_LABELS, NODE_KIND_LABELS, STALE_LABELS } from "../../src/shared/labels";
 import { NODE_KINDS } from "../../src/shared/analyzerSchema";
 import { REASON_LABELS } from "../../src/shared/verdicts";
@@ -21,6 +23,16 @@ describe("R154: labels", () => {
     expect(LINK_KIND_LABELS).toEqual({ call: "호출", register: "등록", contain: "포함", boundary: "서비스 경계" });
     expect(ACTIVITY_KIND_LABELS).toEqual({ read: "읽기", search: "검색", run: "실행", edit: "수정", external: "외부 조회" });
     expect(GROUP_LABEL).toBe("묶음");
+  });
+
+  it("R154: no label and no other text of the screen says 노드 or 위치자", () => {
+    const tables = JSON.stringify({ ...labels, REASON_LABELS });
+    expect(tables).toContain(REASON_LABELS.file_missing);
+    expect(tables).not.toMatch(/노드|위치자/);
+    // The screen's own tables and texts are not exported; the comments in these files are in English.
+    const files = readdirSync("src/web", { recursive: true, encoding: "utf8" }).filter((f) => /\.(tsx?|html)$/.test(f));
+    expect(files.length).toBeGreaterThan(30);
+    expect(files.filter((f) => /노드|위치자/.test(readFileSync(`src/web/${f}`, "utf8")))).toEqual([]);
   });
 });
 

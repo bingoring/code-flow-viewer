@@ -12,7 +12,8 @@ export async function readNow(copyRoot: string, relPath: string): Promise<BlobRe
   const abs = await resolveInCopy(copyRoot, relPath);
   if (abs === null) return "missing";
   try {
-    // stat first: a FIFO or device is "not a regular file" without ever being opened.
+    // stat first: a FIFO or device is "not a regular file", and reading it could wait forever. Only resolveInCopy may have
+    // opened it, without waiting, to find out whether a path it could not confirm opens at all.
     if (!(await stat(abs)).isFile()) return "missing";
     return await readBlob(abs);
   } catch (err) {

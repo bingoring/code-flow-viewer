@@ -21,11 +21,4 @@ describe("R154: reason labels", () => {
     expect(REASON_LABELS.path_outside_copy).toBe("파일 경로가 레포 밖");
     expect(REASON_LABELS.link_kind_mismatch).toBe("연결 종류가 두 단계와 맞지 않음");
   });
-
-  it("R154: no label says 노드 or 위치자", () => {
-    for (const c of REASON_CODES) {
-      expect(REASON_LABELS[c]).not.toContain("노드");
-      expect(REASON_LABELS[c]).not.toContain("위치자");
-    }
-  });
 });
