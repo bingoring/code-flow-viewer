@@ -107,6 +107,55 @@ describe("R139: card scopes and marks", () => {
     expect(m.detachedSteps).toBe(0);
   });
 
+  /** The counted steps of the main path and of each other entry that no card on the screen shows, with the given toggles. */
+  const countedButHidden = (flow: ReturnType<typeof flowGraph>, m: FlowModel, show = { showOther: false, showDetached: false }) => {
+    const shown = visibleFlow(m, show).cards.flatMap((c) => [c, ...c.children]).map((c) => c.id);
+    const others = show.showOther ? flow.entries.filter((e) => e.role === "other") : [];
+    const counted = [computeStepVerdicts(flow), ...others.map((e) => computeStepVerdicts(flow, e.stepId))].flatMap((v) => Object.keys(v.stepVerdicts).map(Number));
+    return counted.filter((id) => !shown.includes(id));
+  };
+
+  it("R139: a group whose child is the start of the main path is on that path, although nothing leads to its owner", () => {
+    // Owner 1 with the group 2 (3); the flow starts at 3 and goes on to 4.
+    const parts = { steps: [step(1), group(2, 1), child(3, 2, 0)], entries: [entry(3, "main")] };
+    const withNext = flowGraph({ ...parts, steps: [...parts.steps, step(4)], links: [link(3, 4)] });
+    const m = buildFlowModel(withNext, null);
+    expect(scopes(m)).toEqual({ 1: "detached", 2: "main", 3: "main", 4: "main" });
+    expect(marks(m)).toEqual({ 1: "detached", 2: "confirmed", 3: "confirmed", 4: "confirmed" });
+    expect([m.ratio, m.detachedSteps]).toEqual([{ confirmed: 2, counted: 2 }, 1]);
+    expect(countedButHidden(withNext, m)).toEqual([]);
+
+    const alone = flowGraph(parts);
+    const n = buildFlowModel(alone, null);
+    expect(byId(n).get(2)).toMatchObject({ scope: "main", mark: "confirmed" });
+    expect(visibleFlow(n, { showOther: false, showDetached: false }).cards.map((c) => c.id)).toEqual([2]);
+    expect(countedButHidden(alone, n)).toEqual([]);
+  });
+
+  it("R139: a group whose child is another entry comes with the other entries and not with the detached steps", () => {
+    // Main 1; owner 2, which nothing leads to, with the group 3 (4, 5); the other entry 4 goes on to 6. Nothing leads to 5.
+    const flow = flowGraph({
+      steps: [step(1), step(2), group(3, 2), child(4, 3, 0), child(5, 3, 1), step(6)],
+      links: [link(4, 6)],
+      entries: [entry(1, "main"), entry(4, "other")],
+    });
+    const m = buildFlowModel(flow, null);
+    expect(scopes(m)).toEqual({ 1: "main", 2: "detached", 3: "other", 4: "other", 5: "other", 6: "other" });
+    expect(marks(m)).toEqual({ 1: "confirmed", 2: "detached", 3: "unconfirmed", 4: "confirmed", 5: "detached", 6: "confirmed" });
+    expect(countedButHidden(flow, m)).toEqual([]);
+    expect(countedButHidden(flow, m, { showOther: true, showDetached: false })).toEqual([]);
+  });
+
+  it("R139: a group that another entry reaches, with the start of the main path inside, is on the main path", () => {
+    const flow = flowGraph({ steps: [step(1), group(2, 1), child(3, 2, 0)], entries: [entry(1, "other"), entry(3, "main")] });
+    expect(scopes(buildFlowModel(flow, null))).toEqual({ 1: "other", 2: "main", 3: "main" });
+  });
+
+  it("R139: a group that nothing reaches stays detached, with its children", () => {
+    const m = buildFlowModel(flowGraph({ steps: [step(1), step(2), group(3, 2), child(4, 3, 0)], links: [link(2, 4)], entries: [entry(1, "main")] }), null);
+    for (const id of [3, 4]) expect([id, byId(m).get(id)]).toMatchObject([id, { scope: "detached", mark: "detached" }]);
+  });
+
   it("R139: the confirmed cards and child lines among the counted steps add up to the ratio", () => {
     const main = [step(1), step(2), step(3), group(4, 3), child(5, 4, 0), child(6, 4, 1), child(7, 4, 2), step(8, "r", { reason: "symbol_missing" }), step(9)];
     const links = [link(1, 2), link(2, 3, "string_missing"), link(3, 5), link(3, 6, "no_evidence"), link(3, 8), link(8, 9), link(7, 10), link(11, 12)];

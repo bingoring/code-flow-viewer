@@ -207,8 +207,11 @@ export function buildFlowModel(flow: FlowGraph, codeStatus: CodeStatusResponse |
     };
   };
   const groupCard = (s: FlowGraphStep): FlowCard => {
-    const scope = scopeOf(s.id);
-    const children = index.childrenOf(s.id).map((c) => nodeCard(c, scope));
+    const steps = index.childrenOf(s.id);
+    // A child can be an entry itself, with nothing that leads to its group.
+    const scopes = [s, ...steps].map((c) => scopeOf(c.id));
+    const scope = (["main", "other"] as const).find((x) => scopes.includes(x)) ?? "detached";
+    const children = steps.map((c) => nodeCard(c, scope));
     const confirmed = children.length > 0 && children.every((c) => c.mark === "confirmed");
     const stale = new Set(children.flatMap((c) => c.stale ?? []));
     return {
