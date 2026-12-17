@@ -30,9 +30,10 @@ describe("R154: labels", () => {
     expect(tables).toContain(REASON_LABELS.file_missing);
     expect(tables).not.toMatch(/노드|위치자/);
     // The screen's own tables and texts are not exported; the comments in these files are in English.
-    const files = readdirSync("src/web", { recursive: true, encoding: "utf8" }).filter((f) => /\.(tsx?|html)$/.test(f));
+    const web = new URL("../../src/web/", import.meta.url);
+    const files = readdirSync(web, { recursive: true, encoding: "utf8" }).filter((f) => /\.(tsx?|html)$/.test(f));
     expect(files.length).toBeGreaterThan(30);
-    expect(files.filter((f) => /노드|위치자/.test(readFileSync(`src/web/${f}`, "utf8")))).toEqual([]);
+    expect(files.filter((f) => /노드|위치자/.test(readFileSync(new URL(f, web), "utf8")))).toEqual([]);
   });
 });
 
