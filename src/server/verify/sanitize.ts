@@ -1,3 +1,4 @@
+import { realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { ActivityBatchOutput } from "../../shared/analyzerSchema";
 import { parseLocator } from "../../shared/locator";
@@ -43,13 +44,23 @@ function relativeOk(rel: string): boolean {
   return !rel.split(/[\\/]/).includes("..");
 }
 
+/** Errors of realpath after which opening the same path fails too. */
+const CANNOT_OPEN = new Set(["ENOENT", "ENOTDIR", "EACCES", "ELOOP"]);
+
 /** R108: the real absolute path of relPath inside the copy, or null when it is not a safe relative path inside it. */
 export async function resolveInCopy(copyRoot: string, relPath: string): Promise<string | null> {
   const rel = stripDot(relPath);
   if (!relativeOk(rel)) return null;
   const real = await realPathWithMissingTail(join(copyRoot, rel));
   const root = await realPathOrSelf(copyRoot);
-  return isInsideOrEqual(real, root) ? real : null;
+  if (!isInsideOrEqual(real, root)) return null;
+  // realPathWithMissingTail takes every error for "not there yet", so `real` can still go through a link that leads out of
+  // the copy, for example when the path behind the link is too long for realpath. Opening it would follow that link.
+  try {
+    return (await realpath(real)) === real ? real : null;
+  } catch (err) {
+    return CANNOT_OPEN.has((err as NodeJS.ErrnoException).code ?? "") ? real : null;
+  }
 }
 
 /** Everything reachable from `starts` along link direction, `starts` included. */

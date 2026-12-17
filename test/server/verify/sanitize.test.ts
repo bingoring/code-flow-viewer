@@ -1,9 +1,11 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { resolveInCopy, sanitizeFlows } from "../../../src/server/verify/sanitize";
 import type { Flows } from "../../../src/server/analysis/merge";
 import type { NodeKind } from "../../../src/shared/analyzerSchema";
+import { linkThroughLongPath } from "../../helpers/longLinks";
 import { scratch } from "../../helpers/scratch";
 
 const s = scratch();
@@ -85,6 +87,51 @@ describe("resolveInCopy (R108)", () => {
     const { root } = env();
     symlinkSync(join(root, "src"), join(root, "alias"));
     expect(await resolveInCopy(root, "alias/a.ts")).toBe(join(root, "src", "a.ts"));
+  });
+  it("R108: a link that leads out of the copy through a path too long for realpath is null", async () => {
+    const { root, outside } = env();
+    linkThroughLongPath(root, join(root, "src", "dir"), outside);
+    symlinkSync(join(root, "src", "dir", "secret.ts"), join(root, "src", "file.ts"));
+    for (const path of ["src/dir/secret.ts", "src/file.ts"]) {
+      expect(readFileSync(join(root, path), "utf8")).toBe("x"); // the system follows it
+      await expect(realpath(join(root, path))).rejects.toMatchObject({ code: "ENAMETOOLONG" });
+      expect([path, await resolveInCopy(root, path)]).toEqual([path, null]);
+    }
+    expect(await resolveInCopy(root, "src/dir")).toBeNull();
+    expect(await resolveInCopy(root, "src/dir/missing.ts")).toBeNull();
+  });
+  it("R108: a link that leads out of the copy is null when only the given path is too long for realpath", async () => {
+    const { root, outside } = env();
+    symlinkSync(outside, join(root, "link"));
+    // Links to the copy itself fill the path up to just below the limit; "/link/secret.ts" then goes over it.
+    const limit = process.platform === "darwin" ? 1024 : 4096;
+    const names: string[] = [];
+    for (let room = limit - 2 - root.length; room > 1; room -= names.at(-1)!.length + 1) names.push("s".repeat(Math.min(room - 1, 240)));
+    for (const name of new Set(names)) symlinkSync(".", join(root, name));
+    expect(await resolveInCopy(root, names.join("/"))).toBe(root);
+    expect(await resolveInCopy(root, [...names, "link", "secret.ts"].join("/"))).toBeNull();
+  });
+  it("R108: a folder, and a path inside the copy that cannot be opened, resolve to their own place", async () => {
+    const { root, outside } = env();
+    symlinkSync(join(root, "src", "gone.ts"), join(root, "dangling.ts"));
+    symlinkSync(join(outside, "gone.ts"), join(root, "dangling-out.ts"));
+    symlinkSync(join(root, "loop.ts"), join(root, "loop.ts"));
+    for (const path of ["src", "src/a.ts/below.ts", "dangling.ts", "dangling-out.ts", "loop.ts"]) {
+      expect([path, await resolveInCopy(root, path)]).toEqual([path, join(root, path)]);
+    }
+  });
+  it("R108: a file or a folder without permission resolves to its own place", async () => {
+    if (process.getuid?.() === 0) return; // root reads anything
+    const { root } = env();
+    mkdirSync(join(root, "locked"));
+    writeFileSync(join(root, "locked", "b.ts"), "x");
+    chmodSync(join(root, "src", "a.ts"), 0o000);
+    chmodSync(join(root, "locked"), 0o000);
+    try {
+      for (const path of ["src/a.ts", "locked", "locked/b.ts"]) expect([path, await resolveInCopy(root, path)]).toEqual([path, join(root, path)]);
+    } finally {
+      chmodSync(join(root, "locked"), 0o700);
+    }
   });
 });
 

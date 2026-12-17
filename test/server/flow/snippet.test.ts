@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { readSnippet } from "../../../src/server/flow/snippet";
 import { readGitBlob } from "../../../src/server/git/git";
 import { makeGitRepo } from "../../helpers/exampleRepos";
+import { linkThroughLongPath } from "../../helpers/longLinks";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
 
 let t: TestHome;
@@ -109,6 +110,35 @@ describe("readSnippet: which content (R137)", () => {
     } finally {
       chmodSync(x.file, 0o600);
     }
+  });
+
+  it("R137: a dangling link is missing; a link to itself and a file in a closed folder are unreadable", async () => {
+    const x = setup({ git: false });
+    unlinkSync(x.file);
+    symlinkSync(join(t.home, "gone.ts"), x.file);
+    expect(await x.read()).toEqual(unavailable("missing"));
+    unlinkSync(x.file);
+    symlinkSync(x.file, x.file);
+    expect(await x.read()).toEqual(unavailable("unreadable"));
+    if (process.getuid?.() === 0) return; // root reads anything
+    unlinkSync(x.file);
+    put(x.copy, A, ANALYZED);
+    chmodSync(dirname(x.file), 0o000);
+    try {
+      expect(await x.read()).toEqual(unavailable("unreadable"));
+    } finally {
+      chmodSync(dirname(x.file), 0o700);
+    }
+  });
+
+  it("R136: a file that now is a link out of the copy through a path too long for realpath is missing", async () => {
+    const x = setup({ git: false });
+    put(t.home, "outside/secret.ts", "SECRET\n");
+    unlinkSync(x.file);
+    linkThroughLongPath(x.copy, x.file, join(t.home, "outside/secret.ts"));
+    expect(readFileSync(x.file, "utf8")).toBe("SECRET\n"); // the system follows it
+    // With the hash of the outside content it would be analyzed, with any other it would be current.
+    for (const blobSha1 of [hashOf("SECRET\n"), hashOf(ANALYZED), null]) expect(await x.read({ blobSha1 })).toEqual(unavailable("missing"));
   });
 
   it("R137: without a stored hash the file of now is current, and missing when it is gone", async () => {
