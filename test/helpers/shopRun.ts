@@ -12,7 +12,7 @@ import type {
   RegisterWorkspaceResponse,
   StartAnalysisResponse,
 } from "../../src/shared/api";
-import { materializeShop } from "./exampleRepos";
+import { exampleGit, materializeShop } from "./exampleRepos";
 import { installFakeClaude, type FakeScenario } from "./fakeClaude";
 import { SessionBuilder } from "./sessionBuilder";
 import { makeTestHome, type TestHome } from "./testHome";
@@ -20,7 +20,7 @@ import { waitFor } from "./wait";
 
 const ANALYSIS_TIMEOUT_MS = 30_000;
 
-type AnalyzerFlow = FlowCallOutput["flows"][number];
+export type AnalyzerFlow = FlowCallOutput["flows"][number];
 type AnalyzerStep = AnalyzerFlow["steps"][number];
 type AnalyzerNode = NonNullable<AnalyzerStep["node"]>;
 type AnalyzerLink = AnalyzerFlow["links"][number];
@@ -38,6 +38,10 @@ export interface AnalysisRun {
   /** GET of an API path with the web session; throws unless the answer is 200. */
   get<T>(path: string): Promise<T>;
   call(method: string, path: string, body?: unknown): Promise<Response>;
+  /** Analyzes the same session once more. */
+  analyzeAgain(): Promise<{ runId: string; flowId: number }>;
+  /** A new address that signs a browser in and leads to the flow's screen. It holds an open token: it works once, for 10 minutes. */
+  openUrl(flowId: number): Promise<string>;
   /** Stops the server and removes the test home. */
   stop(): Promise<void>;
 }
@@ -79,6 +83,8 @@ export async function runAnalysis(args: {
   sessionId: string;
   flows: unknown[];
   batchActivities: BatchActivities;
+  /** The built screen; left out, the server has none. */
+  webDir?: string;
 }): Promise<AnalysisRun> {
   const { t, sessionId } = args;
   let server: RunningServer | null = null;
@@ -91,12 +97,15 @@ export async function runAnalysis(args: {
   };
   try {
     installFakeClaude(t, { name: "analyzer", flows: args.flows, batchActivities: args.batchActivities });
-    server = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    server = await startServer({ home: t.home, version: "test", env: t.env, webDir: args.webDir ?? join(t.home, "no-web"), preferredPort: 0, log: () => {} });
     const { key, port } = server.info;
     const origin = `http://127.0.0.1:${port}`;
 
-    const token = await fetch(`${origin}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": key } });
-    const opened = await fetch(((await token.json()) as OpenTokenResponse).url, { redirect: "manual" });
+    const signInUrl = async (): Promise<string> => {
+      const r = await fetch(`${origin}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": key } });
+      return ((await r.json()) as OpenTokenResponse).url;
+    };
+    const opened = await fetch(await signInUrl(), { redirect: "manual" });
     const cookie = opened.headers.get("set-cookie")!.split(";")[0]!;
     const call = (method: string, path: string, body?: unknown): Promise<Response> =>
       fetch(`${origin}${path}`, {
@@ -113,26 +122,46 @@ export async function runAnalysis(args: {
 
     const { workspace } = await answer<RegisterWorkspaceResponse>("POST", "/api/workspaces", 201, { path: args.workspaceDir });
 
-    const started = await answer<StartAnalysisResponse>("POST", `/api/workspaces/${workspace.id}/analyses`, 202, { sessionId, confirm: true });
-    const runId = started.analysis.id;
-    const detail = async () => (await get<AnalysisDetailResponse>(`/api/analyses/${runId}`)).analysis;
-    if (!(await waitFor(async () => ["completed", "failed", "cancelled"].includes((await detail()).status), ANALYSIS_TIMEOUT_MS, 50))) {
-      throw new Error("the analysis did not finish in time");
-    }
-    const analysis = await detail();
-    if (analysis.status !== "completed") throw new Error(`the analysis ended as ${analysis.status} (${analysis.failureCode}): ${analysis.failureDetail}`);
-    const list = await get<FlowListResponse>(`/api/analyses/${runId}/flows`);
-    const flowId = list.flows[0]?.id;
-    if (flowId === undefined) throw new Error("the analysis made no flow");
-    const graph = await get<FlowGraphResponse>(`/api/flows/${flowId}`);
+    const analyze = async () => {
+      const started = await answer<StartAnalysisResponse>("POST", `/api/workspaces/${workspace.id}/analyses`, 202, { sessionId, confirm: true });
+      const runId = started.analysis.id;
+      const detail = async () => (await get<AnalysisDetailResponse>(`/api/analyses/${runId}`)).analysis;
+      if (!(await waitFor(async () => ["completed", "failed", "cancelled"].includes((await detail()).status), ANALYSIS_TIMEOUT_MS, 50))) {
+        throw new Error("the analysis did not finish in time");
+      }
+      const analysis = await detail();
+      if (analysis.status !== "completed") throw new Error(`the analysis ended as ${analysis.status} (${analysis.failureCode}): ${analysis.failureDetail}`);
+      const list = await get<FlowListResponse>(`/api/analyses/${runId}/flows`);
+      const flowId = list.flows[0]?.id;
+      if (flowId === undefined) throw new Error("the analysis made no flow");
+      return { runId, analysis, list, flowId };
+    };
 
-    return { server, workspaceId: workspace.id, sessionId, runId, analysis, list, graph, flowId, get, call, stop };
+    const first = await analyze();
+    const graph = await get<FlowGraphResponse>(`/api/flows/${first.flowId}`);
+    return {
+      server,
+      workspaceId: workspace.id,
+      sessionId,
+      ...first,
+      graph,
+      get,
+      call,
+      analyzeAgain: async () => {
+        const { runId, flowId } = await analyze();
+        return { runId, flowId };
+      },
+      // /open always leads to "/", and the browser carries the hash over.
+      openUrl: async (flowId) => `${await signInUrl()}#/flows/${flowId}`,
+      stop,
+    };
   } catch (err) {
     await stop();
     throw err;
   }
 }
 
+/** The copies the analysis reads. `worker` is the copy the session worked in. */
 export interface Shop {
   web: string;
   api: string;
@@ -226,6 +255,14 @@ function shopFlow(shop: Shop, beforeLine: number, opts: { payBoundaryLine?: PayB
   };
 }
 
+/** What a shop run is made of, before the session file is written. */
+export interface ShopParts {
+  shop: Shop;
+  session: SessionBuilder;
+  flow: AnalyzerFlow;
+  batch: BatchActivities;
+}
+
 export interface ShopRun extends AnalysisRun {
   shop: Shop;
   /** The line of the session's fix before the edit. */
@@ -233,20 +270,36 @@ export interface ShopRun extends AnalysisRun {
 }
 
 /** Builds the shop repos, applies the session's fix to the worker copy (uncommitted), writes the session and analyzes it. */
-export async function runShop(opts: { payBoundaryLine?: PayBoundaryLine } = {}): Promise<ShopRun> {
+export async function runShop(
+  opts: {
+    payBoundaryLine?: PayBoundaryLine;
+    /** false: the worker copy never gets the session's fix, so the analysis falls back to the code as it is. */
+    fix?: boolean;
+    /** The session works in a worktree of the worker, where Claude Code puts them. Next to the repos, a worktree with a short path would become the repo's default copy. */
+    worktree?: boolean;
+    webDir?: string;
+    /** Changes the parts. Activities added here need a time after the edit's (00:10:01): without one they come before the edit and take its number. */
+    extend?: (parts: ShopParts) => void;
+  } = {},
+): Promise<ShopRun> {
   const t = makeTestHome();
   try {
     const workspaceDir = join(t.home, "shop");
     mkdirSync(workspaceDir);
     const shop = materializeShop(workspaceDir, t.env);
+    if (opts.worktree) {
+      const path = join(shop.worker, ".claude/worktrees/fix");
+      exampleGit(shop.worker, ["worktree", "add", "-q", "-b", "fix", path], t.env);
+      shop.worker = path;
+    }
 
     // The session's fix: parseGatewayResponse compared to 'APPROVED' while the gateway sends 'approved'. It stays uncommitted.
     const fixed = join(shop.worker, "src/gateway-response.ts");
     const original = readFileSync(fixed, "utf8");
     const causeBeforeLine = lineOf(original, "=== 'APPROVED'");
-    writeFileSync(fixed, original.replace("'APPROVED'", "'approved'"));
+    if (opts.fix ?? true) writeFileSync(fixed, original.replace("'APPROVED'", "'approved'"));
 
-    const session = new SessionBuilder({ home: t.home, cwd: shop.worker, branch: "main" });
+    const session = new SessionBuilder({ home: t.home, cwd: shop.worker, branch: opts.worktree ? "fix" : "main" });
     session.user("결제 버튼을 누르면 가끔 결제가 실패해요. 원인을 찾아서 고쳐 줘");
     session.toolUse("mcp__errtrack__search_issues", { query: "parseGatewayResponse", requestPath: "/orders/42/pay" }); // seq 1
     session.toolUse("Bash", { command: `sed -n '1,40p' ${fixed}`, description: "read the gateway response parser" }); // seq 2
@@ -267,8 +320,10 @@ export async function runShop(opts: { payBoundaryLine?: PayBoundaryLine } = {}):
       3: { kind: "edit", targets: [{ ...gw }], summary: "fix the status spelling", mapping: [{ flow: 0, step: "parse" }] },
     };
 
+    opts.extend?.({ shop, session, flow, batch });
+
     const { sessionId } = session.write();
-    const run = await runAnalysis({ t, workspaceDir, sessionId, flows: [flow], batchActivities: batch });
+    const run = await runAnalysis({ t, workspaceDir, sessionId, flows: [flow], batchActivities: batch, webDir: opts.webDir });
     return { ...run, shop, causeBeforeLine };
   } catch (err) {
     t.cleanup();

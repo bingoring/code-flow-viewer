@@ -12,7 +12,8 @@
     "build": "node scripts/build.mjs",
     "test": "vitest run",
     "check": "sh scripts/check",
-    "crosscheck": "node scripts/crosscheck.mjs"
+    "crosscheck": "node scripts/crosscheck.mjs",
+    "demo": "node scripts/demo.mjs"
   },
   "dependencies": {
     "@xyflow/react": "13.1.0",

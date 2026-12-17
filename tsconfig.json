@@ -12,6 +12,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src/shared", "src/server", "scripts/crosscheck", "test", "vitest.config.ts", "vite.config.ts"],
+  "include": ["src/shared", "src/server", "scripts/crosscheck", "scripts/demo", "test", "vitest.config.ts", "vite.config.ts"],
   "exclude": ["test/web"]
 }
