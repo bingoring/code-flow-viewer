@@ -12,7 +12,7 @@
 | 2-1 | Walking Skeleton | MERGED | | | | [2-1](02-construction/2-1-walking-skeleton.md) · [PR #17](https://github.com/bingoring/code-flow-viewer/pull/17) |
 | 2-2 | Session Reader | MERGED | | | | [2-2](02-construction/2-2-session-reader.md) · [PR #18](https://github.com/bingoring/code-flow-viewer/pull/18) |
 | 2-3 | Analysis Run | MERGED | | | | [2-3](02-construction/2-3-analysis-run.md) · [PR #19](https://github.com/bingoring/code-flow-viewer/pull/19) |
-| 2-4 | Verifier and Map | IN_PROGRESS | | 구현: 매개변수로 끝나는 송신의 경로 규칙(R114)을 고치고 고친 부분만 리뷰한다 | | [PR #20](https://github.com/bingoring/code-flow-viewer/pull/20) |
+| 2-4 | Verifier and Map | AI_PROPOSED | | 결과 검토: 송신 경로 규칙 수정 뒤 2차, 실측을 한 번 더 할지 | 오너 판정 | [PR #20](https://github.com/bingoring/code-flow-viewer/pull/20) |
 | 2-5 | Flow Screen | PENDING | | | | |
 | 2-6 | Session List and Settings | PENDING | | | | |
 | 2-7 | First Real Trial | PENDING | | | | |
