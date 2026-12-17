@@ -186,6 +186,7 @@
 - [ ] `FlowCanvas`를 만든다. 노드와 연결선 배열은 `useMemo`, `StepNode`는 `memo`, `nodeTypes`와 `edgeTypes`는 모듈 상수다. 연결선에는 `domAttributes: { "aria-hidden": true }`를 주고 배열을 확인된 선, 확인 안 된 선 순서로 둔다(R147). 노드에는 `aria-roledescription`을 지우는 `domAttributes`를 준다. 붙은 뒤 `role`을 `group`으로 바꾸고 출처 표시의 글자를 R168에 맞춘다.
 - [ ] `useCamera`를 만든다: 처음 위치, 고른 것과 포커스를 받은 것 보이기, 토글 뒤 첫 카드 보이기, `ResizeObserver`, `prefers-reduced-motion`(R163, R167).
 - [ ] **실제 마우스 입력으로** 카드, 하위 단계, 「?」를 눌러 선택되는지 확인한다. `element.click()`은 `pointer-events: none`을 지나치므로 쓰지 않고, 브라우저의 좌표 클릭(DevTools의 `Input.dispatchMouseEvent`)을 쓴다. 빈 곳과 카드 위에서 끌면 흐름도가 움직이는지도 본다.
+- [ ] 겹친 선의 순서를 실제 화면에서 본다: 카드 `1:L1 2:L0 3:L0 4:L1`, 연결 `1>2 1>3 3>4`와 확인 안 된 `1>4`를 `FlowCanvas`에 넣으면 1과 4 사이에 점선이 보여야 한다. 계획 중에는 같은 좌표를 SVG로 그려서만 확인했다. 배열 순서로 되지 않으면 연결선의 `zIndex`로 정한다.
 - [ ] 데모 `normal`과 `gaps`를 1440×900에서 띄워 목업 사진 1, 3의 카드, 레인, 연결선, 「?」와 비교하고(머리글, 타임라인, 패널은 작업 9~11에서 비교한다), 콘솔 메시지가 없는지 확인한 뒤 커밋한다.
 
 ### Task 9: 머리글, 범례, 타임라인

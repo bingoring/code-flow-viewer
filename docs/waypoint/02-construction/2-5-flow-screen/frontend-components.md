@@ -54,6 +54,7 @@ App (src/web/App.tsx)
 - **props:** `model`, `layout`, `selection`, `openGroups`, `onSelect`, `onToggleGroup`.
 - **React Flow 설정:** `nodesDraggable`, `nodesConnectable`, `nodesFocusable`, `edgesFocusable`, `elementsSelectable`, `zoomOnDoubleClick`은 `false`, `panOnScroll`은 `true`, `minZoom={0.15}`, `maxZoom={1.5}`. 출처 표시(「React Flow」)는 지우지 않는다.
 - **누르기:** 위 설정에서는 React Flow가 노드 감싸개에 인라인 `pointer-events: none`을 붙이고 `ViewportPortal`도 `none`을 물려받는다. 그래서 카드 버튼, 하위 단계 버튼, 「?」에 `pointer-events: all`을 준다. 「?」에는 `nopan` 클래스를 더해 누르는 동작이 화면 끌기로 바뀌지 않게 한다. `Handle`에는 `isConnectable={false}`를 주고 보이지 않게 한다.
+- 연결선 배열은 확인된 선, 확인 안 된 선 순서다(R147). 나중에 그린 선이 위에 보인다.
 - 노드는 `position`, `width`, `height`를 배치에서 받아 넘긴다. React Flow가 크기를 재어 다시 그리지 않게 한다.
 - 감싸는 `div`는 `overflow: clip`이다. 포커스 때 브라우저가 안쪽을 스크롤해 좌표가 어긋나는 일을 막는다.
 - 붙은 뒤 `.react-flow` 요소의 `role`을 `group`으로 바꾼다(R165). 13.1.0에서 다시 그려도 값이 유지됨을 목업에서 확인했다.
@@ -83,7 +84,7 @@ App (src/web/App.tsx)
 - `cause`는 빨간색, `evidence`는 중립색 강조다. 근거 줄이 문제 줄로 보이지 않게 하기 위해서다.
 
 ### DiffView
-- 줄 앞에 `+`/`-`를 글자로 두고 색을 더한다. 원인 줄에는 「원인」을 붙인다. 원인 줄이 문맥 줄이면 왼쪽에 빨간 선을 더한다. 위에 원인 이름과 찾은 작업 번호를 적는다.
+- 줄 앞에 `+`/`-`를 글자로 두고 색을 더한다. 원인 줄에는 「원인」을 붙인다. 원인 줄이 문맥 줄이면 왼쪽에 빨간 선을 더한다. 위에 R160의 원인 글(이름, 파일과 줄, 판정과 이유)과 찾은 작업 번호를 적는다. 이 글은 diff가 없어도 보인다. 단계의 파일과 다른 파일의 수정이면 파일 경로도 적는다.
 
 ### RecentFlows
 - **로컬 상태:** 읽는 중, 목록, 실패. 링크는 `<a href="#/flows/<id>">`다.
