@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { FlowEdit, Hunk } from "../../src/shared/api";
-import { DiffView, keepInPlace } from "../../src/web/flow/DiffView";
+import { DiffView, openLines } from "../../src/web/flow/DiffView";
 import type { StepEdit } from "../../src/web/flow/edits";
 import { codeLines, textOf } from "../helpers/html";
 import { change, fileEdit, hunk, hunkAt } from "../helpers/sessionView";
@@ -119,28 +119,48 @@ describe("R160: what a diff leaves out", () => {
 });
 
 describe("R160: lines that come in above those on the screen", () => {
-  /** A line in a panel that is scrolled by `scrollTop`; `above` is the height of what is above it. */
+  /** A block with one line, in a panel that is scrolled by `scrollTop`; `above` is the height of what is above the line. */
   const panel = (above: number, scrollTop: number) => {
     const scroller = { scrollTop };
     const at = { above };
-    return { scroller, at, line: { getBoundingClientRect: () => ({ top: at.above - scroller.scrollTop }) as DOMRect } };
+    const done: string[] = [];
+    const top = () => at.above - scroller.scrollTop;
+    const found = (wanted: string, el: object) => (selector: string) => (selector === wanted ? el : null);
+    const block = {
+      focus: (o: FocusOptions) => done.push(`focus, scrolls ${!o.preventScroll}`),
+      querySelector: found(".code-line", { getBoundingClientRect: () => ({ top: top() }) }),
+      closest: found(".panel", scroller),
+    } as unknown as HTMLElement;
+    return { scroller, at, top, block, done };
   };
 
   it("R160: the panel scrolls by their height, so that the line stays where it is", () => {
-    const { scroller, at, line } = panel(900, 400);
-    keepInPlace(line, scroller, () => (at.above += 1660));
+    const { scroller, at, top, block } = panel(900, 400);
+    openLines(block, () => (at.above += 1660));
     expect(scroller.scrollTop).toBe(2060);
-    expect(line.getBoundingClientRect().top).toBe(500);
+    expect(top()).toBe(500);
   });
 
   it("R160: it does not scroll for lines that come in below, nor twice when the browser has kept the place", () => {
-    const { scroller, at, line } = panel(900, 400);
-    keepInPlace(line, scroller, () => {});
+    const { scroller, at, block } = panel(900, 400);
+    openLines(block, () => {});
     expect(scroller.scrollTop).toBe(400);
-    keepInPlace(line, scroller, () => {
+    openLines(block, () => {
       at.above += 100;
       scroller.scrollTop += 100;
     });
     expect(scroller.scrollTop).toBe(500);
+  });
+
+  it("R160: the block has the focus before the button goes, and that scrolls nothing", () => {
+    const { block, done } = panel(900, 400);
+    openLines(block, () => done.push("open"));
+    expect(done).toEqual(["focus, scrolls false", "open"]);
+  });
+
+  it("R160: outside a panel the lines open all the same", () => {
+    const { block, done } = panel(900, 400);
+    openLines({ ...block, closest: () => null } as unknown as HTMLElement, () => done.push("open"));
+    expect(done).toContain("open");
   });
 });

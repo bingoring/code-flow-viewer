@@ -34,11 +34,20 @@ function nameOf(place: string, [before, after]: CodeLineProps["numbers"]): strin
   return `${place} diff, ${before == null ? `${AFTER}${after}` : `${BEFORE}${before}`}번 줄부터`;
 }
 
-/** Does `change` and scrolls so that `line` stays where it is on the screen, also where the browser itself does that. */
-export function keepInPlace(line: Pick<Element, "getBoundingClientRect">, scroller: Pick<Element, "scrollTop">, change: () => void): void {
+/**
+ * Opens more lines of a block. The panel scrolls so that the first line that was there stays where it is on the screen,
+ * also where the browser itself does that. It cannot scroll up past its top: there the lines move up when fewer come in
+ * than the button was high.
+ */
+export function openLines(block: HTMLElement, open: () => void): void {
+  // The button disappears; keep keyboard focus on an element that stays.
+  block.focus({ preventScroll: true });
+  const line = block.querySelector(".code-line");
+  const panel = block.closest(".panel");
+  if (!line || !panel) return open();
   const before = line.getBoundingClientRect().top;
-  change();
-  scroller.scrollTop += line.getBoundingClientRect().top - before;
+  flushSync(open);
+  panel.scrollTop += line.getBoundingClientRect().top - before;
 }
 
 function HunkLines({ place, hunk, causeLines }: { place: string; hunk: Hunk; causeLines: number[] }) {
@@ -47,15 +56,7 @@ function HunkLines({ place, hunk, causeLines }: { place: string; hunk: Hunk; cau
   const { from, to, causesBelow } = hunkWindow(hunk, causeLines, opened);
   const below = hunk.lines.length - to;
   const lines = linesOf(hunk, causeLines).slice(from, to);
-  const show = (side: "above" | "below") => (): void => {
-    // The button disappears; keep keyboard focus on an element that stays.
-    block.current?.focus({ preventScroll: true });
-    const open = (): void => setOpened((o) => ({ ...o, [side]: true }));
-    const line = block.current?.querySelector(".code-line");
-    const panel = block.current?.closest(".panel");
-    if (line && panel) keepInPlace(line, panel, () => flushSync(open));
-    else open();
-  };
+  const show = (side: "above" | "below") => (): void => openLines(block.current!, () => setOpened((o) => ({ ...o, [side]: true })));
   return (
     <div className="hunk">
       {from > 0 && <MoreLines label={`앞의 ${from}줄 보기`} onShow={show("above")} />}
