@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
 import type { SettingsResponse, UpdateSettingsRequest } from "../../shared/api";
 import { requestJson } from "../api";
 import { Icon } from "../flow/icons";
+import { useKeepFocus } from "../focusKeeper";
 import type { SettingsScope } from "../reload";
 import {
   CUSTOM_MODEL_LABEL,
@@ -23,7 +24,6 @@ import {
   type ModelLocal,
 } from "./analyzer";
 import { scopeOf, type Part } from "./data";
-import { useKeepFocus } from "./focus";
 import { useMounted } from "./useMounted";
 import { WarnBand } from "./WarnBand";
 

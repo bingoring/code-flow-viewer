@@ -3,13 +3,14 @@
 // reads everything, an event what it changes (reloadPlanOf), a write what it changed. The drawing is SettingsView.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type Ref } from "react";
 import { getJson } from "../api";
+import { FocusKeeper, useFocusKeeper } from "../focusKeeper";
 import { focusFell } from "../focusLoss";
 import { NO_SESSION_TEXT } from "../format";
 import { mergeSettingsScopes, ReloadQueue, reloadPlanOf, serverEventOf, type SettingsScope } from "../reload";
 import { useReread, useServerEvent } from "../serverEvents";
 import { anyGone, applySettingsRead, fullScope, INITIAL_SETTINGS, readSettings, retryPart, retryScope, scopeOf, type RetryOf, type SettingsState } from "./data";
 import { deletedText } from "./deleteConfirmState";
-import { FocusKeeper, registerFocusStep, useFocusKeeper } from "./focus";
+import { registerFocusStep, SETTINGS_AROUND } from "./focus";
 import { WORKSPACES_EMPTY_TEXT, WORKSPACES_FAILED_TEXT, WORKSPACES_LOADING_TEXT, WORKSPACES_RETRY_TEXT } from "./model";
 import { ModelSetting } from "./ModelSetting";
 import { ProbeSection } from "./ProbeSection";
@@ -43,7 +44,7 @@ export function SettingsScreen() {
   const alive = useRef(true);
   const latest = useRef(state);
   latest.current = state;
-  const keeper = useFocusKeeper(h1);
+  const keeper = useFocusKeeper(h1, SETTINGS_AROUND);
 
   // R185: one read at a time; what comes while it reads is merged and read once after it.
   const queue = useMemo(() => {

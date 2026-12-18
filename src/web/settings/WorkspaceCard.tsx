@@ -5,11 +5,11 @@ import { useEffect, useRef, useState, type Ref } from "react";
 import type { SetDefaultCopyRequest, StatusResponse, WorkspaceListItem, WorkspaceReposResponse, WorkspaceScanResponse } from "../../shared/api";
 import { requestJson } from "../api";
 import { Icon } from "../flow/icons";
+import { useKeepFocus } from "../focusKeeper";
 import { MetaRow } from "../MetaRow";
 import { scopeOf, type Part, type Repo } from "./data";
 import { DeleteConfirmView } from "./DeleteConfirm";
 import { DELETE_CLOSED, shownCounts, type DeleteAction, type DeleteState } from "./deleteConfirmState";
-import { useKeepFocus } from "./focus";
 import {
   AUTO_COPY,
   copyChangedText,
