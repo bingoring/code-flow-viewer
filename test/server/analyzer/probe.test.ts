@@ -6,6 +6,7 @@ import { installFakeClaude, readFakeClaudeLast, readFakeClaudeVersionPid } from 
 import { waitFor } from "../../helpers/wait";
 import { isAlive, killAll } from "../../helpers/proc";
 import { ProbeRunner, ProbeBusyError, PROBE_PROMPT, PROBE_SCHEMA } from "../../../src/server/analyzer/probe";
+import type { ProbeResult, ServerEvent } from "../../../src/shared/api";
 
 let t: TestHome;
 afterEach(async () => {
@@ -91,5 +92,43 @@ describe("ProbeRunner (R32)", () => {
     const none = await runner({ ...t.env, PATH: "/usr/bin:/bin" }).p.run();
     expect(none).toMatchObject({ outcome: "start_check_failed", claudePath: null });
     expect(none.detail).toContain("찾지 못했습니다");
+  });
+
+  it("R181: a probe sends status at its start and at its end; the end one already sees the result and running false", async () => {
+    t = makeTestHome(); installFakeClaude(t);
+    const runsDir = join(t.home, "runs"); mkdirSync(runsDir, { recursive: true });
+    const seen: Array<{ e: ServerEvent; running: boolean; last: ProbeResult | null }> = [];
+    let throwing = false;
+    const p: ProbeRunner = new ProbeRunner({
+      runsDir, env: t.env, claudeFallbacks: [],
+      notify: (e) => { seen.push({ e, running: p.running, last: p.last }); if (throwing) throw new Error("listener failed"); },
+    });
+    const r = await p.run();
+    expect(r.outcome).toBe("ok");
+    expect(seen).toEqual([
+      { e: { kind: "status", data: {} }, running: true, last: null },
+      { e: { kind: "status", data: {} }, running: false, last: r },
+    ]);
+
+    // A failing listener does not break the probe; a busy refusal changes nothing and sends nothing.
+    seen.length = 0; throwing = true;
+    const second = await p.run();
+    expect(second.outcome).toBe("ok");
+    expect(seen).toHaveLength(2);
+    throwing = false;
+    installFakeClaude(t, { name: "hang" });
+    seen.length = 0;
+    const hanging = p.run();
+    await expect(p.run()).rejects.toBeInstanceOf(ProbeBusyError);
+    p.cancel();
+    expect((await hanging).outcome).toBe("cancelled");
+    expect(seen.map((s) => s.running)).toEqual([true, false]);
+
+    // After stop no probe starts, but the stored result changes: one status.
+    seen.length = 0;
+    p.shutdown();
+    const refused = await p.run();
+    expect(refused.outcome).toBe("cancelled");
+    expect(seen).toEqual([{ e: { kind: "status", data: {} }, running: false, last: refused }]);
   });
 });

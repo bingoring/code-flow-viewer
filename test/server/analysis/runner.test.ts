@@ -742,6 +742,35 @@ describe("AnalysisRunner busy, estimate, settings and notifications", () => {
     expect(listAnalysisRuns(x.db, x.workspaceId).map((r) => r.id)).toEqual([run.run.id]);
   });
 
+  it("R103, R199: shutdown waits for the estimates in progress, so none reaches the database after db.close()", async () => {
+    const x = await setup({ name: "analyzer" });
+    const a = writeSession(x, 2);
+    const b = writeSession(x, 1);
+    const scan = await actualScan();
+    const h = hold();
+    vi.mocked(scanSession).mockImplementationOnce(async (...args) => {
+      h.reach();
+      await h.held;
+      return scan(...args);
+    });
+    const order: string[] = [];
+    try {
+      const first = x.runner.estimate(x.workspaceId, a).then((r) => (order.push("estimate 1"), r));
+      const queued = x.runner.estimate(x.workspaceId, b).then((r) => (order.push("estimate 2"), r));
+      await h.reached;
+      const stopping = x.runner.shutdown().then(() => order.push("shutdown"));
+      await new Promise((r) => setTimeout(r, 200));
+      expect(order).toEqual([]); // no run is active: only the held estimate keeps shutdown open
+      h.release();
+      await stopping;
+      expect(order).toEqual(["estimate 1", "estimate 2", "shutdown"]);
+      expect(await first).toMatchObject({ ok: true, estimate: { sessionId: a } }); // already past its stop check
+      expect(await queued).toEqual({ ok: false, error: "server_stopping" }); // started after the stop
+    } finally {
+      h.release();
+    }
+  });
+
   it("R199: overlapping estimates scan one at a time, and a failed one does not stop the next", async () => {
     const x = await setup({ name: "analyzer" }, { batchSize: 1 });
     const a = writeSession(x, 2);

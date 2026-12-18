@@ -5,6 +5,7 @@ import { dataDirPaths, ensureDataDir } from "./dataDir";
 import { AnalysisRunner } from "./analysis/runner";
 import { ProbeRunner } from "./analyzer/probe";
 import { buildApp, type App } from "./http/app";
+import { createEventHub } from "./http/events";
 import { OpenTokens, WebSessions } from "./http/openTokens";
 import { loadWebAssets } from "./http/webAssets";
 import { ingestInbox } from "./inbox";
@@ -56,8 +57,10 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     await recoverOnStart(d, db, log, reported, opts.env);
     const assets = loadWebAssets(opts.webDir);
 
+    // R178-R182: the screens' event streams. publish is synchronous and never throws.
+    const events = createEventHub();
     // R47: the workspaces file is a copy of the table; a failed rewrite is logged and the server goes on.
-    const registry = new WorkspaceRegistry({ db, dataDir: d, env: opts.env, log });
+    const registry = new WorkspaceRegistry({ db, dataDir: d, env: opts.env, log, notify: events.publish });
     try {
       registry.writeWorkspacesFile();
     } catch (err) {
@@ -68,7 +71,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     const instanceId = randomUUID();
     const startedAt = new Date().toISOString();
     const sessionIndex = new SessionIndex(db); // one shared index: the lister and the runner must not nest SQLite transactions
-    // R200: a start without a model uses the stored setting. R181: notify is wired when the event hub exists.
+    // R200: a start without a model uses the stored setting. R181: run, phase, progress and end events.
     const analysisRunner = new AnalysisRunner({
       home: opts.home,
       sessionIndex,
@@ -78,8 +81,9 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
       env: opts.env,
       log,
       settings: { model: () => getModelSetting(db) },
+      notify: events.publish,
     });
-    const probe = new ProbeRunner({ runsDir: d.runs, env: allowlistedEnv(opts.env) });
+    const probe = new ProbeRunner({ runsDir: d.runs, env: allowlistedEnv(opts.env), notify: events.publish });
     let port = 0;
     let stopping: Promise<void> | null = null;
     let finish!: () => void;
@@ -96,8 +100,21 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
             log(`stop step ${name} failed: ${(err as Error).message}`);
           }
         };
+        // R182: probe -> workspaces (refuse and abort now) -> analysis -> workspaces (wait) -> events -> http -> db.
         await step("probe", () => probe.shutdown()); // cancel the running probe and refuse later ones
+        // R225: the registry refuses new work and aborts its git at once, before the analysis step, so a start
+        // waiting on the outside-copy refresh ends now; the wait for its scans and refreshes comes after.
+        let workspacesDone: Promise<void> = Promise.resolve();
+        try {
+          workspacesDone = registry.shutdown();
+          workspacesDone.catch(() => {}); // awaited in the workspaces step; handled meanwhile
+        } catch (err) {
+          log(`stop step workspaces failed: ${(err as Error).message}`);
+        }
         await step("analysis", () => analysisRunner.shutdown()); // R103: cleanup must finish before db.close()
+        await step("workspaces", () => workspacesDone);
+        // R182: ends every open stream and refuses new ones; an open stream would keep a request in flight for all of R11's 3 s.
+        await step("events", () => events.close());
         await step("http", async () => {
           if (!app) return;
           // R11: wait up to 3s for requests in the handler pipeline, then drop every remaining socket
@@ -142,6 +159,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
       workspaces: { registry, log, sessions: sessionsLister({ home: opts.home, db, registry, index: sessionIndex }) },
       analyses: { runner: analysisRunner, registry, log },
       flows: { db, log, env: opts.env },
+      events,
     });
 
     // R8: preferred port first, then any free port.

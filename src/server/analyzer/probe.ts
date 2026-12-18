@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { ProbeResult } from "../../shared/api";
+import type { ProbeResult, ServerEvent } from "../../shared/api";
 import { allowlistedEnv } from "../env";
 import { claudeVersion, findClaude, isVersionAtLeast, MIN_CLAUDE_VERSION } from "./claudeBinary";
 import { runClaude } from "./runClaude";
@@ -21,6 +21,8 @@ export interface ProbeDeps {
   env: NodeJS.ProcessEnv;
   claudeFallbacks?: string[];
   timeoutMs?: number;
+  /** R181: told when a probe starts and when it ends (the status response changes). */
+  notify?: (e: ServerEvent) => void;
 }
 
 export class ProbeRunner {
@@ -42,6 +44,15 @@ export class ProbeRunner {
     this.controller?.abort();
   }
 
+  /** R181: fire-and-forget; a failing listener never breaks the probe. */
+  private emitStatus(): void {
+    try {
+      this.deps.notify?.({ kind: "status", data: {} });
+    } catch (e) {
+      console.error(`probe notify failed: ${(e as Error | null)?.name ?? "unknown"}`);
+    }
+  }
+
   /** R11: the server began to stop. Cancels the running probe and answers every later one with cancelled. */
   shutdown(): void {
     this.stopped = true;
@@ -56,12 +67,14 @@ export class ProbeRunner {
         startedAt: at, finishedAt: at, claudePath: null, claudeVersion: null, outcome: "cancelled", detail: "시작 전에 취소됨", durationMs: 0, toolCalls: 0,
       };
       this.lastResult = r;
+      this.emitStatus(); // R181: no probe ran, but the stored result changed
       return r;
     }
     if (this.controller !== null) throw new ProbeBusyError();
     // Set before the first await so a second call and an early cancel() are both seen.
     const controller = new AbortController();
     this.controller = controller;
+    this.emitStatus(); // R181: probeRunning is now true
     const startedAt = new Date();
     const finish = (p: Pick<ProbeResult, "claudePath" | "claudeVersion" | "outcome" | "detail" | "toolCalls">): ProbeResult => {
       const now = new Date();
@@ -98,6 +111,7 @@ export class ProbeRunner {
         : finish({ claudePath, claudeVersion: version, outcome: out.failure, detail: out.detail, toolCalls: out.toolCalls });
     } finally {
       this.controller = null;
+      this.emitStatus(); // R181: after the result is stored and probeRunning is false
       if (dir !== null) {
         try {
           rmSync(dir, { recursive: true, force: true });
