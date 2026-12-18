@@ -67,7 +67,8 @@ export function useDeleteWorkspace(workspace: WorkspaceListItem, activeRun: Stat
       // The screen acts even when this card is gone already (the list read without it came first).
       if (answer.kind === "deleted") on.deleted({ id, name: workspace.name });
       else if (answer.kind === "no_session") on.noSession();
-      // R218: a run in progress: the status names it, and the confirm is drawn blocked by it.
+      // R218: a run in progress: the confirm says it could not delete, and the status read again names the run, so that
+      // the confirm is drawn blocked by it.
       else on.request(scopeOf({ workspaces: true, server: answer.kind === "running" }));
     });
   };

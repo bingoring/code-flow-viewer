@@ -20,6 +20,11 @@ export const NAME_PROMPT = "지우려면 작업 폴더 이름을 그대로 적�
 export const NAME_MISMATCH_TEXT = "이름이 다릅니다. 위의 이름을 그대로 적으세요.";
 export const deleteButtonText = (name: string): string => `${name} 지우기`;
 export const DELETE_BLOCKED_TEXT = "이 작업 폴더의 세션을 분석하고 있어 지금은 지울 수 없습니다.";
+/**
+ * R218: 409 analysis_running, said in the confirm until the next send. It tells what happened to this press, so it stays
+ * true once the run ends (DELETE_BLOCKED_TEXT, 「지금은」, would not).
+ */
+export const DELETE_RUNNING_TEXT = "이 작업 폴더의 세션을 분석하고 있어 지우지 못했습니다.";
 export const COUNTS_CHANGED_TEXT = "그사이 분석 수가 바뀌었습니다. 개수를 확인하고 다시 누르세요.";
 export const deletedText = (name: string): string => `「${name}」 작업 폴더를 지웠습니다.`;
 const DELETE_FAILED_TEXT = "작업 폴더를 지우지 못했습니다. 잠시 뒤 다시 시도하세요.";
@@ -38,8 +43,10 @@ export type DeleteAnswer =
   /** 409 analyses_changed: the counts now. */
   | { kind: "changed"; analyses: number; flows: number }
   /**
-   * 409 analysis_running: a run of this workspace is in progress. The status is read again and the confirm drawn blocked
-   * by it (DELETE_BLOCKED_TEXT); no sentence is kept, so none stays once the run ends.
+   * 409 analysis_running: a run of this workspace is in progress. The confirm says so (DELETE_RUNNING_TEXT), and the
+   * status is read again so that it is drawn blocked by the run (DELETE_BLOCKED_TEXT), which hides that sentence. The
+   * sentence is what says it when the blocked shape is not drawn: the status read failed, or the run is still starting
+   * (the runner refuses already, the status names no run yet).
    */
   | { kind: "running" }
   | { kind: "failed"; text: string }
@@ -116,8 +123,9 @@ export function deleteConfirmReducer(state: DeleteState, action: DeleteAction): 
         case "failed":
           return { ...open, changed: state.changed, failure: answer.text };
         case "running":
+          return { ...open, changed: state.changed, failure: DELETE_RUNNING_TEXT };
         case "no_session":
-          // The blocked shape says the one; the whole screen says how to open it again for the other (R176).
+          // The whole screen says how to open it again (R176).
           return { ...open, changed: state.changed, failure: null };
       }
     }

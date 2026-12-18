@@ -25,6 +25,7 @@ import {
   COUNTS_CHANGED_TEXT,
   DELETE_BLOCKED_TEXT,
   DELETE_CLOSED,
+  DELETE_RUNNING_TEXT,
   deleteAnswerOf,
   deleteBodyText,
   deleteConfirmReducer,
@@ -234,7 +235,7 @@ describe("R218: deleting a workspace", () => {
   it("R218: every answer of the server has its meaning", () => {
     expect(deleteAnswerOf({ ok: true, status: 200, value: { deleted: { analyses: 4, flows: 9 } } })).toEqual({ kind: "deleted" });
     expect(deleteAnswerOf(refused(409, { error: "analyses_changed", analyses: 5, flows: 11 }))).toEqual({ kind: "changed", analyses: 5, flows: 11 });
-    // The blocked shape says it once the status names the run (R218): the answer carries no words of its own.
+    // A run in progress: the confirm keeps its own sentence (deleteConfirmReducer) and the status is read again (R218).
     expect(deleteAnswerOf(refused(409, { error: "analysis_running", activeRunId: "r" }))).toEqual({ kind: "running" });
     expect(deleteAnswerOf(refused(409, { error: "scan_running" }))).toEqual({ kind: "failed", text: "레포를 찾는 중이라 지우지 못했습니다." });
     expect(deleteAnswerOf(refused(503, { error: "server_stopping" }))).toEqual({ kind: "failed", text: "서버가 멈추는 중이라 지우지 못했습니다." });
@@ -283,11 +284,21 @@ describe("R218: deleting a workspace", () => {
     expect(deleteConfirmReducer({ kind: "deleted" }, { type: "close" })).toEqual({ kind: "deleted" });
   });
 
-  it("R218: a run in progress leaves no sentence behind: once the run ends, the body comes back without 「지금은 지울 수 없습니다」", () => {
+  it("R218: a run in progress is said as a failure of this press, whatever the status read brings, until the next send", () => {
     const seen = { analyses: 4, flows: 9 };
     const failed = deleteConfirmReducer(deleteConfirmReducer(OPEN, { type: "send" }), { type: "answer", answer: { kind: "failed", text: "x" }, seen });
+    // The reducer does not wait for the status: the sentence is there when the status read fails, and when it succeeds
+    // with activeRun null (the run is still starting, which the server refuses already). Once the status names the run,
+    // the blocked shape is drawn instead of it (settings.test.tsx).
     const running = deleteConfirmReducer(deleteConfirmReducer(failed, { type: "send" }), { type: "answer", answer: { kind: "running" }, seen });
-    expect(running).toMatchObject({ kind: "open", failure: null });
+    expect(running).toEqual({ kind: "open", typed: "", nameError: false, changed: null, failure: "이 작업 폴더의 세션을 분석하고 있어 지우지 못했습니다." });
+    expect(DELETE_RUNNING_TEXT).toBe("이 작업 폴더의 세션을 분석하고 있어 지우지 못했습니다.");
+    // It says what happened to this press: once the run ends, the body comes back without 「지금은 지울 수 없습니다」.
+    expect(DELETE_RUNNING_TEXT).not.toContain("지금은");
+    // The next send clears it.
+    const again = deleteConfirmReducer(running, { type: "send" });
+    expect(again).toEqual({ kind: "sending", typed: "", changed: null });
+    expect(deleteConfirmReducer(again, { type: "answer", answer: { kind: "changed", analyses: 5, flows: 11 }, seen })).toMatchObject({ failure: null });
   });
 
   it("R228: Escape closes the confirm, but not a key of a composition", () => {

@@ -6,7 +6,7 @@ import { FailureCodeSchema } from "../../src/shared/api";
 import { FAILURE_TEXT, PROBE_NEXT_TEXT } from "../../src/shared/labels";
 import { NO_SESSION_TEXT } from "../../src/web/format";
 import { DeleteConfirmView } from "../../src/web/settings/DeleteConfirm";
-import { DELETE_CLOSED, deleteConfirmReducer, type DeleteState } from "../../src/web/settings/deleteConfirmState";
+import { DELETE_CLOSED, DELETE_RUNNING_TEXT, deleteConfirmReducer, type DeleteState } from "../../src/web/settings/deleteConfirmState";
 import { INITIAL_SETTINGS, type SettingsState } from "../../src/web/settings/data";
 import { ModelSettingView, NO_MODEL_LOCAL, type ModelSettingLocal } from "../../src/web/settings/ModelSetting";
 import { probeViewOf } from "../../src/web/settings/analyzer";
@@ -222,6 +222,22 @@ describe("R218: deleting a workspace", () => {
   it("R218: a refused deletion says why in the confirm", () => {
     const html = confirm({ state: { ...OPEN, failure: "레포를 찾는 중이라 지우지 못했습니다." } as DeleteState });
     expect(html).toContain('<p role="alert">레포를 찾는 중이라 지우지 못했습니다.</p>');
+  });
+
+  it("R218: a deletion refused by a run in progress says so while the blocked shape cannot be drawn, which replaces it once it can", () => {
+    const sending = deleteConfirmReducer(OPEN, { type: "send" });
+    const running = deleteConfirmReducer(sending, { type: "answer", answer: { kind: "running" }, seen: { analyses: 4, flows: 9 } });
+    const alert = `<p role="alert">${DELETE_RUNNING_TEXT}</p>`;
+    // The status read failed, or it names no run yet (the run is starting): no blocked shape, the sentence says it.
+    const unknown = confirm({ state: running, blockedRunId: null });
+    expect(unknown).toContain(alert);
+    expect(unknown).toContain("notes-app 지우기</button>");
+    // The status names the run: the blocked shape instead of the sentence.
+    const blocked = confirm({ state: running, blockedRunId: "a0a00000-0000-4000-8000-000000000007" });
+    expect(blocked).not.toContain(DELETE_RUNNING_TEXT);
+    expect(textOf(blocked)).toContain("이 작업 폴더의 세션을 분석하고 있어 지금은 지울 수 없습니다.");
+    // The next send clears it.
+    expect(confirm({ state: deleteConfirmReducer(running, { type: "send" }) })).not.toContain(DELETE_RUNNING_TEXT);
   });
 });
 
