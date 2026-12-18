@@ -126,11 +126,15 @@ export async function scanWorkspace(
   const throwIfAborted = (): void => {
     if (opts.signal?.aborted) throw abortError();
   };
+  const callTimeoutMs = (): number => Math.max(1, Math.min(GIT_TIMEOUT_MS, remaining()));
+  // R226: set when a git call failed because the budget ran out.
+  let budgetHit = false;
   // R225, R226: every git call is bounded by the shorter of 10 s and the time left; an abort throws.
   const git: GitCall = async (cwd, args) => {
     throwIfAborted();
-    const r = await runGit(cwd, args, { env, signal: opts.signal, timeoutMs: Math.max(1, Math.min(GIT_TIMEOUT_MS, remaining())) });
+    const r = await runGit(cwd, args, { env, signal: opts.signal, timeoutMs: callTimeoutMs() });
     if (!r.ok && r.reason === "aborted") throw abortError();
+    if (!r.ok && remaining() <= 1) budgetHit = true;
     return r;
   };
   throwIfAborted();
@@ -162,9 +166,10 @@ export async function scanWorkspace(
       skipped.push({ path: dir, reason: "not_toplevel" });
       continue;
     }
-    const k = await repoKeyAt(real, env, { signal: opts.signal, timeoutMs: Math.max(1, Math.min(GIT_TIMEOUT_MS, remaining())) });
+    const k = await repoKeyAt(real, env, { signal: opts.signal, timeoutMs: GIT_TIMEOUT_MS, remainingMs: remaining });
     if (!k.ok) {
       if (k.reason === "aborted") throw abortError();
+      if (remaining() <= 1) budgetHit = true;
       skipped.push({ path: dir, reason: k.reason });
       continue;
     }
@@ -207,6 +212,7 @@ export async function scanWorkspace(
     }
   }
 
+  timedOut ||= budgetHit;
   const repos: ScanResult["repos"] = [];
   for (const [key, map] of byKey) {
     const copies = [...map.values()].sort(

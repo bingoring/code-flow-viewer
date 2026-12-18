@@ -124,6 +124,17 @@ describe("repoKeyAt signal and timeout (R225, R226)", () => {
     expect(await repoKeyAt(dir, t.env, { timeoutMs: 200 })).toEqual({ ok: false, reason: "git_failed" });
     expect(Date.now() - t0).toBeLessThan(3000);
   });
+  it("R226: each sequential git call is limited to the time left, not the first snapshot", async () => {
+    const { dir } = setup();
+    const f = join(t.fakeBin, "git");
+    writeFileSync(f, '#!/bin/sh\ncase "$*" in\n*"config --get"*) sleep 0.4; exit 1;;\n*) exec sleep 5;;\nesac\n');
+    chmodSync(f, 0o755);
+    const start = Date.now();
+    const t0 = Date.now();
+    const r = await repoKeyAt(dir, t.env, { timeoutMs: 10000, remainingMs: () => 700 - (Date.now() - start) });
+    expect(r).toEqual({ ok: false, reason: "git_failed" });
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
   it("R225: an abort during the call returns reason aborted, not git_failed", async () => {
     const { dir } = setup();
     slowGit();
