@@ -151,20 +151,18 @@ export class WorkspaceRegistry {
       return { ok: false, status: 500, error: "internal_error" };
     }
 
-    // R181: one event per registration whose row is committed, sent once its first scan is stored. A stopping
-    // server sends none: the screens read everything again when they reconnect.
     let scan: ScanResult | null;
     try {
       scan = await this.startScan(getWorkspace(this.db, id)!, true);
     } catch (err) {
       if (err instanceof RegistryStoppedError) throw err;
       this.log(`workspace scan failed ${codeOf(err)}`);
-      this.emit(id);
       return { ok: false, status: 500, error: "internal_error" };
     }
-    this.emit(id);
     const ws = getWorkspace(this.db, id);
     if (!ws || !scan) return { ok: false, status: 500, error: "internal_error" };
+    // R181: one event per successful registration, sent once its first scan is stored (that scan sends none itself).
+    this.emit(id);
     return { ok: true, workspace: ws, scan };
   }
 
