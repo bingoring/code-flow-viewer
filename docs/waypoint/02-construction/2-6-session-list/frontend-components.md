@@ -42,7 +42,7 @@ App (src/web/App.tsx)              화면마다 ErrorBoundary(key = routeKey(rou
 └─ FlowScreen                       2-5 그대로에 머리 맨 위의 「세션 목록」 링크(`#/`)를 더한다(R174). 「첫 화면」 링크 글은 「세션 목록」으로 바꾼다
 ```
 
-지우는 것: `src/web/HomePage.tsx`, `src/web/RecentFlows.tsx`, `src/web/flow/data.ts`의 최근 흐름 읽기와 그 테스트(R175). `describeProbe`, `probeRequestErrorText`는 `ProbeSection`이 쓰도록 `format.ts`에 남기고 R220에 맞게 고친다.
+지우는 것: `src/web/HomePage.tsx`, `src/web/RecentFlows.tsx`, `src/web/flow/data.ts`의 최근 흐름 읽기와 그 테스트(R175). `describeProbe`, `probeRequestErrorText`는 `ProbeSection`이 쓰도록 `format.ts`에 남기고 R220에 맞게 고친다. `describeProbe`는 통과한 점검(`outcome: "ok"`)만 받아 `{ text, meta: string[] }`(머리 글과 메타 항목)를 돌려준다. 실패는 `FailureReason`(R204의 짧은 글과 `PROBE_NEXT_TEXT`의 할 일)과 `FailureDetail`로 그린다.
 
 새 아이콘(`src/web/flow/icons.tsx`에 더함, 16px 격자, 같은 획 두께와 `currentColor`): 브랜치(`branch`), 점(`dot`, 흐름 0개 표시). 체크(`check`), 경고(`warning`), 오류(`error`), 펼침(`chevron`), 가로줄(`minus`, 취소 표시)은 다시 쓴다.
 
@@ -50,7 +50,7 @@ App (src/web/App.tsx)              화면마다 ErrorBoundary(key = routeKey(rou
 
 ### LiveProvider와 훅 (`src/web/serverEvents.ts`)
 - **역할:** `LiveConnection` 하나를 만들어(`main.tsx`) 탭의 `EventSource` 하나를 열고 닫는다(W4). 연결, 타이머, 보임 상태는 모두 `LiveConnection`이 다루고, React 쪽은 얇게 감싸기만 한다.
-- **면:** `useLiveState(): LiveState`, `useServerEvent(kind, handler)`(핸들러는 `ref`에 두어 다시 그려도 구독이 바뀌지 않음), `useReread(handler)`, `retryNow()`.
+- **면:** `useLiveState(): LiveState`, `useServerEvent(kind, handler)`(핸들러는 `ref`에 두어 다시 그려도 구독이 바뀌지 않음), `useReread(handler)`, `useRetryNow(): () => void`(「다시 연결」이 부르는 `LiveConnection.retryNow`).
 - 테스트 환경에 DOM이 없으므로(`vitest`만 있고 jsdom이 없다) `nextLiveState`는 순수 함수로, `LiveConnection`은 가짜 `EventSource`·보임 상태·타이머·상태 읽기를 넣어 본다. 훅은 `renderToStaticMarkup`으로 그려지는지만 본다.
 
 ### AppHeader
@@ -87,10 +87,11 @@ App (src/web/App.tsx)              화면마다 ErrorBoundary(key = routeKey(rou
 - **props:** `runId: string`.
 - **로컬 상태:** 실행 상세, 세션 제목, 흐름 목록, 취소 확인과 시작 확인의 열림, 지난 시간을 다시 그릴 시계 값.
 - 상태 글은 `p.run-status[role=status]`(앞에 `Mark`)이고 처음부터 그린다. 상태가 바뀔 때만 글을 바꾸기 위해 마지막으로 쓴 상태를 `ref`에 둔다.
-- 본문(상태 글, 실패 글, 경고 띠, 단계 목록이나 흐름 목록, 분석기가 남긴 내용)과 `aside.run-aside`(이름 「분석 정보」, `RunFacts`)의 두 열이다. 56rem 이하에서는 옆 칸이 본문 아래로 간다(R229).
+- 본문(상태 글, 실패 글, 경고 띠, 단계 목록이나 흐름 목록, 분석기가 남긴 내용)과 `aside.run-aside`(이름 「분석 정보」, `RunFacts`)의 두 열이다. 완료된 실행은 단계 목록 없이 흐름 목록(`ul.result-flows`)만 두고, 그 밖의 상태는 단계 목록을 둔다. 56rem 이하에서는 옆 칸이 본문 아래로 간다(R229).
+- 모든 읽기는 화면의 `ReloadQueue<ProgressScope>` 하나를 지난다(R185). 실행 상세(완료면 그 흐름도)는 늘 읽고, `context: true`면 작업 폴더의 분석 목록(세션 제목, 「다시 분석」의 막힘)과 상태도 읽는다. 자기 실행의 `analysis` 알림은 `{context: false}`, `status` 알림은 `{context: true}`다(`reloadPlanOf`).
 
 ### ProgressSteps
-- **props:** `steps: StepView[]`. `ol.steps`의 `li`마다 `Mark`(끝남 채운 원, 지금 반 채운 원, 멈춤 문제색 원, 기다림 빈 원), 이름(끝난 단계는 화면 밖 글 「 (끝남)」, 멈춘 단계는 보이는 글 「 (멈춤)」), 설명, `progress`. 표시는 세션 목록과 같은 세로선으로 잇는다.
+- **props:** `steps: StepView[]`, `stoppedWord: string`(`stoppedWordOf(run)`: 취소면 「취소됨」, 그 밖은 「멈춤」). `ol.steps`의 `li`마다 `Mark`(끝남 채운 원, 지금 반 채운 원, 멈춤 문제색 원, 기다림 빈 원), 이름(끝난·지금·기다리는 단계는 화면 밖 글 「 (끝남)」 「 (진행 중)」 「 (기다림)」, 멈춘 단계는 보이는 글 「 ({stoppedWord})」), 설명, `progress`. 표시는 세션 목록과 같은 세로선으로 잇는다.
 
 ### SettingsScreen
 - **역할:** 세 절(`section.set-sec`, 제목 `h2`): 「작업 폴더」, 「분석기」, 「서버」. 각 절이 자기 데이터를 읽고 실패해도 다른 절은 그린다.
@@ -182,7 +183,7 @@ App (src/web/App.tsx)              화면마다 ErrorBoundary(key = routeKey(rou
 | 본문, 상태 머리(500, 실패와 진행 중은 600), 버튼, 메타, 「세션 {n}개」 | `--text-sm` 0.875rem / 400~600 / 1.5~1.6 |
 | 보조 글(상태 아래 줄, 힌트, 라벨, 개수 글) | `--text-xs` 0.8125rem / 400~500 / 1.5 |
 
-간격은 4px 단위(`--s1`~`--s8`)다. 세션 칸은 위 16px, 아래 24px의 안쪽 여백을 두고, 날짜 머리는 위에 32px(첫 날짜는 제외)를 두어 앞 날짜와 떨어진다. 설정의 절은 위아래 32px 안쪽 여백과 위쪽 선으로 나눈다. 모서리는 버튼과 입력 6px, 띠와 확인 8px이고 카드는 없다. 화면 폭은 세션 목록과 설정 76rem, 진행 화면 64rem(`.screen-mid`)이다. 배치가 바뀌는 기준은 화면 폭 68rem, 56rem, 30rem이다(R229).
+간격은 4px 단위(`--s1`~`--s8`)다. 세션 칸은 위 16px, 아래 24px의 안쪽 여백을 두고, 날짜 머리는 위에 32px(첫 날짜는 제외)를 두어 앞 날짜와 떨어진다. 설정의 절은 위아래 32px 안쪽 여백과 위쪽 선으로 나눈다. 모서리는 버튼과 입력 6px, 띠와 확인 8px이고 카드는 없다. 화면 폭은 세션 목록 76rem(`.screen`), 진행 화면과 설정 64rem(`.screen-mid`, 승인한 목업 7·8과 같음)이다. 배치가 바뀌는 기준은 화면 폭 68rem, 56rem, 30rem이다(R229).
 
 ### 스타일 파일
 

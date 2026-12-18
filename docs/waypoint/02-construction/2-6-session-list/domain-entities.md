@@ -171,8 +171,11 @@ class WorkspaceRegistry {
 }
 type RemoveResult =
   | { ok: true; deleted: { analyses: number; flows: number } }
-  | { ok: false; status: 404 | 409 | 500 | 503; error: "workspace_not_found" | "analysis_running" | "scan_running" | "workspaces_file_write_failed" | "server_stopping"; activeRunId?: string | null }
+  | { ok: false; status: 404 | 409 | 500 | 503; error: "workspace_not_found" | "analysis_running" | "scan_running" | "workspaces_file_write_failed" | "internal_error" | "server_stopping"; activeRunId?: string | null } // internal_error: COMMIT failed (W8)
   | { ok: false; status: 409; error: "analyses_changed"; analyses: number; flows: number };
+type SetDefaultResult =
+  | { ok: true; repos: ScanResult["repos"] }
+  | { ok: false; status: 400 | 404 | 409 | 503; error: "copy_not_found" | "workspace_not_found" | "repo_not_found" | "analysis_running" | "scan_running" | "server_stopping" };
 ```
 
 ### 2.5 화면 주소 (`src/web/route.ts`)
@@ -193,12 +196,14 @@ export type Route =
 ```ts
 export type LiveState =
   | { kind: "off" } // the document is hidden, or not started
-  | { kind: "connecting"; errors: number } // first connection or browser reconnect; errors since the last open (R184: 2 -> check status)
+  | { kind: "connecting"; errors: number; attempt: number } // first connection or browser reconnect; errors since the last open (R184: 2 -> check status)
   | { kind: "live" }
-  | { kind: "checking" } // the source is closed and GET /api/status is in flight
-  | { kind: "stopped"; retryInMs: number; attempt: number } // status 200 (R184): 5 s, 10 s, 30 s...
-  | { kind: "offline" } // /api/status failed on the network; checks again after 10 s
+  | { kind: "checking"; attempt: number } // the source is closed and GET /api/status is in flight
+  | { kind: "stopped"; retryInMs: number; attempt: number } // status answered, not 401 (R184): 5 s, 10 s, 30 s...
+  | { kind: "offline"; attempt: number } // /api/status failed on the network; checks again after 10 s
   | { kind: "no_session" }; // /api/status gave 401; terminal (hidden/visible do not leave it)
+// attempt: reconnects since the last open, carried through connecting, checking and offline so the wait grows (RETRY_DELAYS_MS);
+// an open (live) and a hidden document (off) start it again at 0.
 
 export type LiveInput =
   | { type: "open" }
@@ -209,17 +214,21 @@ export type LiveInput =
   | { type: "retry_now" };
 /** R183, R184: pure transition. Every open asks the screens to re-read (R185). */
 export function nextLiveState(s: LiveState, input: LiveInput): { state: LiveState; reread: boolean; openSource: boolean; closeSource: boolean; checkStatus: boolean; checkAfterMs: number | null };
-export const RETRY_DELAYS_MS = [5_000, 10_000, 30_000];
+export const RETRY_DELAYS_MS: readonly number[] = [5_000, 10_000, 30_000];
 export const OFFLINE_RECHECK_MS = 10_000;
+export const STATUS_CHECK_TIMEOUT_MS = 10_000; // a status read that does not answer in time counts as "network"
+
+export interface LiveDeps {
+  createSource(url: string): EventSourceLike;
+  fetchStatus(): Promise<"ok" | "unauthorized" | "network">; // 401 -> unauthorized, any other answer -> ok, no answer -> network (R184)
+  visibility: { isVisible(): boolean; onChange(cb: () => void): () => void };
+  setTimer(fn: () => void, ms: number): unknown;
+  clearTimer(handle: unknown): void;
+}
 
 /** The outer layer: owns the one EventSource, the timers and visibility. Everything it touches is injected, so it is tested without a DOM. */
 export class LiveConnection {
-  constructor(deps: {
-    createSource(url: string): EventSourceLike;
-    fetchStatus(): Promise<"ok" | "unauthorized" | "network">;
-    visibility: { isVisible(): boolean; onChange(cb: () => void): () => void };
-    setTimer: typeof setTimeout; clearTimer: typeof clearTimeout;
-  });
+  constructor(deps: LiveDeps);
   start(): void; stop(): void; retryNow(): void;
   subscribe(kind: ServerEvent["kind"], handler: (data: unknown) => void): () => void;
   onReread(handler: () => void): () => void;
@@ -227,7 +236,7 @@ export class LiveConnection {
 }
 ```
 
-`useServerEvent(kind, handler)`와 `useReread(handler)`가 화면이 쓰는 면이고, `useLiveState()`가 머리에 상태를 준다. 훅은 `LiveConnection`을 얇게 감싸기만 한다.
+`useServerEvent(kind, handler)`와 `useReread(handler)`가 화면이 쓰는 면이고, `useLiveState()`가 머리에 상태를, `useRetryNow()`가 「다시 연결」에 `retryNow`를 준다. 훅은 `LiveConnection`을 얇게 감싸기만 한다. `fetchStatus`는 `checkServer`(`GET /api/status`, 시간 상한 `STATUS_CHECK_TIMEOUT_MS`)다.
 
 ### 2.6.1 읽기 줄 (`src/web/reload.ts`)
 
@@ -240,8 +249,13 @@ export class ReloadQueue<Scope> {
 }
 export type SessionListScope = { all: true } | { all: false; analysesOf: ReadonlySet<number> };
 export type SettingsScope = { workspaces: boolean; reposOf: ReadonlySet<number>; server: boolean; model: boolean };
-/** R185: what a screen reads again for an event. Pure; tested as a table. */
-export function reloadPlanOf(screen: "sessions" | "analysis" | "settings", e: ServerEvent, ctx: { runId?: string }): SessionListScope | SettingsScope | { run: boolean } | null;
+/** The progress screen always reads the run (and the flows of a completed run); context adds its workspace's runs and the status. */
+export type ProgressScope = { context: boolean };
+/**
+ * R185: what a screen reads again for an event. Pure; tested as a table. The progress screen reads { context: false } for its
+ * own run's analysis event and { context: true } for status (the block of 「다시 분석」, R196).
+ */
+export function reloadPlanOf(screen: "sessions" | "analysis" | "settings", e: ServerEvent, ctx: { runId?: string }): SessionListScope | SettingsScope | ProgressScope | null;
 ```
 
 ### 2.7 세션 목록 모델 (`src/web/sessions/model.ts`)
@@ -282,14 +296,19 @@ export type StepState = "done" | "current" | "waiting" | "stopped";
 export interface StepView { name: StepName; state: StepState; detail: string | null; progress: { value: number; max: number } | null }
 export function stepsOf(run: AnalysisRunDetail): StepView[]; // R205, R206
 export function stoppedStepOf(run: AnalysisRunDetail): StepName | null; // R205: from stoppedPhase; null when it is missing (rows from before migration 6)
-export const STATUS_TEXT: Record<AnalysisRunStatus, string>; // R203 (completed is built from the flow count)
-export const PHASE_SHORT: Record<AnalysisRunStatus, string>; // R192, R194: "시작 준비", "세션 읽기", "코드 준비", "코드 분석", "단계 확인", ...
+export const RUNNING_STATUSES = ["queued", "reading_session", "preparing_code", "analyzing", "verifying"] as const;
+export type RunningStatus = (typeof RUNNING_STATUSES)[number];
+export const STATUS_TEXT: Record<Exclude<AnalysisRunStatus, "completed">, string>; // R203
+export function statusTextOf(run: AnalysisRunSummary): string; // R203: STATUS_TEXT, or for completed a sentence built from verified and flowCount
+export const PHASE_SHORT: Record<RunningStatus, string>; // R192, R194: "시작 준비", "세션 읽기", "코드 준비", "코드 분석", "단계 확인" (only a running run has a step name)
+export const stoppedWordOf: (run: AnalysisRunSummary) => string; // R205: "취소됨" for cancelled, otherwise "멈춤"
 ```
 
 ### 2.9 이름표 (`src/shared/labels.ts`에 더함)
 
 ```ts
 export const FAILURE_TEXT: Record<FailureCode, { short: string; next: string | null }>; // R204
+export const PROBE_NEXT_TEXT: Record<FailureCode, string | null>; // R220: the probe's own next step (R204's with 분석 as 점검)
 export const PROBE_LINK_CODES: ReadonlySet<FailureCode>; // auth_failed, start_check_failed, schema_mismatch, process_exit
 export const SKIP_REASON_TEXT: Record<ScanResult["skipped"][number]["reason"], string>; // R217
 export const MODEL_PRESETS = ["opus", "sonnet", "haiku", "fable"] as const; // R219, from the Claude Code docs (2026-12-18)

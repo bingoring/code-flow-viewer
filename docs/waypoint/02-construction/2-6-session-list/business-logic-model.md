@@ -15,7 +15,7 @@ updated: 2026-12-18
 
 1. 인증 훅(R19)과 Host 검사(R14)를 지난 `GET /api/events`가 `hub.open()`을 부른다. 거절이면 503 `{error}`로 답한다.
 2. `PassThrough`를 만들고 `retry: 3000\n\n`을 쓴 뒤 `reply.header("content-type", "text/event-stream; charset=utf-8")`와 `reply.send(stream)`로 보낸다. 2-1의 onSend 훅이 R21 헤더를 붙인다(계획 중 확인 1).
-3. `request.raw`의 `close`에서 스트림을 끝내고 허브에서 뺀다. `stream`의 `close`도 같은 정리를 부른다(두 번 불려도 한 번만 정리).
+3. 응답(`reply.raw`)의 `close`에서 스트림을 끝내고 허브에서 뺀다(클라이언트가 떠났거나 응답이 끝남). `stream`의 `close`와 `error`도 같은 정리를 부른다(두 번 불려도 한 번만 정리).
 4. 25초 타이머가 `: \n\n`을 쓴다. `write`가 예외를 던지거나 스트림이 이미 끝났으면 정리한다.
 
 ### W2. 알림 내기와 모으기 (R181)
@@ -68,7 +68,7 @@ es.onerror(readyState):
 checkStatus(): GET /api/status
    401     -> state = no_session (App shows NO_SESSION_TEXT everywhere; terminal)
    network -> state = offline; after 10 s checkStatus()
-   200     -> state = stopped(attempt n); after RETRY_DELAYS_MS[min(n, 2)] openSource()
+   other   -> state = stopped(attempt n); after RETRY_DELAYS_MS[min(n, 2)] openSource()   // any answer but 401 (R184)
 "hidden": if state is not no_session: es.close(); clear timers; state = off
 "retry_now" (button 「다시 연결」): clear timers; openSource()
 es.addEventListener(kind) -> parse data -> call handlers of that kind
@@ -110,7 +110,7 @@ click 분석 시작:
 2. `analysis` 알림의 `runId`가 이 실행이면 상세를 다시 읽는다. 상태가 바뀌었으면 상태 글을 바꾼다(호출 수만 바뀌면 그대로).
 3. 상태가 `completed`가 되면 `GET /api/analyses/:id/flows`를 읽는다.
 4. 진행 중이면 30초마다 지난 시간을 다시 계산한다.
-5. 취소: 확인 → `POST …/cancel` → 200/409면 다시 읽음 → 포커스를 상태 글로.
+5. 취소: 확인 → `POST …/cancel` → 200, 409 `analysis_not_running`, 404, 401이면 다시 읽음 → 포커스를 상태 글로. 그 밖은 「분석을 취소하지 못했습니다. 다시 누르세요.」(R209).
 
 ### W8. 작업 폴더 지우기 (R210, R211, R218)
 
@@ -277,7 +277,7 @@ stoppedStepOf: {queued: read, reading_session: read, preparing_code: prepare, an
 
 ### 3.2 시작 확인 (R195~R198)
 
-`closed → loading_estimate → ready | blocked | estimate_failed → sending → (navigate) | blocked | ready(new estimate) | send_failed`. `blocked`는 `status` 알림마다 다시 판정해 진행 중인 실행이 없으면 `loading_estimate`로 간다. `settings` 알림은 `ready`에서 예상을 다시 읽되, 읽는 동안 앞 내용을 그대로 둔다. 제목 `h3`은 모든 상태에서 같다(R195). Escape와 「취소」는 어느 상태에서든 `closed`이고 포커스를 누른 버튼으로 돌린다. `sending` 중에는 Escape를 받지 않는다.
+`closed → loading_estimate → ready | blocked | estimate_failed → sending → (navigate) | blocked | ready(new estimate) | send_failed`. `blocked`는 `status` 알림마다 다시 판정해 진행 중인 실행이 없으면 `loading_estimate`로 간다. `settings` 알림은 `ready`에서 예상을 다시 읽되, 읽는 동안 앞 내용을 그대로 둔다. 제목 `h4`는 모든 상태에서 같다(R195, R228). Escape와 「취소」는 어느 상태에서든 `closed`이고 포커스를 누른 버튼으로 돌린다. `sending` 중에는 Escape를 받지 않는다.
 
 ### 3.3 실행 상태와 화면 (2-3 그대로)
 
