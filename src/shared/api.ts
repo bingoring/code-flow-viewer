@@ -288,6 +288,8 @@ export interface StartAnalysisRequest {
   sessionId: string;
   model?: string;
   confirm?: boolean;
+  /** R198: the estimatedCalls the confirm showed (integer >= 1); a larger new estimate is refused with confirmation_required. */
+  expectedCalls?: number;
 }
 
 export interface StartAnalysisResponse {

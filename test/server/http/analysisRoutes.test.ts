@@ -42,7 +42,7 @@ async function setup(scenario: FakeScenario, opts: Partial<AnalysisRunnerDeps> =
   const reg = await registry.register(base);
   if (!reg.ok) throw new Error(reg.error);
   const index = new SessionIndex(db);
-  runner = new AnalysisRunner({ home: t.home, sessionIndex: index, db, dataDir: d, registry, env: t.env, claudeFallbacks: [], ...opts });
+  runner = new AnalysisRunner({ home: t.home, sessionIndex: index, db, dataDir: d, registry, env: t.env, claudeFallbacks: [], settings: { model: () => null }, ...opts });
   const logs: string[] = [];
   const deps: AppDeps = {
     key: KEY, port: () => PORT, tokens: new OpenTokens(), sessions: new WebSessions(),
@@ -64,7 +64,7 @@ async function setup(scenario: FakeScenario, opts: Partial<AnalysisRunnerDeps> =
     b.assistant("done");
     return b.write().sessionId;
   };
-  return { app, post, get, logs, workspaceId: reg.workspace.id, writeSession, runner };
+  return { app, post, get, logs, workspaceId: reg.workspace.id, writeSession, runner, shop };
 }
 
 describe("analysis routes", () => {
@@ -167,6 +167,49 @@ describe("analysis routes", () => {
     const second = await x.post(url, { sessionId, confirm: true });
     expect(second.statusCode).toBe(202);
     expect(second.json().analysis).toMatchObject({ sessionId, batchSize: 1, status: "queued" });
+  });
+
+  it("R198: refuses with 409 confirmation_required and the new estimate when the session grew past expectedCalls (also with confirm), starts when equal or more, 400 for a bad value", async () => {
+    const x = await setup({ name: "analyzer", steps: { flow: ["hang"] } }, { batchSize: 1 });
+    const url = `/api/workspaces/${x.workspaceId}/analyses`;
+    const b = new SessionBuilder({ home: t.home, cwd: x.shop.api, branch: "main" });
+    b.user("주문 생성 흐름을 고쳐 줘");
+    const read = (): void => void b.toolUse("Read", { file_path: join(x.shop.api, "src/app.ts") });
+    read();
+    read();
+    const sessionId = b.write().sessionId;
+    const shown = await x.runner.estimate(x.workspaceId, sessionId);
+    expect(shown).toMatchObject({ ok: true, estimate: { estimatedCalls: 3, requiresConfirmation: false } });
+
+    // The session grows after the confirm showed 3 calls.
+    read();
+    read();
+    b.write();
+    const grown = { sessionId, activityCount: 4, batchSize: 1, estimatedBatches: 4, estimatedCalls: 5, confirmThreshold: 6, requiresConfirmation: false };
+    for (const body of [{ sessionId, confirm: false, expectedCalls: 3 }, { sessionId, confirm: true, expectedCalls: 4 }]) {
+      const r = await x.post(url, body);
+      expect([r.statusCode, r.json()]).toEqual([409, { error: "confirmation_required", estimate: grown }]);
+    }
+    expect((await x.get(url)).json()).toEqual({ analyses: [] });
+    expect(x.runner.running).toBe(false);
+
+    // Equal or more: it starts.
+    for (const expectedCalls of [5, 9]) {
+      const r = await x.post(url, { sessionId, confirm: false, expectedCalls });
+      expect(r.statusCode).toBe(202);
+      const id = r.json().analysis.id as string;
+      expect((await x.post(`/api/analyses/${id}/cancel`)).statusCode).toBe(200);
+    }
+    // Without it, 2-3 as before.
+    const plain = await x.post(url, { sessionId });
+    expect(plain.statusCode).toBe(202);
+    expect((await x.post(`/api/analyses/${plain.json().analysis.id}/cancel`)).statusCode).toBe(200);
+    expect((await x.get(url)).json().analyses).toHaveLength(3);
+
+    for (const expectedCalls of [0, -1, 1.5, "5", null, true]) {
+      const r = await x.post(url, { sessionId, expectedCalls });
+      expect([expectedCalls, r.statusCode, r.json()]).toEqual([expectedCalls, 400, { error: "invalid_body" }]);
+    }
   });
 
   it("R99/R103: returns 409 analysis_running on concurrent start and cancels via POST /api/analyses/:id/cancel", async () => {

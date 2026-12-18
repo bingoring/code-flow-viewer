@@ -121,7 +121,7 @@ describe("prepareCode", () => {
       runId: "run2",
       workspace: x.workspace,
       repos: x.repos,
-      outsideCopies: [copy2],
+      outsideCopies: [{ path: copy2, repoKey: null }],
       session: session([copy2], [edit(join(copy2, API_FILE), text)]),
       dataDir: x.dataDir,
       env: x.env,
@@ -299,7 +299,7 @@ describe("prepareCode", () => {
       runId: "runO",
       workspace: x.workspace,
       repos: x.repos,
-      outsideCopies: [copy2],
+      outsideCopies: [{ path: copy2, repoKey: null }],
       session: session([copy2], [edit(join(copy2, API_FILE), text)], ["feature2"]),
       dataDir: x.dataDir,
       env: x.env,
@@ -348,7 +348,7 @@ describe("prepareCode", () => {
       runId: "runQ",
       workspace: x.workspace,
       repos: x.repos,
-      outsideCopies: [copy2],
+      outsideCopies: [{ path: copy2, repoKey: null }],
       session: session([copy2], [edit(file, "export const gone = true;\n")]),
       dataDir: x.dataDir,
       env: x.env,
@@ -356,6 +356,82 @@ describe("prepareCode", () => {
     expect(p.codeState.basis).toBe("current_fallback");
     expect(p.codeState.missingEditFiles).toEqual([file]);
     expect(p.codeState.skippedEditFiles).toEqual([]);
+  });
+
+  describe("R223 deleted outside copy with a stored repo key", () => {
+    /** An outside worktree of api on its own branch holding `text`, then deleted and pruned: git no longer names it. */
+    function goneCopy(x: Awaited<ReturnType<typeof setup>>, text: string | null): string {
+      const copy2 = join(s.realDir("cfv-prep-out-"), "api2");
+      if (text === null) {
+        git(x.shop.api, x.env, "worktree", "add", "-q", "--detach", copy2, "HEAD");
+      } else {
+        git(x.shop.api, x.env, "worktree", "add", "-q", "-b", "feature2", copy2);
+        writeFileSync(join(copy2, API_FILE), text);
+        git(copy2, x.env, "commit", "-q", "-am", "copy two work");
+      }
+      rmSync(copy2, { recursive: true, force: true });
+      git(x.shop.api, x.env, "worktree", "prune");
+      expect(git(x.shop.api, x.env, "worktree", "list", "--porcelain")).not.toContain(copy2);
+      return copy2;
+    }
+
+    it("R223: a key of a registered repo ties it to that repo without the worktree list -> temp_worktree on the session branch", async () => {
+      const x = await setup();
+      const text = "export const inCopyTwo = true;\n";
+      const copy2 = goneCopy(x, text);
+      const p = await prepareCode({
+        runId: "runK1",
+        workspace: x.workspace,
+        repos: x.repos,
+        outsideCopies: [{ path: copy2, repoKey: x.repos[1]!.key }],
+        session: session([copy2], [edit(join(copy2, API_FILE), text)], ["feature2"]),
+        dataDir: x.dataDir,
+        env: x.env,
+      });
+      const wtDir = join(x.dataDir.worktrees, "runK1-0");
+      expect(p.codeState.basis).toBe("temp_worktree");
+      expect(p.codeState.missingEditFiles).toEqual([]);
+      expect(p.tempWorktrees).toEqual([{ baseCopy: x.shop.api, wtDir }]);
+      expect(p.codeState.repos.find((r) => r.repoKey === x.repos[1]!.key)).toMatchObject({ copyPath: wtDir, baseCopyPath: x.shop.api, usedTempWorktree: true, targetBranch: "feature2" });
+    });
+
+    it("R223: a key of a registered repo whose default copy already holds the edit -> session_copy on the default copy", async () => {
+      const x = await setup();
+      const copy2 = goneCopy(x, null);
+      const committed = readFileSync(join(x.shop.api, API_FILE), "utf8");
+      const p = await prepareCode({
+        runId: "runK2",
+        workspace: x.workspace,
+        repos: x.repos,
+        outsideCopies: [{ path: copy2, repoKey: x.repos[1]!.key }],
+        session: session([copy2], [edit(join(copy2, API_FILE), committed)]),
+        dataDir: x.dataDir,
+        env: x.env,
+      });
+      expect(p.codeState.basis).toBe("session_copy");
+      expect(p.codeState.missingEditFiles).toEqual([]);
+      expect(p.tempWorktrees).toEqual([]);
+      expect(p.codeState.repos.find((r) => r.repoKey === x.repos[1]!.key)).toMatchObject({ copyPath: x.shop.api, baseCopyPath: x.shop.api, usedTempWorktree: false });
+    });
+
+    it("R223: a key of a repo that is not registered does not tie it -> current_fallback, as with no key", async () => {
+      const x = await setup();
+      const text = "export const inCopyTwo = true;\n";
+      const copy2 = goneCopy(x, text);
+      const file = join(copy2, API_FILE);
+      const p = await prepareCode({
+        runId: "runK3",
+        workspace: x.workspace,
+        repos: x.repos,
+        outsideCopies: [{ path: copy2, repoKey: "no-such-repo-key" }],
+        session: session([copy2], [edit(file, text)], ["feature2"]),
+        dataDir: x.dataDir,
+        env: x.env,
+      });
+      expect(p.codeState.basis).toBe("current_fallback");
+      expect(p.codeState.missingEditFiles).toEqual([file]);
+      expect(p.tempWorktrees).toEqual([]);
+    });
   });
 
   describe("R89 fallbacks", () => {
