@@ -2,6 +2,7 @@
 import { describe, it, expect } from "vitest";
 import type { SettingsResponse } from "../../src/shared/api";
 import type { HttpResult } from "../../src/web/api";
+import { anchorsAround, fallbackOf, keptAfterBlur, type FocusNode } from "../../src/web/focusKeeper";
 import { copyNameOf } from "../../src/web/sessions/model";
 import {
   copiesText,
@@ -52,7 +53,8 @@ import {
   shownProbe,
 } from "../../src/web/settings/analyzer";
 import { INITIAL_SETTINGS, retryPart, type Part, type Repo } from "../../src/web/settings/data";
-import { anchorsAround, fallbackOf, keptAfterBlur, registerFocusStep, type FocusNode } from "../../src/web/settings/focus";
+import { registerFocusStep, SETTINGS_AROUND } from "../../src/web/settings/focus";
+import { fakeTree } from "./focusTree";
 import { NOTES, SHOP } from "./sessionFixtures";
 import { API, DOCS, PASSED, scan, STATUS, WEB } from "./settingsFixtures";
 
@@ -421,29 +423,6 @@ describe("R221: the server", () => {
   });
 });
 
-/** A fake element: its place in the tree as the selectors of its ancestors, and whether it is still drawn. */
-function fakeTree() {
-  const nodes = new Map<string, FocusNode & { connected: boolean }>();
-  const node = (name: string, inside: string[]): FocusNode & { connected: boolean } => {
-    const n = {
-      name,
-      connected: true,
-      get isConnected() {
-        return this.connected;
-      },
-      focus() {},
-      closest: (selector: string) => {
-        const container = inside.find((c) => c.startsWith(selector));
-        return container ? (nodes.get(container) ?? null) : null;
-      },
-      querySelector: (selector: string) => nodes.get(`${name} ${selector}`) ?? null,
-    };
-    nodes.set(name, n);
-    return n;
-  };
-  return { node, nodes };
-}
-
 describe("R214: the heading of a workspace just registered takes the focus once", () => {
   it("R214: when its card is drawn; dropped when a read that started after the registration came without it; else it waits", () => {
     const pending = { id: 3, after: 5 };
@@ -493,10 +472,10 @@ describe("R228: where the focus goes when its control is taken away", () => {
   };
 
   it("R228: a control is surrounded by the headings of its confirm, its card and its section, innermost first", () => {
-    expect(anchorsAround(controls.deleteButton)).toEqual([h4, h3, h2]);
-    expect(anchorsAround(controls.copySelect)).toEqual([h3, h2]);
-    expect(anchorsAround(controls.listRetry)).toEqual([h2]);
-    expect(anchorsAround(h4)).toEqual([h4, h3, h2]);
+    expect(anchorsAround(controls.deleteButton, SETTINGS_AROUND)).toEqual([h4, h3, h2]);
+    expect(anchorsAround(controls.copySelect, SETTINGS_AROUND)).toEqual([h3, h2]);
+    expect(anchorsAround(controls.listRetry, SETTINGS_AROUND)).toEqual([h2]);
+    expect(anchorsAround(h4, SETTINGS_AROUND)).toEqual([h4, h3, h2]);
   });
 
   it("R228: every way a control goes gives the focus to the nearest heading still drawn, and the h1 when none is", () => {
@@ -519,7 +498,7 @@ describe("R228: where the focus goes when its control is taken away", () => {
     ];
     for (const [what, control, gone, to] of table) {
       for (const g of [h2, h3, h4]) g.connected = !gone.includes(g);
-      expect([what, fallbackOf(anchorsAround(control), h1)]).toEqual([what, to]);
+      expect([what, fallbackOf(anchorsAround(control, SETTINGS_AROUND), h1)]).toEqual([what, to]);
     }
     for (const g of [h2, h3, h4]) g.connected = true;
   });

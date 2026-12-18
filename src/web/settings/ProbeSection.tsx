@@ -7,12 +7,12 @@ import { PROBE_NEXT_TEXT } from "../../shared/labels";
 import { requestJson } from "../api";
 import { FailureDetail, FailureReason } from "../Failure";
 import { Icon } from "../flow/icons";
+import { useKeepFocus } from "../focusKeeper";
 import { describeProbe } from "../format";
 import { MetaRow } from "../MetaRow";
 import type { SettingsScope } from "../reload";
 import { PROBE_HINT, PROBE_TITLE, probeAnswerOf, probeViewOf, shownProbe, type ProbeNote, type ProbeView } from "./analyzer";
 import { scopeOf, type Part } from "./data";
-import { useKeepFocus } from "./focus";
 import { useMounted } from "./useMounted";
 
 const STATUS_ONLY = scopeOf({ server: true });
