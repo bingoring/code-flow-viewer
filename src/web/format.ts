@@ -21,11 +21,6 @@ export function probeRequestErrorText(status: number | null): string | null {
 
 export const NO_SESSION_TEXT = "화면을 열려면 열기 명령(/code-flow-viewer:open)을 실행하세요.";
 
-export function formatTime(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
-}
-
 /** Formats a valid time with the options; a value that is no time is shown as it came (Intl throws on an invalid date). */
 function formatWith(iso: string, options: Intl.DateTimeFormatOptions, timeZone: string | undefined): string {
   const d = new Date(iso);
