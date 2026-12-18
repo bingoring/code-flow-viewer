@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AppHeader, AppHeaderView, LIVE_TEXT, liveMessageOf } from "../../src/web/AppHeader";
 import { NO_SESSION_TEXT } from "../../src/web/format";
 import type { Route } from "../../src/web/route";
-import type { LiveState } from "../../src/web/serverEvents";
+import { LiveConnection, LiveProvider, useLiveState, useReread, useRetryNow, useServerEvent, type EventSourceLike, type LiveState } from "../../src/web/serverEvents";
 
 const SESSIONS: Route = { page: "sessions" };
 const LIVE: LiveState = { kind: "live" };
@@ -37,6 +37,30 @@ describe("R174: the common header", () => {
     expect(current({ page: "sessions" })).toEqual(["세션"]);
     expect(current({ page: "settings" })).toEqual(["설정"]);
     expect(current({ page: "analysis", runId: "0f8e2c4a-1b3d-4e5f-8a9b-c0d1e2f3a4b5" })).toEqual([]);
+  });
+
+  it("R183: under the provider the header and the hooks draw the state of the one connection", () => {
+    const listeners = new Map<string, (ev: { data?: unknown }) => void>();
+    const source: EventSourceLike = { readyState: 0, addEventListener: (type, l) => void listeners.set(type, l), close: () => {} };
+    const conn = new LiveConnection({
+      createSource: () => source,
+      fetchStatus: () => new Promise(() => {}),
+      visibility: { isVisible: () => true, onChange: () => () => {} },
+      setTimer: () => 0,
+      clearTimer: () => {},
+    });
+    conn.start();
+    listeners.get("open")!({});
+    function Probe() {
+      useServerEvent("analysis", () => {});
+      useReread(() => {});
+      useRetryNow();
+      return <p className="probe-state">{useLiveState().kind}</p>;
+    }
+    const html = renderToStaticMarkup(<LiveProvider connection={conn}><AppHeader route={SESSIONS} /><Probe /></LiveProvider>);
+    conn.stop();
+    expect(html).toContain('<p class="live" data-state="live"><span class="live-text">실시간 갱신 중</span></p>');
+    expect(html).toContain('<p class="probe-state">live</p>');
   });
 
   it("R174: without a connection the header is drawn, and says nothing of the stream", () => {
