@@ -113,11 +113,26 @@ describe("R234: the flow screen keeps its own buttons, icons, marks and margins"
   });
 
   it("R234: on the 2-1 page a failed probe is not drawn in the green of the settings' first probe line", () => {
-    expect(rule(screens, ".probe-result p:first-child")).toContain("color: var(--ok)");
     expect(rule(app, ".page .probe-result p:first-child")).toContain("color: var(--fg)");
     expect(rule(app, ".page .probe-result p.problem")).toEqual(["color: var(--problem)"]);
     expect(app.indexOf("\n.page .probe-result p.problem {")).toBeGreaterThan(app.indexOf("\n.page .probe-result p:first-child {"));
     expect(rule(app, ".page .probe-result")).toContain("display: block");
+  });
+});
+
+describe("R220, R219: the settings draw only what passed in green, and an invalid choice like an invalid input", () => {
+  it("R220: the green is the line of a probe that passed (after its check icon), never a failure or a note in the region", () => {
+    expect(rule(screens, ".probe-result > .icon + div > p:first-child")).toEqual(["color: var(--ok)", "font-weight: 500"]);
+    expect(selectors(screens).filter((s) => s.startsWith(".probe-result") && s.endsWith("p:first-child"))).toEqual([".probe-result > .icon + div > p:first-child"]);
+  });
+
+  it("R216, R219: a select marked invalid has the border of an invalid input", () => {
+    expect(rule(app, 'input[aria-invalid="true"],\nselect[aria-invalid="true"]')).toEqual(["border-color: var(--problem)", "box-shadow: inset 0 0 0 1px var(--problem)"]);
+  });
+
+  it("R219: the hint and the input of the model take their room from the spacing tokens, not from a style attribute", () => {
+    expect(rule(screens, ".model .hint")).toEqual(["margin-block-start: var(--s2)"]);
+    expect(rule(screens, ".model-custom")).toEqual(["margin-block-start: var(--s4)"]);
   });
 });
 

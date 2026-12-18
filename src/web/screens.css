@@ -812,6 +812,15 @@ h1 {
   min-width: 12rem;
 }
 
+.model .hint {
+  margin-block-start: var(--s2);
+}
+
+/* R219: the name typed for 「직접 입력」, under the select and its hint */
+.model-custom {
+  margin-block-start: var(--s4);
+}
+
 .probe {
   margin-block-start: var(--s5);
 }
@@ -834,10 +843,12 @@ h1 {
 }
 
 .probe-result > .icon {
+  margin-block-start: 3px;
   color: var(--ok);
 }
 
-.probe-result p:first-child {
+/* R220: only the line of a probe that passed, after its check icon; a failure or a note in the region keeps its own color */
+.probe-result > .icon + div > p:first-child {
   color: var(--ok);
   font-weight: 500;
 }
@@ -848,10 +859,6 @@ h1 {
   gap: 0 var(--s4);
   color: var(--muted);
   font-size: var(--text-xs);
-}
-
-.probe-result .icon {
-  margin-block-start: 3px;
 }
 
 .server {
