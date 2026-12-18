@@ -3,7 +3,7 @@
 import type { ProbeResult, StatusResponse } from "../../shared/api";
 import { MODEL_PATTERN, MODEL_PRESETS } from "../../shared/labels";
 import type { HttpResult } from "../api";
-import { formatDateTime } from "../format";
+import { formatDateTime, probeRequestErrorText } from "../format";
 
 // ---- R219: the analysis model ----
 
@@ -83,6 +83,19 @@ export function shownProbe(received: ProbeResult | null, last: ProbeResult | nul
 export interface ProbeNote {
   text: string;
   after: string | null;
+}
+
+export type ProbeAnswer =
+  | { kind: "result"; result: ProbeResult; rereadStatus: true }
+  /** 409 probe_running and every other refusal: words in the result region. */
+  | { kind: "note"; text: string; rereadStatus: true }
+  | { kind: "no_session" };
+
+/** R220: the answer of POST /api/analyzer/probe. After it the status is read again: whether a probe runs, and its last result. */
+export function probeAnswerOf(res: HttpResult<ProbeResult>): ProbeAnswer {
+  if (res.ok) return { kind: "result", result: res.value, rereadStatus: true };
+  const text = probeRequestErrorText(res.status);
+  return text === null ? { kind: "no_session" } : { kind: "note", text, rereadStatus: true };
 }
 
 export interface ProbeView {

@@ -68,10 +68,13 @@ function partAfter<T, R>(before: Part<T>, read: JsonOutcome<R> | undefined, valu
   return { value: before.value, failed: true };
 }
 
-/** R185: the screen after a read. 401 anywhere is the lost session; the repos of a workspace no longer listed go. */
+/**
+ * R185: the screen after a read. 401 anywhere is the lost session, and a read answered without one ends it (the open
+ * command was run again); the repos of a workspace no longer listed go.
+ */
 export function applySettingsRead(before: SettingsState, read: SettingsRead): SettingsState {
   const outcomes = [read.workspaces, read.status, read.model, ...read.repos.values()];
-  const noSession = before.noSession || outcomes.some((o) => o?.kind === "no_session");
+  const noSession = outcomes.some((o) => o?.kind === "no_session") || (before.noSession && !outcomes.some((o) => o?.kind === "ok"));
   const workspaces = partAfter(before.workspaces, read.workspaces, (r) => r.workspaces);
   const listed = read.workspaces?.kind === "ok" ? new Set(read.workspaces.value.workspaces.map((w) => w.id)) : null;
   const repos = new Map<number, Part<Repo[]>>();

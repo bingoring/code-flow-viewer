@@ -41,6 +41,8 @@ import {
   modelSavedText,
   modelSaveErrorText,
   modelViewOf,
+  presetOf,
+  probeAnswerOf,
   probeViewOf,
   selectValueOf,
   serverRowsOf,
@@ -275,6 +277,12 @@ describe("R219: the analysis model", () => {
     ]);
   });
 
+  it("R219: a preset or the account's default is saved as soon as it is chosen; 「직접 입력」 waits for its name", () => {
+    expect(presetOf("sonnet")).toEqual({ model: "sonnet" });
+    expect(presetOf("")).toEqual({ model: null });
+    expect(presetOf(CUSTOM_MODEL)).toBeNull();
+  });
+
   it("R219: a stored value that is no preset is shown in 「직접 입력」", () => {
     expect(selectValueOf(null)).toBe("");
     expect(selectValueOf("haiku")).toBe("haiku");
@@ -323,6 +331,14 @@ describe("R220: the analyzer probe", () => {
     expect(idle).toEqual({ busy: false, buttonText: "분석기 점검", result: PASSED, note: null });
     expect(probeViewOf({ requesting: true, running: false, received: null, last: PASSED, note: null })).toEqual({ busy: true, buttonText: "점검하는 중입니다", result: null, note: null });
     expect(probeViewOf({ requesting: false, running: true, received: null, last: PASSED, note: null }).busy).toBe(true);
+  });
+
+  it("R220: every answer of a probe request but a 401 has the status read again (whether a probe runs, its last result)", () => {
+    expect(probeAnswerOf({ ok: true, status: 200, value: PASSED })).toEqual({ kind: "result", result: PASSED, rereadStatus: true });
+    expect(probeAnswerOf(refused(409, { error: "probe_running" }))).toEqual({ kind: "note", text: "이미 점검하고 있습니다.", rereadStatus: true });
+    expect(probeAnswerOf(refused(500))).toEqual({ kind: "note", text: "분석기 점검을 요청하지 못했습니다. 잠시 뒤 다시 누르세요.", rereadStatus: true });
+    expect(probeAnswerOf(refused(null))).toEqual({ kind: "note", text: "분석기 점검을 요청하지 못했습니다. 잠시 뒤 다시 누르세요.", rereadStatus: true });
+    expect(probeAnswerOf(refused(401))).toEqual({ kind: "no_session" });
   });
 
   it("R220: 「이미 점검하고 있습니다.」 stays until a result newer than it is shown", () => {

@@ -6,10 +6,10 @@ import type { ProbeResult, StatusResponse } from "../../shared/api";
 import { requestJson } from "../api";
 import { FailureDetail, FailureReason } from "../Failure";
 import { Icon } from "../flow/icons";
-import { describeProbe, probeRequestErrorText } from "../format";
+import { describeProbe } from "../format";
 import { MetaRow } from "../MetaRow";
 import type { SettingsScope } from "../reload";
-import { PROBE_HINT, PROBE_TITLE, probeViewOf, shownProbe, type ProbeNote, type ProbeView } from "./analyzer";
+import { PROBE_HINT, PROBE_TITLE, probeAnswerOf, probeViewOf, shownProbe, type ProbeNote, type ProbeView } from "./analyzer";
 import type { Part } from "./data";
 
 const STATUS_ONLY: SettingsScope = { workspaces: false, reposOf: new Set(), server: true, model: false };
@@ -46,13 +46,13 @@ export function ProbeSection({ status, timeZone, on }: ProbeSectionProps) {
     setNote(null);
     void requestJson<ProbeResult>("/api/analyzer/probe", { method: "POST" }).then((res) => {
       busy.current = false;
-      if (!res.ok && res.status === 401) return on.noSession();
-      // R220: the status says whether a probe still runs, and its last result.
-      on.request(STATUS_ONLY);
+      const answer = probeAnswerOf(res);
+      if (answer.kind === "no_session") return on.noSession();
+      if (answer.rereadStatus) on.request(STATUS_ONLY);
       if (!mounted.current) return;
       setRequesting(false);
-      if (res.ok) setReceived(res.value);
-      else setNote({ text: probeRequestErrorText(res.status) ?? "", after: shown.current?.finishedAt ?? null });
+      if (answer.kind === "result") setReceived(answer.result);
+      else setNote({ text: answer.text, after: shown.current?.finishedAt ?? null });
     });
   };
 

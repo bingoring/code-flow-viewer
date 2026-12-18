@@ -17,7 +17,8 @@ export interface RegisterFormProps {
   /** The workspaces shown, to name the one a path overlaps. */
   workspaces: readonly WorkspaceListItem[];
   formRef?: Ref<HTMLFormElement>;
-  on: { registered(r: Registered): void; noSession(): void };
+  /** `started`: a registration was sent for, so what the section said before is over. */
+  on: { started(): void; registered(r: Registered): void; noSession(): void };
 }
 
 export function RegisterForm({ workspaces, formRef, on }: RegisterFormProps) {
@@ -44,6 +45,7 @@ export function RegisterForm({ workspaces, formRef, on }: RegisterFormProps) {
 
   const onSubmit = () => {
     if (busy.current) return;
+    on.started();
     const invalid = rootInputError(value);
     if (invalid !== null) return fail(invalid);
     busy.current = true;
