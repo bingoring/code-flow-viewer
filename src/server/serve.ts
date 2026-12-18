@@ -12,6 +12,7 @@ import { recoverOnStart } from "./lifecycle/recovery";
 import { removeServerInfoIfOwned, writeServerInfo, type ServerInfo } from "./lifecycle/serverInfo";
 import { currentSchemaVersion, migrate, openDatabase } from "./store/db";
 import { countSessionStartEvents } from "./store/sessionStartEvents";
+import { getModelSetting } from "./store/settingsStore";
 import { errorCode } from "./cli/errors";
 import { WorkspaceRegistry } from "./workspaces/registry";
 import { sessionsLister } from "./sessions/listSessions";
@@ -67,7 +68,17 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     const instanceId = randomUUID();
     const startedAt = new Date().toISOString();
     const sessionIndex = new SessionIndex(db); // one shared index: the lister and the runner must not nest SQLite transactions
-    const analysisRunner = new AnalysisRunner({ home: opts.home, sessionIndex, db, dataDir: d, registry, env: opts.env, log });
+    // R200: a start without a model uses the stored setting. R181: notify is wired when the event hub exists.
+    const analysisRunner = new AnalysisRunner({
+      home: opts.home,
+      sessionIndex,
+      db,
+      dataDir: d,
+      registry,
+      env: opts.env,
+      log,
+      settings: { model: () => getModelSetting(db) },
+    });
     const probe = new ProbeRunner({ runsDir: d.runs, env: allowlistedEnv(opts.env) });
     let port = 0;
     let stopping: Promise<void> | null = null;

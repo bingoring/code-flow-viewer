@@ -25,8 +25,14 @@ const WORKSPACE_ID = /^[1-9][0-9]{0,15}$/;
 const MODEL = /^[A-Za-z0-9._:/][A-Za-z0-9._:/-]{0,127}$/;
 
 // R104: strict body; sessionId is a UUID (lowercased, as session ids are stored) and model is a plain flag-safe name.
+// R198: expectedCalls is the estimate the confirm showed.
 const StartBody = z
-  .object({ sessionId: z.string().regex(UUID_RE).transform((v) => v.toLowerCase()), model: z.string().regex(MODEL).optional(), confirm: z.boolean().optional() })
+  .object({
+    sessionId: z.string().regex(UUID_RE).transform((v) => v.toLowerCase()),
+    model: z.string().regex(MODEL).optional(),
+    confirm: z.boolean().optional(),
+    expectedCalls: z.number().int().min(1).optional(),
+  })
   .strict();
 
 // Same two parser errors as the workspace routes (2-2 R77); others go to the app's error handler.

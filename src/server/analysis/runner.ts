@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { Activity, AnalysisEstimate, AnalysisRunSummary, FailureCode, SessionRead, SessionSummary } from "../../shared/api";
+import type { Activity, AnalysisEstimate, AnalysisRunSummary, FailureCode, ServerEvent, SessionRead, SessionSummary } from "../../shared/api";
 import {
   ACTIVITY_BATCH_JSON_SCHEMA,
   FLOW_CALL_JSON_SCHEMA,
@@ -33,10 +33,10 @@ import {
   type AnalysisRunRow,
 } from "../store/analysisStore";
 import { saveVerifiedRun } from "../store/mapStore";
-import { getWorkspace, listOutsideCopies } from "../store/workspaceStore";
+import { getWorkspace, listOutsideCopies, type WorkspaceRow } from "../store/workspaceStore";
 import { verifyRun } from "../verify/verifier";
 import type { VerifiedRun } from "../verify/types";
-import type { WorkspaceRegistry } from "../workspaces/registry";
+import { RegistryStoppedError, type WorkspaceRegistry } from "../workspaces/registry";
 import { deriveEvidenceHints, writeBatchInput, writeFlowsSummary, writeRunInputs } from "./inputs";
 import { MergeError, mergeAnalysisResults, type MergedAnalysisOutput, validateBatchOutput, validateFlowOutput, type Flows } from "./merge";
 import { prepareCode, PrepareCodeError, type PreparedCode } from "./prepareCode";
@@ -76,6 +76,10 @@ export interface AnalysisRunnerDeps {
   beforeVerify?: () => Promise<void>;
   /** Replaces the verified save, to make it fail in tests (R122). */
   saveVerifiedRun?: typeof saveVerifiedRun;
+  /** R200: the stored model setting, read when a run starts without a model. */
+  settings: { model(): string | null };
+  /** R181: told after the run row, each phase and progress write, and (terminal) after the end row and cleanup. Fire-and-forget. */
+  notify?: (e: ServerEvent, opts?: { terminal?: boolean }) => void;
 }
 
 export interface StartAnalysisInput {
@@ -83,6 +87,8 @@ export interface StartAnalysisInput {
   sessionId: string;
   model?: string;
   confirm?: boolean;
+  /** R198: the estimatedCalls the confirm showed; a larger new estimate is refused with confirmation_required. */
+  expectedCalls?: number;
 }
 
 export type StartAnalysisResult =
@@ -93,8 +99,20 @@ export type StartAnalysisResult =
 
 export type CancelAnalysisResult = { ok: true; run: AnalysisRunRow } | { ok: false; error: "analysis_not_found" | "analysis_not_running" };
 
+/** R199. */
+export type EstimateAnalysisResult =
+  | { ok: true; estimate: AnalysisEstimate }
+  | { ok: false; error: "workspace_not_found" | "session_not_found" | "server_stopping" };
+
+type FoundSession =
+  | { ok: true; ws: WorkspaceRow; summary: SessionSummary; scan: ScanResult; activities: Activity[]; estimate: AnalysisEstimate }
+  | { ok: false; error: "workspace_not_found" | "session_not_found" | "server_stopping" };
+
 interface ActiveRun {
   runId: string;
+  /** R201, R227. */
+  workspaceId: number;
+  sessionId: string;
   /** User cancel and server stop (R103). */
   controller: AbortController;
   /** Resolves after cleanup and the terminal row are written; never rejects. */
@@ -105,6 +123,7 @@ interface RunContext {
   runId: string;
   workspaceRoot: string;
   workspaceId: number;
+  sessionId: string;
   model: string | undefined;
   scan: ScanResult;
   activities: Activity[];
@@ -132,7 +151,11 @@ export class AnalysisRunner {
   private readonly batchMs: number;
   private readonly log: (line: string) => void;
   private starting = false;
+  /** R201: the workspace of the start holding the lock. */
+  private startingWorkspaceId: number | null = null;
   private startWork: Promise<unknown> | null = null;
+  /** R199: estimates run one after another; this settles when the last queued one ends (never rejects). */
+  private estimateTail: Promise<void> = Promise.resolve();
   private active: ActiveRun | null = null;
   private stopped = false;
 
@@ -155,6 +178,17 @@ export class AnalysisRunner {
     return this.active?.runId ?? null;
   }
 
+  /** R227: the run in progress (including its cleanup), or null. */
+  activeRun(): { runId: string; workspaceId: number; sessionId: string } | null {
+    const a = this.active;
+    return a === null ? null : { runId: a.runId, workspaceId: a.workspaceId, sessionId: a.sessionId };
+  }
+
+  /** R201: a start for this workspace holds the lock, or its run is in progress (including cleanup). */
+  busyWith(workspaceId: number): boolean {
+    return (this.starting && this.startingWorkspaceId === workspaceId) || this.active?.workspaceId === workspaceId;
+  }
+
   get(runId: string): AnalysisRunRow | null {
     return getAnalysisRun(this.deps.db, runId);
   }
@@ -175,26 +209,49 @@ export class AnalysisRunner {
       return Promise.resolve({ ok: false, error: "analysis_running", activeRunId: this.active?.runId ?? null });
     }
     this.starting = true;
+    this.startingWorkspaceId = input.workspaceId;
     const work = this.doStart(input).finally(() => {
       this.starting = false;
+      this.startingWorkspaceId = null;
       this.startWork = null;
     });
     this.startWork = work;
     return work;
   }
 
-  private async doStart(input: StartAnalysisInput): Promise<StartAnalysisResult> {
+  /** R199: W1 steps 3~4 without the lock and without writing a run; one estimate at a time. */
+  estimate(workspaceId: number, sessionId: string): Promise<EstimateAnalysisResult> {
+    const work = this.estimateTail.then(() => this.doEstimate(workspaceId, sessionId));
+    this.estimateTail = work.then(
+      () => undefined,
+      () => undefined,
+    );
+    return work;
+  }
+
+  private async doEstimate(workspaceId: number, sessionId: string): Promise<EstimateAnalysisResult> {
+    if (this.stopped) return { ok: false, error: "server_stopping" };
+    const found = await this.findSessionAndScan(workspaceId, sessionId);
+    return found.ok ? { ok: true, estimate: found.estimate } : found;
+  }
+
+  /**
+   * W1 steps 3~4, shared by start and estimate: the same filter and R86 dedupe as the session list, then the scan (no diff).
+   * A refresh cut by the registry's stop is server_stopping (R225); a session file that vanishes before the scan rejects (ENOENT).
+   */
+  private async findSessionAndScan(workspaceId: number, sessionId: string): Promise<FoundSession> {
     const { db, registry, home, sessionIndex } = this.deps;
-    const ws = getWorkspace(db, input.workspaceId);
+    const ws = getWorkspace(db, workspaceId);
     if (!ws) return { ok: false, error: "workspace_not_found" };
-
-    // W1 step 3: same filter and R86 dedupe as the session list.
-    await registry.refreshOutsideCopies(ws.id);
+    try {
+      await registry.refreshOutsideCopies(ws.id);
+    } catch (e) {
+      if (e instanceof RegistryStoppedError || (e as { name?: unknown } | null)?.name === "AbortError") return { ok: false, error: "server_stopping" };
+      throw e;
+    }
     const { sessions } = await listSessions({ home, db, workspaceId: ws.id, owners: registry.owners(), index: sessionIndex });
-    const summary: SessionSummary | undefined = sessions.find((s) => s.id === input.sessionId);
+    const summary: SessionSummary | undefined = sessions.find((s) => s.id === sessionId);
     if (!summary) return { ok: false, error: "session_not_found" };
-
-    // W1 step 4: the estimate uses the scan only (no diff).
     const scan = await scanSession(home, summary.file, {
       resultTextLimitBytes: RESULT_TEXT_LIMIT_BYTES,
       resultTextBudgetBytes: RESULT_TEXT_BUDGET_BYTES,
@@ -202,25 +259,30 @@ export class AnalysisRunner {
     const activities = collectActivities(scan.uses, scan.results, scan.instructions, scan.summary.startedAt);
     const estimatedBatches = Math.ceil(activities.length / this.batchSize);
     const estimatedCalls = 1 + estimatedBatches;
-    const requiresConfirmation = estimatedCalls > this.confirmThreshold;
-    if (requiresConfirmation && input.confirm !== true) {
-      return {
-        ok: false,
-        error: "confirmation_required",
-        estimate: {
-          sessionId: summary.id,
-          activityCount: activities.length,
-          batchSize: this.batchSize,
-          estimatedBatches,
-          estimatedCalls,
-          confirmThreshold: this.confirmThreshold,
-          requiresConfirmation,
-        },
-      };
-    }
+    const estimate: AnalysisEstimate = {
+      sessionId: summary.id,
+      activityCount: activities.length,
+      batchSize: this.batchSize,
+      estimatedBatches,
+      estimatedCalls,
+      confirmThreshold: this.confirmThreshold,
+      requiresConfirmation: estimatedCalls > this.confirmThreshold,
+    };
+    return { ok: true, ws, summary, scan, activities, estimate };
+  }
+
+  private async doStart(input: StartAnalysisInput): Promise<StartAnalysisResult> {
+    const { db } = this.deps;
+    const found = await this.findSessionAndScan(input.workspaceId, input.sessionId);
+    if (!found.ok) return found;
+    const { ws, summary, scan, activities, estimate } = found;
+    // R99, R198: above the threshold only with confirm; never when the session grew past what the confirm showed.
+    const grew = input.expectedCalls !== undefined && estimate.estimatedCalls > input.expectedCalls;
+    if ((estimate.requiresConfirmation && input.confirm !== true) || grew) return { ok: false, error: "confirmation_required", estimate };
     if (this.stopped) return { ok: false, error: "server_stopping" };
 
     // W1 step 5: no await from here until the run is registered.
+    const model = input.model ?? this.deps.settings.model() ?? undefined; // R200
     const runId = randomUUID();
     const startedAt = new Date();
     insertAnalysisRun(db, {
@@ -229,7 +291,7 @@ export class AnalysisRunner {
       sessionId: summary.id,
       sessionFile: summary.file,
       analyzerVersion: ANALYZER_VERSION,
-      model: input.model ?? null,
+      model: model ?? null,
       batchSize: this.batchSize,
       concurrency: this.concurrency,
       startedAt: startedAt.toISOString(),
@@ -239,14 +301,18 @@ export class AnalysisRunner {
       runId,
       workspaceRoot: ws.root,
       workspaceId: ws.id,
-      model: input.model,
+      sessionId: summary.id,
+      model,
       scan,
       activities,
-      batchCount: estimatedBatches,
+      batchCount: estimate.estimatedBatches,
       startedMs: startedAt.getTime(),
     };
-    const active: ActiveRun = { runId, controller, promise: Promise.resolve() };
+    const active: ActiveRun = { runId, workspaceId: ws.id, sessionId: summary.id, controller, promise: Promise.resolve() };
     this.active = active;
+    // R181: the new row, and the active run changed.
+    this.emitRun(ctx);
+    this.emit({ kind: "status", data: {} });
     active.promise = this.execute(ctx, controller);
     return { ok: true, run: getAnalysisRun(db, runId)! };
   }
@@ -270,6 +336,23 @@ export class AnalysisRunner {
     if (active === null) return;
     active.controller.abort();
     await active.promise;
+  }
+
+  /** R181: fire-and-forget; a failing listener never breaks the run. */
+  private emit(e: ServerEvent, opts?: { terminal: true }): void {
+    const notify = this.deps.notify;
+    if (notify === undefined) return;
+    try {
+      if (opts) notify(e, opts);
+      else notify(e);
+    } catch (err) {
+      this.log(`analysis notify failed ${errCode(err)}`);
+    }
+  }
+
+  /** R178: ids only. */
+  private emitRun(ctx: RunContext, opts?: { terminal: true }): void {
+    this.emit({ kind: "analysis", data: { runId: ctx.runId, workspaceId: ctx.workspaceId, sessionId: ctx.sessionId } }, opts);
   }
 
   /** W2 + finally. Never rejects. */
@@ -328,7 +411,10 @@ export class AnalysisRunner {
         this.log(`analysis run final write failed again ${errCode(e2)}`);
       }
     }
+    // R181: after the terminal row and cleanup, so a reader of this notification sees the end row and no active run.
     this.active = null;
+    this.emitRun(ctx, { terminal: true });
+    this.emit({ kind: "status", data: {} });
   }
 
   private async pipeline(
@@ -359,6 +445,7 @@ export class AnalysisRunner {
 
     // W2 step 2: the session from the W1 scan (the file is not read again).
     updateAnalysisPhase(db, ctx.runId, "reading_session", { claudePath, claudeVersion: version });
+    this.emitRun(ctx);
     const { scan, activities } = ctx;
     const { fileEdits, unusableBackups } = await buildFileEdits({
       home,
@@ -379,6 +466,7 @@ export class AnalysisRunner {
 
     // W2 step 3 / W3.
     updateAnalysisPhase(db, ctx.runId, "preparing_code");
+    this.emitRun(ctx);
     const repos = registry.repos(ctx.workspaceId) ?? [];
     const ws = getWorkspace(db, ctx.workspaceId);
     if (!ws) return failed("start_check_failed", "작업 폴더를 찾지 못했습니다.");
@@ -388,7 +476,9 @@ export class AnalysisRunner {
         runId: ctx.runId,
         workspace: ws,
         repos,
-        outsideCopies: listOutsideCopies(db).filter((c) => c.workspaceId === ctx.workspaceId).map((c) => c.path),
+        outsideCopies: listOutsideCopies(db)
+          .filter((c) => c.workspaceId === ctx.workspaceId)
+          .map((c) => ({ path: c.path, repoKey: c.repoKey })), // R223
         session,
         dataDir,
         env,
@@ -404,6 +494,7 @@ export class AnalysisRunner {
     // W2 step 4: input files (R92, R93).
     const totalCalls = 1 + ctx.batchCount;
     updateAnalysisPhase(db, ctx.runId, "analyzing", { codeState: prepared.codeState, warnings: prepared.warnings, totalCalls });
+    this.emitRun(ctx);
     const cwdByToolUseId = new Map<string, string | null>();
     for (const u of scan.uses) if (!cwdByToolUseId.has(u.id)) cwdByToolUseId.set(u.id, u.cwd);
     const { summaryRows } = await writeRunInputs(runDir, {
@@ -423,6 +514,7 @@ export class AnalysisRunner {
       let n = toolCallsDone;
       for (const v of inFlight.values()) n += v;
       updateAnalysisProgress(db, ctx.runId, { completedCalls, toolCalls: n });
+      this.emitRun(ctx);
     };
     const call = async (c: Omit<AnalyzerCall, "cwd" | "addDirs" | "model" | "maxOutputTokens" | "onSpawn" | "onProgress">): Promise<AnalyzerOutcome> => {
       const id = nextCallId++;
@@ -579,6 +671,7 @@ export class AnalysisRunner {
     // W1 steps 3~5 (R124): the stored snapshot is the session verification judges against (fileEditIndex points into it).
     const sessionSnapshot: SessionRead = { ...session, fileEdits: merged.fileEdits };
     updateAnalysisPhase(db, ctx.runId, "verifying");
+    this.emitRun(ctx);
     await this.deps.beforeVerify?.();
     if (signal.aborted) return CANCELLED;
     let verified: VerifiedRun;

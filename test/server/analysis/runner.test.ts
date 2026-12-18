@@ -18,6 +18,14 @@ import { SessionIndex } from "../../../src/server/sessions/sessionIndex";
 import { WorkspaceRegistry } from "../../../src/server/workspaces/registry";
 import { AnalysisRunner, type AnalysisRunnerDeps } from "../../../src/server/analysis/runner";
 import { ANALYZER_VERSION } from "../../../src/server/analysis/prompts";
+import { MergeError, mergeAnalysisResults } from "../../../src/server/analysis/merge";
+import { scanSession } from "../../../src/server/sessions/readSession";
+import { buildFileEdits } from "../../../src/server/sessions/fileEdits";
+import { getModelSetting, setModelSetting } from "../../../src/server/store/settingsStore";
+import { listOutsideCopies } from "../../../src/server/store/workspaceStore";
+import { toDetail } from "../../../src/server/http/analysisRoutes";
+import type { GitResult } from "../../../src/server/git/git";
+import type { ServerEvent } from "../../../src/shared/api";
 import type { DatabaseSync } from "node:sqlite";
 
 // The real verifier, wrapped so a test can see what the runner passed it.
@@ -29,6 +37,40 @@ vi.mock("../../../src/server/verify/verifier", async (importOriginal) => {
 vi.mock("../../../src/server/analysis/worktree", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../src/server/analysis/worktree")>();
   return { ...actual, removeTempWorktree: vi.fn(actual.removeTempWorktree) };
+});
+
+// Pausable session scan (R199, R201): the runner is its only caller outside readSession.ts.
+vi.mock("../../../src/server/sessions/readSession", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../src/server/sessions/readSession")>();
+  return { ...actual, scanSession: vi.fn(actual.scanSession) };
+});
+
+// R205: the reading_session stage can be held, and the merge made to fail.
+vi.mock("../../../src/server/sessions/fileEdits", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../src/server/sessions/fileEdits")>();
+  return { ...actual, buildFileEdits: vi.fn(actual.buildFileEdits) };
+});
+vi.mock("../../../src/server/analysis/merge", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../src/server/analysis/merge")>();
+  return { ...actual, mergeAnalysisResults: vi.fn(actual.mergeAnalysisResults) };
+});
+
+// R181: the order of the runner's progress writes and its notifications, while `on`.
+const storeTrace = vi.hoisted(() => ({ on: false, lines: [] as string[] }));
+vi.mock("../../../src/server/store/analysisStore", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../../src/server/store/analysisStore")>();
+  const traced =
+    <A extends unknown[]>(label: (args: NoInfer<A>) => string, fn: (...a: A) => void) =>
+    (...a: A): void => {
+      fn(...a);
+      if (storeTrace.on) storeTrace.lines.push(label(a));
+    };
+  return {
+    ...actual,
+    insertAnalysisRun: traced(() => "write insert", actual.insertAnalysisRun),
+    updateAnalysisPhase: traced((a) => `write phase ${a[2]}`, actual.updateAnalysisPhase),
+    updateAnalysisProgress: traced(() => "write progress", actual.updateAnalysisProgress),
+  };
 });
 
 const s = scratch();
@@ -90,6 +132,7 @@ async function setup(scenario: FakeScenario, opts: Partial<AnalysisRunnerDeps> =
     registry,
     env: home.env,
     claudeFallbacks: [],
+    settings: { model: () => null },
     ...opts,
   });
   return { t: home, base, shop, dataDir, db, registry, workspaceId: reg.workspace.id, runner };
@@ -366,7 +409,7 @@ describe("AnalysisRunner", () => {
       },
     });
     const logs: string[] = [];
-    runner = new AnalysisRunner({ home: x.t.home, sessionIndex: new SessionIndex(x.db), db, dataDir: x.dataDir, registry: x.registry, env: x.t.env, claudeFallbacks: [], log: (l) => logs.push(l) });
+    runner = new AnalysisRunner({ home: x.t.home, sessionIndex: new SessionIndex(x.db), db, dataDir: x.dataDir, registry: x.registry, env: x.t.env, claudeFallbacks: [], settings: { model: () => null }, log: (l) => logs.push(l) });
     const sessionId = writeSession(x, 1);
     const r = await runner.start({ workspaceId: x.workspaceId, sessionId });
     if (!r.ok) throw new Error(r.error);
@@ -599,5 +642,433 @@ describe("AnalysisRunner verifying stage", () => {
     expect(listAnalysisRunSummaries(x.db, x.workspaceId)[0]).toMatchObject({ verified: false });
     await settle(x.runner);
     expect(listAnalysisRunSummaries(x.db, x.workspaceId)[0]).toMatchObject({ status: "completed", verified: true });
+  });
+});
+
+describe("AnalysisRunner busy, estimate, settings and notifications", () => {
+  const NO_SUCH = "00000000-0000-4000-8000-000000000000";
+  const actualScan = async () =>
+    (await vi.importActual<typeof import("../../../src/server/sessions/readSession")>("../../../src/server/sessions/readSession")).scanSession;
+
+  /** `held` waits until the test calls release(); `reached` resolves once the held code called reach(). */
+  function hold() {
+    let release!: () => void;
+    let reach!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const reached = new Promise<void>((r) => (reach = r));
+    return { held, release, reached, reach };
+  }
+
+  /** A session that wrote src/app.ts on branch "feature": the run makes a temp worktree for it. */
+  function featureSession(x: Setup): string {
+    const text = "export const onFeature = true;\n";
+    git(x.shop.api, x.t.env, "checkout", "-q", "-b", "feature");
+    writeFileSync(join(x.shop.api, API_FILE), text);
+    git(x.shop.api, x.t.env, "commit", "-q", "-am", "feature work");
+    git(x.shop.api, x.t.env, "checkout", "-q", "main");
+    return writeSession(x, 2, { branch: "feature", write: text });
+  }
+
+  it("R201: busyWith is true for the workspace while start holds the lock and while its run goes, false for others and after the end", async () => {
+    const x = await setup({ name: "analyzer" });
+    const other = await x.registry.register(s.realDir("cfv-run-other-"));
+    if (!other.ok) throw new Error(other.error);
+    const sessionId = writeSession(x, 1);
+    const scan = await actualScan();
+    const h = hold();
+    vi.mocked(scanSession).mockImplementationOnce(async (...a) => {
+      h.reach();
+      await h.held;
+      return scan(...a);
+    });
+    try {
+      expect(x.runner.busyWith(x.workspaceId)).toBe(false);
+      const p = x.runner.start({ workspaceId: x.workspaceId, sessionId });
+      expect(x.runner.busyWith(x.workspaceId)).toBe(true); // taken before the first await
+      await h.reached;
+      expect(x.runner.busyWith(x.workspaceId)).toBe(true);
+      expect(x.runner.busyWith(other.workspace.id)).toBe(false);
+      expect(x.runner.activeRun()).toBeNull();
+      // A refused start for another workspace does not mark it.
+      expect(await x.runner.start({ workspaceId: other.workspace.id, sessionId })).toEqual({ ok: false, error: "analysis_running", activeRunId: null });
+      expect(x.runner.busyWith(other.workspace.id)).toBe(false);
+      h.release();
+      const r = await p;
+      if (!r.ok) throw new Error(r.error);
+      expect(x.runner.busyWith(x.workspaceId)).toBe(true);
+      expect(x.runner.busyWith(other.workspace.id)).toBe(false);
+      expect(x.runner.activeRun()).toEqual({ runId: r.run.id, workspaceId: x.workspaceId, sessionId });
+      await settle(x.runner);
+      expect(x.runner.get(r.run.id)!.status).toBe("completed");
+      expect(x.runner.busyWith(x.workspaceId)).toBe(false);
+      expect(x.runner.activeRun()).toBeNull();
+    } finally {
+      h.release();
+    }
+    // A start that ends without a run leaves nothing busy.
+    expect(await x.runner.start({ workspaceId: x.workspaceId, sessionId: NO_SUCH })).toEqual({ ok: false, error: "session_not_found" });
+    expect(x.runner.busyWith(x.workspaceId)).toBe(false);
+  });
+
+  it("R199: estimate gives the start's estimate with no run row, no notification and no lock, also while a run goes; unknown ids", async () => {
+    const events: ServerEvent[] = [];
+    const x = await setup({ name: "analyzer", steps: { flow: ["hang"] } }, { batchSize: 1, confirmThreshold: 3, notify: (e) => events.push(e) });
+    const large = writeSession(x, 3);
+    const small = writeSession(x, 1);
+
+    const e = await x.runner.estimate(x.workspaceId, large);
+    expect(e).toEqual({
+      ok: true,
+      estimate: { sessionId: large, activityCount: 3, batchSize: 1, estimatedBatches: 3, estimatedCalls: 4, confirmThreshold: 3, requiresConfirmation: true },
+    });
+    if (!e.ok) throw new Error(e.error);
+    expect(x.runner.busyWith(x.workspaceId)).toBe(false);
+    expect(await x.runner.start({ workspaceId: x.workspaceId, sessionId: large })).toEqual({ ok: false, error: "confirmation_required", estimate: e.estimate });
+    expect(await x.runner.estimate(x.workspaceId, small)).toEqual({
+      ok: true,
+      estimate: { sessionId: small, activityCount: 1, batchSize: 1, estimatedBatches: 1, estimatedCalls: 2, confirmThreshold: 3, requiresConfirmation: false },
+    });
+    expect(await x.runner.estimate(x.workspaceId, NO_SUCH)).toEqual({ ok: false, error: "session_not_found" });
+    expect(await x.runner.estimate(999, small)).toEqual({ ok: false, error: "workspace_not_found" });
+    expect(listAnalysisRuns(x.db, x.workspaceId)).toEqual([]);
+    expect(events).toEqual([]);
+
+    // While a run goes: the start lock is not the estimate's.
+    const run = await x.runner.start({ workspaceId: x.workspaceId, sessionId: small });
+    if (!run.ok) throw new Error(run.error);
+    expect(await x.runner.estimate(x.workspaceId, large)).toEqual(e);
+    expect(x.runner.activeRun()?.runId).toBe(run.run.id);
+    await x.runner.cancel(run.run.id);
+    expect(listAnalysisRuns(x.db, x.workspaceId).map((r) => r.id)).toEqual([run.run.id]);
+  });
+
+  it("R199: overlapping estimates scan one at a time, and a failed one does not stop the next", async () => {
+    const x = await setup({ name: "analyzer" }, { batchSize: 1 });
+    const a = writeSession(x, 2);
+    const b = writeSession(x, 1);
+    const scan = await actualScan();
+    const order: string[] = [];
+    const h = hold();
+    vi.mocked(scanSession)
+      .mockImplementationOnce(async (...args) => {
+        order.push("start 1");
+        h.reach();
+        try {
+          await h.held;
+          return await scan(...args);
+        } finally {
+          order.push("end 1");
+        }
+      })
+      .mockImplementationOnce(async (...args) => {
+        order.push("start 2");
+        try {
+          return await scan(...args);
+        } finally {
+          order.push("end 2");
+        }
+      });
+    try {
+      const p1 = x.runner.estimate(x.workspaceId, a);
+      const p2 = x.runner.estimate(x.workspaceId, b);
+      await h.reached;
+      // Time enough for a second estimate that did not wait to reach its scan.
+      await new Promise((r) => setTimeout(r, 300));
+      expect(order).toEqual(["start 1"]);
+      h.release();
+      const [r1, r2] = await Promise.all([p1, p2]);
+      expect(order).toEqual(["start 1", "end 1", "start 2", "end 2"]);
+      expect(r1).toMatchObject({ ok: true, estimate: { sessionId: a, estimatedCalls: 3 } });
+      expect(r2).toMatchObject({ ok: true, estimate: { sessionId: b, estimatedCalls: 2 } });
+    } finally {
+      h.release();
+    }
+
+    // A scan that throws (the session file vanished) rejects that estimate only.
+    vi.mocked(scanSession).mockRejectedValueOnce(Object.assign(new Error("gone"), { code: "ENOENT" }));
+    const failed = x.runner.estimate(x.workspaceId, a);
+    const next = x.runner.estimate(x.workspaceId, b);
+    await expect(failed).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await next).toMatchObject({ ok: true, estimate: { sessionId: b } });
+  });
+
+  it("R225: start and estimate answer server_stopping, with no run row, when the outside-copy refresh is cut by the registry's stop or aborted", async () => {
+    const x = await setup({ name: "analyzer" });
+    const sessionId = writeSession(x, 1);
+    const abortError = () => Object.assign(new Error("The operation was aborted"), { name: "AbortError" });
+
+    // An AbortError from the refresh.
+    const spy = vi.spyOn(x.registry, "refreshOutsideCopies").mockRejectedValueOnce(abortError()).mockRejectedValueOnce(abortError());
+    expect(await x.runner.start({ workspaceId: x.workspaceId, sessionId })).toEqual({ ok: false, error: "server_stopping" });
+    expect(await x.runner.estimate(x.workspaceId, sessionId)).toEqual({ ok: false, error: "server_stopping" });
+    expect(spy).toHaveBeenCalledTimes(2);
+    spy.mockRestore();
+    expect(x.runner.busyWith(x.workspaceId)).toBe(false);
+    await x.runner.shutdown();
+    // A stopped runner refuses estimates too.
+    expect(await x.runner.estimate(x.workspaceId, sessionId)).toEqual({ ok: false, error: "server_stopping" });
+
+    // The registry stops while the refresh waits on git (the stop order of R182): its git call is aborted.
+    const stopMidRefresh = async (act: (r: AnalysisRunner) => Promise<unknown>): Promise<unknown> => {
+      const h = hold();
+      const hangingGit = (_cwd: string, _args: string[], opts: { signal?: AbortSignal }): Promise<GitResult> =>
+        new Promise((resolve) => {
+          h.reach();
+          opts.signal?.addEventListener("abort", () => resolve({ ok: false, reason: "aborted", code: null }), { once: true });
+        });
+      const registry = new WorkspaceRegistry({ db: x.db, dataDir: x.dataDir, env: x.t.env, git: hangingGit });
+      const events: ServerEvent[] = [];
+      runner = new AnalysisRunner({
+        home: x.t.home,
+        sessionIndex: new SessionIndex(x.db),
+        db: x.db,
+        dataDir: x.dataDir,
+        registry,
+        env: x.t.env,
+        claudeFallbacks: [],
+        settings: { model: () => null },
+        notify: (e) => events.push(e),
+      });
+      const r = runner;
+      const p = act(r);
+      await h.reached;
+      const stopping = registry.shutdown();
+      const out = await p;
+      await stopping;
+      expect(events).toEqual([]);
+      expect(r.busyWith(x.workspaceId)).toBe(false);
+      await r.shutdown();
+      return out;
+    };
+    expect(await stopMidRefresh((r) => r.start({ workspaceId: x.workspaceId, sessionId }))).toEqual({ ok: false, error: "server_stopping" });
+    expect(await stopMidRefresh((r) => r.estimate(x.workspaceId, sessionId))).toEqual({ ok: false, error: "server_stopping" });
+    expect(listAnalysisRuns(x.db, x.workspaceId)).toEqual([]);
+  });
+
+  it("R200: without a request model the stored setting is used; the request model wins; with neither there is no --model", async () => {
+    const x: Setup = await setup({ name: "analyzer" }, { settings: { model: () => getModelSetting(x.db) } });
+    const sessionId = writeSession(x, 1);
+    const run = async (model?: string): Promise<{ row: string | null; argv: string[] }> => {
+      const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId, ...(model !== undefined ? { model } : {}) });
+      if (!r.ok) throw new Error(r.error);
+      await settle(x.runner);
+      expect(x.runner.get(r.run.id)!.status).toBe("completed");
+      return { row: r.run.model, argv: readFakeClaudeLast(x.t)!.argv };
+    };
+    const modelArg = (argv: string[]): string | null => (argv.includes("--model") ? argv[argv.indexOf("--model") + 1]! : null);
+
+    setModelSetting(x.db, "sonnet");
+    const stored = await run();
+    expect([stored.row, modelArg(stored.argv)]).toEqual(["sonnet", "sonnet"]);
+    const asked = await run("opus");
+    expect([asked.row, modelArg(asked.argv)]).toEqual(["opus", "opus"]);
+    setModelSetting(x.db, null);
+    const none = await run();
+    expect([none.row, modelArg(none.argv)]).toEqual([null, null]);
+  });
+
+  it("R181: notifies at the start, after every phase and progress write, and last with terminal: true once the terminal row and cleanup are done (completed, cancelled, failed)", async () => {
+    interface Seen {
+      e: ServerEvent;
+      terminal: boolean;
+      activeRun: unknown;
+      status?: string;
+      worktrees?: string[];
+      runDirGone?: boolean;
+    }
+    const seen: Seen[] = [];
+    const x: Setup = await setup(
+      { name: "analyzer", batchDelayMs: 200 },
+      {
+        batchSize: 1,
+        notify: (e, opts) => {
+          const terminal = opts?.terminal === true;
+          storeTrace.lines.push(`event ${e.kind}${terminal ? " terminal" : ""}`);
+          const entry: Seen = { e, terminal, activeRun: runner!.activeRun() };
+          if (e.kind === "analysis") {
+            entry.status = runner!.get(e.data.runId)!.status;
+            if (terminal) {
+              entry.worktrees = readdirSync(x.dataDir.worktrees);
+              entry.runDirGone = !existsSync(join(x.dataDir.runs, e.data.runId));
+            }
+          }
+          seen.push(entry);
+        },
+      },
+    );
+    const sessionId = featureSession(x);
+
+    const begin = (): void => {
+      seen.length = 0;
+      storeTrace.lines.length = 0;
+      storeTrace.on = true;
+    };
+    const check = (runId: string, final: string, phases: string[]): void => {
+      const lines = [...storeTrace.lines];
+      // Start: the row, then its notification and the status change.
+      expect(lines.slice(0, 3)).toEqual(["write insert", "event analysis", "event status"]);
+      // Every phase or progress write is followed at once by its notification.
+      const middle = lines.slice(3, -2);
+      const writes = middle.filter((l) => l.startsWith("write "));
+      expect(middle).toEqual(writes.flatMap((w) => [w, "event analysis"]));
+      expect(writes.filter((w) => w.startsWith("write phase"))).toEqual(phases.map((p) => `write phase ${p}`));
+      // Last: the terminal notification, then the status change.
+      expect(lines.slice(-2)).toEqual(["event analysis terminal", "event status"]);
+
+      // R178: ids only.
+      for (const ev of seen) {
+        if (ev.e.kind === "analysis") expect(ev.e.data).toEqual({ runId, workspaceId: x.workspaceId, sessionId });
+        else expect(ev.e).toEqual({ kind: "status", data: {} });
+      }
+      expect(seen.filter((ev) => ev.terminal)).toHaveLength(1);
+      const startStatus = seen[1]!;
+      expect(startStatus.activeRun).toEqual({ runId, workspaceId: x.workspaceId, sessionId });
+      const last = seen.at(-2)!;
+      // The row is terminal, the temp worktree and the run folder are gone, and no run is active.
+      expect(last).toMatchObject({ terminal: true, status: final, worktrees: [], runDirGone: true, activeRun: null });
+      expect(seen.at(-1)).toMatchObject({ e: { kind: "status" }, activeRun: null });
+      expect(seen.slice(0, -2).every((ev) => ev.status !== final)).toBe(true);
+    };
+
+    try {
+      // (1) completed, with a temp worktree and three batch calls.
+      begin();
+      const done = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+      if (!done.ok) throw new Error(done.error);
+      await settle(x.runner);
+      storeTrace.on = false;
+      const doneRow = x.runner.get(done.run.id)!;
+      expect(doneRow).toMatchObject({ status: "completed", totalCalls: 4, completedCalls: 4 });
+      expect(doneRow.codeState!.basis).toBe("temp_worktree");
+      check(done.run.id, "completed", ["reading_session", "preparing_code", "analyzing", "verifying"]);
+      expect(storeTrace.lines.filter((l) => l === "write progress").length).toBeGreaterThanOrEqual(4);
+
+      // (2) cancelled during the flow call, while the temp worktree exists.
+      resetFake(x, { name: "analyzer", steps: { flow: ["hang"] } });
+      begin();
+      const c = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+      if (!c.ok) throw new Error(c.error);
+      expect(await waitFor(() => x.runner.get(c.run.id)!.pgids.length > 0, 15_000, 20)).toBe(true);
+      expect(readdirSync(x.dataDir.worktrees)).toHaveLength(1);
+      await x.runner.cancel(c.run.id);
+      storeTrace.on = false;
+      check(c.run.id, "cancelled", ["reading_session", "preparing_code", "analyzing"]);
+
+      // (3) failed in the flow call.
+      resetFake(x, { name: "analyzer", steps: { flow: ["auth"] } });
+      begin();
+      const f = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+      if (!f.ok) throw new Error(f.error);
+      await settle(x.runner);
+      storeTrace.on = false;
+      expect(x.runner.get(f.run.id)!.failureCode).toBe("auth_failed");
+      check(f.run.id, "failed", ["reading_session", "preparing_code", "analyzing"]);
+    } finally {
+      storeTrace.on = false;
+    }
+  });
+
+  it("R181: a notify that throws does not break the run; each failure is logged with its code only", async () => {
+    const logs: string[] = [];
+    const x = await setup(
+      { name: "analyzer" },
+      {
+        log: (l) => logs.push(l),
+        notify: () => {
+          throw Object.assign(new Error("hub broke /secret/path"), { code: "EHUB" });
+        },
+      },
+    );
+    const sessionId = writeSession(x, 1);
+    const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!r.ok) throw new Error(r.error);
+    await settle(x.runner);
+    expect(x.runner.get(r.run.id)).toMatchObject({ status: "completed", failureCode: null });
+    expect(logs.length).toBeGreaterThan(0);
+    expect([...new Set(logs)]).toEqual(["analysis notify failed EHUB"]);
+  });
+
+  it("R205: the detail's stoppedPhase is the status the run stopped in (start check, reading the session, preparing code, a failed call, a failed merge, verifying)", async () => {
+    let cancelInVerify = false;
+    const x = await setup(
+      { name: "analyzer", version: "0.0.1" },
+      {
+        beforeVerify: async () => {
+          if (cancelInVerify) void runner!.cancel(runner!.activeRunId!);
+        },
+      },
+    );
+    const sessionId = writeSession(x, 1);
+    const run = async (): Promise<ReturnType<typeof toDetail>> => {
+      const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+      if (!r.ok) throw new Error(r.error);
+      await settle(x.runner);
+      return toDetail(x.runner.get(r.run.id)!);
+    };
+
+    // queued: the claude version is too old.
+    expect(await run()).toMatchObject({ status: "failed", failureCode: "start_check_failed", stoppedPhase: "queued" });
+
+    // reading_session: cancelled while the session's file edits are built.
+    resetFake(x, { name: "analyzer" });
+    const edits = (await vi.importActual<typeof import("../../../src/server/sessions/fileEdits")>("../../../src/server/sessions/fileEdits")).buildFileEdits;
+    vi.mocked(buildFileEdits).mockImplementationOnce(async (...a) => {
+      void runner!.cancel(runner!.activeRunId!);
+      return edits(...a);
+    });
+    expect(await run()).toMatchObject({ status: "cancelled", stoppedPhase: "reading_session" });
+
+    // preparing_code: no repos to prepare.
+    const repos = vi.spyOn(x.registry, "repos").mockReturnValue([]);
+    try {
+      expect(await run()).toMatchObject({ status: "failed", failureCode: "start_check_failed", stoppedPhase: "preparing_code" });
+    } finally {
+      repos.mockRestore();
+    }
+
+    // analyzing: a failed call, and a failed merge.
+    resetFake(x, { name: "analyzer", steps: { flow: ["auth"] } });
+    expect(await run()).toMatchObject({ status: "failed", failureCode: "auth_failed", stoppedPhase: "analyzing" });
+    resetFake(x, { name: "analyzer" });
+    vi.mocked(mergeAnalysisResults).mockRejectedValueOnce(new MergeError("edit target escapes the repo copy"));
+    expect(await run()).toMatchObject({ status: "failed", failureCode: "schema_mismatch", stoppedPhase: "analyzing" });
+
+    // verifying: cancelled before verification.
+    cancelInVerify = true;
+    expect(await run()).toMatchObject({ status: "cancelled", stoppedPhase: "verifying" });
+    cancelInVerify = false;
+
+    // A completed run has none.
+    expect(await run()).toMatchObject({ status: "completed", stoppedPhase: null });
+  });
+
+  it("R223: a deleted and pruned outside copy whose row has its repo key is analyzed on that repo (temp_worktree), not current_fallback", async () => {
+    const x = await setup({ name: "analyzer" });
+    const copy2 = join(s.realDir("cfv-run-out-"), "api2");
+    const text = "export const inCopyTwo = true;\n";
+    git(x.shop.api, x.t.env, "worktree", "add", "-q", "-b", "feature2", copy2);
+    writeFileSync(join(copy2, API_FILE), text);
+    git(copy2, x.t.env, "commit", "-q", "-am", "copy two work");
+    // The refresh stores the copy with its repo's key while the folder exists.
+    await x.registry.refreshOutsideCopies(x.workspaceId);
+    const apiKey = x.registry.repos(x.workspaceId)!.find((r) => r.defaultCopyPath === x.shop.api)!.key;
+    expect(listOutsideCopies(x.db)).toEqual([{ workspaceId: x.workspaceId, path: copy2, repoKey: apiKey }]);
+    const b = new SessionBuilder({ home: x.t.home, cwd: copy2, branch: "feature2" });
+    b.user("주문 생성 흐름을 고쳐 줘");
+    b.toolUse("Write", { file_path: join(copy2, API_FILE), content: text });
+    b.assistant("done");
+    const sessionId = b.write().sessionId;
+    // The copy is deleted and git forgets it: only the stored key ties it to the repo now.
+    rmSync(copy2, { recursive: true, force: true });
+    git(x.shop.api, x.t.env, "worktree", "prune");
+
+    const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!r.ok) throw new Error(r.error);
+    await settle(x.runner);
+    const row = x.runner.get(r.run.id)!;
+    expect(row.status).toBe("completed");
+    expect(row.codeState!.basis).toBe("temp_worktree");
+    expect(row.codeState!.missingEditFiles).toEqual([]);
+    expect(row.codeState!.repos.find((p) => p.repoKey === apiKey)).toMatchObject({ baseCopyPath: x.shop.api, usedTempWorktree: true, targetBranch: "feature2" });
   });
 });
