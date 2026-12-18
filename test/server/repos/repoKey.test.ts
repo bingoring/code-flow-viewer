@@ -110,3 +110,32 @@ describe("realPathWithMissingTail (R85)", () => {
     expect(await realPathWithMissingTail(real)).toBe(real);
   });
 });
+
+describe("repoKeyAt signal and timeout (R225, R226)", () => {
+  const slowGit = (): void => {
+    const f = join(t.fakeBin, "git");
+    writeFileSync(f, "#!/bin/sh\nexec sleep 5\n");
+    chmodSync(f, 0o755);
+  };
+  it("R226: a given timeoutMs is used by the git call", async () => {
+    const { dir } = setup();
+    slowGit();
+    const t0 = Date.now();
+    expect(await repoKeyAt(dir, t.env, { timeoutMs: 200 })).toEqual({ ok: false, reason: "git_failed" });
+    expect(Date.now() - t0).toBeLessThan(3000);
+  });
+  it("R225: an abort during the call returns reason aborted, not git_failed", async () => {
+    const { dir } = setup();
+    slowGit();
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 50);
+    expect(await repoKeyAt(dir, t.env, { signal: ac.signal })).toEqual({ ok: false, reason: "aborted" });
+  });
+  it("R225: identifyRepoAt passes the signal on", async () => {
+    const { dir } = setup();
+    slowGit();
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 50);
+    expect(await identifyRepoAt(dir, t.env, { signal: ac.signal })).toEqual({ ok: false, reason: "aborted" });
+  });
+});

@@ -122,7 +122,7 @@ export class WorkspaceRegistry {
   }
 
   private async runScan(id: number, root: string): Promise<ScanResult> {
-    const result = await this.scanFn(root, this.env, { ownerDefaults: ownerDefaults(this.db, id) });
+    const { result } = await this.scanFn(root, this.env, { ownerDefaults: ownerDefaults(this.db, id) });
     const at = this.now().toISOString();
     const outside = [...new Set(result.repos.flatMap((r) => r.copies.map((c) => c.path)).filter((p) => !isInsideOrEqual(p, root)))];
     this.db.exec("BEGIN");

@@ -10,7 +10,7 @@ import { dataDirPaths, ensureDataDir, type DataDir } from "../../../src/server/d
 import { migrate, openDatabase } from "../../../src/server/store/db";
 import { insertWorkspace, upsertOutsideCopies } from "../../../src/server/store/workspaceStore";
 import { WorkspaceRegistry } from "../../../src/server/workspaces/registry";
-import type { ScanResult } from "../../../src/server/repos/scan";
+import type { ScanOutcome } from "../../../src/server/repos/scan";
 
 const s = scratch();
 let t: TestHome;
@@ -148,13 +148,13 @@ describe("WorkspaceRegistry.register", () => {
 describe("WorkspaceRegistry.scan", () => {
   it("R56: concurrent scans of one workspace share one run", async () => {
     let calls = 0;
-    let release!: (r: ScanResult) => void;
-    const gate = new Promise<ScanResult>((resolve) => (release = resolve));
+    let release!: (r: ScanOutcome) => void;
+    const gate = new Promise<ScanOutcome>((resolve) => (release = resolve));
     const { reg, base } = setup({ scan: () => { calls++; return gate; } });
     const id = insertWorkspace(db, { root: dir(base, "w"), name: "w", registeredAt: "t" });
     const p1 = reg.scan(id);
     const p2 = reg.scan(id);
-    release({ repos: [], skipped: [], truncated: false });
+    release({ result: { repos: [], skipped: [], truncated: false }, timedOut: false });
     const [r1, r2] = await Promise.all([p1, p2]);
     expect(calls).toBe(1);
     expect(r1).toBe(r2);

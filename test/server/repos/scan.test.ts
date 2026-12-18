@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
 import { scratch } from "../../helpers/scratch";
@@ -22,7 +22,7 @@ describe("scanWorkspace", () => {
   it("R52/R54: the shop repos are three root-key repos named after their folders", async () => {
     const { root } = setup();
     materializeShop(root, t.env);
-    const r = await scanWorkspace(root, t.env);
+    const r = (await scanWorkspace(root, t.env)).result;
     expect(r.repos.map((x) => x.displayName).sort()).toEqual(["example-api", "example-web", "example-worker"]);
     expect(r.repos.every((x) => x.key.startsWith("root:"))).toBe(true);
     expect(r.truncated).toBe(false);
@@ -32,7 +32,7 @@ describe("scanWorkspace", () => {
     const { root, outside } = setup();
     const shop = materializeShop(root, t.env);
     git(shop.api, "worktree", "add", join(outside, "api-wt"), "-b", "feature");
-    const r = await scanWorkspace(root, t.env);
+    const r = (await scanWorkspace(root, t.env)).result;
     const api = r.repos.find((x) => x.copies.some((c) => c.path === shop.api))!;
     expect(api.displayName).toBe("example-api");
     expect(api.defaultCopyPath).toBe(shop.api);
@@ -46,7 +46,7 @@ describe("scanWorkspace", () => {
     const { root, outside } = setup();
     const shop = materializeShop(root, t.env);
     git(shop.api, "worktree", "add", join(outside, "w"), "-b", "feature");
-    const api = (await scanWorkspace(root, t.env)).repos.find((x) => x.copies.some((c) => c.path === shop.api))!;
+    const api = (await scanWorkspace(root, t.env)).result.repos.find((x) => x.copies.some((c) => c.path === shop.api))!;
     expect(api.defaultCopyPath).toBe(shop.api);
     expect(api.defaultCopyBy).toBe("auto");
   });
@@ -60,7 +60,7 @@ describe("scanWorkspace", () => {
     const { root } = setup();
     const shop = materializeShop(root, t.env);
     git(shop.api, "worktree", "add", join(root, "api-wt"), "-b", "feature");
-    const r = await scanWorkspace(root, t.env);
+    const r = (await scanWorkspace(root, t.env)).result;
     expect(r.repos).toHaveLength(3);
     expect(r.repos.find((x) => x.copies.some((c) => c.path === shop.api))!.copies).toHaveLength(2);
   });
@@ -80,7 +80,7 @@ describe("scanWorkspace", () => {
     const listed = git(a, "worktree", "list", "--porcelain");
     expect(listed).toContain(`worktree ${inside}\n`); // git still lists both entries (not prunable)
     expect(listed).toContain(`worktree ${out}\n`);
-    const r = await scanWorkspace(root, t.env);
+    const r = (await scanWorkspace(root, t.env)).result;
     expect(r.repos.map((x) => [x.displayName, x.copies.map((c) => [c.path, c.kind])])).toEqual([
       ["a", [[a, "checkout"]]],
       ["b", [[inside, "checkout"]]],
@@ -109,7 +109,7 @@ describe("scanWorkspace", () => {
     mkdirSync(join(root, "z", ".git"), { recursive: true }); // not a git dir: git finds the outer repo
     mkdirSync(join(root, "y"), { recursive: true });
     writeFileSync(join(root, "y", ".git"), "nonsense"); // invalid gitfile format
-    const r = await scanWorkspace(root, t.env);
+    const r = (await scanWorkspace(root, t.env)).result;
     expect(r.repos).toEqual([]);
     expect([...r.skipped].sort((p, q) => (p.path < q.path ? -1 : 1))).toEqual([
       { path: join(root, "y"), reason: "git_failed" },
@@ -125,7 +125,7 @@ describe("scanWorkspace", () => {
     symlinkSync(join(root, "r0"), join(root, "link"));
     repo(join(root, "a", "b", "c", "d", "r"));
     repo(join(root, "a", "b", "c", "r"));
-    const r = await scanWorkspace(root, t.env);
+    const r = (await scanWorkspace(root, t.env)).result;
     expect(r.repos.flatMap((x) => x.copies.map((c) => c.path)).sort()).toEqual(
       [join(root, "r0"), join(root, "a", "b", "c", "r")].sort(),
     );
@@ -134,16 +134,16 @@ describe("scanWorkspace", () => {
   it("R52: maxDirs stops the walk with truncated true", async () => {
     const { root } = setup();
     for (const n of ["a", "b", "c", "d"]) mkdirSync(join(root, n));
-    const r = await scanWorkspace(root, t.env, { maxDirs: 3 });
+    const r = (await scanWorkspace(root, t.env, { maxDirs: 3 })).result;
     expect(r.truncated).toBe(true);
-    expect((await scanWorkspace(root, t.env)).truncated).toBe(false);
+    expect((await scanWorkspace(root, t.env)).result.truncated).toBe(false);
   });
 
   it("R51: a repo without commits is skipped as no_commits", async () => {
     const { root } = setup();
     mkdirSync(join(root, "empty"));
     git(join(root, "empty"), "init", "-q", "-b", "main");
-    const r = await scanWorkspace(root, t.env);
+    const r = (await scanWorkspace(root, t.env)).result;
     expect(r.repos).toEqual([]);
     expect(r.skipped).toEqual([{ path: join(root, "empty"), reason: "no_commits" }]);
   });
@@ -153,7 +153,7 @@ describe("scanWorkspace", () => {
     mkdirSync(join(root, "sep"));
     git(root, "init", "-q", "-b", "main", "--separate-git-dir", join(outside, "sep.git"), join(root, "sep"));
     git(join(root, "sep"), "-c", "user.name=E", "-c", "user.email=e@example.com", "commit", "-q", "--allow-empty", "-m", "x");
-    const r = await scanWorkspace(root, t.env);
+    const r = (await scanWorkspace(root, t.env)).result;
     const sep = r.repos.find((x) => x.copies.some((c) => c.path === join(root, "sep")))!;
     expect(sep.copies).toEqual([{ path: join(root, "sep"), kind: "checkout", branch: expect.any(String) }]);
   });
@@ -164,7 +164,7 @@ describe("scanWorkspace", () => {
     repo(join(root, "x", "example-api"), origin);
     repo(join(root, "ab"), origin);
     repo(join(root, "example-api-2"), origin);
-    const r = await scanWorkspace(root, t.env);
+    const r = (await scanWorkspace(root, t.env)).result;
     expect(r.repos).toHaveLength(1);
     expect(r.repos[0]!.key).toBe("github.com/acme/example-api");
     expect(r.repos[0]!.displayName).toBe("example-api");
@@ -184,11 +184,59 @@ describe("scanWorkspace", () => {
     repo(join(root, "example-api"), origin);
     repo(join(root, "other", "deep"), origin);
     const key = "github.com/acme/example-api";
-    const owned = await scanWorkspace(root, t.env, { ownerDefaults: new Map([[key, join(root, "other", "deep")]]) });
+    const owned = (await scanWorkspace(root, t.env, { ownerDefaults: new Map([[key, join(root, "other", "deep")]]) })).result;
     expect(owned.repos[0]!.defaultCopyPath).toBe(join(root, "other", "deep"));
     expect(owned.repos[0]!.defaultCopyBy).toBe("owner");
-    const gone = await scanWorkspace(root, t.env, { ownerDefaults: new Map([[key, join(root, "vanished")]]) });
+    const gone = (await scanWorkspace(root, t.env, { ownerDefaults: new Map([[key, join(root, "vanished")]]) })).result;
     expect(gone.repos[0]!.defaultCopyPath).toBe(join(root, "example-api"));
     expect(gone.repos[0]!.defaultCopyBy).toBe("auto");
+  });
+});
+
+describe("scanWorkspace budget and signal (R225, R226)", () => {
+  const slowGit = (): void => {
+    const f = join(t.fakeBin, "git");
+    writeFileSync(f, "#!/bin/sh\nexec sleep 5\n");
+    chmodSync(f, 0o755);
+  };
+  it("R226: an exhausted budget stops before the remaining candidates with truncated and timedOut", async () => {
+    const { root } = setup();
+    materializeShop(root, t.env);
+    let calls = 0;
+    const out = await scanWorkspace(root, t.env, { budgetMs: 1000, now: () => (calls++ === 0 ? 0 : 5000) });
+    expect(out.timedOut).toBe(true);
+    expect(out.result.truncated).toBe(true);
+    expect(out.result.repos).toEqual([]);
+  });
+  it("R226: a git call is limited by the time left", async () => {
+    const { root } = setup();
+    materializeShop(root, t.env);
+    slowGit();
+    const t0 = Date.now();
+    const out = await scanWorkspace(root, t.env, { budgetMs: 300, now: () => 0 });
+    expect(Date.now() - t0).toBeLessThan(4000);
+    expect(out.result.skipped.length).toBeGreaterThan(0);
+  });
+  it("R226: finishing within the budget is not timed out", async () => {
+    const { root } = setup();
+    materializeShop(root, t.env);
+    const out = await scanWorkspace(root, t.env);
+    expect(out.timedOut).toBe(false);
+    expect(out.result.repos).toHaveLength(3);
+  });
+  it("R225: aborting during the scan throws AbortError, even inside repoKeyAt", async () => {
+    const { root } = setup();
+    materializeShop(root, t.env);
+    slowGit();
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 50);
+    await expect(scanWorkspace(root, t.env, { signal: ac.signal })).rejects.toMatchObject({ name: "AbortError" });
+  });
+  it("R225: an already aborted signal throws AbortError", async () => {
+    const { root } = setup();
+    materializeShop(root, t.env);
+    const ac = new AbortController();
+    ac.abort();
+    await expect(scanWorkspace(root, t.env, { signal: ac.signal })).rejects.toMatchObject({ name: "AbortError" });
   });
 });

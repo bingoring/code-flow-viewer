@@ -2,15 +2,17 @@ import { execFile } from "node:child_process";
 import { allowlistedEnv } from "../env";
 import { MAX_CONTENT_BYTES } from "../limits";
 
-type GitFailure = { ok: false; reason: "exit" | "timeout" | "output_limit" | "spawn"; code: number | null };
+type GitFailure = { ok: false; reason: "exit" | "timeout" | "output_limit" | "spawn" | "aborted"; code: number | null };
 export type GitResult = { ok: true; stdout: string } | GitFailure;
 
 function execGit(
   args: string[],
-  opts: { env: NodeJS.ProcessEnv; timeoutMs?: number; maxBuffer?: number },
+  opts: { env: NodeJS.ProcessEnv; timeoutMs?: number; maxBuffer?: number; signal?: AbortSignal },
   extraEnv: Record<string, string>,
 ): Promise<{ ok: true; stdout: Buffer } | GitFailure> {
   return new Promise((resolve) => {
+    // R225: an already aborted signal starts no process.
+    if (opts.signal?.aborted) return resolve({ ok: false, reason: "aborted", code: null });
     execFile(
       "git",
       args,
@@ -20,10 +22,12 @@ function execGit(
         maxBuffer: opts.maxBuffer ?? 1024 * 1024,
         killSignal: "SIGKILL",
         encoding: "buffer",
+        ...(opts.signal ? { signal: opts.signal } : {}),
       },
       (err, stdout) => {
         if (!err) return resolve({ ok: true, stdout });
         const e = err as NodeJS.ErrnoException & { killed?: boolean; signal?: string | null };
+        if (e.name === "AbortError" || e.code === "ABORT_ERR") return resolve({ ok: false, reason: "aborted", code: null });
         if (e.code === "ENOENT") return resolve({ ok: false, reason: "spawn", code: null });
         if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return resolve({ ok: false, reason: "output_limit", code: null });
         if (e.killed || e.signal) return resolve({ ok: false, reason: "timeout", code: null });
@@ -42,7 +46,7 @@ async function execGitText(...args: Parameters<typeof execGit>): Promise<GitResu
 export function runGit(
   cwd: string,
   args: string[],
-  opts: { env: NodeJS.ProcessEnv; timeoutMs?: number },
+  opts: { env: NodeJS.ProcessEnv; timeoutMs?: number; signal?: AbortSignal },
 ): Promise<GitResult> {
   return execGitText(["--no-optional-locks", "-C", cwd, ...args], opts, { GIT_OPTIONAL_LOCKS: "0" });
 }
@@ -51,7 +55,7 @@ export function runGit(
 export function runGitWrite(
   cwd: string,
   args: string[],
-  opts: { env: NodeJS.ProcessEnv; timeoutMs?: number },
+  opts: { env: NodeJS.ProcessEnv; timeoutMs?: number; signal?: AbortSignal },
 ): Promise<GitResult> {
   return execGitText(["-C", cwd, ...args], { ...opts, timeoutMs: opts.timeoutMs ?? 30000 }, { GIT_LFS_SKIP_SMUDGE: "1" });
 }
