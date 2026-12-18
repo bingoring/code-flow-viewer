@@ -60,6 +60,8 @@ export interface StatusResponse {
   sessionStartEvents: number;
   probeRunning: boolean;
   lastProbe: ProbeResult | null;
+  /** R227: the run in progress, or null. */
+  activeRun: { runId: string; workspaceId: number; sessionId: string } | null;
 }
 
 // Workspaces and repos (2-2).
