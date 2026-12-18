@@ -1,15 +1,14 @@
 // R215-R218: a registered workspace in the settings: its name, path and meta, its repos with their default copy, scanning
 // it again and deleting it. A write never changes what the card shows by itself: it asks the screen to read again
 // (R185), and shows what it sent until that read comes.
-import { useEffect, useLayoutEffect, useReducer, useRef, useState, type Ref } from "react";
-import type { DeleteWorkspaceResponse, SetDefaultCopyRequest, StatusResponse, WorkspaceListItem, WorkspaceReposResponse, WorkspaceScanResponse } from "../../shared/api";
+import { useEffect, useRef, useState, type Ref } from "react";
+import type { SetDefaultCopyRequest, StatusResponse, WorkspaceListItem, WorkspaceReposResponse, WorkspaceScanResponse } from "../../shared/api";
 import { requestJson } from "../api";
 import { Icon } from "../flow/icons";
 import { MetaRow } from "../MetaRow";
-import type { SettingsScope } from "../reload";
-import type { Part, Repo } from "./data";
+import { scopeOf, type Part, type Repo } from "./data";
 import { DeleteConfirmView } from "./DeleteConfirm";
-import { DELETE_CLOSED, deleteAnswerOf, deleteConfirmReducer, deleteRequestOf, nameMatches, needsName, shownCounts, type DeleteAction, type DeleteState } from "./deleteConfirmState";
+import { DELETE_CLOSED, shownCounts, type DeleteAction, type DeleteState } from "./deleteConfirmState";
 import { useKeepFocus } from "./focus";
 import {
   AUTO_COPY,
@@ -18,6 +17,7 @@ import {
   copyValueOf,
   DELETE_TRIGGER,
   foundText,
+  pendingAfterReposRead,
   REPOS_EMPTY_TEXT,
   REPOS_LOADING_TEXT,
   reposFailedText,
@@ -29,8 +29,9 @@ import {
   workspaceMetaOf,
 } from "./model";
 import { RepoTable } from "./RepoTable";
-
-const scopeOf = (over: Partial<SettingsScope>): SettingsScope => ({ workspaces: false, reposOf: new Set(), server: false, model: false, ...over });
+import { useDeleteWorkspace, type DeleteWorkspaceOn } from "./useDeleteWorkspace";
+import { useMounted } from "./useMounted";
+import { WarnBand } from "./WarnBand";
 
 export const workspaceHeadingId = (id: number): string => `ws-${id}`;
 
@@ -53,14 +54,8 @@ export interface WorkspaceCardProps {
   repos: Part<Repo[]> | undefined;
   activeRun: StatusResponse["activeRun"];
   timeZone?: string;
-  on: {
-    /** R185: read again what a write changed. */
-    request(scope: SettingsScope): void;
-    retryRepos(id: number): void;
-    /** R218: deleted; the screen says so and gives the focus to the section's heading. */
-    deleted(ws: { id: number; name: string }): void;
-    noSession(): void;
-  };
+  /** `request`: read again what a write changed (R185). */
+  on: DeleteWorkspaceOn & { retryRepos(id: number): void };
 }
 
 /** A change of the default copy being saved: `seq` tells a later change of the same repo from it; `done` once saved. */
@@ -71,52 +66,27 @@ export function WorkspaceCard({ workspace, repos, activeRun, timeZone, on }: Wor
   const [note, setNote] = useState<CardNote | null>(null);
   const [pending, setPending] = useState<ReadonlyMap<string, Pending>>(() => new Map());
   const [copyError, setCopyError] = useState<CardLocal["copyError"]>(null);
-  const [confirm, dispatch] = useReducer(deleteConfirmReducer, DELETE_CLOSED);
-  const mounted = useRef(false);
-  // A second press before the screen draws again sends nothing (R228).
-  const busy = useRef({ scan: false, delete: false });
+  const del = useDeleteWorkspace(workspace, activeRun, on);
+  const mounted = useMounted();
+  // A second press before the card draws again sends nothing (R228).
+  const scanBusy = useRef(false);
   const seq = useRef(0);
-  const trigger = useRef<HTMLButtonElement>(null);
-  const title = useRef<HTMLHeadingElement>(null);
-  const nameInput = useRef<HTMLInputElement>(null);
-  const focusTitle = useRef(false);
-  const shownConfirm = useRef(confirm);
-  const listCounts = { analyses: workspace.analysisCount, flows: workspace.flowCount };
-  const counts = useRef(listCounts);
-  counts.current = listCounts;
   const id = workspace.id;
 
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-
-  // R216: once the repos are read again, the saved changes are theirs to show.
-  useEffect(() => setPending((p) => ([...p.values()].some((x) => x.done) ? new Map([...p].filter(([, x]) => !x.done)) : p)), [repos]);
-
-  // R218, R228: opened by its button, the confirm's title takes the focus; closed by the user, the button takes it back.
-  useLayoutEffect(() => {
-    const before = shownConfirm.current;
-    shownConfirm.current = confirm;
-    if (confirm.kind === "open" && focusTitle.current) {
-      focusTitle.current = false;
-      title.current?.focus();
-    } else if (confirm.kind === "closed" && confirm.returnFocus && before.kind !== "closed") trigger.current?.focus();
-  }, [confirm]);
+  // R185, R216: once the repos are read again, the saved changes are theirs to show (not after a read that failed).
+  useEffect(() => setPending((p) => pendingAfterReposRead(p, repos)), [repos]);
   // Every other way a control of the card goes (a select, a retry, the confirm's inputs) gives the focus to a heading.
   useKeepFocus();
 
-  const deleted = confirm.kind === "deleted";
+  const deleted = del.confirm.kind === "deleted";
 
   const rescan = () => {
-    if (busy.current.scan || deleted) return;
-    busy.current.scan = true;
+    if (scanBusy.current || deleted) return;
+    scanBusy.current = true;
     setScanning(true);
     setNote(null);
     void requestJson<WorkspaceScanResponse>(`/api/workspaces/${id}/scan`, { method: "POST" }).then((res) => {
-      busy.current.scan = false;
+      scanBusy.current = false;
       const answer = rescanAnswerOf(res);
       if (answer.kind === "no_session") return on.noSession();
       on.request(answer.kind === "failed" && answer.gone ? scopeOf({ workspaces: true }) : scopeOf({ workspaces: true, reposOf: new Set([id]) }));
@@ -155,39 +125,7 @@ export function WorkspaceCard({ workspace, repos, activeRun, timeZone, on }: Wor
     });
   };
 
-  const toggleDelete = () => {
-    if (deleted) return;
-    if (confirm.kind === "closed") {
-      focusTitle.current = true;
-      dispatch({ type: "open" });
-      // R218: the counts and the run in progress as they are now.
-      on.request(scopeOf({ workspaces: true, server: true }));
-    } else dispatch({ type: "close" });
-  };
-
-  const sendDelete = () => {
-    if (busy.current.delete || confirm.kind !== "open" || activeRun?.workspaceId === id) return;
-    const shown = shownCounts(listCounts, confirm);
-    if (needsName(shown) && !nameMatches(confirm.typed, workspace.name)) {
-      dispatch({ type: "mismatch" });
-      nameInput.current?.focus();
-      return;
-    }
-    busy.current.delete = true;
-    dispatch({ type: "send" });
-    void requestJson<DeleteWorkspaceResponse>(`/api/workspaces/${id}`, { method: "DELETE", body: deleteRequestOf(shown) }).then((res) => {
-      busy.current.delete = false;
-      const answer = deleteAnswerOf(res);
-      if (mounted.current) dispatch({ type: "answer", answer, seen: counts.current });
-      // The screen acts even when this card is gone already (the list read without it came first).
-      if (answer.kind === "deleted") on.deleted({ id, name: workspace.name });
-      else if (answer.kind === "no_session") on.noSession();
-      else if (answer.kind === "changed") on.request(scopeOf({ workspaces: true }));
-      else on.request(scopeOf({ workspaces: true, server: answer.running }));
-    });
-  };
-
-  const local: CardLocal = { scanning, note, copyPending: new Map([...pending].map(([k, p]) => [k, p.value])), copyError, confirm };
+  const local: CardLocal = { scanning, note, copyPending: new Map([...pending].map(([k, p]) => [k, p.value])), copyError, confirm: del.confirm };
   return (
     <WorkspaceCardView
       workspace={workspace}
@@ -195,8 +133,8 @@ export function WorkspaceCard({ workspace, repos, activeRun, timeZone, on }: Wor
       activeRun={activeRun}
       local={local}
       timeZone={timeZone}
-      refs={{ trigger, title, nameInput }}
-      on={{ rescan, toggleDelete, retryRepos: () => on.retryRepos(id), changeCopy, deleteAction: (a: DeleteAction) => dispatch(a), sendDelete }}
+      refs={del.refs}
+      on={{ rescan, toggleDelete: del.toggle, retryRepos: () => on.retryRepos(id), changeCopy, deleteAction: del.dispatch, sendDelete: del.send }}
     />
   );
 }
@@ -255,15 +193,7 @@ export function WorkspaceCardView({ workspace, repos, activeRun, local, timeZone
         onAction={on.deleteAction}
         onSend={on.sendDelete}
       />
-      {repos?.failed === true && (
-        <div className="warn-band">
-          <Icon name="warning" />
-          <p role="alert">{reposFailedText(workspace.name)}</p>
-          <button className="secondary small" type="button" onClick={on.retryRepos}>
-            {reposRetryText(workspace.name)}
-          </button>
-        </div>
-      )}
+      {repos?.failed === true && <WarnBand text={reposFailedText(workspace.name)} retryText={reposRetryText(workspace.name)} onRetry={on.retryRepos} />}
       {(repos === undefined || (repos.value === null && !repos.failed)) && <p className="ws-note">{REPOS_LOADING_TEXT}</p>}
       {repos?.value?.length === 0 && <p className="ws-note">{REPOS_EMPTY_TEXT}</p>}
       {repos?.value != null && repos.value.length > 0 && <RepoTable workspace={workspace} repos={repos.value} pending={copyPending} error={copyError} onChange={on.changeCopy} />}

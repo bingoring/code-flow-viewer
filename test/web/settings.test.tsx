@@ -2,7 +2,8 @@
 // what they read: settingsData.test.ts.
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { FAILURE_TEXT } from "../../src/shared/labels";
+import { FailureCodeSchema } from "../../src/shared/api";
+import { FAILURE_TEXT, PROBE_NEXT_TEXT } from "../../src/shared/labels";
 import { NO_SESSION_TEXT } from "../../src/web/format";
 import { DeleteConfirmView } from "../../src/web/settings/DeleteConfirm";
 import { DELETE_CLOSED, deleteConfirmReducer, type DeleteState } from "../../src/web/settings/deleteConfirmState";
@@ -30,9 +31,10 @@ const form = (over: Partial<Parameters<typeof RegisterFormView>[0]> = {}) =>
 describe("R214: the register form", () => {
   it("R214: a label, a hint the input names, and the button to register", () => {
     const html = form();
-    expect(html).toContain('<label for="root">새 작업 폴더 경로</label>');
-    expect(html).toContain('<p class="hint" id="root-hint">레포들이 들어 있는 폴더의 절대 경로를 적으세요.</p>');
-    expect(html).toMatch(/<input id="root"[^>]*aria-describedby="root-hint"/);
+    expect(html).toContain('<label for="ws-root">새 작업 폴더 경로</label>');
+    expect(html).toContain('<p class="hint" id="ws-root-hint">레포들이 들어 있는 폴더의 절대 경로를 적으세요.</p>');
+    expect(html).toMatch(/<input id="ws-root"[^>]*aria-describedby="ws-root-hint"/);
+    expect(html).toMatch(/<input id="ws-root"[^>]*name="root"/);
     expect(html).not.toContain("aria-invalid");
     expect(html).toMatch(/autoComplete="off"|autocomplete="off"/);
     expect(html).toMatch(/<button type="submit">작업 폴더 등록<\/button>/);
@@ -40,8 +42,8 @@ describe("R214: the register form", () => {
 
   it("R214: an error marks the input invalid, names itself to it, and is drawn under it with its icon", () => {
     const html = form({ value: "projects", error: "/로 시작하는 절대 경로를 적으세요." });
-    expect(html).toMatch(/<input id="root"[^>]*aria-invalid="true"[^>]*aria-describedby="root-hint root-err"/);
-    expect(html).toMatch(/<p class="field-error" id="root-err"><svg[^]*<\/svg>\/로 시작하는 절대 경로를 적으세요\.<\/p>/);
+    expect(html).toMatch(/<input id="ws-root"[^>]*aria-invalid="true"[^>]*aria-describedby="ws-root-hint ws-root-err"/);
+    expect(html).toMatch(/<p class="field-error" id="ws-root-err"><svg[^]*<\/svg>\/로 시작하는 절대 경로를 적으세요\.<\/p>/);
   });
 
   it("R214, R228: while its scan runs the button keeps its place with other words; a press does nothing", () => {
@@ -308,13 +310,23 @@ describe("R220: the analyzer probe", () => {
   it("R220, R204: a probe that failed: the short sentence and what to do, then what the analyzer left", () => {
     const failed = { ...PASSED, outcome: "auth_failed" as const, detail: "Invalid API key" };
     const html = probe({ received: failed });
-    const { short, next } = FAILURE_TEXT.auth_failed;
-    expect(html).toContain(`<div class="reason"><strong>${short}</strong>${next}</div>`);
+    expect(html).toContain(`<div class="reason"><strong>${FAILURE_TEXT.auth_failed.short}</strong>터미널에서 claude를 실행해 로그인한 뒤 다시 점검하세요.</div>`);
     expect(html).toContain("<summary>분석기가 남긴 내용");
     expect(html).toContain("<pre>Invalid API key</pre>");
     // The way to the probe is this very section.
     expect(html).not.toContain("설정에서 분석기 점검");
     expect(html).not.toContain("점검을 통과했습니다.");
+  });
+
+  it("R220: every failure says the probe's next step, never the way to the probe or to an analysis", () => {
+    for (const code of FailureCodeSchema.options) {
+      const html = probe({ received: { ...PASSED, outcome: code, detail: null } });
+      const next = PROBE_NEXT_TEXT[code];
+      expect([code, html]).toEqual([code, expect.stringContaining(`<div class="reason"><strong>${FAILURE_TEXT[code].short}</strong>${next ?? ""}</div>`)]);
+      // The result region is the last part of the section.
+      const region = textOf(html.slice(html.indexOf('class="probe-result">')));
+      expect([code, /분석기 점검|다시 분석/.test(region)]).toEqual([code, false]);
+    }
   });
 
   it("R220: 「이미 점검하고 있습니다.」 in the region", () => {
@@ -388,14 +400,14 @@ describe("R214-R221: the settings screen", () => {
     expect(screen({ note: { text: "「notes-app」 작업 폴더를 지웠습니다.", memo: [] } })).toContain('<div role="status"><p class="ws-note is-done">「notes-app」 작업 폴더를 지웠습니다.</p></div>');
   });
 
-  it("frontend-components §4: the workspaces while they load, when there are none, and when they could not be read", () => {
+  it("R185, R214: the workspaces while they load, when there are none, and when they could not be read (frontend-components §4)", () => {
     expect(textOf(screen({ state: INITIAL_SETTINGS }))).toContain("작업 폴더를 불러오는 중입니다.");
     expect(textOf(screen({ state: INITIAL_SETTINGS }))).toContain("서버 상태를 불러오는 중입니다.");
     expect(textOf(screen({ state: { ...LOADED, workspaces: { value: [], failed: false } } }))).toContain("아직 등록한 작업 폴더가 없습니다. 레포들이 들어 있는 폴더를 위에 적어 등록하세요.");
     const failed = screen({ state: { ...LOADED, workspaces: { value: null, failed: true } } });
     expect(failed).toMatch(/<p role="alert">작업 폴더를 불러오지 못했습니다\.<\/p><button class="secondary small" type="button">작업 폴더 다시 읽기<\/button>/);
     // The form stays: a workspace can be registered while the list cannot be read.
-    expect(failed).toContain('<input id="root"');
+    expect(failed).toContain('<input id="ws-root"');
     const kept = screen({ state: { ...LOADED, workspaces: { value: [SHOP], failed: true } } });
     expect(kept).toContain("작업 폴더를 불러오지 못했습니다.");
     expect(kept.match(/<section class="ws"/g)).toHaveLength(1);

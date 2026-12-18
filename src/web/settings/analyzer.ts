@@ -33,22 +33,31 @@ export const selectValueOf = (model: string | null): string => (model === null ?
 
 /**
  * `draft`: the text of the 「직접 입력」 input while the user has it (null when it shows the stored value).
- * `pending`: the model being saved, shown until the stored value is read again.
+ * `pending`: the model being saved, shown until the stored value is read again; `typed` when it comes from 「직접 입력」.
  */
 export interface ModelLocal {
   draft: string | null;
-  pending: { model: string | null } | null;
+  pending: { model: string | null; typed?: boolean } | null;
 }
 
 /** R219: what the select shows, and the text of the 「직접 입력」 input (null: no input). */
 export function modelViewOf(saved: string | null, local: ModelLocal): { select: string; custom: string | null } {
   if (local.pending !== null) {
-    const select = selectValueOf(local.pending.model);
+    // R228: a name typed and being saved keeps its input (and the focus at its button), even a preset's name.
+    const select = local.pending.typed === true ? CUSTOM_MODEL : selectValueOf(local.pending.model);
     return { select, custom: select === CUSTOM_MODEL ? (local.draft ?? local.pending.model) : null };
   }
   if (local.draft !== null) return { select: CUSTOM_MODEL, custom: local.draft };
   const select = selectValueOf(saved);
   return { select, custom: select === CUSTOM_MODEL ? saved : null };
+}
+
+/**
+ * R185, R219: after a read of the setting: what was saved gives way to what was read, but not to a read that failed (the
+ * save stands) nor while a save is on its way.
+ */
+export function modelLocalAfterRead<L extends ModelLocal & { sending: boolean }>(local: L, read: { failed: boolean }): L {
+  return read.failed || local.sending || local.pending === null ? local : { ...local, pending: null };
 }
 
 /** R219: the model a choice of the select saves at once; null for 「직접 입력」, which waits for its name. */
@@ -85,17 +94,18 @@ export interface ProbeNote {
   after: string | null;
 }
 
+/** After a result or a note the status is read again: whether a probe still runs, and its last result (R220). */
 export type ProbeAnswer =
-  | { kind: "result"; result: ProbeResult; rereadStatus: true }
+  | { kind: "result"; result: ProbeResult }
   /** 409 probe_running and every other refusal: words in the result region. */
-  | { kind: "note"; text: string; rereadStatus: true }
+  | { kind: "note"; text: string }
   | { kind: "no_session" };
 
-/** R220: the answer of POST /api/analyzer/probe. After it the status is read again: whether a probe runs, and its last result. */
+/** R220: the answer of POST /api/analyzer/probe. */
 export function probeAnswerOf(res: HttpResult<ProbeResult>): ProbeAnswer {
-  if (res.ok) return { kind: "result", result: res.value, rereadStatus: true };
+  if (res.ok) return { kind: "result", result: res.value };
   const text = probeRequestErrorText(res.status);
-  return text === null ? { kind: "no_session" } : { kind: "note", text, rereadStatus: true };
+  return text === null ? { kind: "no_session" } : { kind: "note", text };
 }
 
 export interface ProbeView {

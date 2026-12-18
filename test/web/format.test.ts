@@ -40,7 +40,8 @@ describe("R177: how times and durations are written", () => {
 });
 
 const base = { startedAt: "2026-12-18T00:12:01.000Z", finishedAt: "2026-12-18T00:12:05.200Z", claudePath: "/c", claudeVersion: "2.4.1", durationMs: 4_200, toolCalls: 2 };
-describe("R220: what a probe says", () => {
+// A probe that failed is said by FailureReason with the probe's next step (settings.test.tsx), in one place.
+describe("R220: what a probe that passed says", () => {
   it("R220: a probe that passed says so, then the version, when it ran and how long it took, with no 「·」", () => {
     const r = describeProbe({ ...base, outcome: "ok", detail: null }, "Asia/Seoul");
     expect(r).toEqual({ text: "점검을 통과했습니다.", meta: ["Claude Code 2.4.1", "12월 18일 09:12에 점검", "4.2초 걸림"] });
@@ -50,10 +51,6 @@ describe("R220: what a probe says", () => {
   it("R220: the seconds have one decimal, and an unknown version leaves its item out", () => {
     expect(describeProbe({ ...base, outcome: "ok", detail: null, claudeVersion: null, durationMs: 12_049 }, "Asia/Seoul").meta).toEqual(["12월 18일 09:12에 점검", "12.0초 걸림"]);
     expect(describeProbe({ ...base, outcome: "ok", detail: null, durationMs: 950 }, "Asia/Seoul").meta[2]).toBe("1.0초 걸림");
-  });
-
-  it("R220, R204: a probe that failed says the short text of its failure, with no items", () => {
-    expect(describeProbe({ ...base, outcome: "auth_failed", detail: "Invalid API key" }, "Asia/Seoul")).toEqual({ text: "Claude Code에 로그인되어 있지 않습니다.", meta: [] });
   });
 
   it("R220: a request that is refused or fails says so; 401 is the lost session (null)", () => {

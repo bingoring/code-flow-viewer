@@ -3,22 +3,20 @@
 // reads everything, an event what it changes (reloadPlanOf), a write what it changed. The drawing is SettingsView.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type Ref } from "react";
 import { getJson } from "../api";
-import { Icon } from "../flow/icons";
 import { focusFell } from "../focusLoss";
 import { NO_SESSION_TEXT } from "../format";
 import { mergeSettingsScopes, ReloadQueue, reloadPlanOf, serverEventOf, type SettingsScope } from "../reload";
 import { useReread, useServerEvent } from "../serverEvents";
-import { anyGone, applySettingsRead, fullScope, INITIAL_SETTINGS, readSettings, retryPart, retryScope, type RetryOf, type SettingsState } from "./data";
+import { anyGone, applySettingsRead, fullScope, INITIAL_SETTINGS, readSettings, retryPart, retryScope, scopeOf, type RetryOf, type SettingsState } from "./data";
 import { deletedText } from "./deleteConfirmState";
-import { FocusKeeper, useFocusKeeper } from "./focus";
+import { FocusKeeper, registerFocusStep, useFocusKeeper } from "./focus";
 import { WORKSPACES_EMPTY_TEXT, WORKSPACES_FAILED_TEXT, WORKSPACES_LOADING_TEXT, WORKSPACES_RETRY_TEXT } from "./model";
 import { ModelSetting } from "./ModelSetting";
 import { ProbeSection } from "./ProbeSection";
 import { RegisterForm, type Registered } from "./RegisterForm";
 import { ServerSection } from "./ServerSection";
+import { WarnBand } from "./WarnBand";
 import { WorkspaceCard, workspaceHeadingId } from "./WorkspaceCard";
-
-const NONE: SettingsScope = { workspaces: false, reposOf: new Set(), server: false, model: false };
 
 /** What the workspace section says after the form: a registration (with its scan's notes) or a deletion done. */
 export interface SectionNote {
@@ -33,8 +31,11 @@ export function SettingsScreen() {
   const [state, setState] = useState<SettingsState>(INITIAL_SETTINGS);
   const [note, setNote] = useState<SectionNote | null>(null);
   const [loaded, setLoaded] = useState(false);
-  // R214: the workspace just registered, whose heading takes the focus once its card is drawn.
-  const [focusWorkspace, setFocusWorkspace] = useState<number | null>(null);
+  // R214: the workspace just registered, whose heading takes the focus once its card is drawn; `after`: the reads started
+  // before it (registerFocusStep). `applied`: the last read drawn, counted from 1 as they start.
+  const [focusWorkspace, setFocusWorkspace] = useState<{ id: number; after: number } | null>(null);
+  const [applied, setApplied] = useState(0);
+  const started = useRef(0);
   const h1 = useRef<HTMLHeadingElement>(null);
   const main = useRef<HTMLElement>(null);
   const wsHeading = useRef<HTMLHeadingElement>(null);
@@ -47,12 +48,14 @@ export function SettingsScreen() {
   // R185: one read at a time; what comes while it reads is merged and read once after it.
   const queue = useMemo(() => {
     const q: ReloadQueue<SettingsScope> = new ReloadQueue<SettingsScope>(async (scope) => {
+      const seq = ++started.current;
       const read = await readSettings(getJson, scope, new Set(latest.current.repos.keys()));
       if (!alive.current) return;
       setState((before) => applySettingsRead(before, read));
+      setApplied(seq);
       setLoaded(true);
       // A workspace whose repos are gone (404) was deleted meanwhile: the list without it.
-      if (anyGone(read)) q.request({ ...NONE, workspaces: true });
+      if (anyGone(read)) q.request(scopeOf({ workspaces: true }));
     }, mergeSettingsScopes);
     return q;
   }, []);
@@ -84,14 +87,16 @@ export function SettingsScreen() {
     if (loaded && !main.current?.contains(document.activeElement)) h1.current?.focus();
   }, [loaded]);
 
-  // R214: the new workspace's heading takes the focus when its card is drawn, if the focus is still at the form.
+  // R214: the new workspace's heading takes the focus when its card is drawn, if the focus is still at the form; a read
+  // started after the registration that came without the card drops the wish.
   useLayoutEffect(() => {
     if (focusWorkspace === null) return;
-    const heading = document.getElementById(workspaceHeadingId(focusWorkspace));
-    if (heading === null) return;
+    const heading = document.getElementById(workspaceHeadingId(focusWorkspace.id));
+    const step = registerFocusStep(focusWorkspace, { drawn: heading !== null, applied });
+    if (step === "wait") return;
     setFocusWorkspace(null);
-    if (focusInsideOrFell(form.current)) heading.focus();
-  }, [focusWorkspace, state]);
+    if (step === "focus" && focusInsideOrFell(form.current)) heading?.focus();
+  }, [focusWorkspace, applied, state]);
 
   // R228: a control of the screen that went (a retry, a card, a section) gives the focus to the nearest heading.
   useLayoutEffect(() => keeper.check());
@@ -108,15 +113,15 @@ export function SettingsScreen() {
     registered: (r) => {
       if (!alive.current) return;
       setNote({ text: r.text, memo: r.memo });
-      setFocusWorkspace(r.id);
-      queue.request({ ...NONE, workspaces: true, reposOf: new Set([r.id]) });
+      setFocusWorkspace({ id: r.id, after: started.current });
+      queue.request(scopeOf({ workspaces: true, reposOf: new Set([r.id]) }));
     },
     deleted: (ws) => {
       if (!alive.current) return;
       setNote({ text: deletedText(ws.name), memo: [] });
       // R218: from the card that goes to the section's heading (not when the user went elsewhere meanwhile).
       if (focusInsideOrFell(document.getElementById(workspaceHeadingId(ws.id))?.closest(".ws"))) wsHeading.current?.focus();
-      queue.request({ ...NONE, workspaces: true });
+      queue.request(scopeOf({ workspaces: true }));
     },
     noSession: () => {
       if (alive.current) setState((s) => ({ ...s, noSession: true }));
@@ -125,7 +130,7 @@ export function SettingsScreen() {
 
   return (
     <FocusKeeper keeper={keeper}>
-      <SettingsView state={state} note={note} refs={{ main, h1, workspaces: wsHeading, form }} onFocus={keeper.onFocus} on={on} />
+      <SettingsView state={state} note={note} refs={{ main, h1, workspaces: wsHeading, form }} onFocus={keeper.onFocus} onBlur={keeper.onBlur} on={on} />
     </FocusKeeper>
   );
 }
@@ -137,6 +142,7 @@ export interface SettingsViewProps {
   timeZone?: string;
   refs?: { main?: Ref<HTMLElement>; h1?: Ref<HTMLHeadingElement>; workspaces?: Ref<HTMLHeadingElement>; form?: Ref<HTMLFormElement> };
   onFocus?(e: FocusEvent<HTMLElement>): void;
+  onBlur?(e: FocusEvent<HTMLElement>): void;
   on: {
     request(scope: SettingsScope): void;
     retry(of: RetryOf): void;
@@ -148,11 +154,11 @@ export interface SettingsViewProps {
   };
 }
 
-export function SettingsView({ state, note, timeZone, refs, onFocus, on }: SettingsViewProps) {
+export function SettingsView({ state, note, timeZone, refs, onFocus, onBlur, on }: SettingsViewProps) {
   const workspaces = state.workspaces.value;
   const activeRun = state.status.value?.activeRun ?? null;
   return (
-    <main className="screen screen-mid" ref={refs?.main} onFocus={onFocus}>
+    <main className="screen screen-mid" ref={refs?.main} onFocus={onFocus} onBlur={onBlur}>
       <h1 tabIndex={-1} ref={refs?.h1}>
         설정
       </h1>
@@ -183,15 +189,7 @@ export function SettingsView({ state, note, timeZone, refs, onFocus, on }: Setti
                   </>
                 )}
               </div>
-              {state.workspaces.failed && (
-                <div className="warn-band">
-                  <Icon name="warning" />
-                  <p role="alert">{WORKSPACES_FAILED_TEXT}</p>
-                  <button className="secondary small" type="button" onClick={() => on.retry({ part: "workspaces" })}>
-                    {WORKSPACES_RETRY_TEXT}
-                  </button>
-                </div>
-              )}
+              {state.workspaces.failed && <WarnBand text={WORKSPACES_FAILED_TEXT} retryText={WORKSPACES_RETRY_TEXT} onRetry={() => on.retry({ part: "workspaces" })} />}
               {workspaces === null && !state.workspaces.failed && <p className="ws-note">{WORKSPACES_LOADING_TEXT}</p>}
               {workspaces?.length === 0 && <p className="ws-note">{WORKSPACES_EMPTY_TEXT}</p>}
               {workspaces?.map((w) => (
