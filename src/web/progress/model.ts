@@ -1,10 +1,9 @@
-// The progress of an analysis (2-6 domain-entities §2.8): the steps, the status sentence, the facts, the copy warning, the
-// cancel confirm and where the focus goes. Pure functions outside React (R232), so that they are tested without a DOM.
+// The progress of an analysis (2-6 domain-entities §2.8): the steps, the status sentence, the facts, the copy warning and
+// where the focus goes (the cancel confirm is in cancel.ts). Pure functions outside React (R232), so that they are tested without a DOM.
 // Every sentence with a value in it is made by one function here (global constraints).
-import type { AnalysisRunDetail, AnalysisRunStatus, AnalysisRunSummary, CancelAnalysisResponse } from "../../shared/api";
-import type { HttpResult } from "../api";
+import type { AnalysisRunDetail, AnalysisRunStatus, AnalysisRunSummary } from "../../shared/api";
 import { formatDateTime, formatDuration, formatElapsed } from "../format";
-import { isComposingKey, type ComposingKey } from "../keys";
+import { cancelOpen, type CancelState } from "./cancel";
 
 /** The statuses of a run that has not ended (2-3), in the order a run goes through them. */
 export const RUNNING_STATUSES = ["queued", "reading_session", "preparing_code", "analyzing", "verifying"] as const;
@@ -216,72 +215,12 @@ export function warningBandOf(run: AnalysisRunSummary): WarningBand | null {
   return { lead, items: run.warnings };
 }
 
-// ---- the screen's words (R202, R209) ----
+// ---- the screen's words (R202) ----
 
 export const LOADING_TEXT = "분석 정보를 불러오는 중입니다.";
 export const NOT_FOUND_TEXT = "이 분석을 찾을 수 없습니다.";
 export const LOAD_FAILED_TEXT = "분석 정보를 불러오지 못했습니다.";
 export const RETRY_TEXT = "분석 정보 다시 읽기";
-export const CANCEL_TITLE = "분석을 취소할까요?";
-export const CANCEL_BODY = "지금까지 받은 결과는 저장하지 않습니다. 다시 분석하면 처음부터 합니다.";
-export const CANCEL_FAILED_TEXT = "분석을 취소하지 못했습니다. 다시 누르세요.";
-
-// ---- the cancel confirm (R209) ----
-
-export type CancelState =
-  /** `returnFocus`: the user closed it, and the focus goes back to 「분석 취소」. */
-  | { kind: "closed"; returnFocus: boolean }
-  | { kind: "open" }
-  | { kind: "sending" }
-  /** The cancel was not taken: 「분석을 취소하지 못했습니다. 다시 누르세요.」 */
-  | { kind: "failed" }
-  /** 200 or 409: the run has ended and is read again; 「분석 취소」 does not come back meanwhile. */
-  | { kind: "answered" };
-
-export type CancelAction =
-  | { type: "open" }
-  /** 「계속 분석」, Escape, or 「분석 취소」 pressed again. */
-  | { type: "close" }
-  | { type: "send" }
-  | { type: "answer"; outcome: "reread" | "failed" };
-
-export const CANCEL_CLOSED: CancelState = { kind: "closed", returnFocus: false };
-
-/** R209: one step of the cancel confirm. An action a state does not take leaves the state as it is (the same object). */
-export function cancelReducer(state: CancelState, action: CancelAction): CancelState {
-  switch (action.type) {
-    case "open":
-      return state.kind === "closed" || state.kind === "answered" ? { kind: "open" } : state;
-    case "close":
-      // R228: not while sending (the run may already stop).
-      return state.kind === "open" || state.kind === "failed" ? { kind: "closed", returnFocus: true } : state;
-    case "send":
-      return state.kind === "open" || state.kind === "failed" ? { kind: "sending" } : state;
-    case "answer":
-      if (state.kind !== "sending") return state;
-      return action.outcome === "reread" ? { kind: "answered" } : { kind: "failed" };
-  }
-}
-
-/** The cancel confirm is drawn (while the run runs). */
-export const cancelOpen = (state: CancelState): boolean => state.kind === "open" || state.kind === "sending" || state.kind === "failed";
-
-/**
- * R209: the answer of POST /api/analyses/:id/cancel. 200 and 409 analysis_not_running: the run has ended; it is read
- * again. A run that is gone (404) and a lost session (401) are said by reading again too (「이 분석을 찾을 수 없습니다.」,
- * R176), since pressing again could not cancel them. Anything else asks to press again.
- */
-export function cancelAnswerOf(res: HttpResult<CancelAnalysisResponse>): Extract<CancelAction, { type: "answer" }> {
-  if (res.ok) return { type: "answer", outcome: "reread" };
-  const error = res.body?.error;
-  const reread = (res.status === 409 && error === "analysis_not_running") || res.status === 404 || res.status === 401;
-  return { type: "answer", outcome: reread ? "reread" : "failed" };
-}
-
-/** R209, R228: Escape closes the confirm, but not a key of an input method's composition. */
-export function cancelEscape(e: { key: string } & ComposingKey): CancelAction | null {
-  return e.key === "Escape" && !isComposingKey(e) ? { type: "close" } : null;
-}
 
 // ---- the focus (R173, R209, R228, WCAG 2.4.3) ----
 

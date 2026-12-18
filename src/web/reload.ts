@@ -45,7 +45,11 @@ export class ReloadQueue<Scope> {
 
 export type SessionListScope = { all: true } | { all: false; analysesOf: ReadonlySet<number> };
 export type SettingsScope = { workspaces: boolean; reposOf: ReadonlySet<number>; server: boolean; model: boolean };
-export type RunScope = { run: boolean };
+/**
+ * R185: what one read of the progress screen covers. The run (and the flows of a completed run) is always read; `context`
+ * adds its workspace (the session's title, its runs) and the status.
+ */
+export type ProgressScope = { context: boolean };
 
 /** R185: everything when one request asks for it, otherwise the analyses of every workspace asked. */
 export function mergeSessionListScopes(a: SessionListScope, b: SessionListScope): SessionListScope {
@@ -58,8 +62,9 @@ export function mergeSettingsScopes(a: SettingsScope, b: SettingsScope): Setting
   return { workspaces: a.workspaces || b.workspaces, reposOf: new Set([...a.reposOf, ...b.reposOf]), server: a.server || b.server, model: a.model || b.model };
 }
 
-export function mergeRunScopes(a: RunScope, b: RunScope): RunScope {
-  return { run: a.run || b.run };
+/** R185: the workspace and the status when any request asked for them. */
+export function mergeProgressScopes(a: ProgressScope, b: ProgressScope): ProgressScope {
+  return { context: a.context || b.context };
 }
 
 /**
@@ -67,17 +72,20 @@ export function mergeRunScopes(a: RunScope, b: RunScope): RunScope {
  * confirm listens to `status` and `settings` itself (R196, R197), so they read nothing of the list.
  */
 export function reloadPlanOf(screen: "sessions", e: ServerEvent, ctx?: { runId?: string }): SessionListScope | null;
-export function reloadPlanOf(screen: "analysis", e: ServerEvent, ctx: { runId?: string }): RunScope | null;
+export function reloadPlanOf(screen: "analysis", e: ServerEvent, ctx: { runId?: string }): ProgressScope | null;
 export function reloadPlanOf(screen: "settings", e: ServerEvent, ctx?: { runId?: string }): SettingsScope | null;
-export function reloadPlanOf(screen: "sessions" | "analysis" | "settings", e: ServerEvent, ctx?: { runId?: string }): SessionListScope | SettingsScope | RunScope | null;
-export function reloadPlanOf(screen: "sessions" | "analysis" | "settings", e: ServerEvent, ctx: { runId?: string } = {}): SessionListScope | SettingsScope | RunScope | null {
+export function reloadPlanOf(screen: "sessions" | "analysis" | "settings", e: ServerEvent, ctx?: { runId?: string }): SessionListScope | SettingsScope | ProgressScope | null;
+export function reloadPlanOf(screen: "sessions" | "analysis" | "settings", e: ServerEvent, ctx: { runId?: string } = {}): SessionListScope | SettingsScope | ProgressScope | null {
   switch (screen) {
     case "sessions":
       if (e.kind === "analysis") return { all: false, analysesOf: new Set([e.data.workspaceId]) };
       if (e.kind === "workspace") return { all: true };
       return null;
     case "analysis":
-      if (e.kind === "analysis" && ctx.runId !== undefined && e.data.runId.toLowerCase() === ctx.runId) return { run: true };
+      // Its own run's events read the run; a run starting or ending (status) reads the workspace's runs and the status
+      // too, which the start confirm of 「다시 분석」 judges its block by (R196).
+      if (e.kind === "analysis" && ctx.runId !== undefined && e.data.runId.toLowerCase() === ctx.runId) return { context: false };
+      if (e.kind === "status") return { context: true };
       return null;
     case "settings":
       if (e.kind === "workspace") return { workspaces: true, reposOf: new Set([e.data.workspaceId]), server: false, model: false };
