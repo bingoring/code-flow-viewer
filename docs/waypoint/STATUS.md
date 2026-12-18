@@ -14,7 +14,7 @@
 | 2-3 | Analysis Run | MERGED | | | | [2-3](02-construction/2-3-analysis-run.md) · [PR #19](https://github.com/bingoring/code-flow-viewer/pull/19) |
 | 2-4 | Verifier and Map | MERGED | | | | [2-4](02-construction/2-4-verifier-and-map.md) · [PR #20](https://github.com/bingoring/code-flow-viewer/pull/20) |
 | 2-5 | Flow Screen | MERGED | | | | [2-5](02-construction/2-5-flow-screen.md) · [PR #21](https://github.com/bingoring/code-flow-viewer/pull/21) |
-| 2-6 | Session List and Settings | AI_PROPOSED | | 계획 검토: 화면 다시 디자인(시간 축, 새 토큰), 정해야 할 것 5개 | 오너 판정 | [PR #23](https://github.com/bingoring/code-flow-viewer/pull/23) |
+| 2-6 | Session List and Settings | IN_PROGRESS | | 구현: 작업 1부터 서브에이전트로 구현 | | [PR #23](https://github.com/bingoring/code-flow-viewer/pull/23) |
 | 2-7 | First Real Trial | PENDING | | | | |
 | R-1 | Independent Code Review 🔍 | PENDING | | | | |
 | 3-1 | Deployment | PENDING | | | | |
