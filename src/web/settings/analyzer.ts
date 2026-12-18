@@ -4,6 +4,7 @@ import type { ProbeResult, StatusResponse } from "../../shared/api";
 import { MODEL_PATTERN, MODEL_PRESETS } from "../../shared/labels";
 import type { HttpResult } from "../api";
 import { formatDateTime, probeRequestErrorText } from "../format";
+import type { Part } from "./data";
 
 // ---- R219: the analysis model ----
 
@@ -53,11 +54,12 @@ export function modelViewOf(saved: string | null, local: ModelLocal): { select: 
 }
 
 /**
- * R185, R219: after a read of the setting: what was saved gives way to what was read, but not to a read that failed (the
- * save stands) nor while a save is on its way.
+ * R185, R219: after the setting's part changed: what was saved gives way to what was read. Only a read that came brings a
+ * new value (data.ts: a read that failed and a retry pressed keep it), so neither ends the save shown; nor does anything
+ * while a save is on its way.
  */
-export function modelLocalAfterRead<L extends ModelLocal & { sending: boolean }>(local: L, read: { failed: boolean }): L {
-  return read.failed || local.sending || local.pending === null ? local : { ...local, pending: null };
+export function modelLocalAfterRead<L extends ModelLocal & { sending: boolean }>(local: L, before: Part<unknown>, after: Part<unknown>): L {
+  return after.value === before.value || local.sending || local.pending === null ? local : { ...local, pending: null };
 }
 
 /** R219: the model a choice of the select saves at once; null for 「직접 입력」, which waits for its name. */

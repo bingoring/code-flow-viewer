@@ -73,8 +73,14 @@ export function WorkspaceCard({ workspace, repos, activeRun, timeZone, on }: Wor
   const seq = useRef(0);
   const id = workspace.id;
 
-  // R185, R216: once the repos are read again, the saved changes are theirs to show (not after a read that failed).
-  useEffect(() => setPending((p) => pendingAfterReposRead(p, repos)), [repos]);
+  // R185, R216: once the repos are read again, the saved changes are theirs to show (not after a read that failed, nor
+  // at a retry).
+  const seen = useRef(repos);
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = repos;
+    setPending((p) => pendingAfterReposRead(p, before, repos));
+  }, [repos]);
   // Every other way a control of the card goes (a select, a retry, the confirm's inputs) gives the focus to a heading.
   useKeepFocus();
 

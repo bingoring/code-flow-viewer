@@ -6,6 +6,7 @@ import { SKIP_REASON_TEXT } from "../../shared/labels";
 import type { HttpResult } from "../api";
 import { formatDateTime } from "../format";
 import { copyNameOf, copyOptionLabel, startFolderLabel } from "../sessions/model";
+import type { Part } from "./data";
 
 type Repo = ScanResult["repos"][number];
 type Named = { name: string; root: string };
@@ -124,11 +125,12 @@ export function copyChoicesOf(repo: Repo, workspace: Named): { value: string; la
 export const copyValueOf = (repo: Repo): string => (repo.defaultCopyBy === "auto" ? AUTO_COPY : repo.defaultCopyPath);
 
 /**
- * R185, R216: after a read of a workspace's repos, the saved changes are theirs to show; one still on its way stays, and
- * a read that failed leaves every change shown (the save stands).
+ * R185, R216: after a workspace's repos part changed: the saved changes are what was read to show. Only a read that came
+ * brings a new value (data.ts: a read that failed and a retry pressed keep it), so neither ends a change shown; one still
+ * on its way stays.
  */
-export function pendingAfterReposRead<P extends { done: boolean }>(pending: ReadonlyMap<string, P>, read: { failed: boolean } | undefined): ReadonlyMap<string, P> {
-  if (read === undefined || read.failed || ![...pending.values()].some((p) => p.done)) return pending;
+export function pendingAfterReposRead<P extends { done: boolean }>(pending: ReadonlyMap<string, P>, before: Part<unknown> | undefined, after: Part<unknown> | undefined): ReadonlyMap<string, P> {
+  if (after === undefined || after.value === before?.value || ![...pending.values()].some((p) => p.done)) return pending;
   return new Map([...pending].filter(([, p]) => !p.done));
 }
 

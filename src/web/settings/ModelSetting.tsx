@@ -51,8 +51,13 @@ export function ModelSetting({ model, on }: ModelSettingProps) {
   // A refusal of a typed name gives the focus to its input once it is drawn with the error.
   const focusInput = useRef(false);
 
-  // R185, R219: the saved model read again is the one to show (not after a read that failed).
-  useEffect(() => setLocal((l) => modelLocalAfterRead(l, model)), [model]);
+  // R185, R219: the saved model read again is the one to show (not after a read that failed, nor at a retry).
+  const seen = useRef(model);
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = model;
+    setLocal((l) => modelLocalAfterRead(l, before, model));
+  }, [model]);
 
   useLayoutEffect(() => {
     if (!focusInput.current || local.error === null) return;

@@ -1,5 +1,6 @@
 // R214-R221, R228: the settings as data and decisions, without a DOM (R232). The screen drawn: settings.test.tsx.
 import { describe, it, expect } from "vitest";
+import type { SettingsResponse } from "../../src/shared/api";
 import type { HttpResult } from "../../src/web/api";
 import { copyNameOf } from "../../src/web/sessions/model";
 import {
@@ -50,6 +51,7 @@ import {
   serverRowsOf,
   shownProbe,
 } from "../../src/web/settings/analyzer";
+import { INITIAL_SETTINGS, retryPart, type Part, type Repo } from "../../src/web/settings/data";
 import { anchorsAround, fallbackOf, keptAfterBlur, registerFocusStep, type FocusNode } from "../../src/web/settings/focus";
 import { NOTES, SHOP } from "./sessionFixtures";
 import { API, DOCS, PASSED, scan, STATUS, WEB } from "./settingsFixtures";
@@ -176,16 +178,23 @@ describe("R215: a workspace card", () => {
     expect(copyChangedText(WEB, "", SHOP)).toBe("web의 기본 사본을 자동으로 고르게 했습니다.");
   });
 
-  it("R185, R216: a saved change is shown until the repos are read again, not until a read of them fails", () => {
+  it("R185, R216: a saved change is shown until the repos are read again, not after a read that failed nor at a retry", () => {
     const pending = new Map([
       [WEB.key, { value: "/home/dev/projects/shop-web-fix", done: true }],
       [API.key, { value: "", done: false }],
     ]);
-    expect(pendingAfterReposRead(pending, { failed: true })).toBe(pending);
-    expect(pendingAfterReposRead(pending, undefined)).toBe(pending);
-    expect([...pendingAfterReposRead(pending, { failed: false })]).toEqual([[API.key, { value: "", done: false }]]);
+    const shown: Part<Repo[]> = { value: [WEB, API], failed: false };
+    const failed: Part<Repo[]> = { value: shown.value, failed: true };
+    // The retry button clears the failure at once, before its read comes.
+    const retried = retryPart({ ...INITIAL_SETTINGS, repos: new Map([[3, failed]]) }, { part: "repos", id: 3 }).repos.get(3);
+    expect(retried?.failed).toBe(false);
+    expect(pendingAfterReposRead(pending, shown, failed)).toBe(pending);
+    expect(pendingAfterReposRead(pending, failed, retried)).toBe(pending);
+    expect(pendingAfterReposRead(pending, shown, undefined)).toBe(pending);
+    const read: Part<Repo[]> = { value: [WEB, API], failed: false };
+    expect([...pendingAfterReposRead(pending, retried, read)]).toEqual([[API.key, { value: "", done: false }]]);
     const sending = new Map([[API.key, { value: "", done: false }]]);
-    expect(pendingAfterReposRead(sending, { failed: false })).toBe(sending);
+    expect(pendingAfterReposRead(sending, shown, read)).toBe(sending);
   });
 
   it("R216: a refused change says why", () => {
@@ -330,12 +339,19 @@ describe("R219: the analysis model", () => {
     expect(modelViewOf("sonnet", { draft: null, pending: { model: "opus" } })).toEqual({ select: "opus", custom: null });
   });
 
-  it("R185, R219: what was saved is shown until the setting is read again, not until a read of it fails", () => {
+  it("R185, R219: what was saved is shown until the setting is read again, not after a read that failed nor at a retry", () => {
     const saved = { draft: null, pending: { model: "opus" }, sending: false };
-    expect(modelLocalAfterRead(saved, { failed: true })).toBe(saved);
-    expect(modelLocalAfterRead(saved, { failed: false })).toEqual({ draft: null, pending: null, sending: false });
+    const shown: Part<SettingsResponse> = { value: { model: "sonnet" }, failed: false };
+    const failed: Part<SettingsResponse> = { value: shown.value, failed: true };
+    // The retry button clears the failure at once, before its read comes.
+    const retried = retryPart({ ...INITIAL_SETTINGS, model: failed }, { part: "model" }).model;
+    expect(retried.failed).toBe(false);
+    expect(modelLocalAfterRead(saved, shown, failed)).toBe(saved);
+    expect(modelLocalAfterRead(saved, failed, retried)).toBe(saved);
+    const read: Part<SettingsResponse> = { value: { model: "opus" }, failed: false };
+    expect(modelLocalAfterRead(saved, retried, read)).toEqual({ draft: null, pending: null, sending: false });
     const sending = { ...saved, sending: true };
-    expect(modelLocalAfterRead(sending, { failed: false })).toBe(sending);
+    expect(modelLocalAfterRead(sending, retried, read)).toBe(sending);
   });
 
   it("R219: what a save says, and what a typed name must be", () => {
@@ -439,15 +455,18 @@ describe("R214: the heading of a workspace just registered takes the focus once"
 });
 
 describe("R228: a control the user left for a blank place does not call the focus back when it goes later", () => {
-  it("R228: a blur while the control is still drawn forgets it; a control taken away while it had the focus is kept", () => {
+  it("R228: a blur to a blank place forgets the control; one taken away, or left for another window, is kept", () => {
     const { node } = fakeTree();
     const select = node("select", [".ws#3", ".set-sec#ws"]);
+    const body = node("body", []);
     const last = { el: select, anchors: [] };
-    expect(keptAfterBlur(last, select)).toBeNull();
+    expect(keptAfterBlur(last, select, body)).toBeNull();
+    // The window lost the focus (the user went to the terminal): the control is still the page's focus.
+    expect(keptAfterBlur(last, select, select)).toBe(last);
     select.connected = false;
-    expect(keptAfterBlur(last, select)).toBe(last);
-    expect(keptAfterBlur(last, node("other", []))).toBe(last);
-    expect(keptAfterBlur(null, select)).toBeNull();
+    expect(keptAfterBlur(last, select, body)).toBe(last);
+    expect(keptAfterBlur(last, node("other", []), body)).toBe(last);
+    expect(keptAfterBlur(null, select, body)).toBeNull();
   });
 });
 

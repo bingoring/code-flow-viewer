@@ -35,10 +35,11 @@ export function fallbackOf<T extends Pick<FocusNode, "isConnected">>(anchors: re
 
 /**
  * R228: after a blur. A control the user left while it is still drawn (a click on a blank place) is forgotten, so that
- * its going later calls no focus back; one that was taken away while it had the focus is kept for the check.
+ * its going later calls no focus back. One taken away while it had the focus is kept for the check, and so is one still
+ * the page's focus (`active`): the window lost the focus, and the user comes back to it.
  */
-export function keptAfterBlur<L extends { el: Pick<FocusNode, "isConnected"> }>(last: L | null, blurred: Pick<FocusNode, "isConnected">): L | null {
-  return last !== null && last.el === blurred && blurred.isConnected ? null : last;
+export function keptAfterBlur<L extends { el: Pick<FocusNode, "isConnected"> }>(last: L | null, blurred: Pick<FocusNode, "isConnected">, active: unknown): L | null {
+  return last !== null && last.el === blurred && blurred.isConnected && active !== blurred ? null : last;
 }
 
 /**
@@ -73,7 +74,7 @@ export function useFocusKeeper(h1: RefObject<HTMLElement | null>): Keeper {
     const el = e.target;
     // Once the blur settles: some browsers blur a control as it is taken away, which is connected until then.
     queueMicrotask(() => {
-      last.current = keptAfterBlur(last.current, el);
+      last.current = keptAfterBlur(last.current, el, document.activeElement);
     });
   }, []);
   const check = useCallback(() => {
