@@ -285,7 +285,7 @@ describe("R209: the cancel confirm", () => {
 });
 
 describe("R209, R228, WCAG 2.4.3: where the focus goes", () => {
-  const view = (over: Partial<FocusView> = {}): FocusView => ({ load: "ok", running: true, cancel: CANCEL_CLOSED, flowsFailed: false, ...over });
+  const view = (over: Partial<FocusView> = {}): FocusView => ({ load: "ok", running: true, cancel: CANCEL_CLOSED, flowsFailed: false, again: false, ...over });
 
   it("R209: opening the confirm moves the focus to its title; closing it by the user gives it back to 「분석 취소」", () => {
     expect(focusAfter(view(), view({ cancel: { kind: "open" } }), false)).toBe("cancel_title");
@@ -307,6 +307,8 @@ describe("R209, R228, WCAG 2.4.3: where the focus goes", () => {
     expect(focusAfter(view({ load: "failed", running: false }), view({ load: "loading", running: false }), true)).toBe("heading");
     expect(focusAfter(view({ load: "failed", running: false }), view({ load: "ok", running: false }), true)).toBe("heading");
     expect(focusAfter(view({ running: false, flowsFailed: true }), view({ running: false }), true)).toBe("status");
+    // 「다시 분석」 and its open start confirm going (its session gone from a read of the workspace) leave the status sentence.
+    expect(focusAfter(view({ running: false, again: true }), view({ running: false, again: false }), true)).toBe("status");
     // A run that is gone meanwhile leaves only the h1.
     expect(focusAfter(view(), view({ load: "not_found", running: false }), true)).toBe("heading");
   });

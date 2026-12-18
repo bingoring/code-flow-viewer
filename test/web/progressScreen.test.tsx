@@ -287,9 +287,10 @@ describe("R209: what can be done", () => {
     expect(aside).toContain("다른 세션을 분석하고 있습니다: 「다른 세션」.");
   });
 
-  it("R209: without its session, the screen offers no start (the confirm needs its title)", () => {
+  it("R209: without its session, the screen offers no start (the confirm needs its title), and no empty row of actions", () => {
     const html = draw(shown(runDetail("failed", { failureCode: "usage_limit", stoppedPhase: "analyzing" }), { kind: "none" }, { context: false }));
     expect(html).not.toContain("다시 분석</button>");
+    expect(html).not.toContain('<div class="actions"></div>');
   });
 
   it("R209: completed, the flows with their verified steps, and 「세션 목록으로」; nothing moves to another screen by itself", () => {

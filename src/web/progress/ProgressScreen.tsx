@@ -5,6 +5,7 @@
 // draws them.
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type Ref } from "react";
 import type { AnalysisRunDetail, CancelAnalysisResponse } from "../../shared/api";
+import { PROBE_LINK_CODES } from "../../shared/labels";
 import { getJson, requestJson } from "../api";
 import { FailureDetail, FailureReason, ProbeLink } from "../Failure";
 import { Icon } from "../flow/icons";
@@ -14,7 +15,7 @@ import { ReloadQueue, reloadPlanOf, serverEventOf } from "../reload";
 import { documentTitleOf } from "../route";
 import { useReread, useServerEvent } from "../serverEvents";
 import { blockerOf, confirmedStepsText, latestVerifiedFlows, markKindOf, runStateOf, type SessionItem } from "../sessions/model";
-import { StartConfirm } from "../sessions/StartConfirm";
+import { focusFell, StartConfirm } from "../sessions/StartConfirm";
 import { confirmSlotReducer, NO_CONFIRM, type ConfirmSlot } from "../sessions/startConfirmState";
 import { applyProgressRead, INITIAL_PROGRESS, mergeProgressScopes, readProgress, sessionOf, type FlowsLoad, type ProgressScope, type ProgressState } from "./data";
 import {
@@ -51,19 +52,12 @@ import { ProgressSteps } from "./ProgressSteps";
 /** The key of this screen's one start confirm (「다시 분석」) in its slot (R195, R198). */
 const AGAIN = "again";
 
-/** The focus fell out of everything: the control that had it was taken away (WCAG 2.4.3). */
-const focusFell = (): boolean => {
-  const active = document.activeElement;
-  return active === null || active === document.body || !active.isConnected;
-};
-
 /** R202-R209: the progress screen of one run. Another run is another screen (its ErrorBoundary key, R173). */
 export function ProgressScreen({ runId }: { runId: string }) {
   const [state, setState] = useState<ProgressState>(INITIAL_PROGRESS);
   const [cancel, dispatchCancel] = useReducer(cancelReducer, CANCEL_CLOSED);
   const [again, dispatchAgain] = useReducer(confirmSlotReducer, NO_CONFIRM);
   const [now, setNow] = useState(() => Date.now());
-  const main = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const status = useRef<HTMLParagraphElement>(null);
   const cancelTitle = useRef<HTMLHeadingElement>(null);
@@ -134,7 +128,7 @@ export function ProgressScreen({ runId }: { runId: string }) {
   // cancel confirm's title when it opens, back to 「분석 취소」 when the user closes it, and to an element that stays when
   // the change took away the control that had it (only then, so a focus the user put elsewhere stays there).
   const flowsFailed = state.load.kind === "ok" && state.load.flows.kind === "failed";
-  const view: FocusView = { load: state.load.kind, running, cancel, flowsFailed };
+  const view: FocusView = { load: state.load.kind, running, cancel, flowsFailed, again: state.load.kind === "ok" && canAgainOf(state.load.run, state) };
   const shownView = useRef(view);
   useLayoutEffect(() => {
     const before = shownView.current;
@@ -145,7 +139,7 @@ export function ProgressScreen({ runId }: { runId: string }) {
     const to: Record<FocusTarget, HTMLElement | null> = { heading: heading.current, status: status.current, cancel_title: cancelTitle.current, cancel_trigger: cancelTrigger.current };
     if (target !== null) to[target]?.focus();
     // The view's parts are its identity: a new object with the same parts is no change.
-  }, [view.load, view.running, view.cancel, view.flowsFailed]);
+  }, [view.load, view.running, view.cancel, view.flowsFailed, view.again]);
 
   // R209: the cancel. Its answer, when the user is still here, reads the run again; one that comes after the user left
   // moves no focus and reads nothing.
@@ -196,7 +190,6 @@ export function ProgressScreen({ runId }: { runId: string }) {
       again={again}
       now={now}
       on={on}
-      mainRef={main}
       headingRef={heading}
       statusRef={status}
       cancelTitleRef={cancelTitle}
@@ -214,7 +207,6 @@ export interface ProgressScreenViewProps {
   now: number;
   /** The browser's own when absent; tests give one. */
   timeZone?: string;
-  mainRef?: Ref<HTMLElement>;
   headingRef?: Ref<HTMLHeadingElement>;
   statusRef?: Ref<HTMLParagraphElement>;
   cancelTitleRef?: Ref<HTMLHeadingElement>;
@@ -239,7 +231,7 @@ export interface ProgressScreenViewProps {
 
 /** R202-R209: the head, the status sentence (a live region drawn in every state), the body and the facts beside it. */
 export function ProgressScreenView(props: ProgressScreenViewProps) {
-  const { state, cancel, again, now, timeZone, mainRef, headingRef, statusRef, on } = props;
+  const { state, cancel, again, now, timeZone, headingRef, statusRef, on } = props;
   const { load } = state;
   const session = sessionOf(state);
   const lead = session !== null && state.context !== null ? leadText(state.context.workspace.name, session.startedAt, timeZone) : null;
@@ -247,7 +239,7 @@ export function ProgressScreenView(props: ProgressScreenViewProps) {
   const statusLine = run !== null ? statusTextOf(run) : load.kind === "loading" ? LOADING_TEXT : load.kind === "no_session" ? NO_SESSION_TEXT : "";
 
   return (
-    <main className="screen screen-mid" ref={mainRef} onFocus={(e) => on.focusIn(e.target)}>
+    <main className="screen screen-mid" onFocus={(e) => on.focusIn(e.target)}>
       <a className="crumb" href="#/">
         세션 목록
       </a>
@@ -361,13 +353,15 @@ function ResultFlows({ flows, onRetry }: { flows: FlowsLoad; onRetry(): void }) 
   );
 }
 
+/** R209: 「다시 분석」 for a failed run, once its session is known (the start confirm is named after it). */
+const canAgainOf = (run: AnalysisRunDetail, state: ProgressState): boolean => run.status === "failed" && sessionOf(state) !== null;
+
 /** R208, R209: the facts, what can be done now, and the confirm it opens, right under the button that opened it. */
 function RunAside(props: ProgressScreenViewProps & { run: AnalysisRunDetail; session: SessionItem | null }) {
   const { run, session, state, cancel, again, now, timeZone, cancelTitleRef, cancelTriggerRef, againTriggerRef, on } = props;
   const running = isRunningStatus(run.status);
   const confirmOpen = running && cancelOpen(cancel);
-  // R209: 「다시 분석」 for a failed run, once its session is known (the confirm is named after it).
-  const canAgain = run.status === "failed" && session !== null && state.context !== null;
+  const canAgain = canAgainOf(run, state);
   const againOpen = canAgain && again.key === AGAIN;
   const facts = factsOf(run, { now, timeZone });
   const actions = [
@@ -381,7 +375,7 @@ function RunAside(props: ProgressScreenViewProps & { run: AnalysisRunDetail; ses
         다시 분석
       </button>
     ),
-    run.status === "failed" && run.failureCode !== null && <ProbeLink key="probe" code={run.failureCode} />,
+    run.status === "failed" && run.failureCode !== null && PROBE_LINK_CODES.has(run.failureCode) && <ProbeLink key="probe" code={run.failureCode} />,
     run.status === "completed" && (
       <a key="sessions" href="#/">
         세션 목록으로

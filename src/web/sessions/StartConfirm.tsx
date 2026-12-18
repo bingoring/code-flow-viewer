@@ -60,7 +60,7 @@ export interface StartConfirmProps {
 const screenNow = (): string => routeKey(parseRoute(location.hash));
 
 /** The focus fell out of everything: the control that had it was taken away (WCAG 2.4.3). */
-const focusFell = (): boolean => {
+export const focusFell = (): boolean => {
   const active = document.activeElement;
   return active === null || active === document.body || !active.isConnected;
 };
