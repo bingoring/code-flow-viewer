@@ -23,6 +23,12 @@ describe("R133, R197, R198: requestJson", () => {
     expect(f.mock.calls[0]![1]).toEqual({ method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: undefined });
   });
 
+  it("R210: a DELETE sends its body as JSON too", async () => {
+    const f = fetchOf(answer(200, { deleted: { analyses: 2, flows: 5 } }));
+    expect(await requestJson("/api/workspaces/3", { method: "DELETE", body: { expectedAnalyses: 2 } }, f)).toEqual({ ok: true, status: 200, value: { deleted: { analyses: 2, flows: 5 } } });
+    expect(f.mock.calls[0]![1]).toEqual({ method: "DELETE", credentials: "same-origin", headers: { "content-type": "application/json" }, body: '{"expectedAnalyses":2}', signal: undefined });
+  });
+
   it("R197, R198: a refusal keeps its status and its error body", async () => {
     expect(await requestJson("/x", {}, fetchOf(answer(409, { error: "analysis_running", activeRunId: null })))).toEqual({
       ok: false,

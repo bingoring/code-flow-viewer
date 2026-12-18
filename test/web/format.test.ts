@@ -39,12 +39,27 @@ describe("R177: how times and durations are written", () => {
   });
 });
 
-const base = { startedAt: "s", finishedAt: "f", claudePath: "/c", claudeVersion: "2.1.330", durationMs: 1, toolCalls: 2 };
-it("describes probe results in the copy from the Build Spec", () => {
-  expect(describeProbe({ ...base, outcome: "ok", detail: null })).toBe("성공: 분석기가 오너의 로그인으로 실행되었습니다.");
-  expect(describeProbe({ ...base, outcome: "timeout", detail: "120초" })).toBe("실패(timeout): 120초");
-  expect(probeRequestErrorText(409)).toBe("이미 분석기를 점검하는 중입니다.");
-  expect(probeRequestErrorText(401)).toBeNull();
-  expect(probeRequestErrorText(500)).toBe("분석기 점검을 요청하지 못했습니다. 잠시 뒤 다시 누르세요.");
-  expect(probeRequestErrorText(null)).toBe("분석기 점검을 요청하지 못했습니다. 잠시 뒤 다시 누르세요.");
+const base = { startedAt: "2026-12-18T00:12:01.000Z", finishedAt: "2026-12-18T00:12:05.200Z", claudePath: "/c", claudeVersion: "2.4.1", durationMs: 4_200, toolCalls: 2 };
+describe("R220: what a probe says", () => {
+  it("R220: a probe that passed says so, then the version, when it ran and how long it took, with no 「·」", () => {
+    const r = describeProbe({ ...base, outcome: "ok", detail: null }, "Asia/Seoul");
+    expect(r).toEqual({ text: "점검을 통과했습니다.", meta: ["Claude Code 2.4.1", "12월 18일 09:12에 점검", "4.2초 걸림"] });
+    expect(JSON.stringify(r)).not.toContain("·");
+  });
+
+  it("R220: the seconds have one decimal, and an unknown version leaves its item out", () => {
+    expect(describeProbe({ ...base, outcome: "ok", detail: null, claudeVersion: null, durationMs: 12_049 }, "Asia/Seoul").meta).toEqual(["12월 18일 09:12에 점검", "12.0초 걸림"]);
+    expect(describeProbe({ ...base, outcome: "ok", detail: null, durationMs: 950 }, "Asia/Seoul").meta[2]).toBe("1.0초 걸림");
+  });
+
+  it("R220, R204: a probe that failed says the short text of its failure, with no items", () => {
+    expect(describeProbe({ ...base, outcome: "auth_failed", detail: "Invalid API key" }, "Asia/Seoul")).toEqual({ text: "Claude Code에 로그인되어 있지 않습니다.", meta: [] });
+  });
+
+  it("R220: a request that is refused or fails says so; 401 is the lost session (null)", () => {
+    expect(probeRequestErrorText(409)).toBe("이미 점검하고 있습니다.");
+    expect(probeRequestErrorText(401)).toBeNull();
+    expect(probeRequestErrorText(500)).toBe("분석기 점검을 요청하지 못했습니다. 잠시 뒤 다시 누르세요.");
+    expect(probeRequestErrorText(null)).toBe("분석기 점검을 요청하지 못했습니다. 잠시 뒤 다시 누르세요.");
+  });
 });

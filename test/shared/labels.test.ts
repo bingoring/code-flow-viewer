@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import * as labels from "../../src/shared/labels";
 import { FailureCodeSchema } from "../../src/shared/api";
-import { FAILURE_TEXT, PROBE_LINK_CODES, SKIP_REASON_TEXT, ACTIVITY_KIND_LABELS, GROUP_LABEL, LINK_KIND_LABELS, NODE_KIND_LABELS, STALE_LABELS } from "../../src/shared/labels";
+import { FAILURE_TEXT, MODEL_PATTERN, MODEL_PRESETS, PROBE_LINK_CODES, SKIP_REASON_TEXT, ACTIVITY_KIND_LABELS, GROUP_LABEL, LINK_KIND_LABELS, NODE_KIND_LABELS, STALE_LABELS } from "../../src/shared/labels";
 import { NODE_KINDS } from "../../src/shared/analyzerSchema";
 import { REASON_LABELS } from "../../src/shared/verdicts";
 
@@ -66,5 +66,12 @@ describe("R204: failure text", () => {
 
   it("R204: SKIP_REASON_TEXT names the three skip reasons", () => {
     expect(SKIP_REASON_TEXT).toEqual({ no_commits: "커밋이 없음", not_toplevel: "레포의 맨 위 폴더가 아님", git_failed: "git이 읽지 못함" });
+  });
+});
+
+describe("R219: model names", () => {
+  it("R219: the screen checks a model name with the pattern the server takes (R104, R213): every preset, nothing that could pass as a flag", () => {
+    for (const name of [...MODEL_PRESETS, "claude-opus-4-1", "us.anthropic.x:1/v2", "a"]) expect([name, MODEL_PATTERN.test(name)]).toEqual([name, true]);
+    for (const name of ["", "-x", "--model", "opus[1m]", "a b", "모델", "x".repeat(129)]) expect([name, MODEL_PATTERN.test(name)]).toEqual([name, false]);
   });
 });

@@ -3,7 +3,7 @@ import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from
 import { z } from "zod";
 import type { ServerEvent, SettingsResponse } from "../../shared/api";
 import { errorCode } from "../cli/errors";
-import { MODEL } from "./analysisRoutes";
+import { MODEL_PATTERN } from "../../shared/labels";
 import { getModelSetting, setModelSetting } from "../store/settingsStore";
 
 export interface SettingsRouteDeps {
@@ -13,7 +13,7 @@ export interface SettingsRouteDeps {
   notify: (e: ServerEvent) => void;
 }
 
-const SettingsBody = z.object({ model: z.string().regex(MODEL).nullable() }).strict();
+const SettingsBody = z.object({ model: z.string().regex(MODEL_PATTERN).nullable() }).strict();
 
 // Same two parser errors as the workspace routes; others go to the app's error handler.
 const BODY_PARSE_ERRORS = new Set(["FST_ERR_CTP_INVALID_JSON_BODY", "FST_ERR_CTP_EMPTY_JSON_BODY"]);

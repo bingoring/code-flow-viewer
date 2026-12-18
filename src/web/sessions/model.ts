@@ -118,13 +118,17 @@ export function startFolderLabel(path: string, workspace: { name: string; root: 
 }
 
 /**
- * R215 (business-logic-model §2.2): a choice of the default copy, the folder and its branch in one pair of parentheses.
- * A copy outside the workspace is its folder name alone; the mark of R190 is left out of the choice.
+ * R215, R216 (business-logic-model §2.2): the name of a copy: 「shop/web」 inside the workspace, its folder name alone
+ * (「shop-api-coupon」) outside it, without the mark of R190.
  */
+export function copyNameOf(path: string, workspace: { name: string; root: string }): string {
+  const p = trimEnd(path);
+  return isInsideOrEqual(p, trimEnd(workspace.root)) ? startFolderLabel(p, workspace) : baseName(p);
+}
+
+/** R215 (business-logic-model §2.2): a choice of the default copy, the copy's name and its branch in one pair of parentheses. */
 export function copyOptionLabel(copy: { path: string; branch: string | null }, workspace: { name: string; root: string }): string {
-  const p = trimEnd(copy.path);
-  const name = isInsideOrEqual(p, trimEnd(workspace.root)) ? startFolderLabel(p, workspace) : baseName(p);
-  return `${name}(${copy.branch ?? "브랜치 없음"})`;
+  return `${copyNameOf(copy.path, workspace)}(${copy.branch ?? "브랜치 없음"})`;
 }
 
 /** key: the local date yyyy-mm-dd (or the value as it came when it is no time). */
