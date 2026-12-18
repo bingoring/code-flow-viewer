@@ -269,6 +269,20 @@ describe("R183, R194, R206, R233: what changes while a run runs, and forced colo
     for (const s of [".calls", ".st-sub", ".step-detail"]) expect([s, rule(screens, s)]).toEqual([s, expect.arrayContaining(["font-variant-numeric: tabular-nums"])]);
   });
 
+  it("R228: in forced colors, which replace the faded colors, a button that cannot be pressed is GrayText; a busy one is left alone", () => {
+    const forced = block(screens, "@media (forced-colors: active)");
+    // As heavy as each rule that fades the words, and later, so that GrayText is what forced colors keep.
+    const inactive = [
+      ':is(button:where(:not(.flow-screen *)), .button)[aria-disabled="true"]:not([data-busy="true"])',
+      ':is(button, .button).secondary[aria-disabled="true"]:not([data-busy="true"])',
+      'button.secondary.danger-trigger[aria-disabled="true"]:not([data-busy="true"])',
+    ];
+    expect(forced).toContain(`  ${inactive.join(",\n  ")} {\n    border-color: GrayText;\n    color: GrayText;\n  }`);
+    for (const s of inactive.slice(1)) expect(selectors(app)).toContain(s);
+    expect(forced).not.toContain("data-busy=\"true\"]) {\n    outline");
+    expect(forced.match(/\[data-busy="true"\](?!\))/g)).toBeNull();
+  });
+
   it("R233: in forced colors the current screen's tab keeps a mark (its underline is a shadow, which goes)", () => {
     expect(block(screens, "@media (forced-colors: active)")).toContain('  .app-nav a[aria-current="page"] {\n    border-block-end: 2px solid CanvasText;\n  }');
   });
