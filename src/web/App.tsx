@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { AppHeader } from "./AppHeader";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { FlowScreen } from "./flow/FlowScreen";
-import { HomePage } from "./HomePage";
 import { ProgressScreen } from "./progress/ProgressScreen";
 import { documentTitleOf, parseRoute, routeKey, type Route } from "./route";
 import { SessionListScreen } from "./sessions/SessionListScreen";
+import { SettingsScreen } from "./settings/SettingsScreen";
 
 /** R129, R173: the hash picks the screen. */
 export function App() {
@@ -32,8 +32,7 @@ export function App() {
       {withHeader && <AppHeader route={route} />}
       <ErrorBoundary key={key} home={route.page === "sessions"}>
         {route.page === "sessions" && <SessionListScreen />}
-        {/* Until its screen comes (2-6 task 11), the settings show the 2-1 page. */}
-        {route.page === "settings" && <HomePage />}
+        {route.page === "settings" && <SettingsScreen />}
         {route.page === "analysis" && <ProgressScreen runId={route.runId} />}
         {route.page === "flow" && <FlowScreen flowId={route.flowId} />}
         {route.page === "unknown" && <UnknownPage />}

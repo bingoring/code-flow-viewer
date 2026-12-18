@@ -157,6 +157,12 @@ describe("R173, R174: the app puts a screen at each address", () => {
     }
   });
 
+  it("R173, R175: the settings have their screen in place of the page of 2-1, their h1 ready for the focus", () => {
+    const html = at("#/settings");
+    expect(html).toContain('<main class="screen screen-mid"><h1 tabindex="-1">설정</h1>');
+    expect(html).not.toContain('class="page"');
+  });
+
   it("R173: the progress screen has its place, with the link to the session list and its title", () => {
     const html = at(`#/analyses/${RUN}`);
     expect(html).toContain('<a class="crumb" href="#/">세션 목록</a><h1 tabindex="-1">분석</h1>');

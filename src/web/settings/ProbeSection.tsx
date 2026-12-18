@@ -1,0 +1,105 @@
+// R220: the analyzer probe. The button keeps its place and the focus while it probes (aria-disabled, never disabled), and
+// the result region is there from the start. The result shown is the later of the one this screen received and the
+// status's last (another tab may probe too).
+import { useEffect, useRef, useState } from "react";
+import type { ProbeResult, StatusResponse } from "../../shared/api";
+import { requestJson } from "../api";
+import { FailureDetail, FailureReason } from "../Failure";
+import { Icon } from "../flow/icons";
+import { describeProbe, probeRequestErrorText } from "../format";
+import { MetaRow } from "../MetaRow";
+import type { SettingsScope } from "../reload";
+import { PROBE_HINT, PROBE_TITLE, probeViewOf, shownProbe, type ProbeNote, type ProbeView } from "./analyzer";
+import type { Part } from "./data";
+
+const STATUS_ONLY: SettingsScope = { workspaces: false, reposOf: new Set(), server: true, model: false };
+
+export interface ProbeSectionProps {
+  status: Part<StatusResponse>;
+  timeZone?: string;
+  on: { request(scope: SettingsScope): void; noSession(): void };
+}
+
+export function ProbeSection({ status, timeZone, on }: ProbeSectionProps) {
+  const [requesting, setRequesting] = useState(false);
+  const [received, setReceived] = useState<ProbeResult | null>(null);
+  const [note, setNote] = useState<ProbeNote | null>(null);
+  const mounted = useRef(false);
+  const busy = useRef(false);
+  const last = status.value?.lastProbe ?? null;
+  const shown = useRef<ProbeResult | null>(null);
+  shown.current = shownProbe(received, last);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const view = probeViewOf({ requesting, running: status.value?.probeRunning ?? false, received, last, note });
+
+  const onProbe = () => {
+    if (busy.current || view.busy) return;
+    busy.current = true;
+    setRequesting(true);
+    setNote(null);
+    void requestJson<ProbeResult>("/api/analyzer/probe", { method: "POST" }).then((res) => {
+      busy.current = false;
+      if (!res.ok && res.status === 401) return on.noSession();
+      // R220: the status says whether a probe still runs, and its last result.
+      on.request(STATUS_ONLY);
+      if (!mounted.current) return;
+      setRequesting(false);
+      if (res.ok) setReceived(res.value);
+      else setNote({ text: probeRequestErrorText(res.status) ?? "", after: shown.current?.finishedAt ?? null });
+    });
+  };
+
+  return <ProbeSectionView view={view} timeZone={timeZone} onProbe={onProbe} />;
+}
+
+export interface ProbeSectionViewProps {
+  view: ProbeView;
+  timeZone?: string;
+  onProbe(): void;
+}
+
+export function ProbeSectionView({ view, timeZone, onProbe }: ProbeSectionViewProps) {
+  const { result, note } = view;
+  return (
+    <div className="probe">
+      <h3>{PROBE_TITLE}</h3>
+      <p className="hint">{PROBE_HINT}</p>
+      <div className="actions">
+        <button className="secondary" type="button" aria-disabled={view.busy ? "true" : undefined} onClick={onProbe}>
+          {view.buttonText}
+        </button>
+      </div>
+      <div role="status" className="probe-result">
+        {note !== null && <p>{note}</p>}
+        {note === null && result !== null && result.outcome === "ok" && <Passed result={result} timeZone={timeZone} />}
+        {note === null && result !== null && result.outcome !== "ok" && (
+          // R204: the settings are where the probe is, so the way to it is left out.
+          <div>
+            <FailureReason code={result.outcome} />
+            <FailureDetail detail={result.detail} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Passed({ result, timeZone }: { result: ProbeResult; timeZone?: string }) {
+  const { text, meta } = describeProbe(result, timeZone);
+  return (
+    <>
+      <Icon name="check" />
+      <div>
+        <p>{text}</p>
+        <MetaRow className="probe-meta" items={meta} />
+      </div>
+    </>
+  );
+}
