@@ -5,11 +5,14 @@ import type { Blocker } from "../../src/web/sessions/model";
 import { isComposingKey } from "../../src/web/keys";
 import { StartConfirm, StartConfirmView } from "../../src/web/sessions/StartConfirm";
 import {
+  afterAnswer,
   awaitsEstimate,
   CLOSED,
+  confirmSlotReducer,
   escapeAction,
   estimateActionOf,
   focusAfter,
+  NO_CONFIRM,
   sentActionOf,
   startConfirmReducer,
   startRequestOf,
@@ -44,6 +47,7 @@ const STATES: Record<string, StartConfirmState> = {
   sending: { kind: "sending", view: VIEW },
   send_failed: { kind: "send_failed", view: VIEW, error: "other" },
   started: { kind: "started", runId: RUN, view: VIEW },
+  no_session: { kind: "no_session" },
 };
 const run = (state: StartConfirmState, ...actions: StartConfirmAction[]) => actions.reduce(startConfirmReducer, state);
 const open = (blocker: Blocker | null) => startConfirmReducer(CLOSED, { type: "open", blocker });
@@ -70,11 +74,30 @@ describe("R195, R196: opening the start confirm", () => {
   });
 
   it("R228: the machine says when the focus goes to the title (open) and back to the button (closed)", () => {
-    expect(focusAfter(CLOSED, open(null))).toBe("title");
-    expect(focusAfter(CLOSED, open(BLOCKER))).toBe("title");
-    expect(focusAfter(STATES.ready!, run(STATES.ready!, { type: "cancel" }))).toBe("trigger");
-    expect(focusAfter(STATES.loading!, STATES.ready!)).toBeNull();
-    expect(focusAfter(STATES.sending!, STATES.started!)).toBeNull();
+    expect(focusAfter(CLOSED, open(null), false)).toBe("title");
+    expect(focusAfter(CLOSED, open(BLOCKER), false)).toBe("title");
+    expect(focusAfter(STATES.ready!, run(STATES.ready!, { type: "cancel" }), false)).toBe("trigger");
+    expect(focusAfter(STATES.not_found!, run(STATES.not_found!, { type: "reload_list" }), false)).toBe("trigger");
+    expect(focusAfter(STATES.ready!, CLOSED, false)).toBeNull();
+  });
+
+  it("R195, R228, WCAG 2.4.3: a step that takes away the focused control gives the focus to the title", () => {
+    const lostBy = (before: StartConfirmState, ...actions: StartConfirmAction[]) => focusAfter(before, run(before, ...actions), true);
+    // 「예상 다시 계산」 goes; 「시작하는 중입니다」 goes on 409 and 404; 「닫기」 and 「진행 보기」 go when the block is gone.
+    expect(lostBy(STATES.estimate_failed!, { type: "retry_estimate" })).toBe("title");
+    expect(lostBy(STATES.sending!, sentActionOf({ ok: false, status: 409, body: { error: "analysis_running", activeRunId: RUN } }))).toBe("title");
+    expect(lostBy(STATES.sending!, sentActionOf({ ok: false, status: 404, body: { error: "session_not_found" } }))).toBe("title");
+    expect(lostBy(STATES.blocked!, { type: "judge", blocker: null })).toBe("title");
+    expect(lostBy(STATES.loading!, { type: "estimate_loaded", view: VIEW })).toBe("title");
+    expect(lostBy(STATES.blocked!, { type: "judge", blocker: { runId: null, title: null } })).toBe("title");
+    // The start button stays the same control while sending and after a failed send or a new estimate.
+    expect(lostBy(STATES.ready!, { type: "start" })).toBeNull();
+    expect(lostBy(STATES.sending!, sentActionOf({ ok: false, status: 503, body: { error: "server_stopping" } }))).toBeNull();
+    expect(lostBy(STATES.sending!, sentActionOf({ ok: false, status: 409, body: { error: "confirmation_required", estimate: OVER.estimate } }))).toBeNull();
+    expect(lostBy(STATES.ready!, { type: "refresh" })).toBeNull();
+    // A control that is still there keeps the focus; a step that changes nothing moves nothing.
+    expect(focusAfter(STATES.estimate_failed!, STATES.loading!, false)).toBeNull();
+    expect(focusAfter(STATES.blocked!, STATES.blocked!, true)).toBeNull();
   });
 });
 
@@ -169,6 +192,60 @@ describe("R198: starting", () => {
   });
 });
 
+describe("R198: what the screen does around a start", () => {
+  it("R198: a 202 goes to the progress of the run, even when the confirm is gone meanwhile", () => {
+    const started = sentActionOf({ ok: true, status: 202, value: { analysis: { id: RUN } } as never });
+    expect(afterAnswer(started, true)).toEqual({ navigate: `#/analyses/${RUN}`, close: false });
+    expect(afterAnswer(started, false)).toEqual({ navigate: `#/analyses/${RUN}`, close: false });
+  });
+
+  it("R198: any other answer to a confirm that is gone closes its place in the list", () => {
+    const running = sentActionOf({ ok: false, status: 409, body: { error: "analysis_running", activeRunId: RUN } });
+    expect(afterAnswer(running, true)).toEqual({ navigate: null, close: false });
+    expect(afterAnswer(running, false)).toEqual({ navigate: null, close: true });
+    expect(afterAnswer(sentActionOf({ ok: false, status: null, body: null }), false)).toEqual({ navigate: null, close: true });
+  });
+
+  const A = "1:a";
+  const B = "1:b";
+  const slot = (...actions: Parameters<typeof confirmSlotReducer>[1][]) => actions.reduce(confirmSlotReducer, NO_CONFIRM);
+
+  it("R195: one confirm at a time; the button of its row opens and closes it, and an opened one takes the focus once", () => {
+    expect(slot({ type: "toggle", key: A, open: true })).toEqual({ key: A, sending: false, takeFocus: true });
+    expect(slot({ type: "toggle", key: A, open: true }, { type: "opened", key: A })).toEqual({ key: A, sending: false, takeFocus: false });
+    expect(slot({ type: "toggle", key: A, open: true }, { type: "toggle", key: B, open: true })).toEqual({ key: B, sending: false, takeFocus: true });
+    expect(slot({ type: "toggle", key: A, open: true }, { type: "toggle", key: A, open: false })).toEqual(NO_CONFIRM);
+    expect(slot({ type: "toggle", key: A, open: true }, { type: "toggle", key: B, open: false })).toEqual({ key: A, sending: false, takeFocus: true });
+  });
+
+  it("R198: while it sends, its own button, another row's button and the filters do not take it away", () => {
+    const sending = slot({ type: "toggle", key: A, open: true }, { type: "opened", key: A }, { type: "busy", key: A, busy: true });
+    expect(sending).toEqual({ key: A, sending: true, takeFocus: false });
+    expect(confirmSlotReducer(sending, { type: "toggle", key: A, open: false })).toBe(sending);
+    expect(confirmSlotReducer(sending, { type: "toggle", key: B, open: true })).toBe(sending);
+    expect(confirmSlotReducer(sending, { type: "filter" })).toEqual(sending);
+    // The answer came: it can close again.
+    const answered = confirmSlotReducer(sending, { type: "busy", key: A, busy: false });
+    expect(confirmSlotReducer(answered, { type: "toggle", key: A, open: false })).toEqual(NO_CONFIRM);
+  });
+
+  it("R187, R195: a change of the filters closes a confirm that does not send, so no row comes back with one that takes the focus", () => {
+    expect(slot({ type: "toggle", key: A, open: true }, { type: "filter" })).toEqual(NO_CONFIRM);
+    const back = slot({ type: "toggle", key: A, open: true }, { type: "busy", key: A, busy: true }, { type: "filter" });
+    expect(back).toEqual({ key: A, sending: true, takeFocus: false });
+  });
+});
+
+describe("R176: a lost session", () => {
+  it("R176: 401 on the estimate or the start says how to open the screen again, and the confirm can be closed", () => {
+    expect(estimateActionOf({ ok: false, status: 401, body: { error: "unauthorized" } })).toEqual({ type: "estimate_failed", error: "no_session" });
+    expect(run(STATES.loading!, estimateActionOf({ ok: false, status: 401, body: null }))).toEqual({ kind: "no_session" });
+    expect(run(STATES.refreshing!, estimateActionOf({ ok: false, status: 401, body: null }))).toEqual({ kind: "no_session" });
+    expect(run(STATES.sending!, sentActionOf({ ok: false, status: 401, body: null }))).toEqual({ kind: "no_session" });
+    expect(run(STATES.no_session!, { type: "cancel" })).toEqual({ kind: "closed", returnFocus: true, reloadList: false });
+  });
+});
+
 describe("R195-R198: drawing the start confirm", () => {
   const draw = (state: StartConfirmState, previousFlows: number | null = null) =>
     renderToStaticMarkup(<StartConfirmView state={state} titleId="c1" title="검색 결과에 태그 필터 추가" previousFlows={previousFlows} onAction={() => {}} onStart={() => {}} />);
@@ -220,6 +297,10 @@ describe("R195-R198: drawing the start confirm", () => {
     expect(draw({ kind: "not_found", error: "workspace_not_found" })).toContain('<p role="alert">작업 폴더가 지워졌습니다.</p>');
   });
 
+  it("R176: a lost session is said with the open command, with 「취소」", () => {
+    expect(draw(STATES.no_session!)).toContain('<p role="alert">화면을 열려면 열기 명령(/code-flow-viewer:open)을 실행하세요.</p><div class="actions"><button class="secondary" type="button">취소</button></div>');
+  });
+
   it("R198, R228: while sending the button keeps its place and focus, aria-disabled, and says it is starting", () => {
     for (const state of [STATES.sending!, STATES.started!]) {
       const html = draw(state);
@@ -241,7 +322,9 @@ describe("R195-R198: drawing the start confirm", () => {
 
   it("R195, R196: the component opens blocked or reading, as the screen judges it", () => {
     const at = (blockedBy: Blocker | null) =>
-      renderToStaticMarkup(<StartConfirm workspaceId={1} session={{ id: SESSION, title: "검색 결과에 태그 필터 추가" }} previousFlows={null} blockedBy={blockedBy} judgeKey={0} onClose={() => {}} onRunning={() => {}} />);
+      renderToStaticMarkup(
+        <StartConfirm workspaceId={1} session={{ id: SESSION, title: "검색 결과에 태그 필터 추가" }} previousFlows={null} blockedBy={blockedBy} judgeKey={0} takeFocus onOpened={() => {}} onBusy={() => {}} onClose={() => {}} onRunning={() => {}} />,
+      );
     expect(at(BLOCKER)).toContain("지금은 분석을 시작할 수 없습니다.");
     expect(at(null)).toContain("예상을 계산하는 중입니다.");
   });

@@ -1,22 +1,20 @@
 // R186-R198: the session list, the first screen (#/). The sessions of every registered workspace by day, the analysis of
-// each, and the start confirm. Every read goes through one ReloadQueue (R185); the drawing is SessionListView.
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
+// each, and the start confirm. The list's reads go through one ReloadQueue (R185); the status is read on its own (its
+// events reload nothing of the list, reloadPlanOf), and each open flow list reads its own flows. The drawing is
+// SessionListView.
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type Ref } from "react";
 import type { StatusResponse } from "../../shared/api";
 import { getJson } from "../api";
 import { Icon } from "../flow/icons";
 import { ELAPSED_TICK_MS, NO_SESSION_TEXT } from "../format";
-import { Mark } from "../Mark";
-import { MetaRow } from "../MetaRow";
-import { PHASE_SHORT, isRunningStatus } from "../progress/model";
+import { isRunningStatus } from "../progress/model";
 import { mergeSessionListScopes, ReloadQueue, reloadPlanOf, serverEventOf, type SessionListScope } from "../reload";
 import { useReread, useServerEvent } from "../serverEvents";
-import { readActiveRun, readAnalysesOf, readSessionList, withAnalyses, type ListLoad } from "./data";
+import { applyScope, readActiveRun, readScope, type ListLoad } from "./data";
 import {
-  bandTitleText,
+  afterStatusRead,
   blockerOf,
-  callsText,
   countText,
-  dayCountText,
   dayGroupsOf,
   filterSessions,
   latestVerifiedFlows,
@@ -29,27 +27,27 @@ import {
   rowStateOf,
   runningRun,
   workspaceFailedText,
-  workspaceOptionsOf,
   workspaceRetryText,
   type SessionItem,
+  type StatusKnowledge,
 } from "./model";
+import { RunningBand } from "./RunningBand";
+import { SessionDay } from "./SessionDay";
+import { SessionFilters, type SessionFilter } from "./SessionFilters";
 import { sessionHeadingId, SessionRow } from "./SessionRow";
+import { confirmSlotReducer, NO_CONFIRM } from "./startConfirmState";
 
-export interface SessionFilter {
-  workspaceId: number | null;
-  query: string;
-}
+export type { SessionFilter } from "./SessionFilters";
 
 const ALL: SessionListScope = { all: true };
 
 export function SessionListScreen() {
   const [load, setLoad] = useState<ListLoad>({ kind: "loading" });
-  const [activeRun, setActiveRun] = useState<StatusResponse["activeRun"]>(null);
-  // R196: grows after every read of the status, so that an open confirm judges its block again.
-  const [judgeKey, setJudgeKey] = useState(0);
+  // R196: the active run, and a count that grows after every status read so that an open confirm judges its block again.
+  const [status, setStatus] = useState<StatusKnowledge>({ activeRun: null, judgeKey: 0 });
   const [filter, setFilter] = useState<SessionFilter>({ workspaceId: null, query: "" });
   const [pages, setPages] = useState(1);
-  const [openConfirm, setOpenConfirm] = useState<string | null>(null);
+  const [confirm, dispatchConfirm] = useReducer(confirmSlotReducer, NO_CONFIRM);
   const [openFlows, setOpenFlows] = useState<ReadonlySet<string>>(() => new Set());
   const [now, setNow] = useState(() => Date.now());
   const [focusRow, setFocusRow] = useState<string | null>(null);
@@ -59,29 +57,24 @@ export function SessionListScreen() {
   const statusSeq = useRef(0);
 
   // R185: one read at a time; what comes while it reads is merged and read once after it.
-  const queue = useMemo(
-    () =>
-      new ReloadQueue<SessionListScope>(async (scope) => {
-        if (scope.all) {
-          const next = await readSessionList(getJson);
-          // A list already shown stays when a later read fails as a whole (the header says when the server is gone).
-          if (alive.current) setLoad((before) => (next.kind === "failed" && before.kind === "ok" ? before : next));
-        } else {
-          const fresh = await readAnalysesOf(getJson, scope.analysesOf);
-          if (alive.current) setLoad((before) => withAnalyses(before, fresh));
-        }
-        if (alive.current) setNow(Date.now());
-      }, mergeSessionListScopes),
-    [],
-  );
+  const queue = useMemo(() => {
+    const q: ReloadQueue<SessionListScope> = new ReloadQueue<SessionListScope>(async (scope) => {
+      const read = await readScope(getJson, scope);
+      if (!alive.current) return;
+      // A scoped read that failed would leave a stale run (say, 「분석 중」 after it ended): everything is read again.
+      if (read.kind === "reread_all") q.request(ALL);
+      setLoad((before) => applyScope(before, read));
+      setNow(Date.now());
+    }, mergeSessionListScopes);
+    return q;
+  }, []);
 
-  // R196: the status's active run. Reads may overlap, so only the answer of the latest one counts.
+  // R196: the status's active run. Reads may overlap, so only the answer of the latest one counts; a failed read changes
+  // nothing (an open confirm is not judged again on stale knowledge).
   const readStatus = useCallback(() => {
     const seq = ++statusSeq.current;
     void readActiveRun(getJson).then((run) => {
-      if (!alive.current || seq !== statusSeq.current) return;
-      if (run !== undefined) setActiveRun(run);
-      setJudgeKey((n) => n + 1);
+      if (alive.current && seq === statusSeq.current) setStatus((known) => afterStatusRead(known, run));
     });
   }, []);
 
@@ -138,6 +131,8 @@ export function SessionListScreen() {
     filter: (f) => {
       setFilter(f);
       setPages(1);
+      // R187, R195: a confirm that does not send closes, so its row cannot come back later with it open.
+      dispatchConfirm({ type: "filter" });
     },
     more: (first) => {
       setPages((n) => n + 1);
@@ -147,9 +142,12 @@ export function SessionListScreen() {
     clearQuery: () => {
       setFilter((f) => ({ ...f, query: "" }));
       setPages(1);
+      dispatchConfirm({ type: "filter" });
       query.current?.focus();
     },
-    toggleConfirm: (key, open) => setOpenConfirm(open ? key : (current) => (current === key ? null : current)),
+    toggleConfirm: (key, open) => dispatchConfirm({ type: "toggle", key, open }),
+    confirmOpened: (key) => dispatchConfirm({ type: "opened", key }),
+    confirmBusy: (key, busy) => dispatchConfirm({ type: "busy", key, busy }),
     toggleFlows: (key) =>
       setOpenFlows((before) => {
         const next = new Set(before);
@@ -165,11 +163,12 @@ export function SessionListScreen() {
   return (
     <SessionListView
       load={load}
-      activeRun={activeRun}
-      judgeKey={judgeKey}
+      activeRun={status.activeRun}
+      judgeKey={status.judgeKey}
       filter={filter}
       pages={pages}
-      openConfirm={openConfirm}
+      openConfirm={confirm.key}
+      confirmTakesFocus={confirm.takeFocus}
       openFlows={openFlows}
       now={now}
       on={on}
@@ -188,6 +187,8 @@ export interface SessionListViewProps {
   pages: number;
   /** The row whose start confirm is open: one at a time (R195). */
   openConfirm: string | null;
+  /** The open confirm is still to take the focus (it was opened by its button and has not mounted yet). */
+  confirmTakesFocus?: boolean;
   openFlows: ReadonlySet<string>;
   now: number;
   /** The browser's own when absent; tests give one. */
@@ -201,14 +202,15 @@ export interface SessionListViewProps {
     reload(): void;
     clearQuery(): void;
     toggleConfirm(key: string, open: boolean): void;
+    confirmOpened(key: string): void;
+    confirmBusy(key: string, busy: boolean): void;
     toggleFlows(key: string): void;
     running(): void;
   };
 }
 
 export function SessionListView(props: SessionListViewProps) {
-  const { load, activeRun, judgeKey, filter, pages, openConfirm, openFlows, now, timeZone, headingRef, queryRef, on } = props;
-  const ids = useId();
+  const { load, activeRun, judgeKey, filter, pages, openConfirm, confirmTakesFocus = false, openFlows, now, timeZone, headingRef, queryRef, on } = props;
   const parts = load.kind === "ok" ? load.parts : [];
   const workspaces = parts.map((p) => p.workspace);
   const { items, skippedFiles } = mergeSessions(parts.flatMap((p) => (p.data ? [{ workspace: p.workspace, ...p.data }] : [])));
@@ -216,10 +218,10 @@ export function SessionListView(props: SessionListViewProps) {
 
   // A chosen workspace that is gone counts as none.
   const chosen = workspaces.find((w) => w.id === filter.workspaceId) ?? null;
-  const filtered = filterSessions(items, { workspaceId: chosen?.id ?? null, query: filter.query });
+  const shownFilter = { workspaceId: chosen?.id ?? null, query: filter.query };
+  const filtered = filterSessions(items, shownFilter);
   const visible = filtered.slice(0, PAGE_SIZE * pages);
   const groups = dayGroupsOf(visible, filtered, { now: new Date(now), timeZone });
-  const running = runningRun(items);
   const blocker = blockerOf(items, activeRun);
   const words = filter.query.normalize("NFC").trim();
   // R186, R189: a workspace in the filter's scope that could not be read may have sessions; it is named above instead.
@@ -243,37 +245,10 @@ export function SessionListView(props: SessionListViewProps) {
           </h1>
           <p className="lead">작업 폴더에서 시작한 Claude Code 세션입니다. 최근에 시작한 세션이 위에 있습니다.</p>
         </div>
-        {workspaces.length > 0 && (
-          <form className="filters" role="search" onSubmit={(e) => e.preventDefault()}>
-            <div className="field">
-              <label htmlFor={`${ids}-ws`}>작업 폴더</label>
-              <select id={`${ids}-ws`} value={chosen === null ? "" : String(chosen.id)} onChange={(e) => on.filter({ ...filter, workspaceId: e.target.value === "" ? null : Number(e.target.value) })}>
-                {workspaceOptionsOf(workspaces).map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor={`${ids}-find`}>세션 찾기</label>
-              <input id={`${ids}-find`} type="search" placeholder="예: 장바구니" value={filter.query} ref={queryRef} onChange={(e) => on.filter({ ...filter, query: e.target.value })} />
-            </div>
-          </form>
-        )}
+        {workspaces.length > 0 && <SessionFilters workspaces={workspaces} filter={shownFilter} onFilter={on.filter} queryRef={queryRef} />}
       </div>
 
-      {/* R194: the live region is always there (empty with no run), so a change of step is read; the band shows only around a run. */}
-      <div className={running ? "run-band" : undefined}>
-        {running && <Mark kind="run" />}
-        <MetaRow
-          role="status"
-          className="band-status"
-          items={running && isRunningStatus(running.run.status) ? [<span className="band-title">{bandTitleText(running.title)}</span>, PHASE_SHORT[running.run.status]] : []}
-        />
-        {running && running.run.totalCalls > 0 && <span className="calls">{callsText(running.run)}</span>}
-        {running && <a href={`#/analyses/${running.run.id}`}>진행 보기</a>}
-      </div>
+      <RunningBand running={runningRun(items)} />
 
       {failedWorkspaces.map((w) => (
         <div className="warn-band" key={w.id}>
@@ -326,35 +301,34 @@ export function SessionListView(props: SessionListViewProps) {
 
       {groups.length > 0 && (
         <div className="session-list">
-          {groups.map((g, i) => (
-            <section className="day" key={g.key} aria-labelledby={`${ids}-day-${i}`}>
-              <h2 className="day-head" id={`${ids}-day-${i}`}>
-                {g.label} <span className="day-count">{dayCountText(g.total)}</span>
-              </h2>
-              <ol className="sessions">
-                {g.items.map((item) => {
-                  const key = rowKeyOf(item);
-                  return (
-                    <SessionRow
-                      key={key}
-                      item={item}
-                      state={rowStateOf(item)}
-                      previousFlows={latestVerifiedFlows(item)}
-                      blockedBy={blocker}
-                      judgeKey={judgeKey}
-                      confirmOpen={openConfirm === key}
-                      flowsOpen={openFlows.has(key)}
-                      now={now}
-                      timeZone={timeZone}
-                      onToggleConfirm={(open) => on.toggleConfirm(key, open)}
-                      onToggleFlows={() => on.toggleFlows(key)}
-                      onReloadList={on.reload}
-                      onRunning={on.running}
-                    />
-                  );
-                })}
-              </ol>
-            </section>
+          {groups.map((g) => (
+            <SessionDay key={g.key} group={g} headingId={`session-day-${g.key}`}>
+              {g.items.map((item) => {
+                const key = rowKeyOf(item);
+                const confirmOpen = openConfirm === key;
+                return (
+                  <SessionRow
+                    key={key}
+                    item={item}
+                    state={rowStateOf(item)}
+                    previousFlows={latestVerifiedFlows(item)}
+                    blockedBy={blocker}
+                    judgeKey={judgeKey}
+                    confirmOpen={confirmOpen}
+                    confirmTakesFocus={confirmOpen && confirmTakesFocus}
+                    flowsOpen={openFlows.has(key)}
+                    now={now}
+                    timeZone={timeZone}
+                    onToggleConfirm={(open) => on.toggleConfirm(key, open)}
+                    onConfirmOpened={() => on.confirmOpened(key)}
+                    onConfirmBusy={(busy) => on.confirmBusy(key, busy)}
+                    onToggleFlows={() => on.toggleFlows(key)}
+                    onReloadList={on.reload}
+                    onRunning={on.running}
+                  />
+                );
+              })}
+            </SessionDay>
           ))}
           {filtered.length > visible.length && (
             <div className="more">

@@ -2,7 +2,9 @@ import { describe, it, expect } from "vitest";
 import type { AnalysisRunStatus, WorkspaceListItem } from "../../src/shared/api";
 import { PHASE_SHORT, RUNNING_STATUSES } from "../../src/web/progress/model";
 import {
+  afterStatusRead,
   blockerOf,
+  callsText,
   copyOptionLabel,
   countText,
   dayGroupsOf,
@@ -257,6 +259,12 @@ describe("R192: the words of each state", () => {
     expect(lines([run(2, 1, "queued", { startedAt: "2026-12-17T08:04:00.000Z" })]).subs).toEqual(["시작 준비", "1분 안"]);
   });
 
+  it("R192, R194: the calls are said only once they are counted (the run writes 0 until it analyzes), in the row and the band alike", () => {
+    expect(lines([run(2, 1, "analyzing", { totalCalls: 0, completedCalls: 0 })]).subs).toEqual(["코드 분석", "4분째"]);
+    expect(callsText(run(2, 1, "analyzing", { totalCalls: 0, completedCalls: 0 }))).toBeNull();
+    expect(callsText(run(2, 1, "analyzing", { totalCalls: 7, completedCalls: 0 }))).toBe("모델 호출 7번 중 0번");
+  });
+
   it("R192: flows, no flows, before verification, failed and cancelled", () => {
     expect(lines([verified3])).toEqual({ head: "흐름 3개", tone: null, subs: ["12월 16일 17:10에 분석"] });
     expect(lines([run(2, 1, "completed", { verified: true, flowCount: 0 })])).toEqual({
@@ -288,6 +296,17 @@ describe("R192: the words of each state", () => {
   it("R192, R194: the short step names of a running run", () => {
     expect(RUNNING_STATUSES).toEqual(["queued", "reading_session", "preparing_code", "analyzing", "verifying"]);
     expect(PHASE_SHORT).toEqual({ queued: "시작 준비", reading_session: "세션 읽기", preparing_code: "코드 준비", analyzing: "코드 분석", verifying: "단계 확인" });
+  });
+});
+
+describe("R196: what the screen knows of the status", () => {
+  const ACTIVE = { runId: uuid(1, "a0a0"), workspaceId: 1, sessionId: uuid(1) };
+
+  it("R196: a status that was read gives the active run and judges the confirm again; a failed read changes nothing", () => {
+    const known = { activeRun: ACTIVE, judgeKey: 3 };
+    expect(afterStatusRead(known, undefined)).toBe(known);
+    expect(afterStatusRead(known, null)).toEqual({ activeRun: null, judgeKey: 4 });
+    expect(afterStatusRead({ activeRun: null, judgeKey: 0 }, ACTIVE)).toEqual({ activeRun: ACTIVE, judgeKey: 1 });
   });
 });
 

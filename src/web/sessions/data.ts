@@ -11,6 +11,7 @@ import type {
   WorkspaceListResponse,
 } from "../../shared/api";
 import type { JsonOutcome } from "../api";
+import type { SessionListScope } from "../reload";
 
 export type Get = <T>(path: string) => Promise<JsonOutcome<T>>;
 
@@ -48,16 +49,42 @@ export async function readSessionList(get: Get): Promise<ListLoad> {
   return { kind: "ok", parts: reads.flatMap((r) => (r.kind === "ok" ? [r.value] : [])) };
 }
 
-/** R185: an analysis event reads the analyses of its workspaces alone. A workspace that fails is left out (what is shown stays). */
-export async function readAnalysesOf(get: Get, workspaceIds: ReadonlySet<number>): Promise<Map<number, AnalysisRunSummary[]>> {
+/** What one read of the list brought (R185): the whole list, the runs of some workspaces, or a call to read everything. */
+export type ScopeRead =
+  | { kind: "list"; load: ListLoad }
+  | { kind: "analyses"; fresh: Map<number, AnalysisRunSummary[]> }
+  /** A scoped read failed: what it was to show (say, a run that ended) would stay stale, so everything is read again. */
+  | { kind: "reread_all" };
+
+/** R185: reads what the scope names: everything, or the analyses of the workspaces an analysis event names. */
+export async function readScope(get: Get, scope: SessionListScope): Promise<ScopeRead> {
+  if (scope.all) return { kind: "list", load: await readSessionList(get) };
   const fresh = new Map<number, AnalysisRunSummary[]>();
+  let failed = false;
   await Promise.all(
-    [...workspaceIds].map(async (id) => {
+    [...scope.analysesOf].map(async (id) => {
       const r = await get<AnalysisListResponse>(`/api/workspaces/${id}/analyses`);
       if (r.kind === "ok") fresh.set(id, r.value.analyses);
+      else failed = true;
     }),
   );
-  return fresh;
+  return failed ? { kind: "reread_all" } : { kind: "analyses", fresh };
+}
+
+/**
+ * R185, R186: the list after a read. A whole read replaces it, except that one failing as a whole keeps a list already
+ * shown (the header says when the server is gone); runs replace only their workspaces' runs; a call to read everything
+ * keeps what is shown until that read comes.
+ */
+export function applyScope(before: ListLoad, read: ScopeRead): ListLoad {
+  switch (read.kind) {
+    case "list":
+      return read.load.kind === "failed" && before.kind === "ok" ? before : read.load;
+    case "analyses":
+      return withAnalyses(before, read.fresh);
+    case "reread_all":
+      return before;
+  }
 }
 
 /** R185: the runs of those workspaces replaced; their sessions, and every other workspace, stay as they are. */

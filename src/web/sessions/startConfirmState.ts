@@ -1,7 +1,7 @@
 // R195-R198: the start confirm as a state machine (business-logic-model §3.2), outside React so that it is tested without
 // a DOM. Decision 1: no path starts an analysis without the estimate shown first.
 import type { AnalysisEstimate, AnalysisEstimateResponse, StartAnalysisRequest, StartAnalysisResponse } from "../../shared/api";
-import type { HttpResult } from "../api";
+import { isNoSession, type HttpResult } from "../api";
 import { isComposingKey, type ComposingKey } from "../keys";
 import type { Blocker } from "./model";
 
@@ -25,21 +25,24 @@ export type StartConfirmState =
   | { kind: "sending"; view: EstimateView }
   | { kind: "send_failed"; view: EstimateView; error: "server_stopping" | "other" }
   /** 202: the screen goes to the progress of the run. */
-  | { kind: "started"; runId: string; view: EstimateView };
+  | { kind: "started"; runId: string; view: EstimateView }
+  /** R176: 401, the screen's session is gone; only the open command opens it again. */
+  | { kind: "no_session" };
 
 export type StartOutcome =
   | { kind: "started"; runId: string }
   | { kind: "running"; activeRunId: string | null }
   | { kind: "confirm"; estimate: AnalysisEstimate }
   | { kind: "not_found"; error: NotFound }
-  | { kind: "failed"; error: "server_stopping" | "other" };
+  | { kind: "failed"; error: "server_stopping" | "other" }
+  | { kind: "no_session" };
 
 export type StartConfirmAction =
   | { type: "open"; blocker: Blocker | null }
   /** R196: what blocks a start, judged again after the screen read the status or the analyses. */
   | { type: "judge"; blocker: Blocker | null }
   | { type: "estimate_loaded"; view: EstimateView }
-  | { type: "estimate_failed"; error: NotFound | "other" }
+  | { type: "estimate_failed"; error: NotFound | "other" | "no_session" }
   /** A settings event: the model of the estimate may have changed. */
   | { type: "refresh" }
   | { type: "retry_estimate" }
@@ -64,6 +67,7 @@ export function startConfirmReducer(state: StartConfirmState, action: StartConfi
       if (state.kind === "loading" || (state.kind === "ready" && state.refreshing)) return { kind: "ready", view: action.view, refreshing: false };
       return state;
     case "estimate_failed":
+      if (action.error === "no_session") return state.kind === "loading" || (state.kind === "ready" && state.refreshing) ? { kind: "no_session" } : state;
       if (state.kind === "loading") return action.error === "other" ? { kind: "estimate_failed" } : { kind: "not_found", error: action.error };
       // A failed refresh keeps the estimate that is shown; a missing session or workspace is said.
       if (state.kind === "ready" && state.refreshing) return action.error === "other" ? { ...state, refreshing: false } : { kind: "not_found", error: action.error };
@@ -98,14 +102,86 @@ function afterSend(view: EstimateView, outcome: StartOutcome): StartConfirmState
       return { kind: "not_found", error: outcome.error };
     case "failed":
       return { kind: "send_failed", view, error: outcome.error };
+    case "no_session":
+      return { kind: "no_session" };
   }
 }
 
-/** R195, R228: where the focus goes after a step: the title when it opens, the button that opened it when it closes. */
-export function focusAfter(before: StartConfirmState, after: StartConfirmState): "title" | "trigger" | null {
-  if (before.kind === "closed" && after.kind !== "closed") return "title";
-  if (before.kind !== "closed" && after.kind === "closed" && after.returnFocus) return "trigger";
-  return null;
+/**
+ * The controls a state draws, as StartConfirmView lays them out: two states with the same key keep the same buttons in
+ * the same places (the start button stays one control from ready through sending to a failed send).
+ */
+function controlsOf(state: StartConfirmState): string {
+  switch (state.kind) {
+    case "blocked":
+      return state.blocker.runId === null ? "blocked" : "blocked-link";
+    case "ready":
+    case "sending":
+    case "send_failed":
+    case "started":
+      return "estimate";
+    default:
+      return state.kind;
+  }
+}
+
+/**
+ * R195, R228 (WCAG 2.4.3): where the focus goes after a step. The title when it opens; the button that opened it when it
+ * closes; and the title again when a step took away the control that had the focus (`focusLost`: the focus fell to the
+ * page), so that it never falls out of the confirm.
+ */
+export function focusAfter(before: StartConfirmState, after: StartConfirmState, focusLost: boolean): "title" | "trigger" | null {
+  if (after.kind === "closed") return before.kind !== "closed" && after.returnFocus ? "trigger" : null;
+  if (before.kind === "closed") return "title";
+  return focusLost && controlsOf(before) !== controlsOf(after) ? "title" : null;
+}
+
+/**
+ * R198: what the answer of a start does besides its step. A 202 goes to the progress of the run even when the confirm is
+ * gone meanwhile; any other answer to a confirm that is gone closes its place in the list (nobody would see it).
+ */
+export function afterAnswer(action: StartConfirmAction, mounted: boolean): { navigate: string | null; close: boolean } {
+  const navigate = action.type === "sent" && action.outcome.kind === "started" ? `#/analyses/${action.outcome.runId}` : null;
+  return { navigate, close: !mounted && navigate === null };
+}
+
+/** R195, R198: the one open confirm of the list: whose row, whether it sends, and whether it is still to take the focus. */
+export interface ConfirmSlot {
+  key: string | null;
+  sending: boolean;
+  /** Opened by its button and not focused yet; a confirm that mounts again later (its row came back) leaves the focus. */
+  takeFocus: boolean;
+}
+
+export const NO_CONFIRM: ConfirmSlot = { key: null, sending: false, takeFocus: false };
+
+export type ConfirmSlotAction =
+  /** The 「분석」 or 「다시 분석」 button of a row, or the confirm closing itself. */
+  | { type: "toggle"; key: string; open: boolean }
+  /** The confirm took the focus. */
+  | { type: "opened"; key: string }
+  /** The confirm started or stopped sending. */
+  | { type: "busy"; key: string; busy: boolean }
+  /** The filters changed (R187). */
+  | { type: "filter" };
+
+/**
+ * R195, R198: one confirm at a time. While it sends, nothing takes it away: not its own button, not another row's, not a
+ * change of the filters (its answer still has to reach it, and a 202 still goes to the progress).
+ */
+export function confirmSlotReducer(slot: ConfirmSlot, action: ConfirmSlotAction): ConfirmSlot {
+  switch (action.type) {
+    case "toggle":
+      if (slot.sending) return slot;
+      if (action.open) return { key: action.key, sending: false, takeFocus: true };
+      return slot.key === action.key ? NO_CONFIRM : slot;
+    case "opened":
+      return slot.key === action.key && slot.takeFocus ? { ...slot, takeFocus: false } : slot;
+    case "busy":
+      return slot.key === action.key && slot.sending !== action.busy ? { ...slot, sending: action.busy } : slot;
+    case "filter":
+      return slot.sending ? (slot.takeFocus ? { ...slot, takeFocus: false } : slot) : slot.key === null ? slot : NO_CONFIRM;
+  }
 }
 
 /** R197: the estimate is to be read (on opening, after a block, on 「예상 다시 계산」, on a settings event). */
@@ -130,6 +206,7 @@ const notFoundOf = (res: HttpResult<unknown>): NotFound | null => {
 /** R197: the answer of GET …/estimate as a step of the confirm. */
 export function estimateActionOf(res: HttpResult<AnalysisEstimateResponse>): StartConfirmAction {
   if (res.ok) return { type: "estimate_loaded", view: { estimate: res.value.estimate, model: res.value.model } };
+  if (isNoSession(res)) return { type: "estimate_failed", error: "no_session" };
   return { type: "estimate_failed", error: notFoundOf(res) ?? "other" };
 }
 
@@ -137,6 +214,7 @@ export function estimateActionOf(res: HttpResult<AnalysisEstimateResponse>): Sta
 export function sentActionOf(res: HttpResult<StartAnalysisResponse>): StartConfirmAction {
   const outcome = ((): StartOutcome => {
     if (res.ok) return typeof res.value.analysis?.id === "string" ? { kind: "started", runId: res.value.analysis.id } : { kind: "failed", error: "other" };
+    if (isNoSession(res)) return { kind: "no_session" };
     const error = errorOf(res);
     if (res.status === 409 && error === "analysis_running") {
       const id = res.body?.activeRunId;
