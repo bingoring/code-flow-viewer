@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { AnalysisRunSummary, FlowListItem } from "../../src/shared/api";
 import type { JsonOutcome } from "../../src/web/api";
 import { applyScope, readActiveRun, readScope, readSessionFlows, readSessionList, withAnalyses, type ListLoad } from "../../src/web/sessions/data";
+import { SESSION_AROUND } from "../../src/web/sessions/model";
 import { SessionFlowsView } from "../../src/web/sessions/SessionFlows";
 import { SessionListView, type SessionListViewProps } from "../../src/web/sessions/SessionListScreen";
 import { textOf } from "../helpers/html";
@@ -87,8 +88,8 @@ describe("R187, R173: the head of the session list", () => {
 describe("R190: the sessions by day", () => {
   const html = draw(ALL_STATES);
 
-  it("R190: a section and an h2 for each day, with the count of the day, and an h3 for each session", () => {
-    const heads = [...html.matchAll(/<section class="day" aria-labelledby="([^"]+)"><h2 class="day-head" id="\1">([^<]*)<span class="day-count">([^<]*)<\/span><\/h2><ol class="sessions">/g)].map((m) => [m[2], m[3]]);
+  it("R190, R228: a section and an h2 for each day, with the count of the day, and an h3 for each session; both can take the focus", () => {
+    const heads = [...html.matchAll(/<section class="day" aria-labelledby="([^"]+)"><h2 class="day-head" id="\1" tabindex="-1">([^<]*)<span class="day-count">([^<]*)<\/span><\/h2><ol class="sessions">/g)].map((m) => [m[2], m[3]]);
     expect(heads).toEqual([
       ["12월 17일 목요일 ", "세션 2개"],
       ["12월 17일 목요일 ".replace("17일 목", "16일 수"), "세션 2개"],
@@ -269,6 +270,18 @@ describe("R193, R195: what a row opens", () => {
     const row = rowOf(html, "분석 전");
     expect(row).toContain(`<button class="secondary small" type="button" aria-expanded="true" aria-describedby="session-1-${uuid(3)}">분석</button>`);
     expect(row).toMatch(/<div class="s-extra is-confirm"><section class="confirm" aria-labelledby="[^"]+"><h4 id="[^"]+" tabindex="-1">「분석 전」 분석을 시작할까요\?<\/h4><p>예상을 계산하는 중입니다\.<\/p>/);
+  });
+
+  it("R228: the keeper's containers are the ones the list draws, each with a heading inside that can take the focus", () => {
+    const html = draw(ok([{ sessions: [session(3, { title: "분석 전" })] }]), { openConfirm: `1:${uuid(3)}` });
+    expect(SESSION_AROUND).toEqual([
+      [".confirm", "h4"],
+      [".session", "h3"],
+      [".day", "h2"],
+    ]);
+    expect(html).toMatch(/<section class="confirm" aria-labelledby="[^"]+"><h4 id="[^"]+" tabindex="-1">/);
+    expect(html).toMatch(/<li class="session"><time [^>]*>[^<]*<\/time><span [^>]*><\/span><div class="s-main"><h3 id="[^"]+" tabindex="-1">/);
+    expect(html).toMatch(/<section class="day" aria-labelledby="[^"]+"><h2 class="day-head" id="[^"]+" tabindex="-1">/);
   });
 
   it("R196: a run in progress in the list or in the status opens the confirm blocked by it", () => {

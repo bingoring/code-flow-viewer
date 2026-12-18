@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { AnalysisRunStatus, WorkspaceListItem } from "../../src/shared/api";
+import { anchorsAround, fallbackOf, type FocusNode } from "../../src/web/focusKeeper";
 import { PHASE_SHORT, RUNNING_STATUSES } from "../../src/web/progress/model";
 import {
   afterStatusRead,
@@ -17,12 +18,14 @@ import {
   readProblemText,
   rowStateOf,
   runningRun,
+  SESSION_AROUND,
   startFolderLabel,
   statusLinesOf,
   workspaceOptionsOf,
   type RowState,
   type SessionItem,
 } from "../../src/web/sessions/model";
+import { fakeTree } from "./focusTree";
 import { item, NOTES, run, session, SHOP, uuid } from "./sessionFixtures";
 
 const SEOUL = { timeZone: "Asia/Seoul" };
@@ -327,5 +330,60 @@ describe("R194, R196: the run in progress", () => {
     expect(blockerOf(quiet, { runId: uuid(9, "a0a0"), workspaceId: 1, sessionId: uuid(1) })).toEqual({ runId: uuid(9, "a0a0"), title: "README 오타" });
     // A session the list does not have yet: the run is known, its title is not.
     expect(blockerOf(quiet, { runId: uuid(9, "a0a0"), workspaceId: 1, sessionId: uuid(7) })).toEqual({ runId: uuid(9, "a0a0"), title: null });
+  });
+});
+
+describe("R228: where the focus goes on the session list when its control is taken away", () => {
+  // The list drawn as nested containers: a day, a row in it, the row's start confirm.
+  const { node } = fakeTree();
+  node(".day#17", []);
+  const h2 = node(".day#17 h2", [".day#17"]);
+  node(".session#3", [".day#17"]);
+  const h3 = node(".session#3 h3", [".session#3", ".day#17"]);
+  node(".confirm#3", [".session#3", ".day#17"]);
+  const h4 = node(".confirm#3 h4", [".confirm#3", ".session#3", ".day#17"]);
+  const h1 = node("h1", []);
+
+  const controls = {
+    flowsRetry: node("flows-retry", [".session#3", ".day#17"]),
+    progressLink: node("progress-link", [".session#3", ".day#17"]),
+    analyze: node("analyze", [".session#3", ".day#17"]),
+    confirmCancel: node("confirm-cancel", [".confirm#3", ".session#3", ".day#17"]),
+    bandLink: node("band-link", []),
+    listReread: node("list-reread", []),
+  };
+
+  it("R228: a control is surrounded by the headings of its confirm, its row and its day, innermost first", () => {
+    expect(anchorsAround(controls.confirmCancel, SESSION_AROUND)).toEqual([h4, h3, h2]);
+    expect(anchorsAround(controls.flowsRetry, SESSION_AROUND)).toEqual([h3, h2]);
+    expect(anchorsAround(controls.bandLink, SESSION_AROUND)).toEqual([]);
+    expect(anchorsAround(h4, SESSION_AROUND)).toEqual([h4, h3, h2]);
+  });
+
+  it("R228: every way a control of the list goes gives the focus to the nearest heading still drawn, and the h1 when none is", () => {
+    const table: [string, FocusNode, (typeof h1)[], FocusNode][] = [
+      // A row control goes and its row stays: 「흐름 목록 다시 읽기」 as it is pressed (the flows read anew), 「진행 보기」
+      // when the run ends, 「분석」 when a run starts in another tab.
+      ["flows retry goes", controls.flowsRetry, [], h3],
+      ["row progress goes", controls.progressLink, [], h3],
+      ["analyze goes", controls.analyze, [], h3],
+      // A control in an open confirm goes (the confirm changes).
+      ["confirm changes", controls.confirmCancel, [], h4],
+      // The confirm closes under a row that runs now: no button to give the focus back to.
+      ["confirm goes", controls.confirmCancel, [h4], h3],
+      // A control in the day whose row went (deleted in another tab, or read again without it).
+      ["row goes", controls.analyze, [h3], h2],
+      ["row goes", controls.confirmCancel, [h4, h3], h2],
+      // The day goes with its last row, and a control outside every container: the band's 「진행 보기」 when the run
+      // ends, 「세션 다시 읽기」 and 「{이름} 세션 다시 읽기」 when the read succeeds.
+      ["day goes", controls.analyze, [h3, h2], h1],
+      ["band goes", controls.bandLink, [], h1],
+      ["reread goes", controls.listReread, [], h1],
+    ];
+    for (const [what, control, gone, to] of table) {
+      for (const g of [h2, h3, h4]) g.connected = !gone.includes(g);
+      expect([what, fallbackOf(anchorsAround(control, SESSION_AROUND), h1)]).toEqual([what, to]);
+    }
+    for (const g of [h2, h3, h4]) g.connected = true;
   });
 });
