@@ -3,6 +3,7 @@ import { AppHeader } from "./AppHeader";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { FlowScreen } from "./flow/FlowScreen";
 import { HomePage } from "./HomePage";
+import { ProgressScreen } from "./progress/ProgressScreen";
 import { documentTitleOf, parseRoute, routeKey, type Route } from "./route";
 import { SessionListScreen } from "./sessions/SessionListScreen";
 
@@ -33,21 +34,11 @@ export function App() {
         {route.page === "sessions" && <SessionListScreen />}
         {/* Until its screen comes (2-6 task 11), the settings show the 2-1 page. */}
         {route.page === "settings" && <HomePage />}
-        {route.page === "analysis" && <AnalysisPlaceholder />}
+        {route.page === "analysis" && <ProgressScreen runId={route.runId} />}
         {route.page === "flow" && <FlowScreen flowId={route.flowId} />}
         {route.page === "unknown" && <UnknownPage />}
       </ErrorBoundary>
     </>
-  );
-}
-
-/** The place of the progress screen until it comes (2-6 task 10). */
-function AnalysisPlaceholder() {
-  return (
-    <main className="screen screen-mid">
-      <a className="crumb" href="#/">세션 목록</a>
-      <h1 tabIndex={-1}>분석</h1>
-    </main>
   );
 }
 
