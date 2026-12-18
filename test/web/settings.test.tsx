@@ -362,7 +362,7 @@ const screen = (over: Partial<SettingsViewProps> = {}) =>
       state={LOADED}
       note={null}
       timeZone={TZ}
-      on={{ request: noop, retry: noop, registered: noop, deleted: noop, noSession: noop }}
+      on={{ request: noop, retry: noop, cleared: noop, registered: noop, deleted: noop, noSession: noop }}
       {...over}
     />,
   );

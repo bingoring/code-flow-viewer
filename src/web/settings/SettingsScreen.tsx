@@ -104,6 +104,7 @@ export function SettingsScreen() {
       setState((s) => retryPart(s, of));
       queue.request(retryScope(of));
     },
+    cleared: () => setNote(null),
     registered: (r) => {
       if (!alive.current) return;
       setNote({ text: r.text, memo: r.memo });
@@ -139,6 +140,8 @@ export interface SettingsViewProps {
   on: {
     request(scope: SettingsScope): void;
     retry(of: RetryOf): void;
+    /** A registration was sent for: the section's last note is over. */
+    cleared(): void;
     registered(r: Registered): void;
     deleted(ws: { id: number; name: string }): void;
     noSession(): void;
@@ -167,7 +170,7 @@ export function SettingsView({ state, note, timeZone, refs, onFocus, on }: Setti
               <p>작업 폴더 안의 git 레포를 찾아 세션과 묶습니다. 레포와 세션 기록 파일은 바꾸지 않습니다.</p>
             </div>
             <div className="set-body">
-              <RegisterForm workspaces={workspaces ?? []} formRef={refs?.form} on={{ registered: on.registered, noSession: on.noSession }} />
+              <RegisterForm workspaces={workspaces ?? []} formRef={refs?.form} on={{ started: on.cleared, registered: on.registered, noSession: on.noSession }} />
               <div role="status">
                 {note !== null && (
                   <>

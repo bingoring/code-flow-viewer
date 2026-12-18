@@ -127,4 +127,11 @@ describe("R185, R215, R221: a read that fails keeps what is shown and says so", 
     expect(applySettingsRead(LOADED, { model: { kind: "no_session" }, repos: new Map() }).noSession).toBe(true);
     expect(applySettingsRead(LOADED, { repos: new Map([[1, { kind: "no_session" }]]) }).noSession).toBe(true);
   });
+
+  it("R176, R185: a read answered without a 401 ends the lost session (the open command was run again); one that failed does not", () => {
+    const lost = { ...LOADED, noSession: true };
+    expect(applySettingsRead(lost, { workspaces: ok({ workspaces: [SHOP] }), repos: new Map() }).noSession).toBe(false);
+    expect(applySettingsRead(lost, { workspaces: ERROR, repos: new Map() }).noSession).toBe(true);
+    expect(applySettingsRead(lost, { status: ok(STATUS), model: { kind: "no_session" }, repos: new Map() }).noSession).toBe(true);
+  });
 });
