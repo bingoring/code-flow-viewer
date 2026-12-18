@@ -14,7 +14,7 @@ import { insertAnalysisRun } from "../../../src/server/store/analysisStore";
 import { saveVerifiedRun } from "../../../src/server/store/mapStore";
 import { deleteWorkspace, getWorkspace, insertWorkspace, listOutsideCopies, upsertOutsideCopies } from "../../../src/server/store/workspaceStore";
 import { RegistryStoppedError, ScanTimeoutError, WorkspaceRegistry } from "../../../src/server/workspaces/registry";
-import { scanWorkspace, type ScanOutcome } from "../../../src/server/repos/scan";
+import { chooseDefaultCopy, scanWorkspace, type ScanOutcome } from "../../../src/server/repos/scan";
 import type { VerifiedNode, VerifiedRun } from "../../../src/server/verify/types";
 
 const s = scratch();
@@ -646,6 +646,35 @@ describe("WorkspaceRegistry.setDefaultCopy", () => {
     expect(x.reg.repos(x.id)).toEqual(before);
   });
 
+  it("R212: null stores exactly the copy R55 picks, also when that copy is not first in storage order", async () => {
+    const key = "example.com/acme/api";
+    let copies: { path: string; kind: "checkout" | "worktree"; branch: string | null }[] = [];
+    const { reg, base } = setup({
+      scan: () =>
+        Promise.resolve({
+          result: { repos: [{ key, displayName: "api", defaultCopyPath: copies[0]!.path, defaultCopyBy: "auto" as const, copies }], skipped: [], truncated: false },
+          timedOut: false,
+        }),
+    });
+    const root = dir(base, "ws");
+    // Stored checkout first, then by path. R55 keeps the copies inside the root and prefers the folder named like the
+    // repo over a shorter one, so it picks the last copy inside the root, not the first or the shortest.
+    copies = [
+      { path: join(root, "c"), kind: "checkout", branch: "main" },
+      { path: "/o/api", kind: "worktree", branch: "f0" },
+      { path: join(root, "work", "api"), kind: "worktree", branch: "f1" },
+      { path: join(root, "work", "b"), kind: "worktree", branch: "f2" },
+    ];
+    const id = okOf(await reg.register(root)).workspace.id;
+    const stored = reg.repos(id)![0]!;
+    expect(stored.copies.map((c) => c.path)).toEqual([join(root, "c"), "/o/api", join(root, "work", "api"), join(root, "work", "b")]);
+    const pick = chooseDefaultCopy(key, stored.copies, { root }).path;
+    expect(pick).toBe(join(root, "work", "api"));
+    expect(reg.setDefaultCopy(id, key, join(root, "work", "b"), idle)).toMatchObject({ ok: true });
+    expect(reg.setDefaultCopy(id, key, null, idle)).toMatchObject({ ok: true });
+    expect(reg.repos(id)![0]).toMatchObject({ defaultCopyPath: pick, defaultCopyBy: "auto" });
+  });
+
   it("R212: refused with 409 while the runner uses the workspace or a scan runs", async () => {
     const x = await shopWithOutsideWorktree();
     const key = x.api().key;
@@ -687,6 +716,50 @@ describe("WorkspaceRegistry R223: repo keys of outside copies", () => {
     db.prepare("UPDATE outside_copies SET repo_key = NULL").run();
     await reg.refreshOutsideCopies(id);
     expect(keys()).toEqual({ [apiWt]: apiKey, [webWt]: webKey, [late]: apiKey, [later]: webKey });
+  });
+});
+
+describe("WorkspaceRegistry R223: a stored key is replaced only after the R53 check", () => {
+  it("R223: when two repos list the same outside folder, the refresh keeps the key of the repo the folder belongs to", async () => {
+    // A deleted worktree's folder reused by another repo is still listed by the old repo (R53). Repo alpha sorts
+    // first and lists the folder, but its common git dir is beta's.
+    const out = s.realDir("cfv-reg-out-");
+    const shared = dir(out, "shared");
+    const [alpha, beta] = ["example.com/acme/alpha", "example.com/acme/beta"];
+    const checks: string[] = [];
+    let clock = 0;
+    const fakeGit = async (cwd: string, args: string[]) => {
+      if (args[0] === "worktree") return { ok: true as const, stdout: `worktree ${cwd}\nHEAD 1111\nbranch refs/heads/main\n\nworktree ${shared}\nHEAD 2222\nbranch refs/heads/f\n` };
+      if (!args.includes("--show-toplevel")) return { ok: true as const, stdout: cwd.endsWith("alpha") ? "/common/alpha\n" : "/common/beta\n" };
+      checks.push(cwd);
+      return { ok: true as const, stdout: `${cwd}\n/common/beta\n` };
+    };
+    const repo = (root: string, key: string, name: string) => ({
+      key,
+      displayName: name,
+      defaultCopyPath: join(root, name),
+      defaultCopyBy: "auto" as const,
+      copies: [{ path: join(root, name), kind: "checkout" as const, branch: "main" }, ...(name === "beta" ? [{ path: shared, kind: "worktree" as const, branch: "f" }] : [])],
+    });
+    const { reg, base } = setup({
+      git: fakeGit,
+      now: () => new Date(clock),
+      scan: (root) => Promise.resolve({ result: { repos: [repo(root, alpha, "alpha"), repo(root, beta, "beta")], skipped: [], truncated: false }, timedOut: false }),
+    });
+    const id = okOf(await reg.register(dir(base, "ws"))).workspace.id;
+    const keyOf = () => listOutsideCopies(db).find((c) => c.path === shared)?.repoKey;
+    expect(keyOf()).toBe(beta); // the scan stores the checked key
+
+    await reg.refreshOutsideCopies(id);
+    expect(keyOf()).toBe(beta);
+    expect(checks).toEqual([shared]); // alpha's claim was checked; beta's stored key needed no git call
+
+    db.prepare("UPDATE outside_copies SET repo_key = NULL").run(); // a row stored before migration 6
+    checks.length = 0;
+    clock = 10_000;
+    await reg.refreshOutsideCopies(id);
+    expect(keyOf()).toBe(beta);
+    expect(checks).toEqual([shared, shared]);
   });
 });
 
@@ -737,7 +810,8 @@ describe("WorkspaceRegistry.shutdown", () => {
     expect(reg.repos(id2)).toEqual([]);
     expect(getWorkspace(db, id2)!.scannedAt).toBeNull();
     expect(reg.list().map((w) => w.root)).toEqual([root1, root2]);
-    expect(events).toEqual([wsEvent(id1)]);
+    // R181: the cut registration's row stays committed, so it sends its one event; the cut scan sends none.
+    expect(events).toEqual([wsEvent(id1), wsEvent(id2)]);
   });
 
   it("R225: the shutdown promise settles only after the in-flight scan and refresh end, and what ends after shutdown is not saved", async () => {
@@ -889,14 +963,18 @@ describe("WorkspaceRegistry R181: workspace events", () => {
     expect(events).toEqual([wsEvent(id)]);
     expect(reg.setDefaultCopy(id, key, join(root, "api"), idle).ok).toBe(true);
     expect(events).toEqual([wsEvent(id), wsEvent(id)]);
-    expect(reg.remove(id, 0, idle).ok).toBe(true);
+    expect(reg.setDefaultCopy(id, key, null, idle).ok).toBe(true);
     expect(events).toEqual([wsEvent(id), wsEvent(id), wsEvent(id)]);
+    expect(reg.remove(id, 0, idle).ok).toBe(true);
+    expect(events).toEqual([wsEvent(id), wsEvent(id), wsEvent(id), wsEvent(id)]);
   });
 
-  it("R181: a registration whose first scan fails answers 500 and sends no event", async () => {
+  it("R181: a registration whose first scan fails after the commit answers 500 and sends one event, since its row stays", async () => {
     const events: ServerEvent[] = [];
     const { reg, base } = setup({ scan: () => Promise.reject(Object.assign(new Error("scan broke"), { code: "EIO" })), notify: (e) => events.push(e) });
-    expect(await reg.register(dir(base, "ws"))).toEqual({ ok: false, status: 500, error: "internal_error" });
-    expect(events).toEqual([]);
+    const root = dir(base, "ws");
+    expect(await reg.register(root)).toEqual({ ok: false, status: 500, error: "internal_error" });
+    const id = reg.list().find((w) => w.root === root)!.id;
+    expect(events).toEqual([wsEvent(id)]);
   });
 });

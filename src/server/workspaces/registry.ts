@@ -151,17 +151,21 @@ export class WorkspaceRegistry {
       return { ok: false, status: 500, error: "internal_error" };
     }
 
+    // R181: one event for a registration whose row stays committed, also when its first scan fails or is cut by
+    // shutdown; sent once that scan ends (it sends none itself). The row is this registration's while id and
+    // registered_at match (R211).
+    const committed = (): boolean => getWorkspace(this.db, id)?.registeredAt === at;
     let scan: ScanResult | null;
     try {
       scan = await this.startScan(getWorkspace(this.db, id)!, true);
     } catch (err) {
+      if (committed()) this.emit(id);
       if (err instanceof RegistryStoppedError) throw err;
       this.log(`workspace scan failed ${codeOf(err)}`);
       return { ok: false, status: 500, error: "internal_error" };
     }
     const ws = getWorkspace(this.db, id);
-    if (!ws || !scan) return { ok: false, status: 500, error: "internal_error" };
-    // R181: one event per successful registration, sent once its first scan is stored (that scan sends none itself).
+    if (!ws || !scan || !committed()) return { ok: false, status: 500, error: "internal_error" };
     this.emit(id);
     return { ok: true, workspace: ws, scan };
   }
@@ -381,7 +385,8 @@ export class WorkspaceRegistry {
       if (!r.ok && r.reason === "aborted") throw new RegistryStoppedError();
       return r;
     };
-    const known = new Set(listOutsideCopies(this.db).filter((c) => c.workspaceId === id).map((c) => c.path));
+    // path -> stored repo key (null: stored before migration 6)
+    const known = new Map(listOutsideCopies(this.db).filter((c) => c.workspaceId === id).map((c) => [c.path, c.repoKey] as const));
     const found = new Map<string, string>(); // path -> repo key
     repos: for (const repo of listRepos(this.db, id)) {
       const r = await git(repo.defaultCopyPath, ["worktree", "list", "--porcelain"]);
@@ -397,7 +402,10 @@ export class WorkspaceRegistry {
         }
         if (isInsideOrEqual(real, ws.root)) continue;
         if (found.has(real)) continue;
-        if (known.has(real)) {
+        // R223: a stored copy with this repo's key needs no git call. A new one, or a stored one without a key or
+        // with another repo's, takes this repo's key only after the R53 check: a deleted worktree's folder reused
+        // by another repo is still listed by the old repo.
+        if (known.get(real) === repo.key) {
           found.set(real, repo.key);
           continue;
         }
