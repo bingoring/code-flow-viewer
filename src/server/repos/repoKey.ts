@@ -1,6 +1,6 @@
 import { promises as fs } from "node:fs";
 import { dirname } from "node:path";
-import { runGit } from "../git/git";
+import { GIT_TIMEOUT_MS, runGit } from "../git/git";
 import { realPathOrSelf, realPathWithMissingTail } from "../paths";
 
 const REMOTE_SCHEMES = new Set(["http", "https", "ssh", "git", "git+ssh"]);
@@ -42,7 +42,7 @@ export type RepoKeyOptions = {
 
 function callTimeout(opts: RepoKeyOptions): number | undefined {
   if (!opts.remainingMs) return opts.timeoutMs;
-  return Math.max(1, Math.min(opts.timeoutMs ?? 10000, opts.remainingMs()));
+  return Math.max(1, Math.min(opts.timeoutMs ?? GIT_TIMEOUT_MS, opts.remainingMs()));
 }
 
 export async function repoKeyAt(topLevel: string, env: NodeJS.ProcessEnv, opts: RepoKeyOptions = {}): Promise<RepoKeyResult> {
