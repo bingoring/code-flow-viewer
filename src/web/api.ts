@@ -38,3 +38,42 @@ export async function getJson<T>(path: string, signal?: AbortSignal): Promise<Js
     return { kind: "error" };
   }
 }
+
+/** An answer of this server with its status and error body kept: a 404 or 409 says which one it is (R197, R198). */
+export type HttpResult<T> =
+  | { ok: true; status: number; value: T }
+  /** `status` is null when no answer came; `body` is the JSON object of the answer, if it had one. */
+  | { ok: false; status: number | null; body: Record<string, unknown> | null };
+
+/**
+ * A JSON request to this server (R133: same origin, cookie, no other host). A POST sends `body` as JSON. A success
+ * without a JSON body, a network failure and an aborted request are failures.
+ */
+export async function requestJson<T>(
+  path: string,
+  init: { method?: "GET" | "POST"; body?: unknown; signal?: AbortSignal } = {},
+  fetchFn: (url: string, init: RequestInit) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }> = (url, i) => fetch(url, i),
+): Promise<HttpResult<T>> {
+  const withBody = init.body !== undefined;
+  let res: Awaited<ReturnType<typeof fetchFn>>;
+  try {
+    res = await fetchFn(path, {
+      method: init.method ?? "GET",
+      credentials: "same-origin",
+      headers: withBody ? { "content-type": "application/json" } : undefined,
+      body: withBody ? JSON.stringify(init.body) : undefined,
+      signal: init.signal,
+    });
+  } catch {
+    return { ok: false, status: null, body: null };
+  }
+  let parsed: unknown = null;
+  try {
+    parsed = await res.json();
+  } catch {
+    parsed = null;
+  }
+  const body = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+  if (res.ok && body !== null) return { ok: true, status: res.status, value: body as T };
+  return { ok: false, status: res.status, body };
+}
