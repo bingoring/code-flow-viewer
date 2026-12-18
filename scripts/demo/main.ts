@@ -7,7 +7,7 @@ import { setTimeout } from "node:timers/promises";
 import { runBig } from "../../test/helpers/bigFlow";
 import { exampleGit } from "../../test/helpers/exampleRepos";
 import { blockOf, claimedNode, lineOf, runShop, type AnalysisRun, type ShopParts } from "../../test/helpers/shopRun";
-import { startSessionsDemo } from "./sessions";
+import { sessionsReadyLines, startSessionsDemo } from "./sessions";
 
 /** The demos that open the flow of one finished analysis. */
 const FLOW_DEMOS = ["normal", "gaps", "fallback", "big"] as const;
@@ -138,6 +138,8 @@ interface Shown {
   home: string;
   server: { done: Promise<void> };
   headline: string;
+  /** More lines after the address. */
+  notes: string[];
   /** Works once, for 10 minutes: it goes to the terminal only. */
   openUrl(): Promise<string>;
   stop(): Promise<void>;
@@ -146,12 +148,11 @@ interface Shown {
 async function show(name: (typeof DEMOS)[number], opts: StartOptions): Promise<Shown> {
   if (name === "sessions") {
     const scene = await startSessionsDemo(opts);
-    const minutes = Math.round(scene.runningMs / 60_000);
-    const headline = `작업 폴더 ${scene.workspaceCount}개, 세션 ${scene.sessionCount}개와 읽지 못하는 세션 파일 1개. 진행 중인 분석은 약 ${minutes}분 뒤에 끝납니다.`;
-    return { ...scene, headline };
+    const [headline, ...notes] = sessionsReadyLines(scene);
+    return { ...scene, headline: headline!, notes };
   }
   const run = await startDemo(name, opts);
-  return { home: run.home, server: run.server, headline: run.graph.flow.title, openUrl: () => run.openUrl(run.flowId), stop: run.stop };
+  return { home: run.home, server: run.server, headline: run.graph.flow.title, notes: [], openUrl: () => run.openUrl(run.flowId), stop: run.stop };
 }
 
 /** Stops a demo and removes its folder. A failure is told with the folder that may be left, and gives false. */
@@ -194,6 +195,7 @@ export async function main(argv: string[], webDir: string): Promise<number> {
       if (!interrupted) {
         console.log(`데모 ${name}: ${run.headline}`);
         console.log(`화면 주소(한 번만, 10분 안에 열 수 있음): ${await run.openUrl()}`);
+        for (const note of run.notes) console.log(note);
         console.log("멈추려면 Ctrl+C를 누르세요.");
         await Promise.race([signal, run.server.done]);
       }

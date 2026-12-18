@@ -172,6 +172,18 @@ async function endsAs(api: SignedInServer, runId: string, want: AnalysisRunDetai
   return run;
 }
 
+/**
+ * What the terminal says of a ready scene: what it holds, and (R99: one run at a time) that a start from the screen
+ * waits for the running analysis.
+ */
+export function sessionsReadyLines(scene: Pick<SessionsDemo, "workspaceCount" | "sessionCount" | "runningMs">): string[] {
+  const minutes = Math.round(scene.runningMs / 60_000);
+  return [
+    `작업 폴더 ${scene.workspaceCount}개, 세션 ${scene.sessionCount}개와 읽지 못하는 세션 파일 1개. 진행 중인 분석은 약 ${minutes}분 뒤에 끝납니다.`,
+    "분석은 한 번에 하나만 합니다. 시작 확인을 보려면 먼저 진행 중인 분석을 진행 화면에서 취소하세요.",
+  ];
+}
+
 /** Builds the scene in a new temporary home and starts its server. A failure, or an abort, leaves nothing behind. */
 export async function startSessionsDemo(opts: SessionsDemoOptions = {}): Promise<SessionsDemo> {
   const { signal } = opts;
