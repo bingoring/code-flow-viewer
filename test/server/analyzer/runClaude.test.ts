@@ -8,17 +8,26 @@ import { buildClaudeArgs, runClaude, withTail, type AnalyzerCall } from "../../.
 
 const SCHEMA = { type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] };
 let t: TestHome;
+// Every home a test made, not only the last one in `t`: some tests make one per call.
+const homes: TestHome[] = [];
+const home = (): TestHome => {
+  const h = makeTestHome();
+  homes.push(h);
+  return h;
+};
 afterEach(async () => {
-  const last = t ? readFakeClaudeLast(t) : null;
-  if (last) await killAll({ pids: [last.pid, ...(last.childPid ? [last.childPid] : [])] });
-  t?.cleanup();
+  for (const h of homes.splice(0)) {
+    const last = readFakeClaudeLast(h);
+    if (last) await killAll({ pids: [last.pid, ...(last.childPid ? [last.childPid] : [])] });
+    h.cleanup();
+  }
 });
 const call = (over: Partial<AnalyzerCall> = {}): AnalyzerCall => ({ prompt: "hello", jsonSchema: SCHEMA, cwd: t.home, timeoutMs: 10_000, ...over });
 const fakeGone = () => { const l = readFakeClaudeLast(t); return l !== null && !isAlive(l.pid); };
 
 describe("runClaude", () => {
   it("builds the fixed argument list (R26)", () => {
-    t = makeTestHome();
+    t = home();
     expect(buildClaudeArgs(call({ addDirs: ["/a", "/b"], model: "m", maxTurns: 3 }))).toEqual([
       "-p", "--restricted", "--safe-mode", "--strict-mcp-config", "--tools", "Read,Grep,Glob",
       "--no-session-persistence", "--output-format", "stream-json", "--verbose",
@@ -27,7 +36,7 @@ describe("runClaude", () => {
   });
 
   it("returns structured output, counts tools, filters env, tolerates stderr (R4, R29, R30)", async () => {
-    t = makeTestHome(); const fake = installFakeClaude(t); const spawned: number[] = [];
+    t = home(); const fake = installFakeClaude(t); const spawned: number[] = [];
     const out = await runClaude(call({ onSpawn: (pid) => spawned.push(pid) }), { claudePath: fake, env: { ...t.env, CFV_SENTINEL: "1", CLAUDECODE: "1" } });
     expect(out).toMatchObject({ ok: true, structuredOutput: { ok: true }, numTurns: 2, toolCalls: 2 });
     const last = readFakeClaudeLast(t)!;
@@ -42,21 +51,21 @@ describe("runClaude", () => {
   });
 
   it("fails the start check and kills the process group (R28, R31)", async () => {
-    t = makeTestHome(); const fake = installFakeClaude(t, { name: "bad-init" });
+    t = home(); const fake = installFakeClaude(t, { name: "bad-init" });
     const out = await runClaude(call(), { claudePath: fake, env: t.env });
     expect(out).toMatchObject({ ok: false, failure: "start_check_failed" });
     expect(await waitFor(fakeGone, 5000)).toBe(true);
   });
 
   it("rejects a result that came without system/init (R28)", async () => {
-    t = makeTestHome(); const fake = installFakeClaude(t, { name: "no-init" });
+    t = home(); const fake = installFakeClaude(t, { name: "no-init" });
     const out = await runClaude(call(), { claudePath: fake, env: t.env });
     expect(out).toMatchObject({ ok: false, failure: "start_check_failed" });
     expect(!out.ok && out.detail).toContain("system/init");
   });
 
   it("times out and cancels (R30, R31)", async () => {
-    t = makeTestHome(); const fake = installFakeClaude(t, { name: "hang" });
+    t = home(); const fake = installFakeClaude(t, { name: "hang" });
     expect(await runClaude(call({ timeoutMs: 2000 }), { claudePath: fake, env: t.env })).toMatchObject({ ok: false, failure: "timeout" });
     expect(await waitFor(fakeGone, 5000)).toBe(true);
     const ac = new AbortController(); setTimeout(() => ac.abort(), 1000);
@@ -64,14 +73,14 @@ describe("runClaude", () => {
   });
 
   it("kills the whole process group and escalates to SIGKILL (R27, R31)", async () => {
-    t = makeTestHome(); const fake = installFakeClaude(t, { name: "stubborn" });
+    t = home(); const fake = installFakeClaude(t, { name: "stubborn" });
     expect(await runClaude(call({ timeoutMs: 2000 }), { claudePath: fake, env: t.env })).toMatchObject({ ok: false, failure: "timeout" });
     const last = readFakeClaudeLast(t)!;
     expect(await waitFor(() => !isAlive(last.pid) && !isAlive(last.childPid!), 6000)).toBe(true);
   });
 
   it("does not spawn when already aborted, and reports spawn errors (R30)", async () => {
-    t = makeTestHome(); const fake = installFakeClaude(t);
+    t = home(); const fake = installFakeClaude(t);
     const ac = new AbortController(); ac.abort();
     expect(await runClaude(call({ signal: ac.signal }), { claudePath: fake, env: t.env })).toMatchObject({ ok: false, failure: "cancelled" });
     expect(readFakeClaudeLast(t)).toBeNull();
@@ -81,7 +90,7 @@ describe("runClaude", () => {
   });
 
   it("separates process exit from schema mismatch (R30)", async () => {
-    t = makeTestHome(); const fake = installFakeClaude(t, { name: "exit1" });
+    t = home(); const fake = installFakeClaude(t, { name: "exit1" });
     const exit = await runClaude(call(), { claudePath: fake, env: t.env });
     expect(exit).toMatchObject({ ok: false, failure: "process_exit" });
     expect(!exit.ok && exit.detail).toContain("boom");
@@ -93,14 +102,14 @@ describe("runClaude", () => {
   });
 
   it("resolves process_exit when spawn throws synchronously (R30)", async () => {
-    t = makeTestHome(); const fake = installFakeClaude(t);
+    t = home(); const fake = installFakeClaude(t);
     const out = await runClaude(call({ cwd: fake }), { claudePath: fake, env: t.env });
     expect(out).toMatchObject({ ok: false, failure: "process_exit" });
     expect(!out.ok && out.detail).toContain("ENOTDIR");
   });
 
   it("resolves process_exit and kills the group when onSpawn throws (R30)", async () => {
-    t = makeTestHome(); const fake = installFakeClaude(t, { name: "hang" }); let pid = 0;
+    t = home(); const fake = installFakeClaude(t, { name: "hang" }); let pid = 0;
     const out = await runClaude(call({ onSpawn: (p) => { pid = p; throw new Error("db down"); } }), { claudePath: fake, env: t.env });
     expect(out).toMatchObject({ ok: false, failure: "process_exit" });
     expect(await waitFor(() => !isAlive(pid), 6000)).toBe(true);
@@ -121,7 +130,7 @@ describe("runClaude", () => {
     const script = (stdout: string, exitCode = 0) => { const fake = installFakeClaude(t, { name: "script", stdout, exitCode }); return fake; };
 
     it("R82: keeps a JSON line containing U+2028/U+2029 intact and flushes trailing line without newline", async () => {
-      t = makeTestHome();
+      t = home();
       const text = "a\u2028b\u2029c";
       const fake = script(`${INIT}\n${RESULT({ text })}`); // no newline after the result
       const out = await runClaude(call(), { claudePath: fake, env: t.env });
@@ -129,7 +138,7 @@ describe("runClaude", () => {
     });
 
     it("R82: drops an oversized stdout line past maxLineBytes and keeps reading", async () => {
-      t = makeTestHome();
+      t = home();
       const big = JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "x".repeat(2000) }] } });
       const fake = script(`${INIT}\n${big}\n${RESULT({ ok: true })}\n`);
       expect(await runClaude(call({ maxLineBytes: 500 }), { claudePath: fake, env: t.env })).toMatchObject({ ok: true, structuredOutput: { ok: true } });
@@ -142,7 +151,7 @@ describe("runClaude", () => {
     });
 
     it("R82: ignores exceptions thrown by onProgress", async () => {
-      t = makeTestHome(); const fake = installFakeClaude(t);
+      t = home(); const fake = installFakeClaude(t);
       let calls = 0;
       const out = await runClaude(call({ onProgress: () => { calls++; throw new Error("ui down"); } }), { claudePath: fake, env: t.env });
       expect(out).toMatchObject({ ok: true, toolCalls: 2 });
@@ -156,7 +165,7 @@ describe("runClaude", () => {
     const asst = (extra: object) => j({ type: "assistant", message: { content: [{ type: "text", text: "x" }] }, ...extra });
     const errResult = (extra: object = {}) => j({ type: "result", subtype: "success", is_error: true, ...extra });
     const run = async (lines: string[], exitCode = 1, withInit = true) => {
-      t = makeTestHome();
+      t = home();
       const fake = installFakeClaude(t, { name: "script", stdout: [...(withInit ? [INIT] : []), ...lines].join("\n") + "\n", exitCode });
       return runClaude(call(), { claudePath: fake, env: t.env });
     };
@@ -226,7 +235,7 @@ describe("runClaude", () => {
     });
 
     it("R83: passes CLAUDE_CODE_MAX_OUTPUT_TOKENS when maxOutputTokens is set", async () => {
-      t = makeTestHome(); const fake = installFakeClaude(t);
+      t = home(); const fake = installFakeClaude(t);
       await runClaude(call({ maxOutputTokens: 64000 }), { claudePath: fake, env: { ...t.env, CLAUDE_CODE_MAX_OUTPUT_TOKENS: "1" } });
       expect(readFakeClaudeLast(t)!.maxOutputTokens).toBe("64000");
       await runClaude(call(), { claudePath: fake, env: { ...t.env, CLAUDE_CODE_MAX_OUTPUT_TOKENS: "1" } });

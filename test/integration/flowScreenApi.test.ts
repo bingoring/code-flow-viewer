@@ -99,9 +99,12 @@ describe("the run helpers", () => {
 
   it("R171: stop leaves no server and no folder", async () => {
     const run = await runShop({ worktree: true });
-    expect(existsSync(homeOf(run.shop.web))).toBe(true);
-    expect((await run.call("GET", "/api/status")).status).toBe(200);
-    await run.stop();
+    try {
+      expect(existsSync(homeOf(run.shop.web))).toBe(true);
+      expect((await run.call("GET", "/api/status")).status).toBe(200);
+    } finally {
+      await run.stop(); // also when a check above fails, so that neither the server nor the folder is left
+    }
     await noServer();
     expect(existsSync(homeOf(run.shop.web))).toBe(false);
   });
