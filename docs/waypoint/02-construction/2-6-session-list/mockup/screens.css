@@ -201,8 +201,8 @@ h1 { font-size: var(--text-xl); font-weight: 700; line-height: 1.3; letter-spaci
   .steps progress::-webkit-progress-bar { background: Canvas; }
   .steps progress::-webkit-progress-value { background: CanvasText; }
   .steps progress::-moz-progress-bar { background: CanvasText; }
-  .live::before { forced-color-adjust: none; background: CanvasText; }
-  .live[data-state="checking"]::before { background: Canvas; box-shadow: inset 0 0 0 1.5px CanvasText; }
+  .live[data-state]::before { forced-color-adjust: none; background: CanvasText; }
+  .live:is([data-state="connecting"], [data-state="checking"])::before { background: Canvas; box-shadow: inset 0 0 0 1.5px CanvasText; }
 }
 
 /* ======== wide: the start confirm opens under the button that opened it ======== */
