@@ -3,6 +3,7 @@ import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from
 import { z } from "zod";
 import type { ServerEvent, SettingsResponse } from "../../shared/api";
 import { errorCode } from "../cli/errors";
+import { MODEL } from "./analysisRoutes";
 import { getModelSetting, setModelSetting } from "../store/settingsStore";
 
 export interface SettingsRouteDeps {
@@ -12,8 +13,6 @@ export interface SettingsRouteDeps {
   notify: (e: ServerEvent) => void;
 }
 
-// R104: the same plain flag-safe model name as the start request; opus[1m] does not match.
-const MODEL = /^[A-Za-z0-9._:/][A-Za-z0-9._:/-]{0,127}$/;
 const SettingsBody = z.object({ model: z.string().regex(MODEL).nullable() }).strict();
 
 // Same two parser errors as the workspace routes; others go to the app's error handler.

@@ -19,12 +19,14 @@ const s = scratch();
 const git = (cwd: string, ...a: string[]): string =>
   execFileSync("git", a, { cwd, env: { ...t.env, GIT_CONFIG_GLOBAL: "/dev/null" }, encoding: "utf8", stdio: "pipe" });
 let t: TestHome;
-afterEach(() => { t?.cleanup(); s.cleanup(); });
+const homes: TestHome[] = [];
+afterEach(() => { for (const h of homes.splice(0)) h.cleanup(); s.cleanup(); });
 
 const IDLE = { busyWith: (_id: number) => false, activeRun: (): { runId: string; workspaceId: number; sessionId: string } | null => null };
 
 async function setup(registryOverride?: (real: WorkspaceRegistry) => unknown, runner: typeof IDLE = IDLE) {
   t = makeTestHome();
+  homes.push(t); // a test may call setup more than once
   const d = dataDirPaths(t.home);
   ensureDataDir(d);
   const db: DatabaseSync = s.db(openDatabase(d.db));
