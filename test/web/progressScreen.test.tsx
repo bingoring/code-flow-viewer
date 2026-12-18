@@ -1,11 +1,11 @@
-// R202-R209, R230: the progress screen drawn without a DOM (renderToStaticMarkup), and what it reads.
+// R202-R209, R230: the progress screen drawn without a DOM (renderToStaticMarkup). What it reads: progressData.test.ts.
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AnalysisRunDetail, FailureCode, FlowListItem } from "../../src/shared/api";
 import { FAILURE_TEXT } from "../../src/shared/labels";
-import type { JsonOutcome } from "../../src/web/api";
-import { applyProgressRead, INITIAL_PROGRESS, readProgress, sessionOf, type FlowsLoad, type ProgressLoad, type ProgressState } from "../../src/web/progress/data";
-import { CANCEL_CLOSED, type CancelState } from "../../src/web/progress/model";
+import { hasProbeLink } from "../../src/web/Failure";
+import { CANCEL_CLOSED, type CancelState } from "../../src/web/progress/cancel";
+import { INITIAL_PROGRESS, type FlowsLoad, type ProgressLoad, type ProgressState } from "../../src/web/progress/data";
 import { ProgressScreenView, type ProgressScreenViewProps } from "../../src/web/progress/ProgressScreen";
 import { NO_CONFIRM } from "../../src/web/sessions/startConfirmState";
 import { NO_SESSION_TEXT } from "../../src/web/format";
@@ -186,6 +186,7 @@ describe("R204: the failure", () => {
     for (const code of CODES) {
       const aside = asideOf(draw(shown(runDetail("failed", { failureCode: code, stoppedPhase: "analyzing" }))));
       expect([code, aside.includes('<a href="#/settings">설정에서 분석기 점검</a>')]).toEqual([code, PROBE.has(code)]);
+      expect([code, hasProbeLink(code)]).toEqual([code, PROBE.has(code)]);
       expect([code, aside.includes('<button type="button" aria-expanded="false">다시 분석</button>')]).toEqual([code, true]);
     }
   });
@@ -330,84 +331,5 @@ describe("F7: no 「·」 on the progress screen", () => {
       expect(html).not.toContain("·");
       expect(seen(html)).not.toContain("·");
     }
-  });
-});
-
-describe("R185, R202: reading the run", () => {
-  type Answers = Record<string, JsonOutcome<unknown>>;
-  const fake = (answers: Answers) => {
-    const asked: string[] = [];
-    const get = async <T,>(path: string): Promise<JsonOutcome<T>> => {
-      asked.push(path);
-      return (answers[path] ?? { kind: "error" }) as JsonOutcome<T>;
-    };
-    return { get, asked };
-  };
-  const ok = (value: unknown): JsonOutcome<unknown> => ({ kind: "ok", value });
-  const failedRun = runDetail("failed", { failureCode: "usage_limit", stoppedPhase: "analyzing" });
-  const context = (r: AnalysisRunDetail): Answers => ({
-    "/api/workspaces": ok({ workspaces: [SHOP] }),
-    "/api/workspaces/1/sessions": ok({ sessions: [session(1, { title: TITLE })], skippedFiles: 0 }),
-    "/api/workspaces/1/analyses": ok({ analyses: [r] }),
-    "/api/status": ok({ activeRun: null }),
-  });
-
-  it("R202: the run, then its workspace (name, sessions, analyses) and the status; the session is found by the run", async () => {
-    const { get, asked } = fake({ [`/api/analyses/${RUN}`]: ok({ analysis: failedRun }), ...context(failedRun) });
-    const read = await readProgress(get, RUN, { context: true });
-    expect(asked[0]).toBe(`/api/analyses/${RUN}`);
-    expect(asked.slice(1).sort()).toEqual(["/api/status", "/api/workspaces", "/api/workspaces/1/analyses", "/api/workspaces/1/sessions"]);
-    expect(read.load).toEqual({ kind: "ok", run: failedRun, flows: { kind: "none" } });
-    const state = applyProgressRead(INITIAL_PROGRESS, read);
-    expect(sessionOf(state)?.title).toBe(TITLE);
-    expect(state.context?.workspace.name).toBe("shop");
-    expect(state.status).toEqual({ activeRun: null, judgeKey: 1 });
-  });
-
-  it("R202, R209: a completed run reads its flows too; an event reads the run alone", async () => {
-    const done = runDetail("completed", { verified: true, flowCount: 1 });
-    const flows = [flow(21, "흐름", 7, 6)];
-    const { get, asked } = fake({ [`/api/analyses/${RUN}`]: ok({ analysis: done }), [`/api/analyses/${RUN}/flows`]: ok({ flows }) });
-    const read = await readProgress(get, RUN, { context: false });
-    expect(asked).toEqual([`/api/analyses/${RUN}`, `/api/analyses/${RUN}/flows`]);
-    expect(read.load).toEqual({ kind: "ok", run: done, flows: { kind: "ok", flows } });
-    expect(read.context).toBeUndefined();
-    expect(read.activeRun).toBeUndefined();
-  });
-
-  it("R202, R176: 404 is a run not found, 401 a lost session, anything else a failure; nothing else is read then", async () => {
-    for (const [answer, kind] of [[{ kind: "not_found" }, "not_found"], [{ kind: "no_session" }, "no_session"], [{ kind: "error" }, "failed"]] as const) {
-      const { get, asked } = fake({ [`/api/analyses/${RUN}`]: answer, ...context(failedRun) });
-      expect((await readProgress(get, RUN, { context: true })).load).toEqual({ kind });
-      expect(asked).toEqual([`/api/analyses/${RUN}`]);
-    }
-  });
-
-  it("R202: the workspace failing leaves the run without its session; the flows failing leave the run with that said", async () => {
-    const { get } = fake({ [`/api/analyses/${RUN}`]: ok({ analysis: failedRun }), ...context(failedRun), "/api/workspaces/1/sessions": { kind: "error" } });
-    const read = await readProgress(get, RUN, { context: true });
-    expect(read.context).toBeUndefined();
-    expect(sessionOf(applyProgressRead(INITIAL_PROGRESS, read))).toBeNull();
-    const done = runDetail("completed", { verified: true, flowCount: 1 });
-    const noFlows = fake({ [`/api/analyses/${RUN}`]: ok({ analysis: done }) });
-    expect((await readProgress(noFlows.get, RUN, { context: false })).load).toEqual({ kind: "ok", run: done, flows: { kind: "failed" } });
-  });
-
-  it("R185: a read that fails keeps what is shown; flows that fail keep those shown; a run gone or a lost session replaces it", () => {
-    const done = runDetail("completed", { verified: true, flowCount: 1 });
-    const before = shown(done, { kind: "ok", flows: [flow(21, "흐름", 7, 6)] });
-    expect(applyProgressRead(before, { load: { kind: "failed" }, context: undefined, activeRun: undefined })).toEqual(before);
-    expect(applyProgressRead(before, { load: { kind: "ok", run: done, flows: { kind: "failed" } }, context: undefined, activeRun: undefined }).load).toEqual(before.load);
-    expect(applyProgressRead(before, { load: { kind: "not_found" }, context: undefined, activeRun: undefined }).load).toEqual({ kind: "not_found" });
-    expect(applyProgressRead(before, { load: { kind: "no_session" }, context: undefined, activeRun: undefined }).load).toEqual({ kind: "no_session" });
-    // A first read that fails is the failure.
-    expect(applyProgressRead(INITIAL_PROGRESS, { load: { kind: "failed" }, context: undefined, activeRun: undefined }).load).toEqual({ kind: "failed" });
-  });
-
-  it("R196: every status read judges an open start confirm again; one that failed changes nothing", () => {
-    const before = shown(failedRun);
-    const activeRun = { runId: uuid(8, "a0a0"), workspaceId: 1, sessionId: uuid(2) };
-    expect(applyProgressRead(before, { load: before.load as never, context: undefined, activeRun }).status).toEqual({ activeRun, judgeKey: 2 });
-    expect(applyProgressRead(before, { load: before.load as never, context: undefined, activeRun: undefined }).status).toEqual(before.status);
   });
 });

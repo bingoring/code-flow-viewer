@@ -1,12 +1,13 @@
 import { describe, it, expect } from "vitest";
 import type { ServerEvent } from "../../src/shared/api";
 import {
-  mergeRunScopes,
+  mergeProgressScopes,
   mergeSessionListScopes,
   mergeSettingsScopes,
   ReloadQueue,
   reloadPlanOf,
   serverEventOf,
+  type ProgressScope,
   type SessionListScope,
   type SettingsScope,
 } from "../../src/web/reload";
@@ -95,20 +96,20 @@ describe("R185: one read at a time per screen", () => {
 
   it("R185: a read that fails does not leave the queue busy", async () => {
     const reads: ReturnType<typeof deferred>[] = [];
-    const queue = new ReloadQueue<{ run: boolean }>(() => {
+    const queue = new ReloadQueue<ProgressScope>(() => {
       const done = deferred();
       reads.push(done);
       return done.promise;
-    }, mergeRunScopes);
-    queue.request({ run: true });
-    queue.request({ run: true });
+    }, mergeProgressScopes);
+    queue.request({ context: false });
+    queue.request({ context: false });
     reads[0]!.reject(new Error("network"));
     await settle();
     expect(reads).toHaveLength(2);
     reads[1]!.reject(new Error("network"));
     await settle();
     expect(queue.busy).toBe(false);
-    queue.request({ run: true });
+    queue.request({ context: false });
     expect(reads).toHaveLength(3);
     reads[2]!.resolve();
     await settle();
@@ -116,14 +117,14 @@ describe("R185: one read at a time per screen", () => {
 
   it("R185: a read that throws before it returns a promise does not leave the queue busy either", async () => {
     let calls = 0;
-    const queue = new ReloadQueue<{ run: boolean }>(() => {
+    const queue = new ReloadQueue<ProgressScope>(() => {
       calls++;
       throw new Error("bad");
-    }, mergeRunScopes);
-    queue.request({ run: true });
+    }, mergeProgressScopes);
+    queue.request({ context: false });
     await settle();
     expect(queue.busy).toBe(false);
-    queue.request({ run: true });
+    queue.request({ context: false });
     await settle();
     expect(calls).toBe(2);
   });
@@ -142,9 +143,10 @@ describe("R185: the scope of requests that came together", () => {
     expect(mergeSettingsScopes(a, b)).toEqual({ workspaces: true, reposOf: new Set([1, 2]), server: true, model: true });
   });
 
-  it("R185: the progress screen reads its run when any request asks", () => {
-    expect(mergeRunScopes({ run: false }, { run: true })).toEqual({ run: true });
-    expect(mergeRunScopes({ run: false }, { run: false })).toEqual({ run: false });
+  it("R185: the progress screen always reads its run, and its workspace and the status when any request asks", () => {
+    expect(mergeProgressScopes({ context: false }, { context: true })).toEqual({ context: true });
+    expect(mergeProgressScopes({ context: true }, { context: false })).toEqual({ context: true });
+    expect(mergeProgressScopes({ context: false }, { context: false })).toEqual({ context: false });
   });
 });
 
@@ -157,11 +159,12 @@ describe("R185: what each screen reads again for an event", () => {
       ["sessions", workspaceOf(4), { all: true }],
       ["sessions", STATUS, null],
       ["sessions", SETTINGS, null],
-      // Progress: only its own run (R185).
-      ["analysis", analysisOf(RUN, 4), { run: true }],
+      // Progress: its own run reads the run; status (a run started or ended) reads the run, its workspace's runs and the
+      // status, which the start confirm of 「다시 분석」 judges its block by (R196). Another run reads nothing.
+      ["analysis", analysisOf(RUN, 4), { context: false }],
       ["analysis", analysisOf(OTHER_RUN, 4), null],
       ["analysis", workspaceOf(4), null],
-      ["analysis", STATUS, null],
+      ["analysis", STATUS, { context: true }],
       ["analysis", SETTINGS, null],
       // Settings: a workspace reads the list and that workspace's repos; status reads the server, the probe and the list
       // (its counts); settings reads the model. An analysis changes nothing there (its start and end come as status).
@@ -176,10 +179,10 @@ describe("R185: what each screen reads again for an event", () => {
   });
 
   it("R185: the progress screen knows its run in either case of letters", () => {
-    expect(reloadPlanOf("analysis", analysisOf(RUN.toUpperCase(), 4), { runId: RUN })).toEqual({ run: true });
+    expect(reloadPlanOf("analysis", analysisOf(RUN.toUpperCase(), 4), { runId: RUN })).toEqual({ context: false });
   });
 
-  it("R185: the progress screen without its run reads nothing", () => {
+  it("R185: the progress screen without its run reads nothing for an analysis event", () => {
     expect(reloadPlanOf("analysis", analysisOf(RUN, 4), {})).toBeNull();
   });
 });

@@ -31,7 +31,10 @@ export function FailureDetail({ detail }: { detail: string | null }) {
   );
 }
 
+/** R204: the probe can explain the failure: auth_failed, start_check_failed, schema_mismatch, process_exit. */
+export const hasProbeLink = (code: FailureCode): boolean => PROBE_LINK_CODES.has(code);
+
 /** R204: the way to the analyzer probe, for the codes the probe can explain. The settings, where the probe is, leave it out. */
 export function ProbeLink({ code }: { code: FailureCode }) {
-  return PROBE_LINK_CODES.has(code) ? <a href="#/settings">설정에서 분석기 점검</a> : null;
+  return hasProbeLink(code) ? <a href="#/settings">설정에서 분석기 점검</a> : null;
 }

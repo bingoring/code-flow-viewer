@@ -11,6 +11,7 @@ import type {
   WorkspaceListItem,
   WorkspaceListResponse,
 } from "../../shared/api";
+import type { ProgressScope } from "../reload";
 import { readActiveRun, type Get } from "../sessions/data";
 import { afterStatusRead, mergeSessions, type SessionItem, type StatusKnowledge } from "../sessions/model";
 
@@ -39,16 +40,6 @@ export interface ProgressState {
 }
 
 export const INITIAL_PROGRESS: ProgressState = { load: { kind: "loading" }, context: null, status: { activeRun: null, judgeKey: 0 } };
-
-/**
- * R185: what one read covers. The run (and the flows of a completed run) is always read; `context` adds its workspace and
- * the status: on opening the screen, on every open of the stream and on status events (a run starting or ending).
- */
-export interface ProgressScope {
-  context: boolean;
-}
-
-export const mergeProgressScopes = (a: ProgressScope, b: ProgressScope): ProgressScope => ({ context: a.context || b.context });
 
 /** What one read brought. `undefined`: not read, or it failed (what is known stays). */
 export interface ProgressRead {

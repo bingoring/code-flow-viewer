@@ -5,6 +5,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, typ
 import type { AnalysisEstimateResponse, StartAnalysisResponse } from "../../shared/api";
 import { requestJson } from "../api";
 import { Icon } from "../flow/icons";
+import { focusFell } from "../focusLoss";
 import { NO_SESSION_TEXT } from "../format";
 import { parseRoute, routeKey } from "../route";
 import { useServerEvent } from "../serverEvents";
@@ -58,12 +59,6 @@ export interface StartConfirmProps {
 
 /** R173: the screen the address shows now (its route key: another run is another screen). */
 const screenNow = (): string => routeKey(parseRoute(location.hash));
-
-/** The focus fell out of everything: the control that had it was taken away (WCAG 2.4.3). */
-export const focusFell = (): boolean => {
-  const active = document.activeElement;
-  return active === null || active === document.body || !active.isConnected;
-};
 
 /** R195-R198: opens blocked or reading the estimate; the focus goes to its title. */
 export function StartConfirm(props: StartConfirmProps) {

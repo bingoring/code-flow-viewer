@@ -1,32 +1,25 @@
 // R202-R209: the progress of one analysis (#/analyses/<runId>). It reads the run and its session through one ReloadQueue
-// (R185), reads the run again on its own analysis events, and everything again on every open of the stream and on status
-// events (a run starting or ending). Ending, it stays: it never moves to another screen by itself (R209). The decisions
-// (the steps, the sentences, the cancel confirm, where the focus goes) are pure functions in model.ts; ProgressScreenView
-// draws them.
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type KeyboardEvent, type Ref } from "react";
-import type { AnalysisRunDetail, CancelAnalysisResponse } from "../../shared/api";
-import { PROBE_LINK_CODES } from "../../shared/labels";
+// (R185): everything on opening and on every open of the stream, and what reloadPlanOf says for each event. Ending, it
+// stays: it never moves to another screen by itself (R209). The decisions (the steps, the sentences, where the focus goes)
+// are pure functions in model.ts and cancel.ts; ProgressScreenView draws them.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type Ref } from "react";
+import type { AnalysisRunDetail, CancelAnalysisResponse, ServerEvent } from "../../shared/api";
 import { getJson, requestJson } from "../api";
-import { FailureDetail, FailureReason, ProbeLink } from "../Failure";
+import { FailureDetail, FailureReason, hasProbeLink, ProbeLink } from "../Failure";
 import { Icon } from "../flow/icons";
+import { focusFell } from "../focusLoss";
 import { ELAPSED_TICK_MS, NO_SESSION_TEXT } from "../format";
 import { Mark } from "../Mark";
-import { ReloadQueue, reloadPlanOf, serverEventOf } from "../reload";
+import { mergeProgressScopes, ReloadQueue, reloadPlanOf, serverEventOf, type ProgressScope } from "../reload";
 import { documentTitleOf } from "../route";
 import { useReread, useServerEvent } from "../serverEvents";
 import { blockerOf, confirmedStepsText, latestVerifiedFlows, markKindOf, runStateOf, type SessionItem } from "../sessions/model";
-import { focusFell, StartConfirm } from "../sessions/StartConfirm";
+import { StartConfirm } from "../sessions/StartConfirm";
 import { confirmSlotReducer, NO_CONFIRM, type ConfirmSlot } from "../sessions/startConfirmState";
-import { applyProgressRead, INITIAL_PROGRESS, mergeProgressScopes, readProgress, sessionOf, type FlowsLoad, type ProgressScope, type ProgressState } from "./data";
+import { CANCEL_CLOSED, cancelAnswerOf, cancelOpen, cancelReducer, type CancelAction, type CancelState } from "./cancel";
+import { CancelConfirm } from "./CancelConfirm";
+import { applyProgressRead, INITIAL_PROGRESS, readProgress, sessionOf, type FlowsLoad, type ProgressState } from "./data";
 import {
-  CANCEL_BODY,
-  CANCEL_CLOSED,
-  CANCEL_FAILED_TEXT,
-  CANCEL_TITLE,
-  cancelAnswerOf,
-  cancelEscape,
-  cancelOpen,
-  cancelReducer,
   factsOf,
   focusAfter,
   headingText,
@@ -41,8 +34,6 @@ import {
   stepsOf,
   stoppedWordOf,
   warningBandOf,
-  type CancelAction,
-  type CancelState,
   type FocusTarget,
   type FocusView,
   type WarningBand,
@@ -91,14 +82,16 @@ export function ProgressScreen({ runId }: { runId: string }) {
     };
   }, [readAll]);
 
-  // R185: every open of the stream reads everything again; this run's events read the run; a status event (a run started
-  // or ended) reads the status and the workspace's runs again, which an open start confirm judges its block by (R196).
+  // R185: every open of the stream reads everything again; each event reads what reloadPlanOf says (this run's events
+  // the run, a run starting or ending also the workspace's runs and the status).
   useReread(readAll);
-  useServerEvent("analysis", (data) => {
-    const e = serverEventOf("analysis", data);
-    if (e && reloadPlanOf("analysis", e, { runId })?.run) readRun();
-  });
-  useServerEvent("status", readAll);
+  const onEvent = (kind: ServerEvent["kind"]) => (data: unknown) => {
+    const e = serverEventOf(kind, data);
+    const plan = e && reloadPlanOf("analysis", e, { runId });
+    if (plan) queue.request(plan);
+  };
+  useServerEvent("analysis", onEvent("analysis"));
+  useServerEvent("status", onEvent("status"));
 
   // R173: the h1 takes the focus once the first read is done.
   const loaded = state.load.kind !== "loading";
@@ -375,7 +368,7 @@ function RunAside(props: ProgressScreenViewProps & { run: AnalysisRunDetail; ses
         다시 분석
       </button>
     ),
-    run.status === "failed" && run.failureCode !== null && PROBE_LINK_CODES.has(run.failureCode) && <ProbeLink key="probe" code={run.failureCode} />,
+    run.status === "failed" && run.failureCode !== null && hasProbeLink(run.failureCode) && <ProbeLink key="probe" code={run.failureCode} />,
     run.status === "completed" && (
       <a key="sessions" href="#/">
         세션 목록으로
@@ -410,33 +403,5 @@ function RunAside(props: ProgressScreenViewProps & { run: AnalysisRunDetail; ses
         />
       )}
     </aside>
-  );
-}
-
-/** R209, R228: the cancel confirm: its h4 title takes the focus; Escape and 「계속 분석」 close it, but not while it sends. */
-function CancelConfirm({ state, titleRef, onAction, onSend }: { state: CancelState; titleRef?: Ref<HTMLHeadingElement>; onAction(a: CancelAction): void; onSend(): void }) {
-  const titleId = useId();
-  const sending = state.kind === "sending";
-  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
-    const action = cancelEscape({ key: e.key, isComposing: e.nativeEvent.isComposing, keyCode: e.nativeEvent.keyCode });
-    if (action) onAction(action);
-  };
-  return (
-    <section className="confirm" aria-labelledby={titleId} onKeyDown={onKeyDown}>
-      <h4 id={titleId} tabIndex={-1} ref={titleRef}>
-        {CANCEL_TITLE}
-      </h4>
-      <p>{CANCEL_BODY}</p>
-      {state.kind === "failed" && <p role="alert">{CANCEL_FAILED_TEXT}</p>}
-      <div className="actions">
-        {/* R228: sending, both keep their place and the focus; a press does nothing. */}
-        <button className="danger" type="button" aria-disabled={sending ? "true" : undefined} onClick={sending ? undefined : onSend}>
-          분석 취소
-        </button>
-        <button className="secondary" type="button" aria-disabled={sending ? "true" : undefined} onClick={() => onAction({ type: "close" })}>
-          계속 분석
-        </button>
-      </div>
-    </section>
   );
 }
