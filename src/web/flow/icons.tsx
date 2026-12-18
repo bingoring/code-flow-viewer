@@ -1,4 +1,4 @@
-// The icons of the flow screen: 16px grid, one stroke set, colored by the text around them. Every use has words beside it
+// The icons of the screens: 16px grid, one stroke set, colored by the text around them. Every use has words beside it
 // or in the name of its button, so the icons themselves are hidden from assistive technology.
 import type { ReactNode } from "react";
 
@@ -20,13 +20,17 @@ const SHAPES = {
   run: <path d="M5 3.5v9l7-4.5z" />,
   edit: <path d="M3 13l.6-2.8L10.8 3 13 5.2 5.8 12.4z" />,
   external: <><path d="M9 3h4v4M13 3 7.5 8.5" /><path d="M11 9.5V13H3V5h3.5" /></>,
+  // 2-6: the first branch of a session (R190) and the mark of an analysis without flows (R233).
+  branch: <><circle cx="4.5" cy="3.5" r="1.5" /><circle cx="4.5" cy="12.5" r="1.5" /><circle cx="11.5" cy="5.5" r="1.5" /><path d="M4.5 5v6M11.5 7c0 2.5-2 3-7 4" /></>,
+  dot: <circle cx="8" cy="8" r="1.6" fill="currentColor" stroke="none" />,
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof SHAPES;
 
-export function Icon({ name }: { name: IconName }) {
+/** `strokeWidth` is for the places the design draws smaller or bolder: 2.5 in a state mark, 1.5 for the branch of a meta row. */
+export function Icon({ name, strokeWidth = 2 }: { name: IconName; strokeWidth?: number }) {
   return (
-    <svg className={`icon icon-${name}`} viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+    <svg className={`icon icon-${name}`} viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round">
       {SHAPES[name]}
     </svg>
   );

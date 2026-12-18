@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { AnalysisRunDetail, FlowGraph, FlowListItem, SessionViewResponse } from "../../src/shared/api";
 import { NO_EXTRAS, type FlowExtras } from "../../src/web/flow/data";
 import { FlowScreenView, SkipButton, type State } from "../../src/web/flow/FlowScreen";
-import { UnknownPage } from "../../src/web/App";
+import { App, UnknownPage } from "../../src/web/App";
 import { entry, flowGraph, shopGraph, step } from "../helpers/flowGraph";
 import { textOf } from "../helpers/html";
 
@@ -16,10 +16,10 @@ const loaded = (flow: FlowGraph): State => ({
 describe("R130: FlowScreen reading states", () => {
   it("R130: loading", () => expect(view({ kind: "loading" })).toContain('<p role="status">흐름을 불러오는 중입니다.</p>'));
   it("R130: 401", () => expect(view({ kind: "no_session" })).toContain('<p role="status">화면을 열려면 열기 명령(/code-flow-viewer:open)을 실행하세요.</p>'));
-  it("R130: 404 has the text and the link to the first page", () => {
+  it("R130, R174: 404 has the text and the link to the session list", () => {
     const h = view({ kind: "not_found" });
     expect(h).toContain("흐름을 찾을 수 없습니다.");
-    expect(h).toContain('<a href="#/">첫 화면</a>');
+    expect(h).toContain('<a href="#/">세션 목록</a>');
   });
   it("R130: other failures have the text and a retry button", () => {
     const h = view({ kind: "error" });
@@ -118,9 +118,39 @@ describe("R139, R164: the flow screen puts its parts together", () => {
 });
 
 describe("R129: unknown page", () => {
-  it("R129: text and the link to the first page", () => {
+  it("R129, R174: text and the link to the session list", () => {
     const h = renderToStaticMarkup(<UnknownPage />);
     expect(h).toContain("주소에 맞는 화면이 없습니다.");
-    expect(h).toContain('<a href="#/">첫 화면</a>');
+    expect(h).toContain('<a href="#/">세션 목록</a>');
+  });
+});
+
+describe("R174: the flow screen leads back to the session list", () => {
+  it("R174: the header of a flow starts with the link 「세션 목록」, above the title", () => {
+    for (const flow of [shopGraph(), flowGraph({})]) {
+      expect(view(loaded(flow))).toMatch(/<header class="flow-header"><div class="flow-heading"><a class="crumb" href="#\/">세션 목록<\/a><h1 class="flow-title"/);
+    }
+  });
+});
+
+describe("R173, R174: the app puts a screen at each address", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const at = (hash: string) => {
+    vi.stubGlobal("location", { hash });
+    return renderToStaticMarkup(<App />);
+  };
+  const RUN = "0f8e2c4a-1b3d-4e5f-8a9b-c0d1e2f3a4b5";
+
+  it("R174: the session list, the progress screen and the settings have the common header", () => {
+    for (const hash of ["#/", "#/settings", `#/analyses/${RUN}`]) expect([hash, at(hash)]).toEqual([hash, expect.stringMatching(/^<header class="app-header">/)]);
+  });
+
+  it("R174: the flow screen and an unknown address keep their own page, without the common header", () => {
+    for (const hash of ["#/flows/3", "#/x"]) expect([hash, at(hash)]).toEqual([hash, expect.not.stringContaining("app-header")]);
+  });
+
+  it("R173: the progress screen has its place, with the link to the session list and its title", () => {
+    const html = at(`#/analyses/${RUN}`);
+    expect(html).toContain('<a class="crumb" href="#/">세션 목록</a><h1 tabindex="-1">분석</h1>');
   });
 });
