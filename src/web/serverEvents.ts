@@ -239,10 +239,16 @@ export class LiveConnection {
   }
 }
 
-/** R184: GET /api/status for the connection: 401 is no session, a failed request is the network, any answer is a server. */
+/** R184: a status check without an answer in this time counts as the network: it is checked again after OFFLINE_RECHECK_MS. */
+export const STATUS_CHECK_TIMEOUT_MS = 10_000;
+
+/**
+ * R184: GET /api/status for the connection: 401 is no session, a failed request is the network, any answer is a server.
+ * A request that hangs ends at STATUS_CHECK_TIMEOUT_MS as the network, so the header never stays in `checking`.
+ */
 export async function checkServer(fetchFn: (url: string, init?: RequestInit) => Promise<{ status: number }> = (url, init) => fetch(url, init)): Promise<"ok" | "unauthorized" | "network"> {
   try {
-    const res = await fetchFn("/api/status", { credentials: "same-origin" });
+    const res = await fetchFn("/api/status", { credentials: "same-origin", signal: AbortSignal.timeout(STATUS_CHECK_TIMEOUT_MS) });
     return res.status === 401 ? "unauthorized" : "ok";
   } catch {
     return "network";
