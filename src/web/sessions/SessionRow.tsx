@@ -54,7 +54,8 @@ const TONE = { quiet: "st-head is-quiet", run: "st-head is-run", problem: "st-he
 export function SessionRow(props: SessionRowProps) {
   const { item, state, previousFlows, blockedBy, judgeKey, confirmOpen, confirmTakesFocus, flowsOpen, now, timeZone } = props;
   const { onToggleConfirm, onConfirmOpened, onConfirmBusy, onToggleFlows, onReloadList, onRunning } = props;
-  // R195, R228: the button that opened the confirm takes the focus back when it closes.
+  // R195, R228: the button that opened the confirm takes the focus back when it closes. A row that runs now has none (its
+  // 「진행 보기」 took its place): the screen's keeper gives the focus to the row's title once the confirm goes.
   const trigger = useRef<HTMLButtonElement>(null);
   const onClose = useCallback(
     ({ returnFocus, reloadList }: { returnFocus: boolean; reloadList: boolean }) => {

@@ -1,6 +1,7 @@
 // R186-R194: the session list as data. Pure functions outside React (R232), so that they are tested without a DOM.
 import type { AnalysisRunSummary, SessionListResponse, SessionSummary, StatusResponse, WorkspaceListItem } from "../../shared/api";
 import { FAILURE_TEXT } from "../../shared/labels";
+import type { AroundTable } from "../focusKeeper";
 import { formatDateTime, formatElapsed } from "../format";
 import type { MarkKind } from "../Mark";
 import { isRunningStatus, NO_FLOWS_NOTE, PHASE_SHORT, UNVERIFIED_NOTE } from "../progress/model";
@@ -213,6 +214,17 @@ export function blockerOf(items: SessionItem[], activeRun: StatusResponse["activ
 
 /** A session's place in the screen: its workspace and its id. */
 export const rowKeyOf = (item: SessionItem): string => `${item.workspace.id}:${item.id}`;
+
+/**
+ * R228, WCAG 2.4.3: the containers of the session list that a control can be in, innermost first, each with its heading
+ * (the keeper's table, ../focusKeeper.ts): a row's start confirm (StartConfirmView), the row (SessionRow), its day
+ * (SessionDay). A control outside them all (the band's 「진행 보기」, a 「세션 다시 읽기」) falls back to the h1.
+ */
+export const SESSION_AROUND: AroundTable = [
+  [".confirm", "h4"],
+  [".session", "h3"],
+  [".day", "h2"],
+];
 
 /** R233: the mark of each state. */
 export function markKindOf(state: RowState): MarkKind {

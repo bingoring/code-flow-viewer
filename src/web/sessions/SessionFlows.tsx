@@ -3,13 +3,15 @@ import { useCallback, useEffect, useState } from "react";
 import type { FlowListItem } from "../../shared/api";
 import { getJson } from "../api";
 import { Icon } from "../flow/icons";
+import { useKeepFocus } from "../focusKeeper";
 import { useReread } from "../serverEvents";
 import { readSessionFlows, type FlowsLoad } from "./data";
 import { confirmedStepsText, olderFlowsText } from "./model";
 
 /**
  * Reads the flows when opened, and again when `version` (the run whose flows are the latest) changes or the stream opens
- * again (R185). What is shown stays while it reads again.
+ * again (R185). What is shown stays while it reads again. 「흐름 목록 다시 읽기」 goes as it is pressed (the list reads
+ * anew): the screen's keeper gives the focus to the row's title (R228).
  */
 export function SessionFlows({ workspaceId, sessionId, version }: { workspaceId: number; sessionId: string; version: string | null }) {
   const [state, setState] = useState<FlowsLoad>({ kind: "loading" });
@@ -25,6 +27,7 @@ export function SessionFlows({ workspaceId, sessionId, version }: { workspaceId:
     };
   }, [workspaceId, sessionId, version, attempt]);
   useReread(() => setAttempt((n) => n + 1));
+  useKeepFocus();
   const onRetry = useCallback(() => {
     setState({ kind: "loading" });
     setAttempt((n) => n + 1);

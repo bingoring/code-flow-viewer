@@ -2,10 +2,11 @@
 // each, and the start confirm. The list's reads go through one ReloadQueue (R185); the status is read on its own (its
 // events reload nothing of the list, reloadPlanOf), and each open flow list reads its own flows. The drawing is
 // SessionListView.
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type Ref } from "react";
 import type { StatusResponse } from "../../shared/api";
 import { getJson } from "../api";
 import { Icon } from "../flow/icons";
+import { FocusKeeper, useFocusKeeper } from "../focusKeeper";
 import { ELAPSED_TICK_MS, NO_SESSION_TEXT } from "../format";
 import { isRunningStatus } from "../progress/model";
 import { mergeSessionListScopes, ReloadQueue, reloadPlanOf, serverEventOf, type SessionListScope } from "../reload";
@@ -26,6 +27,7 @@ import {
   rowKeyOf,
   rowStateOf,
   runningRun,
+  SESSION_AROUND,
   workspaceFailedText,
   workspaceRetryText,
   type SessionItem,
@@ -55,6 +57,7 @@ export function SessionListScreen() {
   const query = useRef<HTMLInputElement>(null);
   const alive = useRef(true);
   const statusSeq = useRef(0);
+  const keeper = useFocusKeeper(heading, SESSION_AROUND);
 
   // R185: one read at a time; what comes while it reads is merged and read once after it.
   const queue = useMemo(() => {
@@ -120,12 +123,18 @@ export function SessionListScreen() {
     return () => clearInterval(timer);
   }, [anyRunning]);
 
-  // R188: after 「세션 더 보기」, the title of the first session it added takes the focus.
-  useEffect(() => {
+  // R188: after 「세션 더 보기」, the title of the first session it added takes the focus. Before the keeper's check, so
+  // that the button going with the last page does not send the focus to the h1 first.
+  useLayoutEffect(() => {
     if (focusRow === null) return;
     document.getElementById(focusRow)?.focus();
     setFocusRow(null);
   }, [focusRow]);
+
+  // R228, WCAG 2.4.3: a control of the screen that went (a reread that succeeded, a band or a 「진행 보기」 whose run
+  // ended, an 「분석」 whose run started elsewhere, a confirm that closed under a row that runs now) gives the focus to the
+  // nearest heading still drawn: the confirm's h4, the row's h3, the day's h2, else the h1 (SESSION_AROUND).
+  useLayoutEffect(() => keeper.check());
 
   const on: SessionListViewProps["on"] = {
     filter: (f) => {
@@ -161,20 +170,24 @@ export function SessionListScreen() {
   };
 
   return (
-    <SessionListView
-      load={load}
-      activeRun={status.activeRun}
-      judgeKey={status.judgeKey}
-      filter={filter}
-      pages={pages}
-      openConfirm={confirm.key}
-      confirmTakesFocus={confirm.takeFocus}
-      openFlows={openFlows}
-      now={now}
-      on={on}
-      headingRef={heading}
-      queryRef={query}
-    />
+    <FocusKeeper keeper={keeper}>
+      <SessionListView
+        load={load}
+        activeRun={status.activeRun}
+        judgeKey={status.judgeKey}
+        filter={filter}
+        pages={pages}
+        openConfirm={confirm.key}
+        confirmTakesFocus={confirm.takeFocus}
+        openFlows={openFlows}
+        now={now}
+        on={on}
+        headingRef={heading}
+        queryRef={query}
+        onFocus={keeper.onFocus}
+        onBlur={keeper.onBlur}
+      />
+    </FocusKeeper>
   );
 }
 
@@ -195,6 +208,9 @@ export interface SessionListViewProps {
   timeZone?: string;
   headingRef?: Ref<HTMLHeadingElement>;
   queryRef?: Ref<HTMLInputElement>;
+  /** R228: the screen's focus keeper records where the focus is (useFocusKeeper). */
+  onFocus?(e: FocusEvent<HTMLElement>): void;
+  onBlur?(e: FocusEvent<HTMLElement>): void;
   on: {
     filter(f: SessionFilter): void;
     /** `first`: the first session the next page adds. */
@@ -210,7 +226,7 @@ export interface SessionListViewProps {
 }
 
 export function SessionListView(props: SessionListViewProps) {
-  const { load, activeRun, judgeKey, filter, pages, openConfirm, confirmTakesFocus = false, openFlows, now, timeZone, headingRef, queryRef, on } = props;
+  const { load, activeRun, judgeKey, filter, pages, openConfirm, confirmTakesFocus = false, openFlows, now, timeZone, headingRef, queryRef, onFocus, onBlur, on } = props;
   const parts = load.kind === "ok" ? load.parts : [];
   const workspaces = parts.map((p) => p.workspace);
   const { items, skippedFiles } = mergeSessions(parts.flatMap((p) => (p.data ? [{ workspace: p.workspace, ...p.data }] : [])));
@@ -237,7 +253,7 @@ export function SessionListView(props: SessionListViewProps) {
           : "";
 
   return (
-    <main className="screen">
+    <main className="screen" onFocus={onFocus} onBlur={onBlur}>
       <div className="page-head">
         <div>
           <h1 tabIndex={-1} ref={headingRef}>
