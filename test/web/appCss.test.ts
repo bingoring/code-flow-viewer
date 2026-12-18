@@ -121,6 +121,17 @@ describe("R234: the flow screen keeps its own buttons, icons, marks and margins"
   });
 });
 
+describe("R174: the sticky header hides nothing that has the focus (WCAG 2.4.11)", () => {
+  it("R174: the page scrolls a focused or linked element below the bar and the band", () => {
+    expect(rule(app, ".app-header")).toEqual(expect.arrayContaining(["position: sticky", "top: 0"]));
+    expect(rule(app, ".app-bar")).toContain("height: 52px");
+    // The bar, the band (a small button of 32px between two --s2 paddings), their two 1px borders, and --s2 of room.
+    expect(rule(app, ".live-band")).toEqual(expect.arrayContaining(["padding: var(--s2) var(--s6)", "border-block-start: 1px solid var(--line)"]));
+    expect(rule(app, "button.small,\n.button.small")).toContain("min-height: 32px");
+    expect(rule(app, "html:has(.app-header)")).toEqual(["scroll-padding-block-start: calc(52px + var(--s2) + 32px + var(--s2) + 2px + var(--s2))"]);
+  });
+});
+
 describe("R183: the dot of the live state", () => {
   it("R183: off has no dot; no session is drawn as no server, dot and band", () => {
     expect(rule(app, '.live[data-state="off"]::before')).toEqual(["content: none"]);
