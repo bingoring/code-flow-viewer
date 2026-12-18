@@ -52,6 +52,22 @@ export const FAILURE_TEXT: Record<FailureCode, { short: string; next: string | n
   server_restart: { short: "서버가 다시 시작되어 분석이 멈췄습니다.", next: "다시 분석하세요." },
 };
 
+/**
+ * R220: what to do after a probe that failed: R204's next step with 분석 as 점검. None points at the probe itself or at an
+ * analysis; start_check_failed has none (the details say why), nor has cancelled.
+ */
+export const PROBE_NEXT_TEXT: Record<FailureCode, string | null> = {
+  auth_failed: "터미널에서 claude를 실행해 로그인한 뒤 다시 점검하세요.",
+  usage_limit: "한도가 풀린 뒤 다시 점검하세요.",
+  timeout: "다시 점검하세요.",
+  schema_mismatch: "다시 점검하세요.",
+  incomplete_output: "다시 점검하세요.",
+  process_exit: "다시 점검하세요.",
+  start_check_failed: null,
+  cancelled: null,
+  server_restart: "다시 점검하세요.",
+};
+
 /** R204: codes that add the link to the analyzer probe in settings. */
 export const PROBE_LINK_CODES: ReadonlySet<FailureCode> = new Set<FailureCode>(["auth_failed", "start_check_failed", "schema_mismatch", "process_exit"]);
 

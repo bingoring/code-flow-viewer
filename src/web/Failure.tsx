@@ -6,9 +6,13 @@ import type { FailureCode } from "../shared/api";
 import { FAILURE_TEXT, PROBE_LINK_CODES } from "../shared/labels";
 import { Icon } from "./flow/icons";
 
-/** R204: the problem band: the short sentence in bold, then what to do (none for a cancel). */
-export function FailureReason({ code }: { code: FailureCode }) {
-  const { short, next } = FAILURE_TEXT[code];
+/**
+ * R204: the problem band: the short sentence in bold, then what to do (none for a cancel). `next` replaces R204's step
+ * where the failure is not of a run (R220: the probe's own, PROBE_NEXT_TEXT).
+ */
+export function FailureReason({ code, next: own }: { code: FailureCode; next?: string | null }) {
+  const { short } = FAILURE_TEXT[code];
+  const next = own === undefined ? FAILURE_TEXT[code].next : own;
   return (
     <div className="reason">
       <strong>{short}</strong>
