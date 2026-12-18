@@ -4,6 +4,7 @@ import type {
   AnalysisDetailResponse,
   AnalysisListResponse,
   AnalysisRunDetail,
+  AnalysisEstimateResponse,
   AnalysisRunSummary,
   CancelAnalysisResponse,
   StartAnalysisResponse,
@@ -11,12 +12,14 @@ import type {
 import type { AnalysisRunner } from "../analysis/runner";
 import { errorCode } from "../cli/errors";
 import type { AnalysisRunRow } from "../store/analysisStore";
-import type { WorkspaceRegistry } from "../workspaces/registry";
+import { RegistryStoppedError, type WorkspaceRegistry } from "../workspaces/registry";
 
 export interface AnalysisRouteDeps {
   runner: AnalysisRunner;
   registry: WorkspaceRegistry;
   log: (line: string) => void;
+  /** R199: the stored model setting the estimate reports. */
+  settings: { model: () => string | null };
 }
 
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
@@ -94,7 +97,7 @@ export function toDetail(r: AnalysisRunRow): AnalysisRunDetail {
 
 /** R99, R103, R104. */
 export function registerAnalysisRoutes(app: FastifyInstance, deps: AnalysisRouteDeps): void {
-  const { runner, registry, log } = deps;
+  const { runner, registry, log, settings } = deps;
 
   // R104 + 2-2 R78: an unexpected error is a fixed 500; the log has only the path and the error code.
   const guarded =
@@ -163,6 +166,25 @@ export function registerAnalysisRoutes(app: FastifyInstance, deps: AnalysisRoute
       case "server_stopping":
         return reply.code(503).send({ error: r.error });
     }
+  }));
+
+  // R199: the estimate for a session, no run row; model is the stored setting a start would use (R200).
+  app.get("/api/workspaces/:id/sessions/:sessionId/estimate", guarded(async (request, reply) => {
+    const id = workspaceIdOf(request, reply);
+    if (id === null) return reply;
+    const rawSession = (request.params as { sessionId: string }).sessionId;
+    if (!UUID_RE.test(rawSession)) return reply.code(400).send({ error: "invalid_id" });
+    let r;
+    try {
+      r = await runner.estimate(id, rawSession.toLowerCase());
+    } catch (err) {
+      if (err instanceof RegistryStoppedError) return reply.code(503).send({ error: "server_stopping" });
+      if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") return reply.code(404).send({ error: "session_not_found" });
+      throw err;
+    }
+    if (!r.ok) return reply.code(r.error === "server_stopping" ? 503 : 404).send({ error: r.error });
+    const res: AnalysisEstimateResponse = { estimate: r.estimate, model: settings.model() };
+    return res;
   }));
 
   app.get("/api/analyses/:id", guarded(async (request, reply) => {

@@ -13,7 +13,7 @@ beforeEach(() => {
   deps = {
     key: KEY, port: () => PORT, tokens: new OpenTokens(), sessions: new WebSessions(),
     health: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", pid: 1, port: PORT, startedAt: "s", busy: false }),
-    status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 1, sessionStartEvents: 0, probeRunning: false, lastProbe: null }),
+    status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 1, sessionStartEvents: 0, probeRunning: false, lastProbe: null, activeRun: null }),
     assets: new Map([["/index.html", { body: Buffer.from("<!doctype html><title>x</title>"), contentType: "text/html; charset=utf-8" }], ["/assets/app.js", { body: Buffer.from("1"), contentType: "text/javascript; charset=utf-8" }]]),
     probe: { run: vi.fn(async () => probeResult) }, onStopRequested: vi.fn(), log: (l) => logs.push(l),
   };
@@ -123,5 +123,13 @@ describe("buildApp", () => {
     const res = await app.inject({ url: "/", headers: { ...HOST, cookie } });
     expect(res.statusCode).toBe(503);
     expect(res.body).toContain("pnpm build");
+  });
+
+  it("R227: GET /api/status carries activeRun as the runner reports it", async () => {
+    const run = { runId: "r", workspaceId: 1, sessionId: "s" };
+    for (const activeRun of [run, null]) {
+      const app = buildApp({ ...deps, status: () => ({ ...deps.status(), activeRun }) }); const { cookie } = await login(app);
+      expect((await app.inject({ url: "/api/status", headers: { ...HOST, cookie } })).json().activeRun).toEqual(activeRun);
+    }
   });
 });
