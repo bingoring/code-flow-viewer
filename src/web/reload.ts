@@ -82,8 +82,9 @@ export function reloadPlanOf(screen: "sessions" | "analysis" | "settings", e: Se
       if (e.kind === "workspace") return { all: true };
       return null;
     case "analysis":
-      // Its own run's events read the run; a run starting or ending (status) reads the workspace's runs and the status
-      // too, which the start confirm of 「다시 분석」 judges its block by (R196).
+      // Its own run's events read the run; a run starting or ending (status) reads the workspace list, the workspace's
+      // sessions and runs, and the status too: the names in the head, and what the start confirm of 「다시 분석」 judges
+      // its block by (R196).
       if (e.kind === "analysis" && ctx.runId !== undefined && e.data.runId.toLowerCase() === ctx.runId) return { context: false };
       if (e.kind === "status") return { context: true };
       return null;
