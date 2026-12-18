@@ -1,11 +1,12 @@
 // R183-R185: the live connection, without a DOM. The source, the visibility, the timers and the status check are fakes.
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   checkServer,
   LiveConnection,
   nextLiveState,
   OFFLINE_RECHECK_MS,
   RETRY_DELAYS_MS,
+  STATUS_CHECK_TIMEOUT_MS,
   type EventSourceLike,
   type LiveInput,
   type LiveState,
@@ -337,6 +338,23 @@ describe("R184: LiveConnection when the stream fails", () => {
     t.conn.stop();
   });
 
+  it("R183: hiding the page while offline or stopped drops the waiting timer, and showing it again opens a source at once", async () => {
+    for (const answer of ["network", "ok"] as const) {
+      const t = setup();
+      t.conn.start();
+      t.last().fail(2);
+      t.checks[0]!(answer);
+      await settle();
+      expect([answer, t.conn.state]).toEqual([answer, answer === "network" ? offline() : stopped(1)]);
+      expect([answer, t.pending()]).toEqual([answer, [expect.objectContaining({ ms: answer === "network" ? 10_000 : 5_000 })]]);
+      t.setVisible(false);
+      expect([answer, t.conn.state, t.pending()]).toEqual([answer, OFF, []]);
+      t.setVisible(true);
+      expect([answer, t.sources.length, t.conn.state]).toEqual([answer, 2, connecting(0)]);
+      t.conn.stop();
+    }
+  });
+
   it("R184: 401 on the status never opens again, not on hide and show, not on the button", async () => {
     const t = setup();
     t.conn.start();
@@ -492,7 +510,23 @@ describe("R184: the status check of the browser", () => {
     for (const [answer, outcome] of [[401, "unauthorized"], [200, "ok"], [503, "ok"], [500, "ok"], ["throw", "network"]] as const) {
       const f = fakeFetch(answer);
       expect([answer, await checkServer(f.fn)]).toEqual([answer, outcome]);
-      expect(f.calls).toEqual([["/api/status", { credentials: "same-origin" }]]);
+      expect(f.calls).toEqual([["/api/status", { credentials: "same-origin", signal: expect.any(AbortSignal) }]]);
+    }
+  });
+
+  it("R184: a status check without an answer in 10 s counts as the network, so the header does not stay in checking", async () => {
+    expect(STATUS_CHECK_TIMEOUT_MS).toBe(10_000);
+    const clock = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(clock.signal);
+    try {
+      const hanging = (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+      const outcome = checkServer(hanging);
+      expect(timeout).toHaveBeenCalledWith(STATUS_CHECK_TIMEOUT_MS);
+      clock.abort(new DOMException("The operation timed out.", "TimeoutError"));
+      expect(await outcome).toBe("network");
+    } finally {
+      timeout.mockRestore();
     }
   });
 });
