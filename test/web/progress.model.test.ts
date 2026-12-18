@@ -237,7 +237,7 @@ describe("R207: the copy warning", () => {
 });
 
 describe("R209, R228, WCAG 2.4.3: where the focus goes", () => {
-  const view = (over: Partial<FocusView> = {}): FocusView => ({ load: "ok", running: true, cancel: CANCEL_CLOSED, flowsFailed: false, again: false, ...over });
+  const view = (over: Partial<FocusView> = {}): FocusView => ({ load: "ok", running: true, cancel: CANCEL_CLOSED, reread: false, again: false, ...over });
 
   it("R209: opening the confirm moves the focus to its title; closing it by the user gives it back to 「분석 취소」", () => {
     expect(focusAfter(view(), view({ cancel: { kind: "open" } }), false)).toBe("cancel_title");
@@ -255,10 +255,12 @@ describe("R209, R228, WCAG 2.4.3: where the focus goes", () => {
     expect(focusAfter(view({ cancel: { kind: "sending" } }), view({ running: false, cancel: { kind: "sending" } }), true)).toBe("status");
   });
 
-  it("WCAG 2.4.3: 「분석 정보 다시 읽기」 going takes the focus to the h1; one for the flows, to the status sentence", () => {
+  it("WCAG 2.4.3: 「분석 정보 다시 읽기」 going takes the focus to the h1; one beside a shown run (flows, session), to the status sentence", () => {
     expect(focusAfter(view({ load: "failed", running: false }), view({ load: "loading", running: false }), true)).toBe("heading");
     expect(focusAfter(view({ load: "failed", running: false }), view({ load: "ok", running: false }), true)).toBe("heading");
-    expect(focusAfter(view({ running: false, flowsFailed: true }), view({ running: false }), true)).toBe("status");
+    expect(focusAfter(view({ running: false, reread: true }), view({ running: false }), true)).toBe("status");
+    // The session read again at last: its button goes and 「다시 분석」 comes; the focus goes to the status sentence.
+    expect(focusAfter(view({ running: false, reread: true }), view({ running: false, again: true }), true)).toBe("status");
     // 「다시 분석」 and its open start confirm going (its session gone from a read of the workspace) leave the status sentence.
     expect(focusAfter(view({ running: false, again: true }), view({ running: false, again: false }), true)).toBe("status");
     // A run that is gone meanwhile leaves only the h1.

@@ -28,10 +28,17 @@ const ACTIONS: ProgressScreenViewProps["on"] = {
 };
 const SUMMARY = { flowCount: 3, activityCount: 412, fileEditCount: 9, truncatedFieldCount: 0 };
 
-/** The screen once its run, its session and the status are read. */
+/** The screen once its run, its session and the status are read (or, `context: false`, without its workspace read). */
 function shown(r: AnalysisRunDetail, flows: FlowsLoad = { kind: "none" }, opts: { context?: boolean } = {}): ProgressState {
-  const context = opts.context === false ? null : { workspace: SHOP, items: [item(1, [r], { title: TITLE, startedAt: "2026-12-18T00:40:00.000Z" })] };
-  return { load: { kind: "ok", run: r, flows }, context, status: { activeRun: null, judgeKey: 1 } };
+  const known = opts.context !== false;
+  const over = { title: TITLE, startedAt: "2026-12-18T00:40:00.000Z" };
+  return {
+    load: { kind: "ok", run: r, flows },
+    head: known ? { workspace: SHOP, session: session(1, over) } : null,
+    items: known ? [item(1, [r], over)] : null,
+    contextFailed: false,
+    status: { activeRun: null, judgeKey: 1 },
+  };
 }
 const draw = (state: ProgressState, over: Partial<ProgressScreenViewProps> = {}) =>
   renderToStaticMarkup(<ProgressScreenView state={state} cancel={CANCEL_CLOSED} again={NO_CONFIRM} now={NOW} timeZone="Asia/Seoul" on={ACTIONS} {...over} />);
@@ -280,7 +287,7 @@ describe("R209: what can be done", () => {
     const other = run(8, 2, "analyzing");
     const state: ProgressState = {
       ...shown(failed),
-      context: { workspace: SHOP, items: [item(1, [failed], { title: TITLE }), item(2, [other], { title: "다른 세션" })] },
+      items: [item(1, [failed], { title: TITLE }), item(2, [other], { title: "다른 세션" })],
       status: { activeRun: { runId: other.id, workspaceId: 1, sessionId: uuid(2) }, judgeKey: 2 },
     };
     const aside = asideOf(draw(state, { again: { key: "again", sending: false, takeFocus: false } }));
@@ -302,16 +309,64 @@ describe("R209: what can be done", () => {
     );
     expect(asideOf(html)).toContain('<div class="actions"><a href="#/">세션 목록으로</a></div>');
     expect(asideOf(html)).toContain("<dt>분석한 작업</dt><dd>412개</dd>");
-    // The flows come first, then the steps that made them.
-    expect(html.indexOf('<ul class="result-flows">')).toBeLessThan(html.indexOf('<ol class="steps">'));
-    expect(html).toContain('<p class="step-detail">작업 412개, 수정한 파일 9개</p>');
+    // The flows in place of the steps, as the approved design draws a completed run (the model keeps their R206 values).
+    expect(html).not.toContain('<ol class="steps">');
+    expect(html).not.toContain("steps-note");
+  });
+
+  it("R205, R209: a completed run that found no flows, or was not verified, draws no steps either", () => {
+    for (const r of [runDetail("completed", { verified: true, flowCount: 0 }), runDetail("completed", { verified: false })]) {
+      const html = draw(shown(r, { kind: "ok", flows: [] }));
+      expect(html).not.toContain('<ol class="steps">');
+      expect(html).not.toContain("steps-note");
+    }
   });
 
   it("R202, R209: flows that could not be read can be read again; no flows, no list", () => {
     const failed = draw(shown(runDetail("completed", { verified: true, flowCount: 2 }), { kind: "failed" }));
-    expect(failed).toContain('<p role="alert" class="problem">분석 정보를 불러오지 못했습니다.</p><button class="secondary" type="button">분석 정보 다시 읽기</button>');
+    expect(failed).toContain('<div class="run-problem"><p role="alert" class="problem">분석 정보를 불러오지 못했습니다.</p><button class="secondary" type="button">분석 정보 다시 읽기</button></div>');
     const none = draw(shown(runDetail("completed", { verified: true, flowCount: 0 }), { kind: "ok", flows: [] }));
     expect(none).not.toContain("result-flows");
+  });
+});
+
+describe("R202, R209: the run's workspace could not be read", () => {
+  const failedRun = runDetail("failed", { failureCode: "usage_limit", stoppedPhase: "analyzing" });
+  const REREAD = '<div class="run-problem"><p role="alert" class="problem">분석 정보를 불러오지 못했습니다.</p><button class="secondary" type="button">분석 정보 다시 읽기</button></div>';
+
+  it("R202, R209: nothing of it known, a failed run offers to read it again where 「다시 분석」 would come", () => {
+    const html = draw({ ...shown(failedRun, { kind: "none" }, { context: false }), contextFailed: true });
+    expect(html).toContain('<h1 tabindex="-1">분석</h1>');
+    expect(html).not.toContain("다시 분석</button>");
+    expect(html).toContain(REREAD);
+    // After the bands, before the steps.
+    expect(html.indexOf(REREAD)).toBeGreaterThan(html.indexOf('class="reason"'));
+    expect(html.indexOf(REREAD)).toBeLessThan(html.indexOf('<ol class="steps">'));
+  });
+
+  it("R202, R209: the session known but not its runs (the analyses failed): the title, the lead and 「다시 분석」 stay, with the way to read again", () => {
+    const html = draw({ ...shown(failedRun), items: null, contextFailed: true });
+    expect(html).toContain('<h1 tabindex="-1">분석: 주문 API에 쿠폰 할인 추가</h1>');
+    expect(html).toContain('<p class="lead">');
+    expect(asideOf(html)).toContain('<button type="button" aria-expanded="false">다시 분석</button>');
+    expect(html).toContain(REREAD);
+  });
+
+  it("R196: its runs unknown, the start confirm judges its block by the status alone", () => {
+    const activeRun = { runId: uuid(8, "a0a0"), workspaceId: 1, sessionId: uuid(2) };
+    const state: ProgressState = { ...shown(failedRun), items: null, contextFailed: true, status: { activeRun, judgeKey: 2 } };
+    const aside = asideOf(draw(state, { again: { key: "again", sending: false, takeFocus: false } }));
+    expect(aside).toContain("지금은 분석을 시작할 수 없습니다.");
+  });
+
+  it("R202: with flows that failed too, one way to read again, not two", () => {
+    const done = runDetail("completed", { verified: true, flowCount: 2 });
+    const html = draw({ ...shown(done, { kind: "failed" }), contextFailed: true });
+    expect(html.split("분석 정보 다시 읽기").length - 1).toBe(1);
+  });
+
+  it("R202: read again and known, the way to read again goes", () => {
+    expect(draw(shown(failedRun))).not.toContain("분석 정보 다시 읽기");
   });
 });
 

@@ -230,8 +230,8 @@ export interface FocusView {
   /** The run runs: 「분석 취소」 and its confirm can be there. */
   running: boolean;
   cancel: CancelState;
-  /** The flows of a completed run could not be read: 「분석 정보 다시 읽기」 is in their place. */
-  flowsFailed: boolean;
+  /** 「분석 정보 다시 읽기」 beside a shown run: its flows or its workspace could not be read. */
+  reread: boolean;
   /** 「다시 분석」 (and the start confirm it opens) is there: a failed run whose session is known. */
   again: boolean;
 }
@@ -242,7 +242,8 @@ export type FocusTarget = "heading" | "status" | "cancel_title" | "cancel_trigge
  * R209, R228: where the focus goes after a change of the screen. Opening the cancel confirm moves it to the confirm's
  * title; the user closing it gives it back to 「분석 취소」. Otherwise it moves only when the change took away the control
  * that had it (`focusLost`, WCAG 2.4.3): to the h1 when what the screen shows is not a run (or was not one: 「분석 정보 다시
- * 읽기」 went), and to the status sentence when the run's own controls went (it ended, or the cancel was answered, R209).
+ * 읽기」 went), and to the status sentence when a control beside the run went (it ended, the cancel was answered, R209,
+ * or 「분석 정보 다시 읽기」 or 「다시 분석」 went with a read).
  */
 export function focusAfter(before: FocusView, after: FocusView, focusLost: boolean): FocusTarget | null {
   const confirmShown = (v: FocusView): boolean => v.load === "ok" && v.running && cancelOpen(v.cancel);
