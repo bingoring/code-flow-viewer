@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import * as labels from "../../src/shared/labels";
 import { FailureCodeSchema } from "../../src/shared/api";
-import { FAILURE_TEXT, MODEL_PATTERN, MODEL_PRESETS, PROBE_LINK_CODES, SKIP_REASON_TEXT, ACTIVITY_KIND_LABELS, GROUP_LABEL, LINK_KIND_LABELS, NODE_KIND_LABELS, STALE_LABELS } from "../../src/shared/labels";
+import { FAILURE_TEXT, MODEL_PATTERN, MODEL_PRESETS, PROBE_LINK_CODES, PROBE_NEXT_TEXT, SKIP_REASON_TEXT, ACTIVITY_KIND_LABELS, GROUP_LABEL, LINK_KIND_LABELS, NODE_KIND_LABELS, STALE_LABELS } from "../../src/shared/labels";
 import { NODE_KINDS } from "../../src/shared/analyzerSchema";
 import { REASON_LABELS } from "../../src/shared/verdicts";
 
@@ -66,6 +66,24 @@ describe("R204: failure text", () => {
 
   it("R204: SKIP_REASON_TEXT names the three skip reasons", () => {
     expect(SKIP_REASON_TEXT).toEqual({ no_commits: "커밋이 없음", not_toplevel: "레포의 맨 위 폴더가 아님", git_failed: "git이 읽지 못함" });
+  });
+});
+
+describe("R220: what to do after a probe that failed", () => {
+  it("R220: every failure code has the probe's own next step, R204's with 분석 as 점검; none points at the probe or at an analysis", () => {
+    expect(Object.keys(PROBE_NEXT_TEXT).sort()).toEqual([...FailureCodeSchema.options].sort());
+    expect(PROBE_NEXT_TEXT).toEqual({
+      auth_failed: "터미널에서 claude를 실행해 로그인한 뒤 다시 점검하세요.",
+      usage_limit: "한도가 풀린 뒤 다시 점검하세요.",
+      timeout: "다시 점검하세요.",
+      schema_mismatch: "다시 점검하세요.",
+      incomplete_output: "다시 점검하세요.",
+      process_exit: "다시 점검하세요.",
+      start_check_failed: null,
+      cancelled: null,
+      server_restart: "다시 점검하세요.",
+    });
+    for (const next of Object.values(PROBE_NEXT_TEXT)) expect([next, /분석기 점검|다시 분석/.test(next ?? "")]).toEqual([next, false]);
   });
 });
 
