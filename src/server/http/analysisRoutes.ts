@@ -25,7 +25,7 @@ export interface AnalysisRouteDeps {
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const UUID_RE = new RegExp(`^${UUID}$`, "i");
 const WORKSPACE_ID = /^[1-9][0-9]{0,15}$/;
-const MODEL = /^[A-Za-z0-9._:/][A-Za-z0-9._:/-]{0,127}$/;
+export const MODEL = /^[A-Za-z0-9._:/][A-Za-z0-9._:/-]{0,127}$/;
 
 // R104: strict body; sessionId is a UUID (lowercased, as session ids are stored) and model is a plain flag-safe name.
 // R198: expectedCalls is the estimate the confirm showed.

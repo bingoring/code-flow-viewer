@@ -110,6 +110,38 @@ describe("analysis run end to end", () => {
     expect(readdirSync(d.worktrees)).toEqual([]);
     expect(readFakeAnalyzerCalls(t).some((c) => c.key === "flow")).toBe(true);
   });
+
+  it("R227: GET /api/status carries the real activeRun while a run is in progress and null after it is cancelled", async () => {
+    t = makeTestHome();
+    const base = s.realDir("cfv-e2e-");
+    const shop = materializeShop(base, t.env);
+    installFakeClaude(t, { name: "analyzer", steps: { flow: ["hang"] } });
+    const b = new SessionBuilder({ home: t.home, cwd: shop.api, branch: "main" });
+    b.user("주문 생성 흐름을 고쳐 줘");
+    b.toolUse("Read", { file_path: join(shop.api, "src/app.ts") });
+    b.assistant("done");
+    const { sessionId } = b.write();
+    server = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    const origin = `http://127.0.0.1:${server.info.port}`;
+    const tok = (await (await fetch(`${origin}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": server.info.key } })).json()) as { url: string };
+    const cookie = (await fetch(tok.url, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
+    const call = (method: string, path: string, body?: unknown) =>
+      fetch(`${origin}${path}`, {
+        method,
+        headers: { cookie, origin, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    const activeRun = async () => ((await (await call("GET", "/api/status")).json()) as { activeRun: unknown }).activeRun;
+
+    const workspaceId = ((await (await call("POST", "/api/workspaces", { path: base })).json()) as { workspace: { id: number } }).workspace.id;
+    expect(await activeRun()).toBeNull();
+    const started = await call("POST", `/api/workspaces/${workspaceId}/analyses`, { sessionId });
+    expect(started.status).toBe(202);
+    const id = ((await started.json()) as { analysis: { id: string } }).analysis.id;
+    expect(await activeRun()).toEqual({ runId: id, workspaceId, sessionId });
+    expect((await call("POST", `/api/analyses/${id}/cancel`)).status).toBe(200);
+    expect(await waitFor(async () => (await activeRun()) === null, 15_000, 50)).toBe(true);
+  });
 });
 
 describe("server bundle", () => {
