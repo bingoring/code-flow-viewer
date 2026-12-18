@@ -232,6 +232,27 @@ describe("scanWorkspace budget and signal (R225, R226)", () => {
     setTimeout(() => ac.abort(), 50);
     await expect(scanWorkspace(root, t.env, { signal: ac.signal })).rejects.toMatchObject({ name: "AbortError" });
   });
+  it("R225: an abort during repoKeyAt throws AbortError instead of skipping git_failed", async () => {
+    const { root } = setup();
+    repo(join(root, "one"));
+    const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+    const f = join(t.fakeBin, "git");
+    writeFileSync(f, `#!/bin/sh\ncase "$*" in\n*"config --get"*) exec sleep 5;;\n*) exec "${real}" "$@";;\nesac\n`);
+    chmodSync(f, 0o755);
+    const ac = new AbortController();
+    const t0 = Date.now();
+    setTimeout(() => ac.abort(), 300);
+    await expect(scanWorkspace(root, t.env, { signal: ac.signal })).rejects.toMatchObject({ name: "AbortError" });
+    expect(Date.now() - t0).toBeLessThan(3000);
+  });
+  it("R226: a git call cut off by the budget makes the scan timedOut and truncated", async () => {
+    const { root } = setup();
+    repo(join(root, "one"));
+    slowGit();
+    const out = await scanWorkspace(root, t.env, { budgetMs: 300 });
+    expect(out.timedOut).toBe(true);
+    expect(out.result.truncated).toBe(true);
+  });
   it("R225: an already aborted signal throws AbortError", async () => {
     const { root } = setup();
     materializeShop(root, t.env);

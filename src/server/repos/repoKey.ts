@@ -33,13 +33,21 @@ export function remoteKey(url: string): string | null {
 export type RepoKeyResult = { ok: true; key: string; remote: boolean } | { ok: false; reason: "no_commits" | "git_failed" | "aborted" };
 
 /** R50, R51: origin-based key, else root:<smallest root commit>. */
-export async function repoKeyAt(
-  topLevel: string,
-  env: NodeJS.ProcessEnv,
-  opts: { signal?: AbortSignal; timeoutMs?: number } = {},
-): Promise<RepoKeyResult> {
-  const o = { env, signal: opts.signal, timeoutMs: opts.timeoutMs };
-  const cfg = await runGit(topLevel, ["config", "--get", "remote.origin.url"], o);
+export type RepoKeyOptions = {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  /** R226: time left in the caller's budget; each git call is limited to the shorter of timeoutMs (10 s when unset) and this. */
+  remainingMs?: () => number;
+};
+
+function callTimeout(opts: RepoKeyOptions): number | undefined {
+  if (!opts.remainingMs) return opts.timeoutMs;
+  return Math.max(1, Math.min(opts.timeoutMs ?? 10000, opts.remainingMs()));
+}
+
+export async function repoKeyAt(topLevel: string, env: NodeJS.ProcessEnv, opts: RepoKeyOptions = {}): Promise<RepoKeyResult> {
+  const o = (): { env: NodeJS.ProcessEnv; signal?: AbortSignal; timeoutMs?: number } => ({ env, signal: opts.signal, timeoutMs: callTimeout(opts) });
+  const cfg = await runGit(topLevel, ["config", "--get", "remote.origin.url"], o());
   if (!cfg.ok && cfg.reason === "aborted") return { ok: false, reason: "aborted" };
   if (cfg.ok) {
     const key = remoteKey(cfg.stdout.split("\n")[0] ?? "");
@@ -47,10 +55,10 @@ export async function repoKeyAt(
   } else if (!(cfg.reason === "exit" && cfg.code === 1)) {
     return { ok: false, reason: "git_failed" };
   }
-  const head = await runGit(topLevel, ["rev-parse", "--verify", "--quiet", "HEAD"], o);
+  const head = await runGit(topLevel, ["rev-parse", "--verify", "--quiet", "HEAD"], o());
   if (!head.ok && head.reason === "aborted") return { ok: false, reason: "aborted" };
   if (!head.ok) return { ok: false, reason: head.reason === "exit" && head.code === 1 ? "no_commits" : "git_failed" };
-  const roots = await runGit(topLevel, ["rev-list", "--max-parents=0", "HEAD"], o);
+  const roots = await runGit(topLevel, ["rev-list", "--max-parents=0", "HEAD"], o());
   if (!roots.ok && roots.reason === "aborted") return { ok: false, reason: "aborted" };
   if (!roots.ok) return { ok: false, reason: "git_failed" };
   const first = roots.stdout.split("\n").filter((l) => l !== "").sort()[0];
@@ -65,7 +73,7 @@ export type IdentifyResult =
 export async function identifyRepoAt(
   path: string,
   env: NodeJS.ProcessEnv,
-  opts: { signal?: AbortSignal; timeoutMs?: number } = {},
+  opts: RepoKeyOptions = {},
 ): Promise<IdentifyResult> {
   let dir = await realPathWithMissingTail(path);
   for (;;) {
@@ -79,7 +87,7 @@ export async function identifyRepoAt(
       dir = parent;
     }
   }
-  const top = await runGit(dir, ["rev-parse", "--show-toplevel"], { env, signal: opts.signal, timeoutMs: opts.timeoutMs });
+  const top = await runGit(dir, ["rev-parse", "--show-toplevel"], { env, signal: opts.signal, timeoutMs: callTimeout(opts) });
   if (!top.ok && top.reason === "aborted") return { ok: false, reason: "aborted" };
   if (!top.ok) return { ok: false, reason: top.reason === "exit" && top.code === 128 ? "not_a_repo" : "git_failed" };
   const topLevel = await realPathOrSelf(top.stdout.replace(/\n$/, ""));
