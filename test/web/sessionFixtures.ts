@@ -1,5 +1,5 @@
 // Invented sessions, runs and workspaces for the session list tests (2-6). No real repo, path or session id.
-import type { AnalysisRunStatus, AnalysisRunSummary, SessionListResponse, WorkspaceListItem } from "../../src/shared/api";
+import type { AnalysisRunDetail, AnalysisRunStatus, AnalysisRunSummary, SessionListResponse, WorkspaceListItem } from "../../src/shared/api";
 import type { SessionItem } from "../../src/web/sessions/model";
 
 type Session = SessionListResponse["sessions"][number];
@@ -78,4 +78,17 @@ export function run(n: number, sessionN: number, status: AnalysisRunStatus, over
 /** A session of the merged list, with its runs given newest first. */
 export function item(n: number, runs: AnalysisRunSummary[] = [], over: Partial<Session> = {}, ws: WorkspaceListItem = SHOP): SessionItem {
   return { ...session(n, over), workspace: { id: ws.id, name: ws.name, root: ws.root }, runs };
+}
+
+/** A run as GET /api/analyses/:id gives it (2-6 progress screen): run 7 of session 1 in SHOP, started 14:02 in Seoul. */
+export function runDetail(status: AnalysisRunStatus, over: Partial<AnalysisRunDetail> = {}): AnalysisRunDetail {
+  return {
+    ...run(7, 1, status, { startedAt: "2026-12-18T05:02:00.000Z" }),
+    claudePath: null,
+    claudeVersion: "2.4.1",
+    codeState: null,
+    stoppedPhase: null,
+    summary: null,
+    ...over,
+  };
 }
