@@ -79,7 +79,7 @@ updated: 2026-12-18
 | 알림 허브 | `src/server/http/events.ts` | 스트림, 하트비트, 상한, 모으기, 닫기(R178~R181) |
 | HTTP | `src/server/http/app.ts`, `workspaceRoutes.ts`, `analysisRoutes.ts`, `settingsRoutes.ts`(새로) | 새 경로(R178, R199, R210, R212, R213), 시작 요청의 `expectedCalls`(R198), `status.activeRun`(R227) |
 | 서버 조립 | `src/server/serve.ts`, `src/server/analyzer/probe.ts` | 허브와 알림 잇기, 멈춤 순서(R182), 점검 알림(R181) |
-| 화면 기반 | `src/web/route.ts`, `src/web/serverEvents.ts`, `src/web/reload.ts`, `src/web/format.ts`, `src/web/App.tsx`, `src/web/ErrorBoundary.tsx`, `src/web/AppHeader.tsx`, `src/web/main.tsx`, `src/web/screens.css`, `src/web/flow/FlowScreen.tsx`(링크만) | 주소와 `key`(R173), 공통 머리와 흐름 화면의 「세션 목록」 링크(R174), 연결과 읽기 줄(R183~R185), 시각(R177), 스타일(R229, R231) |
+| 화면 기반 | `src/web/route.ts`, `src/web/serverEvents.ts`, `src/web/reload.ts`, `src/web/format.ts`, `src/web/App.tsx`, `src/web/ErrorBoundary.tsx`, `src/web/AppHeader.tsx`, `src/web/Mark.tsx`, `src/web/MetaRow.tsx`, `src/web/main.tsx`, `src/web/screens.css`, `src/web/flow/FlowScreen.tsx`(링크만) | 주소와 `key`(R173), 공통 머리와 흐름 화면의 「세션 목록」 링크(R174), 연결과 읽기 줄(R183~R185), 시각(R177), 상태 표시(R233), 메타 줄(R190), 스타일(R229, R231, R234) |
 | 세션 목록 | `src/web/sessions/model.ts`, `SessionListScreen.tsx`, `SessionRow.tsx`, `SessionFlows.tsx`, `StartConfirm.tsx` | R186~R198 |
 | 진행 화면 | `src/web/progress/model.ts`, `ProgressScreen.tsx`, `ProgressSteps.tsx` | R202~R209 |
 | 설정 | `src/web/settings/SettingsScreen.tsx`, `RegisterForm.tsx`, `WorkspaceCard.tsx`, `DeleteConfirm.tsx`, `ModelSetting.tsx`, `ProbeSection.tsx`, `ServerSection.tsx` | R214~R221 |

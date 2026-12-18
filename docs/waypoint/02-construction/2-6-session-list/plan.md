@@ -184,7 +184,7 @@
 **Files:**
 - Modify: `src/web/route.ts`, `src/web/App.tsx`(`ErrorBoundary`의 `key`, 「첫 화면」 글), `src/web/main.tsx`, `src/web/format.ts`, `src/web/ErrorBoundary.tsx`(`home` 판정, 「첫 화면」 글), `src/web/flow/data.ts`(최근 흐름 읽기 삭제), `src/web/flow/FlowScreen.tsx`(머리 맨 위에 「세션 목록」 링크, 「첫 화면」 글)
 - Modify: `src/web/app.css`(토큰 교체와 공통 모양, R234), `src/web/flow/icons.tsx`(`branch`, `dot` 아이콘 더함)
-- Create: `src/web/serverEvents.ts`(`nextLiveState`, `LiveConnection`, 훅), `src/web/reload.ts`(`ReloadQueue`, `reloadPlanOf`), `src/web/AppHeader.tsx`, `src/web/Mark.tsx`(상태 표시, R233), `src/web/screens.css`
+- Create: `src/web/serverEvents.ts`(`nextLiveState`, `LiveConnection`, 훅), `src/web/reload.ts`(`ReloadQueue`, `reloadPlanOf`), `src/web/AppHeader.tsx`, `src/web/Mark.tsx`(상태 표시, R233), `src/web/MetaRow.tsx`(메타 줄 방식, R190), `src/web/screens.css`
 - Delete: `src/web/HomePage.tsx`, `src/web/RecentFlows.tsx`, `test/web/recentFlows.test.tsx`, `test/web/data.test.ts`의 R131 묶음
 - Test: `test/web/route.test.ts`, `test/web/serverEvents.test.ts`, `test/web/reload.test.ts`, `test/web/appHeader.test.tsx`, `test/web/mark.test.tsx`, `test/web/format.test.ts`, `test/web/errorBoundary.test.tsx`, `test/web/views.test.tsx`
 
@@ -194,6 +194,7 @@
 - [ ] R173 테스트: 주소 표(`""`, `#/`, `#/settings`, `#/analyses/<대문자 UUID>` → 소문자, `#/analyses/abc` → unknown, `#/flows/3`, `#/x` → unknown).
 - [ ] R183, R184 테스트(`nextLiveState`): business-logic-model §3.1의 표의 모든 줄. 모든 `open`이 `reread: true`다. `open` 없이 `error(0)`이 두 번이면 상태 읽기로 간다. `no_session`은 `hidden`·`visible`·`retry_now`에도 그대로다. 다시 연결 기다림이 5, 10, 30, 30초.
 - [ ] R183, R184 테스트(`LiveConnection`): 가짜 `EventSource`·보임 상태·타이머·상태 읽기를 넣어, 처음 보일 때 하나 열고, 숨기면 닫고, 구독이 둘이어도 연결은 하나다. `error(0)`이 두 번 이어지고 상태 읽기가 네트워크 실패면 `offline`이 되고 10초 뒤 다시 읽는다. 401이면 다시 열지 않는다. 숨긴 채 시작해 나중에 보이면 첫 `open`에서 다시 읽기를 알린다.
+- [ ] R183 테스트(정적 그리기, `AppHeader`): `live`와 `connecting`은 막대 안의 글이고 띠가 없다. `stopped`와 `offline`은 막대 아래 띠에 글과 「다시 연결」 버튼이 있다. `off`는 글이 없다. 서버 없음 글의 명령이 `span.keep` 안에 있다.
 - [ ] R185 테스트(`ReloadQueue`): 읽는 중에 두 번 더 요청하면 끝난 뒤 한 번만 더 읽고, 범위는 두 요청의 합이다. 전체 읽기가 도는 중에 분석만 읽기를 요청하면 전체 읽기가 끝난 뒤에 돌므로 결과가 뒤집히지 않는다.
 - [ ] R185 테스트(`reloadPlanOf`): 화면 셋 × 알림 넷의 표(설정은 `status`에 작업 폴더 목록을 포함, 진행 화면은 다른 실행의 `analysis`에 `null`).
 - [ ] R173, R174 테스트: `routeKey`가 실행 id마다 다르다. 흐름 화면을 그리면 맨 위에 「세션 목록」 링크(`#/`)가 있다. 주소에 맞는 화면 없음과 `ErrorBoundary`의 링크 글이 「세션 목록」이다.
@@ -248,14 +249,14 @@
 
 **Files:**
 - Create: `src/web/settings/SettingsScreen.tsx`, `RegisterForm.tsx`, `WorkspaceCard.tsx`, `DeleteConfirm.tsx`, `ModelSetting.tsx`, `ProbeSection.tsx`, `ServerSection.tsx`
-- Modify: `src/web/format.ts`(`describeProbe`를 R220에 맞춤)
+- Modify: `src/web/format.ts`(`describeProbe`를 R220에 맞춤. 한 줄 문자열 대신 머리 글과 메타 항목 `{ text, meta: string[] }`을 돌려주고, `ProbeSection`이 `MetaRow`로 그린다)
 - Test: `test/web/settings.test.tsx`, `test/web/format.test.ts`
 
 - [ ] R214 테스트: 보낼 때 검사 두 가지, 서버 오류 여섯 가지의 글, `aria-invalid`와 `aria-describedby`, 보내는 중 글, 성공 글.
 - [ ] R215~R217 테스트: 카드의 메타 줄(찾은 적 없음 포함, 「·」 없음), 레포 표(화면 밖 제목, 열 제목 셋, 선택의 `label` 「{레포 이름}의 기본 사본」), 사본이 하나면 선택이 없음, 선택의 항목 글, 바꾼 뒤와 실패 뒤의 글, 찾기 메모(건너뛴 폴더, 잘림, `scan_timeout`).
 - [ ] R218 테스트: 분석이 있으면 개수 본문과 이름 입력, 이름이 다르면 오류 글, 분석이 없으면 짧은 본문, 진행 중이면(`activeRun.workspaceId`) 막힌 글과 진행 보기 링크. 보내는 요청에 `expectedAnalyses`가 있고, 409 `analyses_changed`면 새 개수와 안내 글로 다시 그린다.
 - [ ] R219 테스트: 프리셋을 고르면 바로 저장, 직접 입력의 검사, 저장된 값이 프리셋이 아니면 직접 입력에 채워짐.
-- [ ] R220 테스트: 점검 중 버튼이 `aria-disabled`이고 `disabled`가 아님, 결과 자리가 처음부터 있음, 409 뒤 상태 다시 읽기, 화면 결과와 `lastProbe` 가운데 늦은 것.
+- [ ] R220 테스트: 점검 중 버튼이 `aria-disabled`이고 `disabled`가 아님, 결과 자리가 처음부터 있음, 409 뒤 상태 다시 읽기, 화면 결과와 `lastProbe` 가운데 늦은 것. `describeProbe`의 성공 결과는 「점검을 통과했습니다.」와 메타 항목 세 개(「Claude Code {v}」, 「{시각}에 점검」, 「{초}초 걸림」)이고 「·」가 없다.
 - [ ] R221 테스트: 서버 정보 줄과 「지금 분석」의 링크.
 - [ ] R185 테스트(설정): `status` 알림이 작업 폴더 목록(개수)을 다시 읽게 한다(`reloadPlanOf` 표에 포함).
 - [ ] 구현하고 `sh scripts/check` 뒤 커밋한다.

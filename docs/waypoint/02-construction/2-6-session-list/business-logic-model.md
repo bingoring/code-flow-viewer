@@ -214,6 +214,14 @@ if path is inside root -> name + "/" + relative(root, path)   // with "/" separa
 else -> basename(path) + "(작업 폴더 밖 사본)"
 ```
 
+기본 사본 선택의 항목(R215)은 괄호가 겹치지 않도록 따로 만든다.
+
+```
+branch = copy.branch ?? "브랜치 없음"
+if copy.path is inside root (or == root) -> startFolderLabel(copy.path) + "(" + branch + ")"
+else -> basename(copy.path) + "(" + branch + ")"   // no "(작업 폴더 밖 사본)" here
+```
+
 ### 2.2.1 날짜 묶음 `dayGroupsOf` (R190)
 
 ```
@@ -265,7 +273,7 @@ stoppedStepOf: {queued: read, reading_session: read, preparing_code: prepare, an
 | no_session | (모든 입력) | no_session | 없음(끝 상태) |
 | no_session 말고 모두 | hidden | off | 연결 닫기, 타이머 멈춤 |
 
-머리 글: connecting·checking은 「다시 연결하는 중」(첫 연결 중에는 글 없음), live는 「실시간 갱신 중」, stopped는 「실시간 갱신이 멈췄습니다」, offline은 R183의 서버 없음 글, off는 글 없음이다.
+머리 글: connecting·checking은 「다시 연결하는 중」(첫 연결 중에는 글 없음), live는 「실시간 갱신 중」, stopped는 「실시간 갱신이 멈췄습니다.」, offline은 R183의 서버 없음 글, off는 글 없음이다. stopped와 offline의 글은 머리 막대가 아니라 막대 아래 띠에 「다시 연결」 버튼과 함께 두고, 30rem 이하에서는 live와 connecting·checking의 글을 화면 밖으로 옮긴다(R183).
 
 ### 3.2 시작 확인 (R195~R198)
 
