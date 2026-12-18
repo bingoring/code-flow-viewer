@@ -19,6 +19,10 @@ async function serve(): Promise<number> {
   });
   for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => void server.stop(sig));
   await server.done;
+  // R11: ending on its own, Node closes its signal watchers a few milliseconds before the process is gone, and a
+  // SIGTERM in that gap would end it by signal instead of with code 0. beforeExit comes once nothing is left to do
+  // (the SIGKILL timer of R31 and log writes included); exiting from there skips that teardown.
+  process.once("beforeExit", (code) => process.exit(code));
   return 0;
 }
 
