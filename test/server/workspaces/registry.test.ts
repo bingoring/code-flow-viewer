@@ -499,6 +499,37 @@ describe("WorkspaceRegistry.remove", () => {
     expect(readFileSync(d.workspaces, "utf8")).toBe(`${x.rootB}\n`);
     expect(x.events).toEqual([wsEvent(x.a)]);
   });
+
+  it("R210: when COMMIT fails the delete is rolled back and the workspaces file is rewritten from the table", async () => {
+    let failCommit = false;
+    const wrap = (real: DatabaseSync): DatabaseSync =>
+      new Proxy(real, {
+        get(target, prop) {
+          if (prop === "exec") {
+            return (sql: string) => {
+              if (sql === "COMMIT" && failCommit) {
+                failCommit = false;
+                throw new Error("commit failed");
+              }
+              return target.exec(sql);
+            };
+          }
+          const v = Reflect.get(target, prop);
+          return typeof v === "function" ? v.bind(target) : v;
+        },
+      });
+    const events: ServerEvent[] = [];
+    const { reg, base } = setup({ scan: (root) => Promise.resolve(outcomeFor(root)), notify: (e) => events.push(e) }, wrap);
+    const root = dir(base, "w");
+    const id = okOf(await reg.register(root)).workspace.id;
+    events.length = 0;
+    const before = countsOf();
+    failCommit = true;
+    expect(reg.remove(id, 0, idle)).toEqual({ ok: false, status: 500, error: "internal_error" });
+    expect(countsOf()).toEqual(before);
+    expect(readFileSync(d.workspaces, "utf8")).toBe(`${root}\n`);
+    expect(events).toEqual([]);
+  });
 });
 
 describe("WorkspaceRegistry R211: a late scan or refresh of a deleted workspace", () => {
@@ -860,5 +891,12 @@ describe("WorkspaceRegistry R181: workspace events", () => {
     expect(events).toEqual([wsEvent(id), wsEvent(id)]);
     expect(reg.remove(id, 0, idle).ok).toBe(true);
     expect(events).toEqual([wsEvent(id), wsEvent(id), wsEvent(id)]);
+  });
+
+  it("R181: a registration whose first scan fails answers 500 and sends no event", async () => {
+    const events: ServerEvent[] = [];
+    const { reg, base } = setup({ scan: () => Promise.reject(Object.assign(new Error("scan broke"), { code: "EIO" })), notify: (e) => events.push(e) });
+    expect(await reg.register(dir(base, "ws"))).toEqual({ ok: false, status: 500, error: "internal_error" });
+    expect(events).toEqual([]);
   });
 });
