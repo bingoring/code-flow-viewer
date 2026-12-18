@@ -35,6 +35,11 @@ export interface SessionRowProps {
   confirmOpen: boolean;
   /** The confirm was opened by its button and is still to take the focus (R195). */
   confirmTakesFocus: boolean;
+  /**
+   * A confirm of the list is sending (R198), this row's or another's: 「분석」 and 「다시 분석」 can neither open nor close
+   * one meanwhile, so they say they cannot be pressed (R228).
+   */
+  confirmSending: boolean;
   flowsOpen: boolean;
   now: number;
   timeZone?: string;
@@ -52,7 +57,7 @@ export interface SessionRowProps {
 const TONE = { quiet: "st-head is-quiet", run: "st-head is-run", problem: "st-head is-problem" } as const;
 
 export function SessionRow(props: SessionRowProps) {
-  const { item, state, previousFlows, blockedBy, judgeKey, confirmOpen, confirmTakesFocus, flowsOpen, now, timeZone } = props;
+  const { item, state, previousFlows, blockedBy, judgeKey, confirmOpen, confirmTakesFocus, confirmSending, flowsOpen, now, timeZone } = props;
   const { onToggleConfirm, onConfirmOpened, onConfirmBusy, onToggleFlows, onReloadList, onRunning } = props;
   // R195, R228: the button that opened the confirm takes the focus back when it closes. A row that runs now has none (its
   // 「진행 보기」 took its place): the screen's keeper gives the focus to the row's title once the confirm goes.
@@ -75,8 +80,18 @@ export function SessionRow(props: SessionRowProps) {
   // pass with Tab tells whose 「다시 분석」 it is (the visible words stay).
   const describedBy = sessionHeadingId(item);
 
+  // R198, R228: while a confirm sends, a press does nothing (the list ignores it); the words stay, so the button looks
+  // unavailable (aria-disabled without data-busy) and keeps the focus.
   const analyze = (label: string): ReactNode => (
-    <button className="secondary small" type="button" aria-expanded={confirmOpen} aria-describedby={describedBy} ref={trigger} onClick={() => onToggleConfirm(!confirmOpen)}>
+    <button
+      className="secondary small"
+      type="button"
+      aria-expanded={confirmOpen}
+      aria-describedby={describedBy}
+      aria-disabled={confirmSending ? "true" : undefined}
+      ref={trigger}
+      onClick={() => onToggleConfirm(!confirmOpen)}
+    >
       {label}
     </button>
   );
