@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AnalysisRunSummary, FlowListItem } from "../../src/shared/api";
 import type { JsonOutcome } from "../../src/web/api";
-import { readActiveRun, readAnalysesOf, readSessionFlows, readSessionList, withAnalyses, type ListLoad } from "../../src/web/sessions/data";
+import { applyScope, readActiveRun, readScope, readSessionFlows, readSessionList, withAnalyses, type ListLoad } from "../../src/web/sessions/data";
 import { SessionFlowsView } from "../../src/web/sessions/SessionFlows";
 import { SessionListView, type SessionListViewProps } from "../../src/web/sessions/SessionListScreen";
 import { textOf } from "../helpers/html";
@@ -15,6 +15,8 @@ const ACTIONS: SessionListViewProps["on"] = {
   reload: () => {},
   clearQuery: () => {},
   toggleConfirm: () => {},
+  confirmOpened: () => {},
+  confirmBusy: () => {},
   toggleFlows: () => {},
   running: () => {},
 };
@@ -314,6 +316,26 @@ describe("R193, R195: what a row opens", () => {
   });
 });
 
+describe("R190, F7: no 「·」 in what the list says", () => {
+  it("F7: flows, the warning of a workspace not read, and the three empty states have no 「·」", () => {
+    const flows: FlowListItem[] = [
+      { id: 1, runId: uuid(1, "a0a0"), sessionId: uuid(1), title: "장바구니 합계", sessionTaskIndex: null, status: "latest", stepCount: 4, confirmedSteps: 3, countedSteps: 4 },
+      { id: 2, runId: uuid(2, "a0a0"), sessionId: uuid(1), title: "예전 흐름", sessionTaskIndex: null, status: "superseded", stepCount: 2, confirmedSteps: 2, countedSteps: 2 },
+    ];
+    const outputs = [
+      renderToStaticMarkup(<SessionFlowsView state={{ kind: "ok", flows }} onRetry={() => {}} />),
+      renderToStaticMarkup(<SessionFlowsView state={{ kind: "failed" }} onRetry={() => {}} />),
+      draw({ kind: "ok", parts: [{ workspace: SHOP, data: null }, { workspace: NOTES, data: { sessions: { sessions: [session(1)], skippedFiles: 1 }, analyses: [] } }] }),
+      draw({ kind: "ok", parts: [] }),
+      draw(ok([{ sessions: [] }])),
+      draw(ok([{ sessions: [session(1)] }]), { filter: { workspaceId: null, query: "없는 말" } }),
+    ];
+    expect(outputs[2]).toContain("warn-band");
+    expect(outputs.slice(3).every((html) => html.includes('class="empty"'))).toBe(true);
+    for (const html of outputs) expect(textOf(html)).not.toContain("·");
+  });
+});
+
 describe("R194: the band of the run in progress", () => {
   it("R194: the live region is there with no run, empty", () => {
     const html = draw(ok([{ sessions: [session(1)] }]));
@@ -339,6 +361,13 @@ describe("R194: the band of the run in progress", () => {
     const html = draw(ok([{ sessions: [session(1, { title: "준비" })], analyses: [run(1, 1, "preparing_code")] }]));
     expect(/<p role="status" class="band-status">(.*?)<\/p>/.exec(html)![1]).toContain("<span>코드 준비</span>");
     expect(html).not.toContain('class="calls"');
+  });
+
+  it("R192, R194: analyzing with no calls counted yet, the band and the row both leave the calls out", () => {
+    const html = draw(ok([{ sessions: [session(1, { title: "막 시작" })], analyses: [run(1, 1, "analyzing", { totalCalls: 0, completedCalls: 0 })] }]));
+    expect(html).not.toContain('class="calls"');
+    expect(html).not.toContain("모델 호출");
+    expect(rowOf(html, "막 시작")).toContain('<p class="st-sub">코드 분석</p>');
   });
 });
 
@@ -389,14 +418,36 @@ describe("R185, R186: reading the list", () => {
     const before = await readSessionList(fake(answers(), []));
     const a = answers();
     a["/api/workspaces/1/analyses"] = { kind: "ok", value: { analyses: [run(2, 1, "queued"), run(1, 1, "failed")] } };
-    const fresh = await readAnalysesOf(fake(a, calls), new Set([1]));
+    const read = await readScope(fake(a, calls), { all: false, analysesOf: new Set([1]) });
     expect(calls).toEqual(["/api/workspaces/1/analyses"]);
-    const after = withAnalyses(before, fresh);
+    expect(read.kind).toBe("analyses");
+    const after = applyScope(before, read);
     expect(after.kind === "ok" && after.parts.map((p) => p.data?.analyses.map((r) => r.status))).toEqual([["queued", "failed"], []]);
     expect(after.kind === "ok" && after.parts[0]!.data!.sessions).toBe(before.kind === "ok" && before.parts[0]!.data!.sessions);
-    // A failed read keeps what is shown.
-    expect(await readAnalysesOf(fake({}, []), new Set([1]))).toEqual(new Map());
-    expect(withAnalyses({ kind: "loading" }, fresh)).toEqual({ kind: "loading" });
+    expect(withAnalyses({ kind: "loading" }, new Map([[1, []]]))).toEqual({ kind: "loading" });
+  });
+
+  it("R185: a scoped read that fails asks for everything to be read again, keeping what is shown meanwhile", async () => {
+    const before = await readSessionList(fake(answers(), []));
+    for (const failure of [{ kind: "error" }, { kind: "not_found" }, { kind: "no_session" }] as const) {
+      const a = answers();
+      a["/api/workspaces/2/analyses"] = failure;
+      const read = await readScope(fake(a, []), { all: false, analysesOf: new Set([1, 2]) });
+      expect([failure.kind, read]).toEqual([failure.kind, { kind: "reread_all" }]);
+      expect(applyScope(before, read)).toBe(before);
+    }
+  });
+
+  it("R185, R186: a full read replaces the list; one that fails as a whole keeps a list already shown", async () => {
+    const before = await readSessionList(fake(answers(), []));
+    const read = await readScope(fake(answers(), []), { all: true });
+    expect(read).toEqual({ kind: "list", load: before });
+    expect(applyScope({ kind: "loading" }, read)).toEqual(before);
+    const failed = await readScope(fake({}, []), { all: true });
+    expect(failed).toEqual({ kind: "list", load: { kind: "failed" } });
+    expect(applyScope(before, failed)).toBe(before);
+    expect(applyScope({ kind: "loading" }, failed)).toEqual({ kind: "failed" });
+    expect(applyScope(before, { kind: "list", load: { kind: "no_session" } })).toEqual({ kind: "no_session" });
   });
 
   it("R196: the active run of the status; unknown when the status cannot be read", async () => {

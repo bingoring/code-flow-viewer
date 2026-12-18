@@ -1,12 +1,15 @@
-// R195-R198: the start confirm inside a session row (and, from task 10, the progress screen). The machine is in
-// startConfirm.ts; this file only draws it and does its requests.
-import { useCallback, useEffect, useId, useReducer, useRef, type KeyboardEvent, type Ref } from "react";
+// R195-R198: the start confirm inside a session row (and, from task 10, the progress screen). The machine and every
+// decision it takes (where the focus goes, what an answer does) are in startConfirmState.ts; this file draws it and does
+// its requests.
+import { useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, type KeyboardEvent, type Ref } from "react";
 import type { AnalysisEstimateResponse, StartAnalysisResponse } from "../../shared/api";
 import { requestJson } from "../api";
 import { Icon } from "../flow/icons";
+import { NO_SESSION_TEXT } from "../format";
 import { useServerEvent } from "../serverEvents";
 import type { Blocker } from "./model";
 import {
+  afterAnswer,
   awaitsEstimate,
   BLOCKED_LEAD,
   blockedText,
@@ -17,6 +20,7 @@ import {
   estimateActionOf,
   estimateText,
   escapeAction,
+  focusAfter,
   NOT_FOUND_TEXT,
   overThresholdText,
   replaceText,
@@ -39,21 +43,55 @@ export interface StartConfirmProps {
   blockedBy: Blocker | null;
   /** Changes after every read of the status, so that a block is judged again even when blockedBy stays (R196). */
   judgeKey: number;
+  /** Opened by its button: the title takes the focus on mounting (not when it mounts again because its row came back). */
+  takeFocus: boolean;
+  /** The title took the focus. */
+  onOpened(): void;
+  /** R198: sending started or its answer came; while it sends, the list keeps this confirm open. */
+  onBusy(busy: boolean): void;
   /** The confirm closed. The opener gives the focus back to its button and reads the list again when asked. */
   onClose(how: { returnFocus: boolean; reloadList: boolean }): void;
   /** 409 analysis_running: the screen reads the status and the analyses again (R198). */
   onRunning(): void;
 }
 
+/** The focus fell out of everything: the control that had it was taken away (WCAG 2.4.3). */
+const focusFell = (): boolean => {
+  const active = document.activeElement;
+  return active === null || active === document.body || !active.isConnected;
+};
+
 /** R195-R198: opens blocked or reading the estimate; the focus goes to its title. */
-export function StartConfirm({ workspaceId, session, previousFlows, blockedBy, judgeKey, onClose, onRunning }: StartConfirmProps) {
+export function StartConfirm(props: StartConfirmProps) {
+  const { workspaceId, session, previousFlows, blockedBy, judgeKey, takeFocus, onOpened, onBusy, onClose, onRunning } = props;
   const [state, dispatch] = useReducer(startConfirmReducer, blockedBy, (blocker) => startConfirmReducer(CLOSED, { type: "open", blocker }));
   const titleId = useId();
   const title = useRef<HTMLHeadingElement>(null);
   const sending = useRef(false);
+  const mounted = useRef(false);
+  const shown = useRef(state);
 
-  // R195, R228: opened, the focus goes to the title (it is there in every state).
-  useEffect(() => title.current?.focus(), []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  // R195, R228: opened by its button, the focus goes to the title (it is there in every state).
+  useLayoutEffect(() => {
+    if (!takeFocus) return;
+    if (focusAfter(CLOSED, shown.current, false) === "title") title.current?.focus();
+    onOpened();
+    // Only on mounting: a confirm that mounts again later was not opened by the user.
+  }, []);
+
+  // R195, R228: a step that took away the control with the focus gives the focus to the title.
+  useLayoutEffect(() => {
+    const before = shown.current;
+    shown.current = state;
+    if (before !== state && focusAfter(before, state, focusFell()) === "title") title.current?.focus();
+  }, [state]);
 
   // R196: judged again whenever the screen's knowledge changes: after a status read (judgeKey) or another blocker.
   useEffect(() => dispatch({ type: "judge", blocker: blockedBy }), [blockedBy?.runId, blockedBy?.title, judgeKey]);
@@ -74,16 +112,11 @@ export function StartConfirm({ workspaceId, session, previousFlows, blockedBy, j
   // R185, R197: a new model setting: the estimate is read again, what is shown stays meanwhile.
   useServerEvent("settings", () => dispatch({ type: "refresh" }));
 
-  // R198: 202 goes to the progress of the new run (its h1 takes the focus, R173).
-  useEffect(() => {
-    if (state.kind === "started") location.hash = `#/analyses/${state.runId}`;
-  }, [state]);
-
   const onAction = useCallback(
     (action: StartConfirmAction) => {
       const next = startConfirmReducer(state, action);
       // Closing: the opener moves the focus to its button before this section goes (R195).
-      if (next.kind === "closed") onClose({ returnFocus: next.returnFocus, reloadList: next.reloadList });
+      if (next.kind === "closed") onClose({ returnFocus: focusAfter(state, next, false) === "trigger", reloadList: next.reloadList });
       else dispatch(action);
     },
     [state, onClose],
@@ -93,14 +126,20 @@ export function StartConfirm({ workspaceId, session, previousFlows, blockedBy, j
   const onStart = useCallback(() => {
     if (sending.current || (state.kind !== "ready" && state.kind !== "send_failed")) return;
     sending.current = true;
+    onBusy(true);
     dispatch({ type: "start" });
     void requestJson<StartAnalysisResponse>(`/api/workspaces/${workspaceId}/analyses`, { method: "POST", body: startRequestOf(session.id, state.view.estimate) }).then((res) => {
       sending.current = false;
       const action = sentActionOf(res);
+      // R198: what the answer does does not wait for this confirm to be there (its row may be filtered away meanwhile).
+      const then = afterAnswer(action, mounted.current);
+      onBusy(false);
       if (action.type === "sent" && action.outcome.kind === "running") onRunning();
-      dispatch(action);
+      if (then.navigate !== null) location.hash = then.navigate;
+      if (then.close) onClose({ returnFocus: false, reloadList: false });
+      else dispatch(action);
     });
-  }, [state, workspaceId, session.id, onRunning]);
+  }, [state, workspaceId, session.id, onBusy, onRunning, onClose]);
 
   return <StartConfirmView state={state} titleId={titleId} titleRef={title} title={session.title} previousFlows={previousFlows} onAction={onAction} onStart={onStart} />;
 }
@@ -167,6 +206,12 @@ export function StartConfirmView({ state, titleId, titleRef, title, previousFlow
             </button>
             {cancel}
           </div>
+        </>
+      )}
+      {state.kind === "no_session" && (
+        <>
+          <p role="alert">{NO_SESSION_TEXT}</p>
+          <div className="actions">{cancel}</div>
         </>
       )}
       {state.kind === "not_found" && (

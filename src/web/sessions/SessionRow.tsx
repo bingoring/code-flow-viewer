@@ -33,10 +33,15 @@ export interface SessionRowProps {
   blockedBy: Blocker | null;
   judgeKey: number;
   confirmOpen: boolean;
+  /** The confirm was opened by its button and is still to take the focus (R195). */
+  confirmTakesFocus: boolean;
   flowsOpen: boolean;
   now: number;
   timeZone?: string;
+  /** The row's 「분석」 or 「다시 분석」, or the confirm closing; the list ignores it while the confirm sends (R198). */
   onToggleConfirm(open: boolean): void;
+  onConfirmOpened(): void;
+  onConfirmBusy(busy: boolean): void;
   onToggleFlows(): void;
   /** R197: the confirm asked for the list to be read again. */
   onReloadList(): void;
@@ -47,7 +52,8 @@ export interface SessionRowProps {
 const TONE = { quiet: "st-head is-quiet", run: "st-head is-run", problem: "st-head is-problem" } as const;
 
 export function SessionRow(props: SessionRowProps) {
-  const { item, state, previousFlows, blockedBy, judgeKey, confirmOpen, flowsOpen, now, timeZone, onToggleConfirm, onToggleFlows, onReloadList, onRunning } = props;
+  const { item, state, previousFlows, blockedBy, judgeKey, confirmOpen, confirmTakesFocus, flowsOpen, now, timeZone } = props;
+  const { onToggleConfirm, onConfirmOpened, onConfirmBusy, onToggleFlows, onReloadList, onRunning } = props;
   // R195, R228: the button that opened the confirm takes the focus back when it closes.
   const trigger = useRef<HTMLButtonElement>(null);
   const onClose = useCallback(
@@ -183,6 +189,9 @@ export function SessionRow(props: SessionRowProps) {
             previousFlows={previousFlows?.count ?? null}
             blockedBy={blockedBy}
             judgeKey={judgeKey}
+            takeFocus={confirmTakesFocus}
+            onOpened={onConfirmOpened}
+            onBusy={onConfirmBusy}
             onClose={onClose}
             onRunning={onRunning}
           />

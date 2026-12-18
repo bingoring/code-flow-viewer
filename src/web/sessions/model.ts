@@ -169,8 +169,14 @@ export function dayGroupsOf(visible: SessionItem[], filtered: SessionItem[], opt
   return groups;
 }
 
+/** R194: a running run and the title of its session. */
+export interface RunningSession {
+  run: AnalysisRunSummary;
+  title: string;
+}
+
 /** R194, R196: the run in progress among all sessions (the filter may hide its session). The server runs one at a time. */
-export function runningRun(items: SessionItem[]): { run: AnalysisRunSummary; title: string } | null {
+export function runningRun(items: SessionItem[]): RunningSession | null {
   for (const item of items) {
     const run = item.runs.find((r) => isRunningStatus(r.status));
     if (run) return { run, title: item.title };
@@ -220,13 +226,17 @@ export function markKindOf(state: RowState): MarkKind {
   }
 }
 
-/** R192, R194: the calls of a run, 「모델 호출 7번 중 3번」. */
-export const callsText = (run: AnalysisRunSummary): string => `모델 호출 ${run.totalCalls}번 중 ${run.completedCalls}번`;
+/**
+ * R192, R194: the calls of a run, 「모델 호출 7번 중 3번」; null until they are counted (a run writes 0 calls until it
+ * analyzes). The row and the band both use this, so they say the calls at the same time.
+ */
+export const callsText = (run: AnalysisRunSummary): string | null => (run.totalCalls > 0 ? `모델 호출 ${run.totalCalls}번 중 ${run.completedCalls}번` : null);
 
-/** R192: the step a running run is at; while analyzing, with its calls. */
+/** R192: the step a running run is at; while analyzing, with its calls once they are counted. */
 export function runningPhaseText(run: AnalysisRunSummary): string {
-  if (run.status === "analyzing") return `${PHASE_SHORT.analyzing}: ${callsText(run)}`;
-  return isRunningStatus(run.status) ? PHASE_SHORT[run.status] : "";
+  if (!isRunningStatus(run.status)) return "";
+  const calls = run.status === "analyzing" ? callsText(run) : null;
+  return calls === null ? PHASE_SHORT[run.status] : `${PHASE_SHORT[run.status]}: ${calls}`;
 }
 
 export interface StatusLines {
@@ -305,3 +315,14 @@ export const confirmedStepsText = (flow: { countedSteps: number; confirmedSteps:
 
 /** R193: the replaced flows of earlier analyses. */
 export const olderFlowsText = (n: number): string => `이전 분석의 흐름 ${n}개(대체됨)`;
+
+/** R196: what the screen knows of the status: the active run, and a count that makes an open confirm judge its block again. */
+export interface StatusKnowledge {
+  activeRun: StatusResponse["activeRun"];
+  judgeKey: number;
+}
+
+/** R196: a read status replaces the active run and judges again; a failed read (undefined) leaves what is known as it is. */
+export function afterStatusRead(known: StatusKnowledge, read: StatusResponse["activeRun"] | undefined): StatusKnowledge {
+  return read === undefined ? known : { activeRun: read, judgeKey: known.judgeKey + 1 };
+}
