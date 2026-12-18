@@ -77,3 +77,6 @@ export async function requestJson<T>(
   if (res.ok && body !== null) return { ok: true, status: res.status, value: body as T };
   return { ok: false, status: res.status, body };
 }
+
+/** R176: the answer of a lost session, as getJson's no_session: the screen says how to open it again. */
+export const isNoSession = (res: HttpResult<unknown>): boolean => !res.ok && res.status === 401;
