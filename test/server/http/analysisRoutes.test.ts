@@ -202,7 +202,7 @@ describe("analysis routes", () => {
     const upper = await x.get(`/api/analyses/${id.toUpperCase()}`);
     expect([upper.statusCode, upper.json().analysis.id]).toEqual([200, id]);
     // The list carries the same summary fields as the detail, and nothing more.
-    const { claudePath: _p, claudeVersion: _v, codeState: _c, summary: _s, ...summaryFields } = d;
+    const { claudePath: _p, claudeVersion: _v, codeState: _c, summary: _s, stoppedPhase: _sp, ...summaryFields } = d;
     expect((await x.get(`/api/workspaces/${x.workspaceId}/analyses`)).json()).toEqual({ analyses: [summaryFields] });
   });
 });

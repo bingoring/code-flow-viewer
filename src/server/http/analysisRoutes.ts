@@ -57,6 +57,7 @@ export function toSummary(r: AnalysisRunRow): AnalysisRunSummary {
     failureCode: r.failureCode,
     failureDetail: r.failureDetail,
     verified: r.verified,
+    flowCount: r.flowCount,
     startedAt: r.startedAt,
     finishedAt: r.finishedAt,
     durationMs: r.durationMs,
@@ -72,6 +73,7 @@ export function toDetail(r: AnalysisRunRow): AnalysisRunDetail {
     claudePath: r.claudePath,
     claudeVersion: r.claudeVersion,
     codeState: r.codeState,
+    stoppedPhase: r.stoppedPhase,
     summary:
       r.status === "completed" && out !== null && typeof out === "object" && r.sessionSnapshot !== null
         ? {

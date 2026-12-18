@@ -31,6 +31,19 @@ export function repoCounts(db: DatabaseSync): Map<number, number> {
   return new Map(rows.map((r) => [r.workspace_id, r.n]));
 }
 
+/** R227: analysis runs and flows per workspace, by SQL COUNT. A workspace without runs has no entry. */
+export function workspaceCounts(db: DatabaseSync): Map<number, { analyses: number; flows: number }> {
+  const runs = db.prepare("SELECT workspace_id, COUNT(*) AS n FROM analysis_runs GROUP BY workspace_id").all() as { workspace_id: number; n: number }[];
+  const flows = db.prepare("SELECT workspace_id, COUNT(*) AS n FROM flows GROUP BY workspace_id").all() as { workspace_id: number; n: number }[];
+  const out = new Map<number, { analyses: number; flows: number }>(runs.map((r) => [r.workspace_id, { analyses: r.n, flows: 0 }]));
+  for (const f of flows) {
+    const cur = out.get(f.workspace_id);
+    if (cur) cur.flows = f.n;
+    else out.set(f.workspace_id, { analyses: 0, flows: f.n });
+  }
+  return out;
+}
+
 /** R55: the default copies the owner chose, by repo key. */
 export function ownerDefaults(db: DatabaseSync, workspaceId: number): Map<string, string> {
   const rows = db

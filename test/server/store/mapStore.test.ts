@@ -141,7 +141,7 @@ describe("migration 4", () => {
     const ws = insertWorkspace(old, { root: "/w", name: "w", registeredAt: "t" });
     addRun(old, ws, "old");
     old.prepare("UPDATE analysis_runs SET status = 'completed', output_json = '{}' WHERE id = 'old'").run(); // the 2-3 way, before the verified column exists
-    expect(migrate(old)).toBe(5);
+    expect(migrate(old)).toBe(6);
     expect(getAnalysisRun(old, "old")).toMatchObject({ status: "completed", verified: false });
     for (const t of MAP_TABLES) expect(count(old, t)).toBe(0);
   });
@@ -170,7 +170,7 @@ INSERT INTO link_observations (link_id, run_id, evidence_json, claimed_line, lin
 INSERT INTO flows VALUES (1, ${ws}, 'old', '${SESSION}', 0, 'f', NULL, 'latest');
 INSERT INTO flow_steps (id, flow_id, ref, node_id) VALUES (1, 1, 's1', 1), (2, 1, 's2', 2);
 INSERT INTO flow_links VALUES (1, 1, 2, 1)`);
-    expect(migrate(old)).toBe(5);
+    expect(migrate(old)).toBe(6);
     expect(loadFlowGraph(old, 1)!.links).toEqual([{ fromStepId: 1, toStepId: 2, kind: "call", evidence: null, claimed: null, linkKey: null, verdict: { confirmed: false, reason: "string_missing" } }]);
     expect(old.prepare("SELECT claimed_line, claimed_json FROM link_observations").all()).toEqual([{ claimed_line: 7, claimed_json: null }]);
   });

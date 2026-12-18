@@ -18,6 +18,7 @@ import {
   listUnfinishedRuns,
   markUnfinishedRunsRestarted,
 } from "../../../src/server/store/analysisStore";
+import { workspaceCounts } from "../../../src/server/store/workspaceStore";
 import { toSummary } from "../../../src/server/http/analysisRoutes";
 import type { CodeState, SessionRead } from "../../../src/shared/api";
 
@@ -131,5 +132,38 @@ describe("analysisStore", () => {
     expect(getAnalysisRun(db, "done")!.status).toBe("completed");
     expect(listUnfinishedRuns(db)).toEqual([]);
     expect(markUnfinishedRunsRestarted(db, "2026-12-11T00:00:01Z")).toEqual([]);
+  });
+  it("R222: a failed, cancelled or restarted run keeps the status it had before in stoppedPhase", () => {
+    const { db, workspaceId } = setup();
+    for (const id of ["f", "c", "r", "ok"]) insertAnalysisRun(db, base(workspaceId, id, "2026-12-10T00:00:01Z"));
+    updateAnalysisPhase(db, "f", "analyzing");
+    updateAnalysisPhase(db, "c", "preparing_code");
+    updateAnalysisPhase(db, "r", "reading_session");
+    failAnalysisRun(db, "f", { failureCode: "timeout", failureDetail: null, finishedAt: "t", durationMs: 1 });
+    cancelAnalysisRun(db, "c", { finishedAt: "t", durationMs: 1 });
+    completeAnalysisRun(db, "ok", { sessionSnapshot: {} as SessionRead, output: {}, finishedAt: "t", durationMs: 1 });
+    expect(markUnfinishedRunsRestarted(db, "t").map((r) => r.id)).toEqual(["r"]);
+    expect(getAnalysisRun(db, "f")).toMatchObject({ status: "failed", stoppedPhase: "analyzing" });
+    expect(getAnalysisRun(db, "c")).toMatchObject({ status: "cancelled", stoppedPhase: "preparing_code" });
+    expect(getAnalysisRun(db, "r")).toMatchObject({ status: "failed", stoppedPhase: "reading_session" });
+    expect(getAnalysisRun(db, "ok")!.stoppedPhase).toBeNull();
+    expect(listAnalysisRuns(db, workspaceId).find((r) => r.id === "f")!.stoppedPhase).toBe("analyzing");
+  });
+
+  it("R227: flowCount counts the flows of a run (0 while running) and workspaceCounts counts per workspace", () => {
+    const { db, workspaceId } = setup();
+    const other = insertWorkspace(db, { root: "/w2", name: "w2", registeredAt: "2026-12-10T00:00:00Z" });
+    insertAnalysisRun(db, base(workspaceId, "done", "2026-12-10T00:00:01Z"));
+    insertAnalysisRun(db, base(workspaceId, "live", "2026-12-10T00:00:02Z"));
+    insertAnalysisRun(db, base(other, "o1", "2026-12-10T00:00:03Z"));
+    const ins = db.prepare("INSERT INTO flows (workspace_id, run_id, session_id, flow_index, title, status) VALUES (?, ?, 's', ?, 't', 'latest')");
+    for (const i of [0, 1, 2]) ins.run(workspaceId, "done", i);
+    ins.run(other, "o1", 0);
+    expect(getAnalysisRun(db, "done")!.flowCount).toBe(3);
+    expect(getAnalysisRun(db, "live")!.flowCount).toBe(0);
+    expect(listAnalysisRunSummaries(db, workspaceId).map((r) => [r.id, r.flowCount])).toEqual([["live", 0], ["done", 3]]);
+    expect(listAnalysisRuns(db, workspaceId).map((r) => [r.id, r.flowCount])).toEqual([["live", 0], ["done", 3]]);
+    expect(toSummary(getAnalysisRun(db, "done")!).flowCount).toBe(3);
+    expect(workspaceCounts(db)).toEqual(new Map([[workspaceId, { analyses: 2, flows: 3 }], [other, { analyses: 1, flows: 1 }]]));
   });
 });

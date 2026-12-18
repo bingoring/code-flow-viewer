@@ -60,7 +60,7 @@ describe("workspace routes", () => {
     expect(body.scan.repos).toHaveLength(3);
     expect(body.scan).toMatchObject({ skipped: [], truncated: false });
     const list = await get("/api/workspaces");
-    expect(list.json()).toEqual({ workspaces: [{ ...body.workspace, repoCount: 3 }] });
+    expect(list.json()).toEqual({ workspaces: [{ ...body.workspace, repoCount: 3, analysisCount: 0, flowCount: 0 }] });
   });
 
   it("R77: a registration conflict is 409 with conflictId", async () => {
