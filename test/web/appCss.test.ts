@@ -151,7 +151,7 @@ describe("R183: the dot of the live state", () => {
 });
 
 describe("R228, R230: a button that keeps the focus but cannot be pressed now, and buttons alike", () => {
-  // A button or a link drawn as one (not .link-button, a button drawn as a link, whose hover sets no fill).
+  // A button or a link drawn as one.
   const buttonHovers = selectors(app).filter((s) => s.endsWith(":hover") && /(?<![\w-])\.?button(?![\w-])/.test(s));
 
   const INACTIVE = ':not([data-busy="true"])';
@@ -238,6 +238,10 @@ describe("R228, R230: a button that keeps the focus but cannot be pressed now, a
   it("R230: a link drawn as a button shrinks when pressed, as a button does; neither does while it cannot be pressed", () => {
     expect(selectors(app)).toContain(':is(button:where(:not(.flow-screen *)), .button):not(:disabled, [aria-disabled="true"]):active');
     expect(selectors(app).filter((s) => s.endsWith(":active"))).toEqual([':is(button:where(:not(.flow-screen *)), .button):not(:disabled, [aria-disabled="true"]):active']);
+  });
+
+  it("R228: the hover of a button reaches no button drawn otherwise (no .link-button rule is left to beat)", () => {
+    expect(selectors(app).filter((x) => x.includes("link-button"))).toEqual([]);
   });
 
   it("R230: an expanded primary button looks pressed, as an expanded secondary one does", () => {
