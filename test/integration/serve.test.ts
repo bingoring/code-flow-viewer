@@ -466,6 +466,57 @@ describe("startServer (in process)", () => {
     }
   });
 
+  it("R181: serve wires the hub into the registry, the probe and the runner: their workspace, status and analysis events reach an open stream", async () => {
+    const saved = { HOME: process.env.HOME, PATH: process.env.PATH };
+    t = mk(); installFakeClaude(t);
+    // The in-process server hands process.env to the analyzer, so point it at the temp HOME and fake claude.
+    process.env.HOME = t.home; process.env.PATH = t.env.PATH;
+    const base = join(t.home, "ws-root");
+    mkdirSync(base);
+    const shop = materializeShop(base, t.env);
+    const sb = new SessionBuilder({ home: t.home, cwd: shop.api, branch: "main" });
+    sb.user("고쳐 줘");
+    sb.toolUse("Read", { file_path: join(shop.api, "src/app.ts") });
+    sb.assistant("done");
+    const sessionId = sb.write().sessionId;
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    const url = `http://127.0.0.1:${s.info.port}`;
+    let stream: Awaited<ReturnType<typeof openEventStream>> | null = null;
+    try {
+      const cookie = await cookieFor(s.info.port, s.info.key);
+      const api = (path: string, body?: unknown) =>
+        fetch(`${url}${path}`, { method: "POST", headers: { cookie, origin: url, "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+      const events = await openEventStream(s.info.port, cookie);
+      stream = events;
+      expect(await waitFor(() => events.text() === "retry: 3000\n\n", 2000, 5)).toBe(true);
+      const statusCount = (): number => events.text().split("event: status\n").length - 1;
+
+      // The registry: the registration's committed row.
+      const registered = await api("/api/workspaces", { path: base });
+      expect(registered.status).toBe(201);
+      const workspaceId = ((await registered.json()) as { workspace: { id: number } }).workspace.id;
+      expect(await waitFor(() => events.text().includes(`event: workspace\ndata: {"workspaceId":${workspaceId}}\n\n`), 2000, 5)).toBe(true);
+      expect(statusCount()).toBe(0);
+
+      // The probe: one status at its start and one at its end.
+      const probed = await api("/api/analyzer/probe");
+      expect(probed.status).toBe(200);
+      expect(await waitFor(() => statusCount() === 2, 2000, 5)).toBe(true);
+
+      // The runner: the new run row, and the active run changed (status).
+      setFakeScenario(t, { name: "analyzer", steps: { flow: ["hang"] } });
+      const started = await api(`/api/workspaces/${workspaceId}/analyses`, { sessionId });
+      expect(started.status).toBe(202);
+      const runId = ((await started.json()) as { analysis: { id: string } }).analysis.id;
+      const runBlock = `event: analysis\ndata: ${JSON.stringify({ runId, workspaceId, sessionId })}\n\n`;
+      expect(await waitFor(() => events.text().includes(runBlock) && statusCount() >= 3, 5000, 5)).toBe(true);
+    } finally {
+      stream?.destroy();
+      await s.stop("test");
+      for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    }
+  });
+
   describe("stop while a probe runs (R11, R31)", () => {
     const saved = { HOME: process.env.HOME, PATH: process.env.PATH };
     afterEach(() => { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
