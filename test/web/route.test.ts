@@ -27,6 +27,7 @@ describe("R173: the address of each screen", () => {
       ["#/settings", { page: "settings" }],
       [`#/analyses/${RUN}`, { page: "analysis", runId: RUN }],
       [`#/analyses/${RUN.toUpperCase()}`, { page: "analysis", runId: RUN }],
+      [`#/ANALYSES/${RUN}`, { page: "unknown" }], // only the hex of the id is read in either case
       ["#/analyses/abc", { page: "unknown" }],
       ["#/flows/3", { page: "flow", flowId: 3 }],
       ["#/x", { page: "unknown" }],
@@ -49,6 +50,8 @@ describe("R173: the address of each screen", () => {
     expect(routeKey({ page: "sessions" })).toBe("sessions");
     expect(routeKey({ page: "settings" })).toBe("settings");
     expect(routeKey({ page: "unknown" })).toBe("unknown");
+    // The same run in capitals is the same screen: the title and the state of the screen stay (App keys them so).
+    expect(routeKey(parseRoute(`#/analyses/${RUN.toUpperCase()}`))).toBe(routeKey(parseRoute(`#/analyses/${RUN}`)));
   });
 
   it("R173: the title of the document for each screen", () => {
