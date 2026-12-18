@@ -3,7 +3,7 @@ import type { AnalysisRunSummary, SessionListResponse, SessionSummary, StatusRes
 import { FAILURE_TEXT } from "../../shared/labels";
 import { formatDateTime, formatElapsed } from "../format";
 import type { MarkKind } from "../Mark";
-import { isRunningStatus, PHASE_SHORT } from "../progress/model";
+import { isRunningStatus, NO_FLOWS_NOTE, PHASE_SHORT, UNVERIFIED_NOTE } from "../progress/model";
 
 export interface SessionItem extends Omit<SessionSummary, "file"> {
   workspace: { id: number; name: string; root: string };
@@ -269,9 +269,9 @@ export function statusLinesOf(state: RowState, previous: { run: AnalysisRunSumma
     case "flows":
       return { head: `흐름 ${state.run.flowCount}개`, tone: null, subs: at(state.run.finishedAt, "분석") };
     case "no_flows":
-      return { head: "흐름을 찾지 못했습니다", tone: null, subs: [...at(state.run.finishedAt, "분석"), "코드를 바꾸지 않은 세션이면 흐름이 없을 수 있습니다."] };
+      return { head: "흐름을 찾지 못했습니다", tone: null, subs: [...at(state.run.finishedAt, "분석"), NO_FLOWS_NOTE] };
     case "unverified":
-      return { head: "단계를 확인하기 전 버전의 분석입니다", tone: null, subs: [...at(state.run.finishedAt, "분석"), "다시 분석하면 흐름을 만들고 단계마다 확인합니다.", ...earlier] };
+      return { head: "단계를 확인하기 전 버전의 분석입니다", tone: null, subs: [...at(state.run.finishedAt, "분석"), UNVERIFIED_NOTE, ...earlier] };
     case "failed": {
       const reason = state.run.failureCode === null ? [] : [FAILURE_TEXT[state.run.failureCode].short];
       return { head: "분석하지 못했습니다", tone: "problem", subs: [...reason, ...at(state.run.finishedAt, "분석"), ...earlier] };

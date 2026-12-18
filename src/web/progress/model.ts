@@ -162,6 +162,24 @@ export function statusTextOf(run: AnalysisRunSummary): string {
   return run.flowCount > 0 ? `분석을 마쳤습니다. 흐름 ${run.flowCount}개를 찾았습니다.` : "분석을 마쳤지만 흐름을 찾지 못했습니다.";
 }
 
+/** R192: why a completed run that found no flows has none, as its row in the list says it. */
+export const NO_FLOWS_NOTE = "코드를 바꾸지 않은 세션이면 흐름이 없을 수 있습니다.";
+/** R192: what a run from before verification lacks, as its row in the list says it. */
+export const UNVERIFIED_NOTE = "다시 분석하면 흐름을 만들고 단계마다 확인합니다.";
+
+/**
+ * R209: a completed run with no flows to show says why under its status sentence, in the words of its row in the list
+ * (R192); null for any other run.
+ */
+export function completedNoteOf(run: AnalysisRunSummary): string | null {
+  if (run.status !== "completed") return null;
+  if (!run.verified) return UNVERIFIED_NOTE;
+  return run.flowCount === 0 ? NO_FLOWS_NOTE : null;
+}
+
+/** R209: the runs whose progress screen offers 「다시 분석」: a failed one, and a completed one with no flows to show. */
+export const againOfferedFor = (run: AnalysisRunSummary): boolean => run.status === "failed" || completedNoteOf(run) !== null;
+
 // ---- the head and the facts (R202, R208) ----
 
 /** R202: the h1, with the session's title once it is known. */
