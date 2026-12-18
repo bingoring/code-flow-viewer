@@ -432,24 +432,6 @@ button.secondary.danger-trigger[aria-disabled="true"]:not([data-busy="true"]) {
   gap: var(--s2);
 }
 
-.link-button {
-  min-height: 0;
-  padding: 0;
-  background: none;
-  color: var(--accent);
-  font-weight: 500;
-  text-decoration: underline;
-  text-decoration-thickness: from-font;
-  text-underline-offset: 0.2em;
-}
-
-@media (hover: hover) {
-  .link-button:hover {
-    background: none;
-    color: var(--fg);
-  }
-}
-
 label,
 .label {
   display: block;
