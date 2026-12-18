@@ -20,6 +20,8 @@ import { CANCEL_CLOSED, cancelAnswerOf, cancelOpen, cancelReducer, type CancelAc
 import { CancelConfirm } from "./CancelConfirm";
 import { applyProgressRead, INITIAL_PROGRESS, readProgress, runsOf, sessionOf, type FlowsLoad, type ListedSession, type ProgressState } from "./data";
 import {
+  againOfferedFor,
+  completedNoteOf,
   factsOf,
   focusAfter,
   headingText,
@@ -191,8 +193,11 @@ export function ProgressScreen({ runId }: { runId: string }) {
 /** R202: 「분석 정보 다시 읽기」 beside a shown run: its flows or its workspace could not be read. */
 const rereadOf = (state: ProgressState): boolean => state.load.kind === "ok" && (state.load.flows.kind === "failed" || state.contextFailed);
 
-/** R209: 「다시 분석」 for a failed run, once its session is known (the start confirm is named after it). */
-const canAgainOf = (state: ProgressState): boolean => state.load.kind === "ok" && state.load.run.status === "failed" && sessionOf(state) !== null;
+/**
+ * R209: 「다시 분석」 for a failed run and for a completed one with no flows to show, once its session is known (the start
+ * confirm is named after it).
+ */
+const canAgainOf = (state: ProgressState): boolean => state.load.kind === "ok" && againOfferedFor(state.load.run) && sessionOf(state) !== null;
 
 export interface ProgressScreenViewProps {
   state: ProgressState;
@@ -280,6 +285,7 @@ export function ProgressScreenView(props: ProgressScreenViewProps) {
 function RunBody({ run, flows, reread, onRetry }: { run: AnalysisRunDetail; flows: FlowsLoad; reread: boolean; onRetry(): void }) {
   const steps = stepsOf(run);
   const band = warningBandOf(run);
+  const note = completedNoteOf(run);
   // R204: a cancelled run says it in its status sentence alone; its failure code repeats it.
   const failed = run.status === "failed";
   return (
@@ -297,7 +303,8 @@ function RunBody({ run, flows, reread, onRetry }: { run: AnalysisRunDetail; flow
         </div>
       )}
       {run.status === "completed" ? (
-        <ResultFlows flows={flows} />
+        // R209: the flows, or why there are none (R192's words); 「다시 분석」 is beside, in the aside.
+        note !== null ? <p className="steps-note">{note}</p> : <ResultFlows flows={flows} />
       ) : steps.length > 0 ? (
         <ProgressSteps steps={steps} stoppedWord={stoppedWordOf(run)} />
       ) : (

@@ -6,6 +6,7 @@ import { FAILURE_TEXT } from "../../src/shared/labels";
 import { hasProbeLink } from "../../src/web/Failure";
 import { CANCEL_CLOSED, type CancelState } from "../../src/web/progress/cancel";
 import { INITIAL_PROGRESS, type FlowsLoad, type ProgressLoad, type ProgressState } from "../../src/web/progress/data";
+import { NO_STOPPED_PHASE_TEXT } from "../../src/web/progress/model";
 import { ProgressScreenView, type ProgressScreenViewProps } from "../../src/web/progress/ProgressScreen";
 import { NO_CONFIRM } from "../../src/web/sessions/startConfirmState";
 import { NO_SESSION_TEXT } from "../../src/web/format";
@@ -314,12 +315,27 @@ describe("R209: what can be done", () => {
     expect(html).not.toContain("steps-note");
   });
 
-  it("R205, R209: a completed run that found no flows, or was not verified, draws no steps either", () => {
-    for (const r of [runDetail("completed", { verified: true, flowCount: 0 }), runDetail("completed", { verified: false })]) {
+  it("R205, R209, R192: a completed run with no flows to show draws no steps, says why as its row in the list does, and offers 「다시 분석」", () => {
+    const cases: [AnalysisRunDetail, string][] = [
+      [runDetail("completed", { verified: true, flowCount: 0 }), "코드를 바꾸지 않은 세션이면 흐름이 없을 수 있습니다."],
+      [runDetail("completed", { verified: false }), "다시 분석하면 흐름을 만들고 단계마다 확인합니다."],
+    ];
+    for (const [r, note] of cases) {
       const html = draw(shown(r, { kind: "ok", flows: [] }));
       expect(html).not.toContain('<ol class="steps">');
-      expect(html).not.toContain("steps-note");
+      expect(html).not.toContain(NO_STOPPED_PHASE_TEXT);
+      expect(html).toContain(`<p class="steps-note">${note}</p>`);
+      expect(asideOf(html)).toContain('<div class="actions"><button type="button" aria-expanded="false">다시 분석</button><a href="#/">세션 목록으로</a></div>');
+      // The same start confirm as after a failure (R195-R198).
+      const open = asideOf(draw(shown(r, { kind: "ok", flows: [] }), { again: { key: "again", sending: false, takeFocus: false } }));
+      expect(open).toContain(">「주문 API에 쿠폰 할인 추가」 분석을 시작할까요?</h4>");
     }
+  });
+
+  it("R209: a completed run with flows has no note and no 「다시 분석」 (the list offers it)", () => {
+    const html = draw(shown(runDetail("completed", { verified: true, flowCount: 1 }), { kind: "ok", flows: [flow(21, "쿠폰 코드 검증과 할인 계산", 7, 6)] }));
+    expect(html).not.toContain("steps-note");
+    expect(html).not.toContain("다시 분석</button>");
   });
 
   it("R202, R209: flows that could not be read can be read again; no flows, no list", () => {
