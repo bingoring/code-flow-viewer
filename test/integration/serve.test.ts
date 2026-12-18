@@ -1,9 +1,9 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { Agent, request as httpRequest } from "node:http";
 import { createConnection, createServer, type AddressInfo } from "node:net";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../helpers/testHome";
@@ -19,6 +19,63 @@ import { migrate, openDatabase } from "../../src/server/store/db";
 import { materializeShop } from "../helpers/exampleRepos";
 import { SessionBuilder } from "../helpers/sessionBuilder";
 import { insertWorkspace } from "../../src/server/store/workspaceStore";
+import { AnalysisRunner } from "../../src/server/analysis/runner";
+import { ProbeRunner } from "../../src/server/analyzer/probe";
+import { WorkspaceRegistry } from "../../src/server/workspaces/registry";
+import { openEventStream } from "../helpers/eventStream";
+
+// R182: the stop steps that have no class to spy on (the hub, the app, the database) record their calls here while `on`.
+const stopTrace = vi.hoisted(() => {
+  const trace = { on: false, calls: [] as string[], add: (name: string): void => {
+    if (trace.on) trace.calls.push(name);
+  } };
+  return trace;
+});
+vi.mock("../../src/server/http/events", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/server/http/events")>();
+  return {
+    ...actual,
+    createEventHub: (...args: Parameters<typeof actual.createEventHub>) => {
+      const hub = actual.createEventHub(...args);
+      const close = hub.close;
+      hub.close = () => {
+        stopTrace.add("hub.close");
+        close();
+      };
+      return hub;
+    },
+  };
+});
+vi.mock("../../src/server/http/app", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/server/http/app")>();
+  return {
+    ...actual,
+    buildApp: (...args: Parameters<typeof actual.buildApp>) => {
+      const app = actual.buildApp(...args);
+      const close = app.close.bind(app) as () => Promise<undefined>;
+      app.close = (() => {
+        stopTrace.add("app.close");
+        return close();
+      }) as typeof app.close;
+      return app;
+    },
+  };
+});
+vi.mock("../../src/server/store/db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/server/store/db")>();
+  return {
+    ...actual,
+    openDatabase: (...args: Parameters<typeof actual.openDatabase>) => {
+      const db = actual.openDatabase(...args);
+      const close = db.close.bind(db);
+      db.close = () => {
+        stopTrace.add("db.close");
+        close();
+      };
+      return db;
+    },
+  };
+});
 
 let bundle: string; let bundleDir: string; let t: TestHome; let d: DataDir; let child: ChildProcess | undefined; let stdout = "";
 const homes: TestHome[] = [];
@@ -284,6 +341,181 @@ describe("startServer (in process)", () => {
         expect(db.prepare("SELECT status, failure_code FROM analysis_runs").all()).toMatchObject([{ status: "failed", failure_code: "server_restart" }]);
       } finally { db.close(); }
     } finally { await again.stop("test"); }
+  });
+
+  const cookieFor = async (port: number, key: string): Promise<string> => {
+    const tok = (await (await fetch(`http://127.0.0.1:${port}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": key } })).json()) as { url: string };
+    return (await fetch(tok.url, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
+  };
+
+  it("R182: with two event streams open, stop() ends within 1 s and both clients get a clean end of the stream", async () => {
+    t = mk();
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    const streams: Awaited<ReturnType<typeof openEventStream>>[] = [];
+    try {
+      const cookie = await cookieFor(s.info.port, s.info.key);
+      for (let i = 0; i < 2; i++) streams.push(await openEventStream(s.info.port, cookie));
+      expect(streams.map((c) => c.status)).toEqual([200, 200]);
+      expect(await waitFor(() => streams.every((c) => c.text() === "retry: 3000\n\n"), 2000, 5)).toBe(true);
+      const t0 = Date.now();
+      await s.stop("test");
+      // Without the events step the open streams keep the in-flight count above 0 for the whole 3 s of R11,
+      // and closeAllConnections then resets them (no clean end).
+      expect(Date.now() - t0).toBeLessThan(1000);
+      expect(await Promise.all(streams.map((c) => c.ended))).toEqual([true, true]);
+    } finally {
+      for (const c of streams) c.destroy();
+      await s.stop("cleanup");
+    }
+  });
+
+  it("R182, R225: stop runs the probe step, the registry's refusal and abort, analysis, the wait for the registry, events, http, db", async () => {
+    t = mk();
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    const probeShutdown = ProbeRunner.prototype.shutdown;
+    const registryShutdown = WorkspaceRegistry.prototype.shutdown;
+    const runnerShutdown = AnalysisRunner.prototype.shutdown;
+    const spies = [
+      vi.spyOn(ProbeRunner.prototype, "shutdown").mockImplementation(function (this: ProbeRunner) {
+        stopTrace.add("probe.shutdown");
+        return probeShutdown.call(this);
+      }),
+      vi.spyOn(WorkspaceRegistry.prototype, "shutdown").mockImplementation(function (this: WorkspaceRegistry) {
+        stopTrace.add("registry.shutdown"); // the refusal and the abort happen inside this call (R225)
+        const done = registryShutdown.call(this);
+        // The registry's wait, held open by the test: nothing after the workspaces step may run before it ends.
+        return Promise.all([done, gate]).then(() => stopTrace.add("registry.settled"));
+      }),
+      vi.spyOn(AnalysisRunner.prototype, "shutdown").mockImplementation(function (this: AnalysisRunner) {
+        stopTrace.add("runner.shutdown");
+        return runnerShutdown.call(this);
+      }),
+    ];
+    stopTrace.calls.length = 0;
+    stopTrace.on = true;
+    try {
+      const stopping = s.stop("test");
+      expect(await waitFor(() => stopTrace.calls.includes("runner.shutdown"), 2000, 5)).toBe(true);
+      await new Promise((r) => setTimeout(r, 100));
+      expect([...stopTrace.calls]).toEqual(["probe.shutdown", "registry.shutdown", "runner.shutdown"]);
+      open();
+      await stopping;
+      expect([...stopTrace.calls]).toEqual(["probe.shutdown", "registry.shutdown", "runner.shutdown", "registry.settled", "hub.close", "app.close", "db.close"]);
+    } finally {
+      open();
+      stopTrace.on = false;
+      stopTrace.calls.length = 0;
+      for (const spy of spies) spy.mockRestore();
+      await s.stop("cleanup");
+    }
+  });
+
+  it("R182, R225: a start waiting on the outside-copy refresh when stop begins gets 503 server_stopping at once, with no run row, no 500 and no unhandled rejection", async () => {
+    t = mk(); installFakeClaude(t, { name: "analyzer" });
+    const dd = dataDirPaths(t.home);
+    const base = join(t.home, "ws-root");
+    mkdirSync(base);
+    const shop = materializeShop(base, t.env);
+    const sb = new SessionBuilder({ home: t.home, cwd: shop.api, branch: "main" });
+    sb.user("고쳐 줘");
+    sb.toolUse("Read", { file_path: join(shop.api, "src/app.ts") });
+    sb.assistant("done");
+    const sessionId = sb.write().sessionId;
+    const lines: string[] = [];
+    const rejections: unknown[] = [];
+    const onRejection = (reason: unknown): void => {
+      rejections.push(reason);
+    };
+    process.on("unhandledRejection", onRejection);
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: (l) => lines.push(l) });
+    const url = `http://127.0.0.1:${s.info.port}`;
+    let stopped = false;
+    try {
+      const cookie = await cookieFor(s.info.port, s.info.key);
+      const api = (path: string, body: unknown) => fetch(`${url}${path}`, { method: "POST", headers: { cookie, origin: url, "content-type": "application/json" }, body: JSON.stringify(body) });
+      const registered = await api("/api/workspaces", { path: base });
+      expect(registered.status).toBe(201);
+      const workspaceId = ((await registered.json()) as { workspace: { id: number } }).workspace.id;
+
+      // From here every git call records its start and then sleeps far past the refresh's own 2 s limit per call.
+      const marker = join(t.home, "git-started");
+      writeFileSync(join(t.fakeBin, "git"), `#!/bin/sh\necho started >> "${marker}"\nexec sleep 30\n`);
+      chmodSync(join(t.fakeBin, "git"), 0o755);
+      const starting = api(`/api/workspaces/${workspaceId}/analyses`, { sessionId });
+      expect(await waitFor(() => existsSync(marker), 5000, 10)).toBe(true);
+
+      const t0 = Date.now();
+      await s.stop("test"); stopped = true;
+      const stopMs = Date.now() - t0;
+      const res = await starting;
+      expect([res.status, await res.json()]).toEqual([503, { error: "server_stopping" }]);
+      // Only the registry's abort, sent before the analysis step, ends the refresh this soon.
+      expect(stopMs).toBeLessThan(1500);
+      const db = openDatabase(dd.db);
+      try {
+        expect(db.prepare("SELECT COUNT(*) AS n FROM analysis_runs").get()).toEqual({ n: 0 });
+      } finally { db.close(); }
+      expect(lines.filter((l) => / 500 /.test(l) || l.startsWith("error ") || l.startsWith("api error") || l.includes("failed"))).toEqual([]);
+      await new Promise((r) => setTimeout(r, 50)); // a late rejection would surface by now
+      expect(rejections).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onRejection);
+      if (!stopped) await s.stop("cleanup");
+    }
+  });
+
+  it("R181: serve wires the hub into the registry, the probe and the runner: their workspace, status and analysis events reach an open stream", async () => {
+    const saved = { HOME: process.env.HOME, PATH: process.env.PATH };
+    let s: Awaited<ReturnType<typeof startServer>> | null = null;
+    let stream: Awaited<ReturnType<typeof openEventStream>> | null = null;
+    try {
+      t = mk(); installFakeClaude(t);
+      // The in-process server hands process.env to the analyzer, so point it at the temp HOME and fake claude.
+      process.env.HOME = t.home; process.env.PATH = t.env.PATH;
+      const base = join(t.home, "ws-root");
+      mkdirSync(base);
+      const shop = materializeShop(base, t.env);
+      const sb = new SessionBuilder({ home: t.home, cwd: shop.api, branch: "main" });
+      sb.user("고쳐 줘");
+      sb.toolUse("Read", { file_path: join(shop.api, "src/app.ts") });
+      sb.assistant("done");
+      const sessionId = sb.write().sessionId;
+      s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+      const url = `http://127.0.0.1:${s.info.port}`;
+      const cookie = await cookieFor(s.info.port, s.info.key);
+      const api = (path: string, body?: unknown) =>
+        fetch(`${url}${path}`, { method: "POST", headers: { cookie, origin: url, "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+      const events = await openEventStream(s.info.port, cookie);
+      stream = events;
+      expect(await waitFor(() => events.text() === "retry: 3000\n\n", 2000, 5)).toBe(true);
+      const statusCount = (): number => events.text().split("event: status\n").length - 1;
+
+      // The registry: the registration's committed row.
+      const registered = await api("/api/workspaces", { path: base });
+      expect(registered.status).toBe(201);
+      const workspaceId = ((await registered.json()) as { workspace: { id: number } }).workspace.id;
+      expect(await waitFor(() => events.text().includes(`event: workspace\ndata: {"workspaceId":${workspaceId}}\n\n`), 2000, 5)).toBe(true);
+      expect(statusCount()).toBe(0);
+
+      // The probe: one status at its start and one at its end.
+      const probed = await api("/api/analyzer/probe");
+      expect(probed.status).toBe(200);
+      expect(await waitFor(() => statusCount() === 2, 2000, 5)).toBe(true);
+
+      // The runner: the new run row, and the active run changed (status).
+      setFakeScenario(t, { name: "analyzer", steps: { flow: ["hang"] } });
+      const started = await api(`/api/workspaces/${workspaceId}/analyses`, { sessionId });
+      expect(started.status).toBe(202);
+      const runId = ((await started.json()) as { analysis: { id: string } }).analysis.id;
+      const runBlock = `event: analysis\ndata: ${JSON.stringify({ runId, workspaceId, sessionId })}\n\n`;
+      expect(await waitFor(() => events.text().includes(runBlock) && statusCount() >= 3, 5000, 5)).toBe(true);
+    } finally {
+      stream?.destroy();
+      await s?.stop("test");
+      for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+    }
   });
 
   describe("stop while a probe runs (R11, R31)", () => {

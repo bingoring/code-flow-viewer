@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeGitRepo } from "../../helpers/exampleRepos";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
@@ -13,6 +13,48 @@ const fakeGit = (body: string): void => {
   writeFileSync(f, `#!/bin/sh\n${body}\n`);
   chmodSync(f, 0o755);
 };
+
+describe("runGit signal (R225)", () => {
+  const slowGit = (): string => {
+    const marker = join(t.home, "started");
+    fakeGit(`echo $$ > "${marker}"\nexec sleep 1`);
+    return marker;
+  };
+  it("R225: aborting 50 ms in returns reason aborted within 200 ms and leaves no child process", async () => {
+    t = makeTestHome();
+    const marker = slowGit();
+    const ac = new AbortController();
+    let abortedAt = 0;
+    const poll = setInterval(() => {
+      if (existsSync(marker)) {
+        clearInterval(poll);
+        setTimeout(() => { abortedAt = Date.now(); ac.abort(); }, 50);
+      }
+    }, 5);
+    const r = await runGit(t.home, ["x"], { env: t.env, signal: ac.signal });
+    clearInterval(poll);
+    expect(r).toEqual({ ok: false, reason: "aborted", code: null });
+    expect(Date.now() - abortedAt).toBeLessThan(200);
+    const pid = Number(readFileSync(marker, "utf8").trim());
+    await new Promise((r) => setTimeout(r, 100));
+    expect(() => process.kill(pid, 0)).toThrow();
+  });
+  it("R225: runGitWrite is aborted the same way", async () => {
+    t = makeTestHome();
+    slowGit();
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 50);
+    expect(await runGitWrite(t.home, ["x"], { env: t.env, signal: ac.signal })).toEqual({ ok: false, reason: "aborted", code: null });
+  });
+  it("R225: an already aborted signal starts no process", async () => {
+    t = makeTestHome();
+    const marker = slowGit();
+    const ac = new AbortController();
+    ac.abort();
+    expect(await runGit(t.home, ["x"], { env: t.env, signal: ac.signal })).toEqual({ ok: false, reason: "aborted", code: null });
+    expect(existsSync(marker)).toBe(false);
+  });
+});
 
 describe("runGit (R49)", () => {
   it("R49: args start with --no-optional-locks -C <cwd>, env is allowlisted plus git variables", async () => {

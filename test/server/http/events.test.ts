@@ -1,0 +1,279 @@
+import type { AddressInfo } from "node:net";
+import type { PassThrough } from "node:stream";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ServerEvent } from "../../../src/shared/api";
+import { buildApp, type App, type AppDeps } from "../../../src/server/http/app";
+import { ANALYSIS_COALESCE_MS, createEventHub, EVENT_STREAM_LIMIT, HEARTBEAT_MS, type EventHub } from "../../../src/server/http/events";
+import { OpenTokens, WebSessions } from "../../../src/server/http/openTokens";
+import { KEY } from "../../helpers/appSession";
+import { openEventStream, type EventStreamClient } from "../../helpers/eventStream";
+import { waitFor } from "../../helpers/wait";
+
+const SEC = { "content-security-policy": "default-src 'self'", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
+const RETRY = "retry: 3000\n\n";
+
+const run = (runId: string, sessionId = "s-1"): ServerEvent => ({ kind: "analysis", data: { runId, workspaceId: 1, sessionId } });
+const block = (e: ServerEvent): string => `event: ${e.kind}\ndata: ${JSON.stringify(e.data)}\n\n`;
+
+describe("EventHub (R179, R181)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Everything the stream holds now; the readable side is never piped in these tests. */
+  const take = (s: PassThrough): string => {
+    let out = "";
+    for (let c = s.read() as Buffer | null; c !== null; c = s.read() as Buffer | null) out += c.toString("utf8");
+    return out;
+  };
+  const opened = (hub: EventHub) => {
+    const h = hub.open();
+    if ("refused" in h) throw new Error(h.refused);
+    return h;
+  };
+
+  it("R179: a comment line comes every 25 s; a closed or destroyed stream leaves the list and its timer stops", async () => {
+    vi.useFakeTimers();
+    const hub = createEventHub();
+    const a = opened(hub);
+    const b = opened(hub);
+    expect(take(a.stream)).toBe(RETRY);
+    expect(take(b.stream)).toBe(RETRY);
+    expect(hub.size).toBe(2);
+
+    vi.advanceTimersByTime(HEARTBEAT_MS - 1);
+    expect(take(a.stream)).toBe("");
+    vi.advanceTimersByTime(1);
+    expect(take(a.stream)).toBe(": \n\n");
+    vi.advanceTimersByTime(HEARTBEAT_MS);
+    expect(take(a.stream)).toBe(": \n\n");
+    expect(take(b.stream)).toBe(": \n\n: \n\n");
+
+    // The client went away: the server destroys the stream ('close' comes on the next tick).
+    b.stream.destroy();
+    await new Promise((r) => process.nextTick(r));
+    expect(hub.size).toBe(1);
+    a.close();
+    a.close(); // a second close is a no-op
+    expect(hub.size).toBe(0);
+    expect(a.stream.writableEnded).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("R179: a stream whose write fails is dropped; publish never throws and the others still get the event", () => {
+    vi.useFakeTimers();
+    const hub = createEventHub();
+    const bad = opened(hub);
+    const good = opened(hub);
+    take(good.stream);
+    bad.stream.write = () => {
+      throw new Error("write failed");
+    };
+    const e: ServerEvent = { kind: "workspace", data: { workspaceId: 3 } };
+    expect(() => hub.publish(e)).not.toThrow();
+    expect(hub.size).toBe(1);
+    expect(take(good.stream)).toBe(block(e));
+    // A stream that already ended is dropped instead of written to.
+    good.stream.end();
+    expect(() => hub.publish(e)).not.toThrow();
+    expect(hub.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("R181: five events of one run 100 ms apart: the first at once, then one every 500 ms with the latest value", () => {
+    vi.useFakeTimers();
+    const hub = createEventHub();
+    const h = opened(hub);
+    take(h.stream);
+    // Events of one run carry the same ids; the session id differs here only to tell them apart.
+    const events = [1, 2, 3, 4, 5].map((n) => run("r1", `s-${n}`));
+    hub.publish(events[0]!);
+    expect(take(h.stream)).toBe(block(events[0]!));
+    for (const e of events.slice(1)) {
+      vi.advanceTimersByTime(100);
+      hub.publish(e);
+      expect(take(h.stream)).toBe("");
+    }
+    vi.advanceTimersByTime(ANALYSIS_COALESCE_MS - 400 - 1); // t = 499
+    expect(take(h.stream)).toBe("");
+    vi.advanceTimersByTime(1); // t = 500
+    expect(take(h.stream)).toBe(block(events[4]!));
+
+    // More events keep the pace: one every 500 ms, never two inside the window.
+    const later = [6, 7, 8, 9, 10, 11].map((n) => run("r1", `s-${n}`));
+    const got: string[] = [];
+    for (const e of later) {
+      vi.advanceTimersByTime(100);
+      hub.publish(e);
+      got.push(take(h.stream));
+    }
+    vi.advanceTimersByTime(ANALYSIS_COALESCE_MS);
+    got.push(take(h.stream));
+    // s-6..s-9 (t = 600..900) wait for t = 1000, when s-9 is the latest; s-10 (t = 1000) and s-11 (t = 1100) wait for t = 1500.
+    expect(got).toEqual(["", "", "", "", block(later[3]!), "", block(later[5]!)]);
+    vi.advanceTimersByTime(10 * ANALYSIS_COALESCE_MS);
+    expect(take(h.stream)).toBe("");
+    h.close();
+  });
+
+  it("R181: a terminal event drops what is held and goes at once; runs are not merged; status, workspace and settings go at once", () => {
+    vi.useFakeTimers();
+    const hub = createEventHub();
+    const h = opened(hub);
+    take(h.stream);
+
+    const first = run("r1", "s-1");
+    const held = run("r1", "s-2");
+    const end = run("r1", "s-3");
+    hub.publish(first);
+    vi.advanceTimersByTime(100);
+    hub.publish(held);
+    vi.advanceTimersByTime(100);
+    hub.publish(end, { terminal: true });
+    expect(take(h.stream)).toBe(block(first) + block(end));
+    vi.advanceTimersByTime(10 * ANALYSIS_COALESCE_MS);
+    expect(take(h.stream)).toBe("");
+    expect(vi.getTimerCount()).toBe(1); // only the heartbeat
+
+    // Two runs at the same moment: each one's first event goes at once.
+    const a = run("ra");
+    const b = run("rb");
+    hub.publish(a);
+    hub.publish(b);
+    expect(take(h.stream)).toBe(block(a) + block(b));
+
+    const others: ServerEvent[] = [
+      { kind: "status", data: {} },
+      { kind: "status", data: {} },
+      { kind: "workspace", data: { workspaceId: 2 } },
+      { kind: "workspace", data: { workspaceId: 2 } },
+      { kind: "settings", data: {} },
+    ];
+    for (const e of others) hub.publish(e);
+    expect(take(h.stream)).toBe(others.map(block).join(""));
+    h.close();
+  });
+
+  it("R180, R182: close ends every stream, clears held events and timers, and refuses new streams and events", () => {
+    vi.useFakeTimers();
+    const hub = createEventHub();
+    const a = opened(hub);
+    const b = opened(hub);
+    take(a.stream);
+    take(b.stream);
+    hub.publish(run("r1", "s-1"));
+    hub.publish(run("r1", "s-2")); // held
+    take(a.stream);
+    hub.close();
+    expect(hub.size).toBe(0);
+    expect(a.stream.writableEnded).toBe(true);
+    expect(b.stream.writableEnded).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+    hub.publish({ kind: "status", data: {} });
+    expect(take(a.stream)).toBe("");
+    expect(hub.open()).toEqual({ refused: "server_stopping" });
+    hub.close(); // idempotent
+  });
+});
+
+describe("GET /api/events (R178, R179, R180)", () => {
+  let app: App | null = null;
+  let hub: EventHub;
+  let port = 0;
+  const clients: Array<{ destroy(): void }> = [];
+
+  afterEach(async () => {
+    for (const c of clients.splice(0)) c.destroy();
+    hub?.close();
+    await app?.close();
+    app = null;
+  });
+
+  async function start(): Promise<AppDeps> {
+    hub = createEventHub();
+    const deps: AppDeps = {
+      key: KEY, port: () => port, tokens: new OpenTokens(), sessions: new WebSessions(),
+      health: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", pid: 1, port, startedAt: "s", busy: false }),
+      status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 1, sessionStartEvents: 0, probeRunning: false, lastProbe: null, activeRun: null }),
+      assets: new Map(), probe: { run: vi.fn() }, onStopRequested: vi.fn(), log: () => {},
+      events: hub,
+    };
+    app = buildApp(deps);
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    port = (app.server.address() as AddressInfo).port;
+    return deps;
+  }
+
+  type Client = EventStreamClient;
+  const get = async (cookie?: string): Promise<Client> => {
+    const c = await openEventStream(port, cookie);
+    clients.push(c);
+    return c;
+  };
+  const cookieOf = (deps: AppDeps): string => `cfv_session=${deps.sessions.create()}`;
+
+  it("R178: 401 without a cookie; with one, an open event stream with the R21 headers, retry first, then each event as one block at once", async () => {
+    const deps = await start();
+    const anon = await get();
+    expect(anon.status).toBe(401);
+    expect(await anon.ended).toBe(true);
+    expect(JSON.parse(anon.text())).toEqual({ error: "no_session" });
+    expect(hub.size).toBe(0);
+
+    const c = await get(cookieOf(deps));
+    expect(c.status).toBe(200);
+    expect(c.headers["content-type"]).toBe("text/event-stream; charset=utf-8");
+    expect(c.headers["cache-control"]).toBe("no-store");
+    expect(c.headers).toMatchObject(SEC);
+    expect(await waitFor(() => c.text() === RETRY, 2000, 5)).toBe(true);
+    expect(hub.size).toBe(1);
+
+    const e: ServerEvent = { kind: "analysis", data: { runId: "r1", workspaceId: 1, sessionId: "s-1" } };
+    hub.publish(e);
+    expect(await waitFor(() => c.text().length > RETRY.length, 2000, 5)).toBe(true);
+    expect(c.text()).toBe(RETRY + "event: analysis\ndata: {\"runId\":\"r1\",\"workspaceId\":1,\"sessionId\":\"s-1\"}\n\n");
+    const w: ServerEvent = { kind: "workspace", data: { workspaceId: 7 } };
+    hub.publish(w);
+    expect(await waitFor(() => c.text().endsWith(block(w)), 2000, 5)).toBe(true);
+    expect(c.text()).toBe(RETRY + block(e) + block(w));
+    // The open stream is a request in the handler pipeline; the 401 above is not (R182).
+    expect(await waitFor(() => app!.inFlight() === 1, 2000, 5)).toBe(true);
+  });
+
+  it("R179: when the client goes away the stream leaves the hub and the request is no longer in flight", async () => {
+    const deps = await start();
+    const c = await get(cookieOf(deps));
+    expect(await waitFor(() => c.text() === RETRY, 2000, 5)).toBe(true);
+    expect(hub.size).toBe(1);
+    c.destroy();
+    expect(await waitFor(() => hub.size === 0 && app!.inFlight() === 0, 2000, 5)).toBe(true);
+    // Later events go nowhere and do not throw.
+    expect(() => hub.publish({ kind: "status", data: {} })).not.toThrow();
+  });
+
+  it("R180: 16 streams at most (the 17th is 503 too_many_streams); after close every stream ends and new ones are 503 server_stopping", async () => {
+    const deps = await start();
+    const cookie = cookieOf(deps);
+    const open: Client[] = [];
+    for (let i = 0; i < EVENT_STREAM_LIMIT; i++) open.push(await get(cookie));
+    expect(open.every((c) => c.status === 200)).toBe(true);
+    expect(await waitFor(() => open.every((c) => c.text() === RETRY), 2000, 5)).toBe(true);
+    expect(hub.size).toBe(EVENT_STREAM_LIMIT);
+
+    const extra = await get(cookie);
+    expect(extra.status).toBe(503);
+    expect(await extra.ended).toBe(true);
+    expect(JSON.parse(extra.text())).toEqual({ error: "too_many_streams" });
+    expect(extra.headers).toMatchObject({ ...SEC, "cache-control": "no-store" });
+    expect(hub.size).toBe(EVENT_STREAM_LIMIT);
+
+    hub.close();
+    expect(await Promise.all(open.map((c) => c.ended))).toEqual(open.map(() => true));
+    expect(hub.size).toBe(0);
+    const late = await get(cookie);
+    expect(late.status).toBe(503);
+    expect(await late.ended).toBe(true);
+    expect(JSON.parse(late.text())).toEqual({ error: "server_stopping" });
+    expect(await waitFor(() => app!.inFlight() === 0, 2000, 5)).toBe(true);
+  });
+});

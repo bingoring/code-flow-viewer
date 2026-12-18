@@ -225,6 +225,8 @@ stage: 2-2-session-reader
 
 > 2-3 계약 확장: R65의 `<system-reminder>` 처리를 2-3에서 넓혔다([2-3 구현 중 판정 16](2-3-analysis-run.md#구현-중-판정)).
 
+> 2-6 계약 확장: 작업 폴더 지우기와 기본 사본 바꾸기 경로, `repoKeyAt`·`identifyRepoAt`의 `signal`·`timeoutMs`, 다시 찾기의 503 `scan_timeout`, `WorkspaceListItem`의 개수 둘을 더했다([2-6](2-6-session-list.md), [Build Spec §7 편차 2](2-6-session-list/index.md)).
+
 ## 진행 기록
 
 - 2026-12-10 스테이지 시작, 스테이지 문서와 초안 PR #18 (0e08ea9) / 다음: Build Spec

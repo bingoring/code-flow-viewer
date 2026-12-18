@@ -2,11 +2,12 @@ import { it, expect, afterEach } from "vitest";
 import { spawn, execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { DataDir } from "../../src/server/dataDir";
 import { scratch } from "../helpers/scratch";
 import { dataDirPaths, ensureDataDir } from "../../src/server/dataDir";
 import { openDatabase, migrate } from "../../src/server/store/db";
 import { makeTestHome } from "../helpers/testHome";
-import { materializeShop } from "../helpers/exampleRepos";
+import { materializeShop, makeGitRepo, exampleGit } from "../helpers/exampleRepos";
 import { insertWorkspace, replaceRepos } from "../../src/server/store/workspaceStore";
 import { insertAnalysisRun, updateAnalysisPhase, setAnalysisPgids, failAnalysisRun, getAnalysisRun } from "../../src/server/store/analysisStore";
 import { recoverOnStart } from "../../src/server/lifecycle/recovery";
@@ -141,6 +142,127 @@ it("R102: does not kill a recorded pid whose live process is not claude (pid reu
     expect(lines).toEqual(["recovery skipped a recorded process that is not claude"]);
   } finally {
     try { process.kill(-other.pid!, "SIGKILL"); } catch { /* already gone */ }
+    t.cleanup();
+  }
+});
+
+/** R224: an outer repo with one submodule checkout; returns the submodule checkout path. */
+function makeSubmoduleCheckout(base: string, name: string, env: NodeJS.ProcessEnv): string {
+  const inner = join(base, `${name}-inner`);
+  makeGitRepo(inner, { "a.txt": "a" }, { env });
+  const outer = join(base, `${name}-outer`);
+  makeGitRepo(outer, { "b.txt": "b" }, { env });
+  exampleGit(outer, ["-c", "protocol.file.allow=always", "submodule", "add", "-q", inner, "sub"], env);
+  exampleGit(outer, ["commit", "-q", "-m", "add sub"], env);
+  return join(outer, "sub");
+}
+
+function gitOut(repo: string, env: NodeJS.ProcessEnv, ...args: string[]): string {
+  return execFileSync("git", ["-C", repo, ...args], { env: { ...env, GIT_CONFIG_GLOBAL: "/dev/null" }, encoding: "utf8" });
+}
+
+/** A locked temp worktree under d.worktrees made from `repo`. */
+function lockedWorktree(d: DataDir, repo: string, id: string, env: NodeJS.ProcessEnv): string {
+  const wt = join(d.worktrees, id);
+  gitOut(repo, env, "worktree", "add", "-q", "--detach", wt, "HEAD");
+  gitOut(repo, env, "worktree", "lock", wt);
+  return wt;
+}
+
+function registerCopies(db: ReturnType<typeof openDatabase>, root: string, copies: string[]): void {
+  const wsId = insertWorkspace(db, { root, name: "w", registeredAt: "2026-12-10T00:00:00Z" });
+  replaceRepos(db, wsId, { repos: [{ key: "k", displayName: "sub", defaultCopyPath: copies[0]!, defaultCopyBy: "auto", copies: copies.map((path, i) => ({ path, kind: i === 0 ? "checkout" as const : "worktree" as const, branch: null })) }], skipped: [], truncated: false }, "2026-12-10T00:00:00Z");
+}
+
+it("R224: removes a locked temp worktree made from a registered submodule checkout and unregisters it", async () => {
+  const t = makeTestHome();
+  try {
+    const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
+    const db = s.db(openDatabase(d.db)); migrate(db);
+    const base = s.realDir("cfv-rcs-");
+    const sub = makeSubmoduleCheckout(base, "a", t.env);
+    registerCopies(db, base, [sub]);
+    const wt = lockedWorktree(d, sub, "run1-0", t.env);
+    expect(gitOut(sub, t.env, "worktree", "list", "--porcelain")).toContain("run1-0");
+
+    const lines: string[] = [];
+    await recoverOnStart(d, db, (l) => lines.push(l), undefined, t.env);
+    expect(existsSync(wt)).toBe(false);
+    expect(gitOut(sub, t.env, "worktree", "list", "--porcelain")).not.toContain("run1-0");
+    expect(lines).toEqual([]);
+  } finally {
+    t.cleanup();
+  }
+});
+
+it("R224: a worktree made from a registered non-default copy of the repo is cleaned too", async () => {
+  const t = makeTestHome();
+  try {
+    const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
+    const db = s.db(openDatabase(d.db)); migrate(db);
+    const base = s.realDir("cfv-rcs-");
+    const other = join(base, "plain"); makeGitRepo(other, { "p.txt": "p" }, { env: t.env });
+    const sub = makeSubmoduleCheckout(base, "a", t.env);
+    // The default copy is another repo; the submodule is only a later copy.
+    registerCopies(db, base, [other, sub]);
+    const wt = lockedWorktree(d, sub, "run1-0", t.env);
+
+    await recoverOnStart(d, db, () => {}, undefined, t.env);
+    expect(existsSync(wt)).toBe(false);
+    expect(gitOut(sub, t.env, "worktree", "list", "--porcelain")).not.toContain("run1-0");
+  } finally {
+    t.cleanup();
+  }
+});
+
+it("R224: a submodule worktree of an unregistered repo loses its folder only; the repo is not touched and one line is logged", async () => {
+  const t = makeTestHome();
+  try {
+    const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
+    const db = s.db(openDatabase(d.db)); migrate(db);
+    const base = s.realDir("cfv-rcs-");
+    const registered = makeSubmoduleCheckout(base, "a", t.env);
+    const stranger = makeSubmoduleCheckout(base, "b", t.env);
+    registerCopies(db, base, [registered]);
+    const wt = lockedWorktree(d, stranger, "run1-0", t.env);
+    const before = gitOut(stranger, t.env, "worktree", "list", "--porcelain");
+    const beforeRegistered = gitOut(registered, t.env, "worktree", "list", "--porcelain");
+
+    const lines: string[] = [];
+    await recoverOnStart(d, db, (l) => lines.push(l), undefined, t.env);
+    expect(existsSync(wt)).toBe(false);
+    // No git write ran against either repo: the stranger still lists its (now stale, locked) worktree.
+    expect(gitOut(stranger, t.env, "worktree", "list", "--porcelain")).toBe(before);
+    expect(gitOut(registered, t.env, "worktree", "list", "--porcelain")).toBe(beforeRegistered);
+    expect(lines).toEqual(["recovery left the worktree registration of an unregistered repo"]);
+  } finally {
+    t.cleanup();
+  }
+});
+
+it("R224: a .git file pointing at an unregistered submodule-shaped path does not make recovery touch that repo", async () => {
+  const t = makeTestHome();
+  try {
+    const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
+    const db = s.db(openDatabase(d.db)); migrate(db);
+    const base = s.realDir("cfv-rcs-");
+    const registered = makeSubmoduleCheckout(base, "a", t.env);
+    const stranger = makeSubmoduleCheckout(base, "b", t.env);
+    registerCopies(db, base, [registered]);
+    const strangerGitDir = gitOut(stranger, t.env, "rev-parse", "--path-format=absolute", "--git-common-dir").trim();
+    const kept = lockedWorktree(d, stranger, "keep-0", t.env);
+    const before = gitOut(stranger, t.env, "worktree", "list", "--porcelain");
+    const forged = join(d.worktrees, "forged-0");
+    mkdirSync(forged);
+    writeFileSync(join(forged, ".git"), `gitdir: ${join(strangerGitDir, "worktrees", "keep-0")}\n`);
+
+    const lines: string[] = [];
+    await recoverOnStart(d, db, (l) => lines.push(l), undefined, t.env);
+    expect(existsSync(forged)).toBe(false);
+    expect(existsSync(kept)).toBe(false); // folders under worktrees/ are always removed
+    expect(gitOut(stranger, t.env, "worktree", "list", "--porcelain")).toBe(before);
+    expect(lines).toEqual(Array(2).fill("recovery left the worktree registration of an unregistered repo"));
+  } finally {
     t.cleanup();
   }
 });

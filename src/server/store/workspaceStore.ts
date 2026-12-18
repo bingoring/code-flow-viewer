@@ -31,6 +31,19 @@ export function repoCounts(db: DatabaseSync): Map<number, number> {
   return new Map(rows.map((r) => [r.workspace_id, r.n]));
 }
 
+/** R227: analysis runs and flows per workspace, by SQL COUNT. A workspace without runs has no entry. */
+export function workspaceCounts(db: DatabaseSync): Map<number, { analyses: number; flows: number }> {
+  const runs = db.prepare("SELECT workspace_id, COUNT(*) AS n FROM analysis_runs GROUP BY workspace_id").all() as { workspace_id: number; n: number }[];
+  const flows = db.prepare("SELECT workspace_id, COUNT(*) AS n FROM flows GROUP BY workspace_id").all() as { workspace_id: number; n: number }[];
+  const out = new Map<number, { analyses: number; flows: number }>(runs.map((r) => [r.workspace_id, { analyses: r.n, flows: 0 }]));
+  for (const f of flows) {
+    const cur = out.get(f.workspace_id);
+    if (cur) cur.flows = f.n;
+    else out.set(f.workspace_id, { analyses: 0, flows: f.n });
+  }
+  return out;
+}
+
 /** R55: the default copies the owner chose, by repo key. */
 export function ownerDefaults(db: DatabaseSync, workspaceId: number): Map<string, string> {
   const rows = db
@@ -68,17 +81,33 @@ export function listRepos(db: DatabaseSync, workspaceId: number): ScanResult["re
   return out.sort((a, b) => (a.displayName < b.displayName ? -1 : a.displayName > b.displayName ? 1 : a.key < b.key ? -1 : 1));
 }
 
-/** R56: adds paths not seen before; for known paths only last_seen_at changes. */
-export function upsertOutsideCopies(db: DatabaseSync, workspaceId: number, paths: string[], at: string): void {
+/** R56, R223: adds paths not seen before; for known paths last_seen_at and the repo key change (a NULL key gets one). */
+export function upsertOutsideCopies(db: DatabaseSync, workspaceId: number, items: { path: string; repoKey: string }[], at: string): void {
   const stmt = db.prepare(
-    `INSERT INTO outside_copies (workspace_id, path, first_seen_at, last_seen_at) VALUES (?, ?, ?, ?)
-     ON CONFLICT (workspace_id, path) DO UPDATE SET last_seen_at = excluded.last_seen_at`,
+    `INSERT INTO outside_copies (workspace_id, path, first_seen_at, last_seen_at, repo_key) VALUES (?, ?, ?, ?, ?)
+     ON CONFLICT (workspace_id, path) DO UPDATE SET last_seen_at = excluded.last_seen_at, repo_key = excluded.repo_key`,
   );
-  for (const p of paths) stmt.run(workspaceId, p, at, at);
+  for (const c of items) stmt.run(workspaceId, c.path, at, at, c.repoKey);
 }
 
-export function listOutsideCopies(db: DatabaseSync): { workspaceId: number; path: string }[] {
-  return (db.prepare("SELECT workspace_id, path FROM outside_copies ORDER BY workspace_id, path").all() as { workspace_id: number; path: string }[]).map(
-    (r) => ({ workspaceId: r.workspace_id, path: r.path }),
-  );
+/** R223: repoKey is null for a row stored before migration 6 and not seen since. */
+export function listOutsideCopies(db: DatabaseSync): { workspaceId: number; path: string; repoKey: string | null }[] {
+  return (
+    db.prepare("SELECT workspace_id, path, repo_key FROM outside_copies ORDER BY workspace_id, path").all() as {
+      workspace_id: number;
+      path: string;
+      repo_key: string | null;
+    }[]
+  ).map((r) => ({ workspaceId: r.workspace_id, path: r.path, repoKey: r.repo_key }));
+}
+
+/** R210: deletes the workspace row; its repos, copies, outside copies, runs, map and flows go with it (ON DELETE CASCADE). The caller owns the transaction. */
+export function deleteWorkspace(db: DatabaseSync, id: number): boolean {
+  return Number(db.prepare("DELETE FROM workspaces WHERE id = ?").run(id).changes) > 0;
+}
+
+/** R212: sets one repo's default copy and who chose it. */
+export function setRepoDefaultCopy(db: DatabaseSync, workspaceId: number, repoKey: string, path: string, by: "auto" | "owner"): boolean {
+  const r = db.prepare("UPDATE repos SET default_copy_path = ?, default_copy_by = ? WHERE workspace_id = ? AND key = ?").run(path, by, workspaceId, repoKey);
+  return Number(r.changes) > 0;
 }

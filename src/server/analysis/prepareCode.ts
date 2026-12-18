@@ -36,8 +36,8 @@ export interface PrepareCodeInput {
   runId: string;
   workspace: Workspace;
   repos: ScanResult["repos"];
-  /** Registered copy paths outside the workspace root (2-2 outside_copies). */
-  outsideCopies: string[];
+  /** Registered copies outside the workspace root (2-2 outside_copies) with the key of the repo that made them (R223; null before migration 6). */
+  outsideCopies: { path: string; repoKey: string | null }[];
   session: SessionRead;
   dataDir: DataDir;
   env: NodeJS.ProcessEnv;
@@ -101,11 +101,13 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
     defaultOf.set(r.key, r.defaultCopyPath);
     for (const p of [r.defaultCopyPath, ...r.copies.map((c) => c.path)]) known.push({ path: p, repoKey: r.key });
   }
-  // An outside copy is tied to a repo by its own top level; a deleted one only by the worktree list of a repo that still names it.
+  // An outside copy is tied to a repo by its own top level. A deleted one by its stored repo key when that repo is
+  // registered (R223); otherwise only by the worktree list of a repo that still names it.
   const goneOutside: string[] = [];
-  for (const p of input.outsideCopies) {
+  for (const { path: p, repoKey } of input.outsideCopies) {
     if (!existsSync(p)) {
-      goneOutside.push(p);
+      if (repoKey !== null && registered.has(repoKey)) known.push({ path: p, repoKey });
+      else goneOutside.push(p);
       continue;
     }
     const id = await identify(p);
@@ -170,7 +172,7 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
       skipped.push(edit.path);
     } else if (loc) {
       mapped.push({ edit, repoKey: loc.repoKey, relPath: relative(loc.topLevel, real) });
-    } else if (!isInsideOrEqual(real, workspace.root) && !input.outsideCopies.some((c) => isInsideOrEqual(real, c))) {
+    } else if (!isInsideOrEqual(real, workspace.root) && !input.outsideCopies.some((c) => isInsideOrEqual(real, c.path))) {
       // Outside the root and under no registered copy. Under an outside copy that can no longer be tied to a repo, it stays missing.
       skipped.push(edit.path);
       skippedOutside++;
