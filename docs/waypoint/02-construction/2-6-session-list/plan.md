@@ -8,7 +8,7 @@
 
 **Tech Stack:** Node 24, TypeScript 7(strict, ESM), React 19.3.1, Vite 8, Fastify 5.12.8, Zod 4, `node:sqlite`, Vitest 5. 새 패키지는 없다.
 
-**Spec:** [index.md](index.md), [domain-entities.md](domain-entities.md), [business-rules.md](business-rules.md)(R173~R232), [business-logic-model.md](business-logic-model.md), [frontend-components.md](frontend-components.md). 모양은 [mockup/](mockup/)의 사진과 `mockup/screens.css`다.
+**Spec:** [index.md](index.md), [domain-entities.md](domain-entities.md), [business-rules.md](business-rules.md)(R173~R234), [business-logic-model.md](business-logic-model.md), [frontend-components.md](frontend-components.md). 모양은 [mockup/](mockup/)의 사진과 `mockup/screens.css`다.
 
 ## Global Constraints
 
@@ -183,9 +183,10 @@
 
 **Files:**
 - Modify: `src/web/route.ts`, `src/web/App.tsx`(`ErrorBoundary`의 `key`, 「첫 화면」 글), `src/web/main.tsx`, `src/web/format.ts`, `src/web/ErrorBoundary.tsx`(`home` 판정, 「첫 화면」 글), `src/web/flow/data.ts`(최근 흐름 읽기 삭제), `src/web/flow/FlowScreen.tsx`(머리 맨 위에 「세션 목록」 링크, 「첫 화면」 글)
-- Create: `src/web/serverEvents.ts`(`nextLiveState`, `LiveConnection`, 훅), `src/web/reload.ts`(`ReloadQueue`, `reloadPlanOf`), `src/web/AppHeader.tsx`, `src/web/screens.css`
+- Modify: `src/web/app.css`(토큰 교체와 공통 모양, R234), `src/web/flow/icons.tsx`(`branch`, `dot` 아이콘 더함)
+- Create: `src/web/serverEvents.ts`(`nextLiveState`, `LiveConnection`, 훅), `src/web/reload.ts`(`ReloadQueue`, `reloadPlanOf`), `src/web/AppHeader.tsx`, `src/web/Mark.tsx`(상태 표시, R233), `src/web/screens.css`
 - Delete: `src/web/HomePage.tsx`, `src/web/RecentFlows.tsx`, `test/web/recentFlows.test.tsx`, `test/web/data.test.ts`의 R131 묶음
-- Test: `test/web/route.test.ts`, `test/web/serverEvents.test.ts`, `test/web/reload.test.ts`, `test/web/appHeader.test.tsx`, `test/web/format.test.ts`, `test/web/errorBoundary.test.tsx`, `test/web/views.test.tsx`
+- Test: `test/web/route.test.ts`, `test/web/serverEvents.test.ts`, `test/web/reload.test.ts`, `test/web/appHeader.test.tsx`, `test/web/mark.test.tsx`, `test/web/format.test.ts`, `test/web/errorBoundary.test.tsx`, `test/web/views.test.tsx`
 
 **Interfaces:**
 - Produces: domain-entities §2.5의 `Route`, `routeKey`, §2.6의 `LiveState`, `nextLiveState`, `RETRY_DELAYS_MS`, `LiveConnection`, `LiveProvider`, `useLiveState`, `useServerEvent`, `useReread`, `retryNow`, §2.6.1의 `ReloadQueue`, `reloadPlanOf`. `formatDateTime(iso)`, `formatDuration(ms)`, `formatElapsed(ms)`.
@@ -198,7 +199,9 @@
 - [ ] R173, R174 테스트: `routeKey`가 실행 id마다 다르다. 흐름 화면을 그리면 맨 위에 「세션 목록」 링크(`#/`)가 있다. 주소에 맞는 화면 없음과 `ErrorBoundary`의 링크 글이 「세션 목록」이다.
 - [ ] R177 테스트: 시각, 걸린 시간, 지난 시간의 모양.
 - [ ] R174 테스트(정적 그리기): 머리에 「세션」「설정」 링크와 지금 화면의 `aria-current`, 상태별 글과 「다시 연결」 버튼.
-- [ ] `screens.css`를 `mockup/screens.css`에서 옮기고 `main.tsx`에서 `app.css` 다음에 불러온다. 2-5 흐름 화면이 그대로인지 데모 `normal`로 한 번 본다.
+- [ ] R233 테스트(정적 그리기): `Mark`의 일곱 종류가 각각 정해진 클래스와 아이콘을 내고 늘 `aria-hidden`이다.
+- [ ] R234: `app.css`의 색 토큰을 `mockup/tokens.css`(design.md §3)의 값으로 바꾸고 글꼴, 크기, 간격, 모서리 변수와 공통 모양(머리, 버튼, 입력, 표시)을 `mockup/app.css`에서 옮긴다. `--space`는 남긴다. `mockup/palette.mjs`를 다시 돌려 대비 검사가 모두 통과하는지 확인한다.
+- [ ] `screens.css`를 `mockup/screens.css`에서 옮기고 `main.tsx`에서 `app.css` 다음에 불러온다. 흐름 화면이 새 색에서도 읽히는지(카드 테두리, 선택, 에러 카드, 확인 안 됨 표시, 추가·삭제 줄) 데모 `normal`로 라이트와 다크에서 보고, `test/web/flowCss.test.ts`가 그대로 통과하는지 확인한다.
 - [ ] 구현하고 `sh scripts/check` 뒤 커밋한다.
 
 ### Task 9: 세션 목록과 시작 확인
@@ -214,9 +217,12 @@
 - [ ] R186 테스트(`mergeSessions`): 작업 폴더 둘을 합쳐 시작 시각 순, 같은 시각은 id 순. 실행은 세션마다 붙고 최신이 앞이다. `skippedFiles`가 더해진다.
 - [ ] R187 테스트(`filterSessions`): 작업 폴더 거르기, 대소문자 무시, NFC(조합형과 완성형 「분석」이 같음), 앞뒤 공백.
 - [ ] R190 테스트(`startFolderLabel`): 루트, 루트 아래, 밖 사본.
+- [ ] R190 테스트(`dayGroupsOf`, 시간대를 인자로 고정): 순서를 지키며 날짜로 묶고, 자정 앞뒤 세션이 다른 묶음이 된다. 올해 날짜는 연도 없이, 다른 해는 연도를 붙인다. 「세션 {n}개」는 거른 목록의 그 날짜 수라서 더 보기로 늘어나도 그대로다.
+- [ ] R190 테스트(정적 그리기): 날짜 머리 `h2`, 세션 제목 `h3`, 메타 줄에 「·」가 없고 항목 사이에 화면 밖 「, 」와 브랜치 앞 화면 밖 「브랜치 」가 있음(`MetaRow`), 첫 지시 앞의 「>」가 `aria-hidden`이고 화면 밖 글 「첫 지시: 」가 있음. 진행 화면 설명, 단계 설명, 띠, 점검 결과, 사본 선택 항목에도 「·」가 없음(R192, R194, R202, R206, R215, R220).
 - [ ] R192 테스트(`rowStateOf`, `latestVerifiedFlows`): 일곱 상태 각각, 실행이 여럿이면 최신 실행이 정한다. (검증 3개 → 실패)이면 칸은 `failed`이고 `latestVerifiedFlows`가 3개다. (검증 3개 → 검증 0개 → 실패)이면 `null`이다. (검증 3개 → 진행 중)과 (검증 3개 → 취소)도 3개다.
 - [ ] R188, R189, R191, R193, R194 테스트(정적 그리기): 개수 글과 건너뛴 파일, 빈 상태 세 가지(작업 폴더 하나를 고른 경우 포함), 읽기 문제 경고, 펼친 흐름 목록과 대체된 흐름의 `details`, 앞 분석의 흐름이 있는 실패 칸의 「흐름 보기」. 진행 중 띠의 라이브 영역은 실행이 없어도 있고, 호출 수는 그 밖에 있다.
-- [ ] R195~R198 테스트(`startConfirmReducer`와 그리기): 다른 실행이 있으면 `blocked`이고 예상을 읽지 않으며, `status` 알림 뒤 실행이 없으면 예상을 읽는다. 예상 성공·404 두 가지·실패, 기준 초과 경고와 버튼 글, 대체 문장(앞 흐름이 있을 때만). 모든 상태에서 제목 `h3`이 같다. 보내는 요청에 `expectedCalls`가 있다. 보내는 중 두 번째 누름은 무시. 202·409 두 가지·404 두 가지·503의 다음 상태.
+- [ ] R195~R198 테스트(`startConfirmReducer`와 그리기): 다른 실행이 있으면 `blocked`이고 예상을 읽지 않으며, `status` 알림 뒤 실행이 없으면 예상을 읽는다. 예상 성공·404 두 가지·실패, 기준 초과 경고와 버튼 글, 대체 문장(앞 흐름이 있을 때만). 모든 상태에서 제목 `h4`가 같다. 보내는 요청에 `expectedCalls`가 있다. 보내는 중 두 번째 누름은 무시. 202·409 두 가지·404 두 가지·503의 다음 상태.
+- [ ] R228 테스트(`isComposingKey`, 순수 함수): `isComposing`이 참이거나 `keyCode`가 229면 참이다. 확인의 Escape 처리가 이 함수로 조합 중의 키를 무시한다.
 - [ ] R228 확인: 포커스 이동은 DOM이 없어 자동 테스트로 보지 않고, 상태 기계가 「열림」과 「닫힘(돌려줄 버튼)」을 내는지만 본다. 실제 포커스는 작업 12의 브라우저 확인에서 본다.
 - [ ] 구현하고 `sh scripts/check` 뒤 커밋한다.
 
@@ -246,7 +252,7 @@
 - Test: `test/web/settings.test.tsx`, `test/web/format.test.ts`
 
 - [ ] R214 테스트: 보낼 때 검사 두 가지, 서버 오류 여섯 가지의 글, `aria-invalid`와 `aria-describedby`, 보내는 중 글, 성공 글.
-- [ ] R215~R217 테스트: 카드의 메타 줄(찾은 적 없음 포함), 레포 목록, 사본이 하나면 선택이 없음, 선택의 항목 글, 바꾼 뒤와 실패 뒤의 글, 찾기 메모(건너뛴 폴더, 잘림, `scan_timeout`).
+- [ ] R215~R217 테스트: 카드의 메타 줄(찾은 적 없음 포함, 「·」 없음), 레포 표(화면 밖 제목, 열 제목 셋, 선택의 `label` 「{레포 이름}의 기본 사본」), 사본이 하나면 선택이 없음, 선택의 항목 글, 바꾼 뒤와 실패 뒤의 글, 찾기 메모(건너뛴 폴더, 잘림, `scan_timeout`).
 - [ ] R218 테스트: 분석이 있으면 개수 본문과 이름 입력, 이름이 다르면 오류 글, 분석이 없으면 짧은 본문, 진행 중이면(`activeRun.workspaceId`) 막힌 글과 진행 보기 링크. 보내는 요청에 `expectedAnalyses`가 있고, 409 `analyses_changed`면 새 개수와 안내 글로 다시 그린다.
 - [ ] R219 테스트: 프리셋을 고르면 바로 저장, 직접 입력의 검사, 저장된 값이 프리셋이 아니면 직접 입력에 채워짐.
 - [ ] R220 테스트: 점검 중 버튼이 `aria-disabled`이고 `disabled`가 아님, 결과 자리가 처음부터 있음, 409 뒤 상태 다시 읽기, 화면 결과와 `lastProbe` 가운데 늦은 것.
@@ -262,8 +268,9 @@
 - 고칠 것이 나오면 해당 화면 파일과 테스트
 
 - [ ] `pnpm demo sessions`를 만든다: 임시 HOME에 작업 폴더 둘(같은 예제 레포의 두 사본이 아니라 서로 다른 루트), 세션 여러 개, 실행의 모든 상태(진행 중은 `batchDelayMs`로 몇 분 늘림, 실패 `auth_failed`, 취소, 검증 전, 흐름 0개, 흐름 있음과 대체된 흐름), 읽기 문제가 있는 세션 하나. 열기 주소는 터미널에만 나온다.
-- [ ] 1280, 768, 375, 320px에서 라이트와 다크로 세 화면을 본다. 320px과 200% 확대에서 가로 스크롤이 없는지 잰다(R229). 진행 중 실행이 알림만으로 완료로 바뀌는지, 탭을 숨겼다 보이면 다시 읽는지, 서버를 멈추면 머리 글이 서버 없음 글로 바뀌는지 본다. 서버를 멈췄을 때 `EventSource`의 `readyState`가 어느 쪽이었는지 스테이지 문서에 적는다(R184, 직접 시험하지 않은 것).
-- [ ] 키보드로 세 화면을 끝까지 가며 포커스 이동(R228)을 본다. 접근성 트리에서 이름과 역할, 라이브 영역을 읽는다.
+- [ ] 1280, 1100, 960, 768, 375, 320px에서 라이트와 다크로 세 화면을 본다. 1100px과 960px에서는 세션 칸이 네 열이고 버튼이 상태 아래에 오는지, 1280px에서는 시작 확인이 누른 버튼 아래에 열리는지, 320px에서는 머리가 한 줄이고 단어 중간에서 끊기지 않는지, 서버를 멈춘 뒤의 띠가 머리 아래에 붙는지 본다(R183, R229). 320px과 200% 확대에서 가로 스크롤이 없는지 잰다(R229). 진행 중 실행이 알림만으로 완료로 바뀌는지, 탭을 숨겼다 보이면 다시 읽는지, 서버를 멈추면 머리 글이 서버 없음 글로 바뀌는지 본다. 서버를 멈췄을 때 `EventSource`의 `readyState`가 어느 쪽이었는지 스테이지 문서에 적는다(R184, 직접 시험하지 않은 것).
+- [ ] 키보드로 세 화면을 끝까지 가며 포커스 이동(R228)을 본다. 접근성 트리에서 이름과 역할, 라이브 영역, 제목 단계(R228)를 읽는다. 강제 색상을 흉내 내어 상태 표시와 띠의 테두리가 남는지 본다(R233).
+- [ ] 구현한 세 화면과 흐름 화면을 목업(`mockup/`)과 같은 폭·테마로 찍어 나란히 보고, 다른 곳을 스테이지 문서에 적는다.
 - [ ] 네트워크 요청이 모두 자기 서버이고 연결이 탭마다 하나인지, 콘솔 메시지가 없는지 본다(R176, R183).
 - [ ] `better-interface`로 세 화면을 리뷰한다. HIGH는 모두 고치고 나머지는 처리와 이유를 스테이지 문서에 적는다.
 - [ ] 설계 문서와 앞 스테이지 링크를 고치고, `sh scripts/check`, `git log --merges origin/main..HEAD`(비어 있음)를 확인한 뒤 커밋한다.
