@@ -1,16 +1,21 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
 import { scratch } from "../../helpers/scratch";
+import { waitFor } from "../../helpers/wait";
 import { makeGitRepo, materializeShop } from "../../helpers/exampleRepos";
+import type { ServerEvent, SessionRead } from "../../../src/shared/api";
 import { dataDirPaths, ensureDataDir, type DataDir } from "../../../src/server/dataDir";
 import { migrate, openDatabase } from "../../../src/server/store/db";
-import { insertWorkspace, upsertOutsideCopies } from "../../../src/server/store/workspaceStore";
-import { WorkspaceRegistry } from "../../../src/server/workspaces/registry";
-import type { ScanOutcome } from "../../../src/server/repos/scan";
+import { insertAnalysisRun } from "../../../src/server/store/analysisStore";
+import { saveVerifiedRun } from "../../../src/server/store/mapStore";
+import { deleteWorkspace, getWorkspace, insertWorkspace, listOutsideCopies, upsertOutsideCopies } from "../../../src/server/store/workspaceStore";
+import { RegistryStoppedError, ScanTimeoutError, WorkspaceRegistry } from "../../../src/server/workspaces/registry";
+import { scanWorkspace, type ScanOutcome } from "../../../src/server/repos/scan";
+import type { VerifiedNode, VerifiedRun } from "../../../src/server/verify/types";
 
 const s = scratch();
 let t: TestHome;
@@ -203,8 +208,8 @@ describe("WorkspaceRegistry owners and outside copies", () => {
     const { reg, base } = setup();
     const id1 = insertWorkspace(db, { root: dir(base, "w1"), name: "w1", registeredAt: "t" });
     const id2 = insertWorkspace(db, { root: dir(base, "w2"), name: "w2", registeredAt: "t" });
-    upsertOutsideCopies(db, id2, ["/o/shared"], "t");
-    upsertOutsideCopies(db, id1, ["/o/shared"], "t");
+    upsertOutsideCopies(db, id2, [{ path: "/o/shared", repoKey: "example.com/acme/shared" }], "t");
+    upsertOutsideCopies(db, id1, [{ path: "/o/shared", repoKey: "example.com/acme/shared" }], "t");
     expect(reg.owners().filter((o) => o.path === "/o/shared")).toEqual([{ path: "/o/shared", workspaceId: id1 }]);
   });
 
@@ -314,5 +319,546 @@ describe("WorkspaceRegistry owners and outside copies", () => {
     const mine = reg.owners().filter((o) => o.workspaceId === id).map((o) => o.path);
     expect(mine).toContain(w1);
     for (const w of [w2, w3, w4]) expect(mine).not.toContain(w);
+  });
+});
+
+// ---- 2-6: remove, default copy, shutdown, outside-copy keys, notifications ----
+
+type Gate<T> = { promise: Promise<T>; release(v: T): void };
+function gate<T>(): Gate<T> {
+  let release!: (v: T) => void;
+  const promise = new Promise<T>((r) => (release = r));
+  return { promise, release };
+}
+/** A clock that moves 1 ms on every read, so two registrations never share registered_at (R211). */
+const ticking = (): (() => Date) => {
+  let ms = Date.UTC(2026, 0, 1);
+  return () => new Date(ms++);
+};
+/** A scan outcome with one repo: a checkout inside the root and a worktree outside it. */
+const outcomeFor = (root: string, opts: { key?: string; outside?: string; timedOut?: boolean } = {}): ScanOutcome => {
+  const inside = join(root, "api");
+  const outside = opts.outside ?? `/outside/${basename(root)}-wt`;
+  return {
+    result: {
+      repos: [
+        {
+          key: opts.key ?? `example.com/acme/${basename(root)}`,
+          displayName: "api",
+          defaultCopyPath: inside,
+          defaultCopyBy: "auto",
+          copies: [
+            { path: inside, kind: "checkout", branch: "main" },
+            { path: outside, kind: "worktree", branch: "f" },
+          ],
+        },
+      ],
+      skipped: [],
+      truncated: opts.timedOut ?? false,
+    },
+    timedOut: opts.timedOut ?? false,
+  };
+};
+const wsEvent = (workspaceId: number): ServerEvent => ({ kind: "workspace", data: { workspaceId } });
+const STOPPED = { ok: false, status: 503, error: "server_stopping" };
+const idle = (): boolean => false;
+
+const tableNames = (): string[] =>
+  (db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string }[]).map((r) => r.name);
+const columnsOf = (table: string): string[] => (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+const countWhere = (table: string, where = "1", ...args: (string | number)[]): number =>
+  (db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`).get(...args) as { n: number }).n;
+const countsOf = (): Record<string, number> => Object.fromEntries(tableNames().map((n) => [n, countWhere(n)]));
+
+const OK = { confirmed: true } as const;
+const SNAPSHOT = { summary: { sessionId: "x" }, instructions: [], activities: [], fileEdits: [], info: {} } as unknown as SessionRead;
+const vnode = (key: string, repoKey: string): VerifiedNode => ({
+  key, repoKey, kind: "function", locator: `src/${key}.ts#${key}`, name: key, path: `src/${key}.ts`,
+  lineStart: 1, lineEnd: 9, inputs: [], outputs: [], verdict: OK, registrationEnd: null,
+});
+/** A verified run with one flow that puts rows in every map, flow, debug, activity and file table. */
+const richRun = (repoKey: string): VerifiedRun => ({
+  nodes: [vnode("a", repoKey), vnode("b", repoKey)],
+  links: [{ fromKey: "a", toKey: "b", kind: "call", evidence: { repoKey, path: "src/a.ts", line: 2 }, claimedLine: 2, claimed: { repoKey, path: "src/a.ts", line: 2 }, linkKey: null, verdict: OK }],
+  flows: [
+    {
+      index: 0,
+      title: "흐름",
+      sessionTaskIndex: null,
+      steps: [
+        { ref: "s1", nodeKey: "a", group: null, child: null, isError: false },
+        { ref: "s2", nodeKey: "b", group: null, child: null, isError: true },
+      ],
+      links: [{ fromRef: "s1", toRef: "s2", linkIdx: 0 }],
+      entries: [{ stepRef: "s1", role: "main", basis: "none", basisActivitySeq: null, basisVerdict: null }],
+      debug: {
+        symptom: { source: "web", errorType: "TypeError", message: "boom", stackFiles: [{ repo: "api", path: "src/b.ts" }] },
+        errorStepRef: "s2",
+        causes: [{ stepRef: "s2", line: { kind: "state", repoKey, path: "src/b.ts", line: 3 }, name: "원인", activitySeqs: [1], verdict: OK }],
+      },
+    },
+  ],
+  activities: [{ seq: 1, kind: "read", summary: "읽음", targets: [], mappings: [{ flowIndex: 0, stepRef: "s1", verdict: "match" }] }],
+  fileStates: [{ repoKey, path: "src/a.ts", state: "ok", blobSha1: "a".repeat(40) }],
+  warnings: [],
+});
+/** Two runs of one session: the first stored with a flow, the second without flows. */
+function seedRuns(workspaceId: number, prefix: string, sessionId: string, repoKey: string): string[] {
+  const ids = [`${prefix}-1`, `${prefix}-2`];
+  for (const id of ids) {
+    insertAnalysisRun(db, { id, workspaceId, sessionId, sessionFile: "/f.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: "2026-12-10T00:00:01Z" });
+  }
+  saveVerifiedRun(db, { runId: ids[0]!, workspaceId, sessionId, verified: richRun(repoKey), complete: { sessionSnapshot: SNAPSHOT, output: { flows: [] }, finishedAt: "2026-12-10T00:00:09Z", durationMs: 1 } });
+  return ids;
+}
+
+describe("WorkspaceRegistry.remove", () => {
+  /** Workspace b with its rows, a snapshot of every table, then workspace a with repos, outside copies, two runs, a flow and a session index row. */
+  async function seeded() {
+    let failWrite = false;
+    let held: Gate<ScanOutcome> | null = null;
+    const events: ServerEvent[] = [];
+    const { reg, base } = setup({
+      scan: (root) => (held ? held.promise : Promise.resolve(outcomeFor(root))),
+      writeFile: (path, text) => {
+        if (failWrite) throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+        writeFileSync(path, text, { mode: 0o600 });
+      },
+      notify: (e) => events.push(e),
+    });
+    const rootB = dir(base, "b");
+    const b = okOf(await reg.register(rootB)).workspace.id;
+    seedRuns(b, "b", "22222222-2222-4222-8222-222222222222", `example.com/acme/b`);
+    db.prepare("INSERT INTO session_start_events VALUES ('33333333-3333-4333-8333-333333333333', ?, ?, 't', 't', '[]')").run(rootB, rootB);
+    const snapshot = countsOf();
+
+    const rootA = dir(base, "a");
+    const a = okOf(await reg.register(rootA)).workspace.id;
+    const sessionId = "11111111-1111-4111-8111-111111111111";
+    const runIds = seedRuns(a, "a", sessionId, `example.com/acme/a`);
+    const sessionFile = join(t.home, `${sessionId}.jsonl`);
+    writeFileSync(sessionFile, "{}\n");
+    db.prepare("INSERT INTO session_index (file, size, mtime_ms, offset, prefix_sha256, summary_version, state_json, scanned_at) VALUES (?, 3, 0, 3, '', 1, '{}', 't')").run(sessionFile);
+    events.length = 0;
+    return {
+      reg, a, b, rootA, rootB, runIds, sessionFile, snapshot, events,
+      failWrites: (on: boolean) => (failWrite = on),
+      hold: (g: Gate<ScanOutcome> | null) => (held = g),
+    };
+  }
+
+  it("R210: refuses while the runner uses the workspace, while it is scanned, or when the analysis count changed, and deletes nothing then", async () => {
+    const x = await seeded();
+    const full = countsOf();
+    expect(x.reg.remove(x.a, 2, (id) => id === x.a)).toEqual({ ok: false, status: 409, error: "analysis_running" });
+    const g = gate<ScanOutcome>();
+    x.hold(g);
+    const scan = x.reg.scan(x.a);
+    x.hold(null);
+    expect(x.reg.scanning(x.a)).toBe(true);
+    expect(x.reg.scanning(x.b)).toBe(false);
+    expect(x.reg.remove(x.a, 2, idle)).toEqual({ ok: false, status: 409, error: "scan_running" });
+    g.release(outcomeFor(x.rootA));
+    await scan;
+    expect(x.reg.scanning(x.a)).toBe(false);
+    x.events.length = 0;
+    expect(x.reg.remove(x.a, 1, idle)).toEqual({ ok: false, status: 409, error: "analyses_changed", analyses: 2, flows: 1 });
+    expect(x.reg.remove(999, 0, idle)).toEqual({ ok: false, status: 404, error: "workspace_not_found" });
+    x.failWrites(true);
+    expect(x.reg.remove(x.a, 2, idle)).toEqual({ ok: false, status: 500, error: "workspaces_file_write_failed" });
+    x.failWrites(false);
+    expect(countsOf()).toEqual(full);
+    expect(x.reg.list().map((w) => w.id)).toEqual([x.b, x.a]);
+    expect(readFileSync(d.workspaces, "utf8")).toBe(`${x.rootA}\n${x.rootB}\n`);
+    expect(readdirSync(d.root).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+    expect(x.events).toEqual([]);
+  });
+
+  it("R210: deletes the workspace's rows from every table, keeps session_index, the session file and the other workspace, and drops it from the workspaces file", async () => {
+    const x = await seeded();
+    const full = countsOf();
+    const flowIds = (db.prepare("SELECT id FROM flows WHERE workspace_id = ?").all(x.a) as { id: number }[]).map((r) => r.id);
+    expect(flowIds).toHaveLength(1);
+    // Every table that holds a workspace's rows: a workspace_id column, or a link to its runs or flows.
+    const linked = tableNames().filter((n) => columnsOf(n).some((c) => c === "workspace_id" || c === "run_id" || c === "flow_id"));
+    for (const n of [...linked, "workspaces", "session_index"]) expect(full[n], n).toBeGreaterThan(x.snapshot[n]!);
+
+    expect(x.reg.remove(x.a, 2, idle)).toEqual({ ok: true, deleted: { analyses: 2, flows: 1 } });
+
+    for (const n of tableNames()) {
+      const cols = columnsOf(n);
+      if (cols.includes("workspace_id")) expect(countWhere(n, "workspace_id = ?", x.a), n).toBe(0);
+      if (cols.includes("run_id")) expect(countWhere(n, "run_id IN (?, ?)", ...x.runIds), n).toBe(0);
+      if (cols.includes("flow_id")) expect(countWhere(n, `flow_id IN (${flowIds.join(",")})`), n).toBe(0);
+    }
+    // Workspace b and the unlinked tables are as they were; the session index keeps a's row.
+    expect(countsOf()).toEqual({ ...x.snapshot, session_index: x.snapshot.session_index! + 1 });
+    expect(countWhere("session_index", "file = ?", x.sessionFile)).toBe(1);
+    expect(existsSync(x.sessionFile)).toBe(true);
+    expect(x.reg.list().map((w) => w.id)).toEqual([x.b]);
+    expect(readFileSync(d.workspaces, "utf8")).toBe(`${x.rootB}\n`);
+    expect(x.events).toEqual([wsEvent(x.a)]);
+  });
+});
+
+describe("WorkspaceRegistry R211: a late scan or refresh of a deleted workspace", () => {
+  it("R211: a scan that ends after its workspace was deleted returns null and stores no repo rows", async () => {
+    const held = gate<ScanOutcome>();
+    const events: ServerEvent[] = [];
+    const { reg, base } = setup({ scan: () => held.promise, notify: (e) => events.push(e) });
+    const root = dir(base, "w");
+    const id = insertWorkspace(db, { root, name: "w", registeredAt: "2026-01-01T00:00:00.000Z" });
+    const late = reg.scan(id);
+    // remove() answers scan_running while the scan runs (R210), so the row goes through the store.
+    expect(reg.remove(id, 0, idle)).toMatchObject({ ok: false, error: "scan_running" });
+    deleteWorkspace(db, id);
+    held.release(outcomeFor(root));
+    expect(await late).toBeNull();
+    expect(countWhere("repos", "workspace_id = ?", id)).toBe(0);
+    expect(countWhere("repo_copies", "workspace_id = ?", id)).toBe(0);
+    expect(countWhere("outside_copies", "workspace_id = ?", id)).toBe(0);
+    expect(events).toEqual([]);
+  });
+
+  it("R211: when a new workspace takes the deleted largest id, the old scan neither stands in for its first scan nor writes to it", async () => {
+    const held = gate<ScanOutcome>();
+    let hold = false;
+    const { reg, base } = setup({ now: ticking(), scan: (root) => (hold ? held.promise : Promise.resolve(outcomeFor(root))) });
+    okOf(await reg.register(dir(base, "a")));
+    const oldRoot = dir(base, "b");
+    const old = okOf(await reg.register(oldRoot)).workspace;
+    hold = true;
+    const late = reg.scan(old.id);
+    hold = false;
+    deleteWorkspace(db, old.id);
+    const fresh = okOf(await reg.register(dir(base, "c")));
+    expect(fresh.workspace.id).toBe(old.id);
+    expect(fresh.workspace.registeredAt).not.toBe(old.registeredAt);
+    expect(fresh.scan.repos.map((r) => r.key)).toEqual(["example.com/acme/c"]);
+    const repos = reg.repos(old.id);
+    const outside = listOutsideCopies(db);
+    held.release(outcomeFor(oldRoot, { key: "example.com/acme/old" }));
+    expect(await late).toBeNull();
+    expect(reg.repos(old.id)).toEqual(repos);
+    expect(listOutsideCopies(db)).toEqual(outside);
+    expect(countWhere("repos", "key = ?", "example.com/acme/old")).toBe(0);
+  });
+
+  it("R211: when a new workspace takes the deleted largest id, the old outside-copy refresh does not write to it", async () => {
+    const held = gate<void>();
+    let first = true;
+    const out = s.realDir("cfv-reg-out-");
+    const oldWt = dir(out, "old-wt");
+    const fakeGit = async (cwd: string, args: string[]) => {
+      if (first) {
+        first = false;
+        await held.promise;
+      }
+      if (args[0] === "worktree") return { ok: true as const, stdout: `worktree ${oldWt}\nHEAD 1111\nbranch refs/heads/b\n` };
+      if (!args.includes("--show-toplevel")) return { ok: true as const, stdout: "/common/repo\n" };
+      return { ok: true as const, stdout: `${cwd}\n/common/repo\n` };
+    };
+    const { reg, base } = setup({ now: ticking(), scan: (root) => Promise.resolve(outcomeFor(root)), git: fakeGit });
+    okOf(await reg.register(dir(base, "a")));
+    const old = okOf(await reg.register(dir(base, "b"))).workspace;
+    const refresh = reg.refreshOutsideCopies(old.id);
+    expect(reg.remove(old.id, 0, idle)).toEqual({ ok: true, deleted: { analyses: 0, flows: 0 } });
+    const fresh = okOf(await reg.register(dir(base, "c"))).workspace;
+    expect(fresh.id).toBe(old.id);
+    expect(fresh.registeredAt).not.toBe(old.registeredAt);
+    const outside = listOutsideCopies(db);
+    held.release();
+    await refresh;
+    expect(listOutsideCopies(db)).toEqual(outside);
+    expect(listOutsideCopies(db).some((c) => c.path === oldWt)).toBe(false);
+  });
+});
+
+describe("WorkspaceRegistry.setDefaultCopy", () => {
+  async function shopWithOutsideWorktree(extra: Partial<ConstructorParameters<typeof WorkspaceRegistry>[0]> = {}) {
+    const x = setup(extra);
+    const root = dir(x.base, "ws");
+    const shop = materializeShop(root, t.env);
+    const wt = join(s.realDir("cfv-reg-out-"), "api-wt");
+    git(shop.api, "worktree", "add", wt, "-b", "feature");
+    const id = okOf(await x.reg.register(root)).workspace.id;
+    const api = () => x.reg.repos(id)!.find((r) => r.copies.some((c) => c.path === wt))!;
+    return { ...x, root, shop, wt, id, api };
+  }
+
+  it("R212: a copy path becomes the owner's default and survives a rescan; null goes back to the copy R55 picks", async () => {
+    const x = await shopWithOutsideWorktree();
+    const auto = x.api();
+    expect([auto.defaultCopyPath, auto.defaultCopyBy]).toEqual([x.shop.api, "auto"]);
+    const owner = x.reg.setDefaultCopy(x.id, auto.key, x.wt, idle);
+    expect(owner).toEqual({ ok: true, repos: x.reg.repos(x.id) });
+    expect(x.api()).toMatchObject({ defaultCopyPath: x.wt, defaultCopyBy: "owner" });
+    await x.reg.scan(x.id);
+    expect(x.api()).toMatchObject({ defaultCopyPath: x.wt, defaultCopyBy: "owner" });
+
+    expect(x.reg.setDefaultCopy(x.id, auto.key, null, idle)).toMatchObject({ ok: true });
+    expect(x.api()).toMatchObject({ defaultCopyPath: auto.defaultCopyPath, defaultCopyBy: "auto" });
+    await x.reg.scan(x.id);
+    expect(x.api()).toMatchObject({ defaultCopyPath: auto.defaultCopyPath, defaultCopyBy: "auto" });
+  });
+
+  it("R212: a path that is not one of the repo's copies is copy_not_found, an unknown repo repo_not_found, and nothing changes", async () => {
+    const x = await shopWithOutsideWorktree();
+    const key = x.api().key;
+    const before = x.reg.repos(x.id);
+    // Another spelling of the copy is not the copy: the path has to match letter for letter.
+    for (const path of [`${x.wt}/`, `${x.wt}/.`, x.wt.replace("/api-wt", "//api-wt"), x.shop.web, x.root]) {
+      expect(x.reg.setDefaultCopy(x.id, key, path, idle), path).toEqual({ ok: false, status: 400, error: "copy_not_found" });
+    }
+    expect(x.reg.setDefaultCopy(x.id, "example.com/acme/none", null, idle)).toEqual({ ok: false, status: 404, error: "repo_not_found" });
+    expect(x.reg.setDefaultCopy(999, key, null, idle)).toEqual({ ok: false, status: 404, error: "workspace_not_found" });
+    expect(x.reg.repos(x.id)).toEqual(before);
+  });
+
+  it("R212: refused with 409 while the runner uses the workspace or a scan runs", async () => {
+    const x = await shopWithOutsideWorktree();
+    const key = x.api().key;
+    const before = x.reg.repos(x.id);
+    expect(x.reg.setDefaultCopy(x.id, key, x.wt, (id) => id === x.id)).toEqual({ ok: false, status: 409, error: "analysis_running" });
+    const scan = x.reg.scan(x.id);
+    expect(x.reg.setDefaultCopy(x.id, key, x.wt, idle)).toEqual({ ok: false, status: 409, error: "scan_running" });
+    await scan;
+    expect(x.reg.repos(x.id)).toEqual(before);
+  });
+});
+
+describe("WorkspaceRegistry R223: repo keys of outside copies", () => {
+  it("R223: the scan and the refresh store the key of the repo each outside copy belongs to, and a row without a key gets one", async () => {
+    const { reg, base } = setup();
+    const root = dir(base, "ws");
+    const shop = materializeShop(root, t.env);
+    const out = s.realDir("cfv-reg-out-");
+    const apiWt = join(out, "api-wt");
+    const webWt = join(out, "web-wt");
+    git(shop.api, "worktree", "add", apiWt, "-b", "a1");
+    git(shop.web, "worktree", "add", webWt, "-b", "w1");
+    const id = okOf(await reg.register(root)).workspace.id;
+    const keyOf = (path: string) => reg.repos(id)!.find((r) => r.defaultCopyPath === path)!.key;
+    const [apiKey, webKey] = [keyOf(shop.api), keyOf(shop.web)];
+    expect(apiKey).not.toBe(webKey);
+    const keys = () => Object.fromEntries(listOutsideCopies(db).filter((c) => c.workspaceId === id).map((c) => [c.path, c.repoKey]));
+    expect(keys()).toEqual({ [apiWt]: apiKey, [webWt]: webKey });
+
+    db.prepare("UPDATE outside_copies SET repo_key = NULL").run(); // rows stored before migration 6
+    await reg.scan(id);
+    expect(keys()).toEqual({ [apiWt]: apiKey, [webWt]: webKey });
+
+    const late = join(out, "late");
+    const later = join(out, "later");
+    git(shop.api, "worktree", "add", late, "-b", "l1");
+    git(shop.web, "worktree", "add", later, "-b", "l2");
+    db.prepare("INSERT INTO outside_copies (workspace_id, path, first_seen_at, last_seen_at) VALUES (?, ?, 't', 't')").run(id, late);
+    db.prepare("UPDATE outside_copies SET repo_key = NULL").run();
+    await reg.refreshOutsideCopies(id);
+    expect(keys()).toEqual({ [apiWt]: apiKey, [webWt]: webKey, [late]: apiKey, [later]: webKey });
+  });
+});
+
+describe("WorkspaceRegistry.shutdown", () => {
+  /** A git that records each start in the marker file and then sleeps far past its own 10 s limit. */
+  const slowGit = (marker: string): void => {
+    const f = join(t.fakeBin, "git");
+    writeFileSync(f, `#!/bin/sh\necho started >> "${marker}"\nexec sleep 30\n`);
+    chmodSync(f, 0o755);
+  };
+  const startedCount = (marker: string): number => (existsSync(marker) ? readFileSync(marker, "utf8").split("\n").filter(Boolean).length : 0);
+
+  it("R225: shutdown during a scan and a registration cuts their git at once, refuses new requests, and saves nothing", async () => {
+    const events: ServerEvent[] = [];
+    const { reg, base } = setup({ notify: (e) => events.push(e) });
+    const root1 = dir(base, "ws1");
+    materializeShop(root1, t.env);
+    const root2 = dir(base, "ws2");
+    makeGitRepo(join(root2, "one"), { "a.txt": "a" }, { env: t.env });
+    const id1 = okOf(await reg.register(root1)).workspace.id;
+    const repos1 = reg.repos(id1)!;
+    const scannedAt1 = getWorkspace(db, id1)!.scannedAt;
+    const marker = join(t.home, "git-started");
+    slowGit(marker);
+
+    const outcomes: unknown[] = [];
+    const scanning = reg.scan(id1).then((r) => outcomes.push(r), (e: unknown) => outcomes.push(e));
+    const registering = reg.register(root2).then((r) => outcomes.push(r), (e: unknown) => outcomes.push(e));
+    expect(await waitFor(() => startedCount(marker) >= 2, 10_000, 10)).toBe(true);
+
+    const t0 = Date.now();
+    const done = reg.shutdown();
+    expect(reg.remove(id1, 0, idle)).toEqual(STOPPED);
+    expect(reg.setDefaultCopy(id1, repos1[0]!.key, null, idle)).toEqual(STOPPED);
+    await expect(reg.scan(id1)).rejects.toBeInstanceOf(RegistryStoppedError);
+    await expect(reg.register(dir(base, "ws3"))).rejects.toBeInstanceOf(RegistryStoppedError);
+    await expect(reg.refreshOutsideCopies(id1)).rejects.toBeInstanceOf(RegistryStoppedError);
+    await done;
+    // git sleeps 30 s and its own limit is 10 s: only the abort ends it this soon.
+    expect(Date.now() - t0).toBeLessThan(5000);
+    await Promise.all([scanning, registering]);
+    expect(outcomes).toHaveLength(2);
+    for (const o of outcomes) expect(o).toBeInstanceOf(RegistryStoppedError);
+
+    expect(reg.repos(id1)).toEqual(repos1);
+    expect(getWorkspace(db, id1)!.scannedAt).toBe(scannedAt1);
+    const id2 = reg.list().find((w) => w.root === root2)!.id; // committed before its first scan started
+    expect(reg.repos(id2)).toEqual([]);
+    expect(getWorkspace(db, id2)!.scannedAt).toBeNull();
+    expect(reg.list().map((w) => w.root)).toEqual([root1, root2]);
+    expect(events).toEqual([wsEvent(id1)]);
+  });
+
+  it("R225: the shutdown promise settles only after the in-flight scan and refresh end, and what ends after shutdown is not saved", async () => {
+    const scanGate = gate<ScanOutcome>();
+    const gitGate = gate<void>();
+    let holdScan = false;
+    let scanSignal: AbortSignal | undefined;
+    let gitSignal: AbortSignal | undefined;
+    const out = s.realDir("cfv-reg-out-");
+    const wt = dir(out, "wt");
+    const fakeGit = async (cwd: string, args: string[], opts: { env: NodeJS.ProcessEnv; timeoutMs?: number; signal?: AbortSignal }) => {
+      gitSignal = opts.signal;
+      await gitGate.promise;
+      if (args[0] === "worktree") return { ok: true as const, stdout: `worktree ${wt}\nHEAD 1111\nbranch refs/heads/b\n` };
+      if (!args.includes("--show-toplevel")) return { ok: true as const, stdout: "/common/repo\n" };
+      return { ok: true as const, stdout: `${cwd}\n/common/repo\n` };
+    };
+    const events: ServerEvent[] = [];
+    const { reg, base } = setup({
+      scan: (root, _env, opts) => {
+        if (!holdScan) return Promise.resolve(outcomeFor(root));
+        scanSignal = opts?.signal;
+        return scanGate.promise;
+      },
+      git: fakeGit,
+      notify: (e) => events.push(e),
+    });
+    const root = dir(base, "ws");
+    const id = okOf(await reg.register(root)).workspace.id;
+    const repos = reg.repos(id)!;
+    const outside = listOutsideCopies(db);
+    const scannedAt = getWorkspace(db, id)!.scannedAt;
+
+    holdScan = true;
+    const errors: unknown[] = [];
+    const scanning = reg.scan(id).catch((e: unknown) => errors.push(e));
+    const refreshing = reg.refreshOutsideCopies(id).catch((e: unknown) => errors.push(e));
+    const registering = reg.register(dir(base, "late")).catch((e: unknown) => errors.push(e)); // checking its path when shutdown comes
+    let settled = false;
+    const done = reg.shutdown().then(() => (settled = true));
+
+    expect(scanSignal?.aborted).toBe(true);
+    expect(gitSignal?.aborted).toBe(true);
+    expect(reg.remove(id, 0, idle)).toEqual(STOPPED);
+    expect(reg.setDefaultCopy(id, repos[0]!.key, null, idle)).toEqual(STOPPED);
+    await expect(reg.scan(id)).rejects.toBeInstanceOf(RegistryStoppedError);
+    await expect(reg.register(dir(base, "w2"))).rejects.toBeInstanceOf(RegistryStoppedError);
+    await expect(reg.refreshOutsideCopies(id)).rejects.toBeInstanceOf(RegistryStoppedError);
+    await registering;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(settled).toBe(false);
+
+    scanGate.release(outcomeFor(root, { key: "example.com/acme/after" })); // the scan ends normally after shutdown
+    await scanning;
+    await new Promise((r) => setTimeout(r, 20));
+    expect(settled).toBe(false); // the refresh still runs
+    gitGate.release();
+    await refreshing;
+    await done;
+
+    expect(errors).toHaveLength(3);
+    for (const e of errors) expect(e).toBeInstanceOf(RegistryStoppedError);
+    expect(reg.repos(id)).toEqual(repos);
+    expect(listOutsideCopies(db)).toEqual(outside);
+    expect(getWorkspace(db, id)!.scannedAt).toBe(scannedAt);
+    expect(reg.list().map((w) => w.root)).toEqual([root]);
+    expect(events).toEqual([wsEvent(id)]);
+  });
+});
+
+describe("WorkspaceRegistry R226: the scan time limit", () => {
+  it("R226: a first scan that runs out of time stores what it found and answers truncated", async () => {
+    const { reg, base } = setup({ scan: (root) => Promise.resolve(outcomeFor(root, { timedOut: true })) });
+    const r = okOf(await reg.register(dir(base, "ws")));
+    expect(r.scan.truncated).toBe(true);
+    expect(r.scan.repos).toHaveLength(1);
+    expect(reg.repos(r.workspace.id)).toEqual(r.scan.repos);
+  });
+
+  it("R226: a rescan that runs out of time is ScanTimeoutError and keeps the stored repos and the owner's default copy", async () => {
+    let outOfTime = false;
+    // The real scan; for the rescan its clock jumps past the budget after the first read.
+    const { reg, base } = setup({
+      scan: (root, env, opts) => {
+        if (!outOfTime) return scanWorkspace(root, env, opts);
+        let reads = 0;
+        return scanWorkspace(root, env, { ...opts, budgetMs: 1000, now: () => (reads++ === 0 ? 0 : 5000) });
+      },
+    });
+    const root = dir(base, "ws");
+    const shop = materializeShop(root, t.env);
+    const wt = join(s.realDir("cfv-reg-out-"), "api-wt");
+    git(shop.api, "worktree", "add", wt, "-b", "feature");
+    const id = okOf(await reg.register(root)).workspace.id;
+    const key = reg.repos(id)!.find((r) => r.defaultCopyPath === shop.api)!.key;
+    expect(reg.setDefaultCopy(id, key, wt, idle).ok).toBe(true);
+    const before = reg.repos(id);
+    const scannedAt = getWorkspace(db, id)!.scannedAt;
+    const outside = listOutsideCopies(db);
+
+    outOfTime = true;
+    await expect(reg.scan(id)).rejects.toBeInstanceOf(ScanTimeoutError);
+    expect(reg.repos(id)).toEqual(before);
+    expect(reg.repos(id)!.find((r) => r.key === key)).toMatchObject({ defaultCopyPath: wt, defaultCopyBy: "owner" });
+    expect(getWorkspace(db, id)!.scannedAt).toBe(scannedAt);
+    expect(listOutsideCopies(db)).toEqual(outside);
+    expect(reg.scanning(id)).toBe(false);
+  });
+});
+
+describe("WorkspaceRegistry R181: workspace events", () => {
+  it("R181: register, scan save, remove and default-copy change each send one workspace event; failed requests send none", async () => {
+    const events: ServerEvent[] = [];
+    let outOfTime = false;
+    let failWrite = false;
+    const { reg, base } = setup({
+      scan: (root) => Promise.resolve(outcomeFor(root, { timedOut: outOfTime })),
+      writeFile: (path, text) => {
+        if (failWrite) throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+        writeFileSync(path, text, { mode: 0o600 });
+      },
+      notify: (e) => events.push(e),
+    });
+    const root = dir(base, "ws");
+    const id = okOf(await reg.register(root)).workspace.id;
+    expect(events).toEqual([wsEvent(id)]);
+    events.length = 0;
+
+    const key = reg.repos(id)![0]!.key;
+    expect((await reg.register(root)).ok).toBe(false);
+    expect((await reg.register(join(base, "missing"))).ok).toBe(false);
+    failWrite = true;
+    expect((await reg.register(dir(base, "other"))).ok).toBe(false);
+    expect(reg.remove(id, 0, idle).ok).toBe(false);
+    failWrite = false;
+    expect(await reg.scan(999)).toBeNull();
+    outOfTime = true;
+    await expect(reg.scan(id)).rejects.toBeInstanceOf(ScanTimeoutError);
+    outOfTime = false;
+    expect(reg.setDefaultCopy(id, key, "/not/a/copy", idle).ok).toBe(false);
+    expect(reg.setDefaultCopy(id, "example.com/acme/none", null, idle).ok).toBe(false);
+    expect(reg.setDefaultCopy(id, key, null, () => true).ok).toBe(false);
+    expect(reg.remove(id, 3, idle).ok).toBe(false);
+    expect(reg.remove(id, 0, () => true).ok).toBe(false);
+    expect(reg.remove(999, 0, idle).ok).toBe(false);
+    expect(events).toEqual([]);
+
+    await Promise.all([reg.scan(id), reg.scan(id)]); // one shared scan, one save
+    expect(events).toEqual([wsEvent(id)]);
+    expect(reg.setDefaultCopy(id, key, join(root, "api"), idle).ok).toBe(true);
+    expect(events).toEqual([wsEvent(id), wsEvent(id)]);
+    expect(reg.remove(id, 0, idle).ok).toBe(true);
+    expect(events).toEqual([wsEvent(id), wsEvent(id), wsEvent(id)]);
   });
 });

@@ -2,12 +2,13 @@ import { randomBytes } from "node:crypto";
 import { promises as fs, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { ScanResult, Workspace, WorkspaceListItem } from "../../shared/api";
+import type { ScanResult, ServerEvent, Workspace, WorkspaceListItem } from "../../shared/api";
 import type { DataDir } from "../dataDir";
 import { runGit, type GitResult } from "../git/git";
 import { isInsideOrEqual, normalizeRoot, pathsOverlap, realPathOrSelf } from "../paths";
-import { parseWorktreeList, scanWorkspace } from "../repos/scan";
+import { chooseDefaultCopy, parseWorktreeList, scanWorkspace, type ScanOutcome } from "../repos/scan";
 import {
+  deleteWorkspace,
   getWorkspace,
   insertWorkspace,
   listOutsideCopies,
@@ -17,12 +18,50 @@ import {
   repoCounts,
   workspaceCounts,
   replaceRepos,
+  setRepoDefaultCopy,
   upsertOutsideCopies,
+  type WorkspaceRow,
 } from "../store/workspaceStore";
+
+/** Register, scan and refresh reject with it once shutdown() was called; routes answer 503 server_stopping (R225). */
+export class RegistryStoppedError extends Error {
+  constructor() {
+    super("The workspace registry is stopped");
+    this.name = "RegistryStoppedError";
+  }
+}
+
+/** A rescan ran out of its time budget and saved nothing; routes answer 503 scan_timeout (R226). */
+export class ScanTimeoutError extends Error {
+  constructor() {
+    super("The scan ran out of time");
+    this.name = "ScanTimeoutError";
+  }
+}
 
 export type RegisterResult =
   | { ok: true; workspace: Workspace; scan: ScanResult }
   | { ok: false; status: 400 | 404 | 409 | 500; error: string; conflictId?: number };
+
+/** R210. activeRunId is for the route to fill from the runner. */
+export type RemoveResult =
+  | { ok: true; deleted: { analyses: number; flows: number } }
+  | {
+      ok: false;
+      status: 404 | 409 | 500 | 503;
+      error: "workspace_not_found" | "analysis_running" | "scan_running" | "workspaces_file_write_failed" | "internal_error" | "server_stopping";
+      activeRunId?: string | null;
+    }
+  | { ok: false; status: 409; error: "analyses_changed"; analyses: number; flows: number };
+
+/** R212: on success the workspace's repos as WorkspaceReposResponse has them. */
+export type SetDefaultResult =
+  | { ok: true; repos: ScanResult["repos"] }
+  | {
+      ok: false;
+      status: 400 | 404 | 409 | 503;
+      error: "copy_not_found" | "workspace_not_found" | "repo_not_found" | "analysis_running" | "scan_running" | "server_stopping";
+    };
 
 export interface WorkspaceRegistryOptions {
   db: DatabaseSync;
@@ -33,6 +72,8 @@ export interface WorkspaceRegistryOptions {
   writeFile?: (path: string, text: string) => void;
   git?: typeof runGit;
   log?: (line: string) => void;
+  /** R181: told after a register, a saved scan, a delete and a default-copy change. */
+  notify?: (e: ServerEvent) => void;
 }
 
 const NAME_LIMIT = 40;
@@ -54,7 +95,13 @@ export class WorkspaceRegistry {
   private readonly writeFileFn: (path: string, text: string) => void;
   private readonly git: typeof runGit;
   private readonly log: (line: string) => void;
-  private readonly running = new Map<number, Promise<ScanResult>>();
+  private readonly notifyFn: ((e: ServerEvent) => void) | undefined;
+  /** R56: the scan of each workspace, shared by concurrent callers; registeredAt tells a reused id apart (R211). */
+  private readonly running = new Map<number, { registeredAt: string; promise: Promise<ScanResult | null> }>();
+  /** R225: every scan and refresh still running; shutdown() waits for them. */
+  private readonly inflight = new Set<Promise<unknown>>();
+  private readonly abort = new AbortController();
+  private stopped = false;
   private readonly lastRefresh = new Map<number, number>();
 
   constructor(opts: WorkspaceRegistryOptions) {
@@ -66,11 +113,14 @@ export class WorkspaceRegistry {
     this.writeFileFn = opts.writeFile ?? ((path, text) => writeFileSync(path, text, { mode: 0o600 }));
     this.git = opts.git ?? runGit;
     this.log = opts.log ?? (() => {});
+    this.notifyFn = opts.notify;
   }
 
-  /** W1. */
+  /** W1. Rejects with RegistryStoppedError after shutdown(), also when shutdown cut its first scan (R225). */
   async register(path: string): Promise<RegisterResult> {
+    if (this.stopped) throw new RegistryStoppedError();
     const norm = await normalizeRoot(path);
+    if (this.stopped) throw new RegistryStoppedError(); // shutdown came while the path was checked
     if (!norm.ok) return { ok: false, status: norm.error === "path_not_found" ? 404 : 400, error: norm.error };
     const root = norm.root;
 
@@ -101,40 +151,178 @@ export class WorkspaceRegistry {
       return { ok: false, status: 500, error: "internal_error" };
     }
 
+    // R181: one event per registration whose row is committed, sent once its first scan is stored. A stopping
+    // server sends none: the screens read everything again when they reconnect.
+    let scan: ScanResult | null;
     try {
-      const scan = await this.scan(id);
-      return { ok: true, workspace: getWorkspace(this.db, id)!, scan: scan! };
+      scan = await this.startScan(getWorkspace(this.db, id)!, true);
     } catch (err) {
+      if (err instanceof RegistryStoppedError) throw err;
       this.log(`workspace scan failed ${codeOf(err)}`);
+      this.emit(id);
       return { ok: false, status: 500, error: "internal_error" };
     }
+    this.emit(id);
+    const ws = getWorkspace(this.db, id);
+    if (!ws || !scan) return { ok: false, status: 500, error: "internal_error" };
+    return { ok: true, workspace: ws, scan };
   }
 
-  /** W2, R56: concurrent callers for one workspace share one run. Null when the workspace does not exist. */
+  /**
+   * W2, R56: concurrent callers for one workspace share one run. Null when the workspace does not exist or is
+   * deleted before the scan is stored (R211). Rejects with ScanTimeoutError when the time budget runs out (R226)
+   * and with RegistryStoppedError after shutdown() (R225).
+   */
   async scan(id: number): Promise<ScanResult | null> {
-    const shared = this.running.get(id);
-    if (shared) return shared;
+    if (this.stopped) throw new RegistryStoppedError();
     const ws = getWorkspace(this.db, id);
     if (!ws) return null;
-    const run = this.runScan(id, ws.root).finally(() => this.running.delete(id));
-    this.running.set(id, run);
-    return run;
+    return this.startScan(ws, false);
   }
 
-  private async runScan(id: number, root: string): Promise<ScanResult> {
-    const { result } = await this.scanFn(root, this.env, { ownerDefaults: ownerDefaults(this.db, id) });
+  /** R210, R212: a scan of this workspace is running. */
+  scanning(id: number): boolean {
+    return this.running.has(id);
+  }
+
+  private startScan(ws: WorkspaceRow, firstScan: boolean): Promise<ScanResult | null> {
+    const shared = this.running.get(ws.id);
+    if (shared && shared.registeredAt === ws.registeredAt) return shared.promise;
+    // A deleted workspace's scan may still run under the same id (R211): it is not shared, and its end
+    // leaves the new entry alone.
+    const promise: Promise<ScanResult | null> = this.runScan(ws, firstScan).finally(() => {
+      if (this.running.get(ws.id)?.promise === promise) this.running.delete(ws.id);
+    });
+    this.running.set(ws.id, { registeredAt: ws.registeredAt, promise });
+    this.track(promise);
+    return promise;
+  }
+
+  private async runScan(ws: WorkspaceRow, firstScan: boolean): Promise<ScanResult | null> {
+    let outcome: ScanOutcome;
+    try {
+      outcome = await this.scanFn(ws.root, this.env, { ownerDefaults: ownerDefaults(this.db, ws.id), signal: this.abort.signal });
+    } catch (err) {
+      // R225: shutdown aborted the scan's git.
+      if (this.stopped || (err as { name?: unknown } | null)?.name === "AbortError") throw new RegistryStoppedError();
+      throw err;
+    }
+    // R225: a scan that ends after shutdown saves nothing, even when its git was already done.
+    if (this.stopped) throw new RegistryStoppedError();
+    // R226: the first scan of a registration keeps what it found; a rescan keeps the stored repos instead.
+    if (outcome.timedOut && !firstScan) throw new ScanTimeoutError();
+    // R211: deleted meanwhile, or a new workspace got the id.
+    if (getWorkspace(this.db, ws.id)?.registeredAt !== ws.registeredAt) return null;
+    const { result } = outcome;
     const at = this.now().toISOString();
-    const outside = [...new Set(result.repos.flatMap((r) => r.copies.map((c) => c.path)).filter((p) => !isInsideOrEqual(p, root)))];
+    // R223: each outside copy with the key of the repo it belongs to.
+    const outside = new Map<string, string>();
+    for (const repo of result.repos) {
+      for (const c of repo.copies) if (!isInsideOrEqual(c.path, ws.root) && !outside.has(c.path)) outside.set(c.path, repo.key);
+    }
     this.db.exec("BEGIN");
     try {
-      replaceRepos(this.db, id, result, at);
-      upsertOutsideCopies(this.db, id, outside, at);
+      replaceRepos(this.db, ws.id, result, at);
+      upsertOutsideCopies(this.db, ws.id, [...outside].map(([path, repoKey]) => ({ path, repoKey })), at);
       this.db.exec("COMMIT");
     } catch (err) {
       this.rollback();
       throw err;
     }
+    if (!firstScan) this.emit(ws.id); // register sends the first scan's event
     return result;
+  }
+
+  /**
+   * W8, R210: deletes the workspace when nothing uses it and the screen saw the current analysis count.
+   * Synchronous from the checks to COMMIT, so no run or scan can start in between.
+   */
+  remove(id: number, expectedAnalyses: number, busy: (id: number) => boolean): RemoveResult {
+    if (this.stopped) return { ok: false, status: 503, error: "server_stopping" };
+    if (!getWorkspace(this.db, id)) return { ok: false, status: 404, error: "workspace_not_found" };
+    if (busy(id)) return { ok: false, status: 409, error: "analysis_running" };
+    if (this.scanning(id)) return { ok: false, status: 409, error: "scan_running" };
+    const counts = workspaceCounts(this.db).get(id) ?? { analyses: 0, flows: 0 };
+    if (counts.analyses !== expectedAnalyses) return { ok: false, status: 409, error: "analyses_changed", analyses: counts.analyses, flows: counts.flows };
+    // R47 order: the file is rewritten from the table inside the transaction, before COMMIT.
+    this.db.exec("BEGIN");
+    try {
+      deleteWorkspace(this.db, id);
+    } catch (err) {
+      this.rollback();
+      this.log(`workspace delete failed ${codeOf(err)}`);
+      return { ok: false, status: 500, error: "internal_error" };
+    }
+    try {
+      this.writeWorkspacesFile();
+    } catch (err) {
+      this.rollback();
+      this.log(`workspace delete failed ${codeOf(err)}`);
+      return { ok: false, status: 500, error: "workspaces_file_write_failed" };
+    }
+    try {
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.rollback();
+      try {
+        this.writeWorkspacesFile();
+      } catch (e) {
+        this.log(`workspaces file rewrite failed ${codeOf(e)}`);
+      }
+      this.log(`workspace commit failed ${codeOf(err)}`);
+      return { ok: false, status: 500, error: "internal_error" };
+    }
+    this.lastRefresh.delete(id);
+    this.emit(id);
+    return { ok: true, deleted: { analyses: counts.analyses, flows: counts.flows } };
+  }
+
+  /**
+   * W9, R212: a path that is one of the repo's copies becomes the owner's default; null goes back to the copy
+   * R55 picks from the stored copies.
+   */
+  setDefaultCopy(id: number, repoKey: string, path: string | null, busy: (id: number) => boolean): SetDefaultResult {
+    if (this.stopped) return { ok: false, status: 503, error: "server_stopping" };
+    const ws = getWorkspace(this.db, id);
+    if (!ws) return { ok: false, status: 404, error: "workspace_not_found" };
+    if (busy(id)) return { ok: false, status: 409, error: "analysis_running" };
+    if (this.scanning(id)) return { ok: false, status: 409, error: "scan_running" };
+    const repo = listRepos(this.db, id).find((r) => r.key === repoKey);
+    if (!repo) return { ok: false, status: 404, error: "repo_not_found" };
+    if (path !== null) {
+      if (!repo.copies.some((c) => c.path === path)) return { ok: false, status: 400, error: "copy_not_found" };
+      setRepoDefaultCopy(this.db, id, repoKey, path, "owner");
+    } else {
+      setRepoDefaultCopy(this.db, id, repoKey, chooseDefaultCopy(repo.key, repo.copies, { root: ws.root }).path, "auto");
+    }
+    this.emit(id);
+    return { ok: true, repos: listRepos(this.db, id) };
+  }
+
+  /**
+   * R225: from this call on, register, scan, refresh, remove and default-copy changes are refused, and the git
+   * calls of running scans and refreshes are aborted. The promise settles when those scans and refreshes end.
+   */
+  shutdown(): Promise<void> {
+    this.stopped = true;
+    this.abort.abort();
+    return Promise.allSettled([...this.inflight]).then(() => undefined);
+  }
+
+  private track(p: Promise<unknown>): void {
+    this.inflight.add(p);
+    const forget = (): void => {
+      this.inflight.delete(p);
+    };
+    p.then(forget, forget);
+  }
+
+  private emit(workspaceId: number): void {
+    try {
+      this.notifyFn?.({ kind: "workspace", data: { workspaceId } });
+    } catch (err) {
+      this.log(`workspace notify failed ${codeOf(err)}`);
+    }
   }
 
   list(): WorkspaceListItem[] {
@@ -160,7 +348,7 @@ export class WorkspaceRegistry {
     for (const c of listOutsideCopies(this.db)) {
       if (seen.has(c.path) || roots.some((w) => isInsideOrEqual(c.path, w.root))) continue;
       seen.add(c.path);
-      out.push(c);
+      out.push({ path: c.path, workspaceId: c.workspaceId });
     }
     return out;
   }
@@ -168,23 +356,35 @@ export class WorkspaceRegistry {
   /**
    * R56: adds worktrees made outside the root since the last look. A new one is added only when its
    * top level is its own folder and its common git dir is the default copy's (R53). Failed calls are
-   * skipped; each call gets min(2 s, what is left of 3 s); once per 10 s per workspace.
+   * skipped; each call gets min(2 s, what is left of 3 s); once per 10 s per workspace. Each copy found is
+   * stored with its repo's key (R223). Rejects with RegistryStoppedError after shutdown() (R225).
    */
   async refreshOutsideCopies(id: number): Promise<void> {
+    if (this.stopped) throw new RegistryStoppedError();
+    const run = this.runRefresh(id);
+    this.track(run);
+    return run;
+  }
+
+  private async runRefresh(id: number): Promise<void> {
     const ws = getWorkspace(this.db, id);
     if (!ws) return;
     const start = this.now().getTime();
     const last = this.lastRefresh.get(id);
     if (last !== undefined && start - last < REFRESH_INTERVAL_MS) return;
     this.lastRefresh.set(id, start);
-    // null once the budget is spent: no call starts after that.
+    const signal = this.abort.signal;
+    // null once the budget is spent: no call starts after that. R225: after shutdown no call starts, and an aborted one ends the refresh.
     const git = async (cwd: string, args: string[]): Promise<GitResult | null> => {
+      if (signal.aborted) throw new RegistryStoppedError();
       const left = REFRESH_BUDGET_MS - (this.now().getTime() - start);
       if (left <= 0) return null;
-      return this.git(cwd, args, { env: this.env, timeoutMs: Math.min(REFRESH_CALL_MS, left) });
+      const r = await this.git(cwd, args, { env: this.env, timeoutMs: Math.min(REFRESH_CALL_MS, left), signal });
+      if (!r.ok && r.reason === "aborted") throw new RegistryStoppedError();
+      return r;
     };
     const known = new Set(listOutsideCopies(this.db).filter((c) => c.workspaceId === id).map((c) => c.path));
-    const found = new Set<string>();
+    const found = new Map<string, string>(); // path -> repo key
     repos: for (const repo of listRepos(this.db, id)) {
       const r = await git(repo.defaultCopyPath, ["worktree", "list", "--porcelain"]);
       if (r === null) break;
@@ -198,8 +398,9 @@ export class WorkspaceRegistry {
           continue; // the folder is gone
         }
         if (isInsideOrEqual(real, ws.root)) continue;
+        if (found.has(real)) continue;
         if (known.has(real)) {
-          found.add(real);
+          found.set(real, repo.key);
           continue;
         }
         if (common === undefined) {
@@ -215,10 +416,13 @@ export class WorkspaceRegistry {
         const [top, wtCommon] = check.stdout.split("\n");
         if (!top || !wtCommon) continue;
         if ((await realPathOrSelf(top)) !== real || (await realPathOrSelf(wtCommon)) !== common) continue;
-        found.add(real);
+        found.set(real, repo.key);
       }
     }
-    if (found.size > 0 && getWorkspace(this.db, id)) upsertOutsideCopies(this.db, id, [...found], this.now().toISOString());
+    if (this.stopped) throw new RegistryStoppedError(); // R225: a cut refresh saves nothing
+    // R211: deleted meanwhile, or a new workspace got the id.
+    if (found.size === 0 || getWorkspace(this.db, id)?.registeredAt !== ws.registeredAt) return;
+    upsertOutsideCopies(this.db, id, [...found].map(([path, repoKey]) => ({ path, repoKey })), this.now().toISOString());
   }
 
   /** R47: the file is a copy of the table; written to a temp file and renamed. */
