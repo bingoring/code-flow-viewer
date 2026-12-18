@@ -199,6 +199,13 @@ describe("R198: what the screen does around a start", () => {
     expect(afterAnswer(started, false)).toEqual({ navigate: `#/analyses/${RUN}`, close: false });
   });
 
+  it("R198: a 202 that comes after the user left the screen moves nothing (the screen the confirm sent from is gone)", () => {
+    const started = sentActionOf({ ok: true, status: 202, value: { analysis: { id: RUN } } as never });
+    expect(afterAnswer(started, false, true)).toEqual({ navigate: null, close: true });
+    expect(afterAnswer(started, true, true)).toEqual({ navigate: null, close: false });
+    expect(afterAnswer(started, true, false)).toEqual({ navigate: `#/analyses/${RUN}`, close: false });
+  });
+
   it("R198: any other answer to a confirm that is gone closes its place in the list", () => {
     const running = sentActionOf({ ok: false, status: 409, body: { error: "analysis_running", activeRunId: RUN } });
     expect(afterAnswer(running, true)).toEqual({ navigate: null, close: false });
