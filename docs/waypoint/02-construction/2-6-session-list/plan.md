@@ -27,12 +27,15 @@
 |---|---|---|
 | 1 | `test/server/store.test.ts`의 `toBe(5)` 단언 세 곳과 롤백 테스트의 `version: 6` | 마이그레이션 6(R222): 기대값을 6으로, 롤백 시험의 깨진 마이그레이션을 `version: 7`로 |
 | 1 | `test/server/store.test.ts`(59행 부근)와 `test/server/store/mapStore.test.ts`(144, 173행 부근)의 `INSERT INTO outside_copies VALUES (…)` | 열이 하나 늘어 위치 기반 INSERT가 깨진다. 열 이름을 적는 INSERT로 바꾼다(값은 그대로) |
+| 1 | `test/web/data.test.ts`의 실행·작업 폴더 픽스처(364~366행 부근), `test/web/flowHeader.test.tsx`의 실행 상세 픽스처(16행 부근) | 필수 칸(`flowCount`, `stoppedPhase`, 개수 둘)의 값만 더한다 |
+| 1 | `test/server/http/workspaceRoutes.test.ts`의 작업 폴더 목록 `toEqual`(63행 부근) | 기대값에 `analysisCount: 0, flowCount: 0`을 더한다 |
 | 2 | `test/server/repos/scan.test.ts`에서 `scanWorkspace`의 반환을 쓰는 곳 | 반환이 `ScanOutcome`이 된다(R226). `.result`를 거쳐 읽고 단언은 그대로 둔다 |
-| 3 | `test/server/workspaces/registry.test.ts`의 찾기 결과를 흉내 내는 가짜(`scanFn`, 206행 부근) | 가짜가 `ScanOutcome`을 돌려주게 한다 |
-| 7 | `StatusResponse`를 만드는 서버 테스트(`test/server/http/app.test.ts`, `analysisRoutes.test.ts` 등에서 `status`를 넘기는 곳) | `activeRun` 칸이 필수가 된다(R227). `activeRun: null`을 더한다 |
+| 2 | `test/server/workspaces/registry.test.ts`의 찾기 결과를 흉내 내는 가짜(`scanFn`, 206행 부근) | 작업 2에서 `registry.ts`가 `outcome.result`를 읽으므로 가짜가 `ScanOutcome`을 돌려주게 한다 |
+| 7 | `status`를 넘기는 서버 테스트 다섯 곳(`test/server/http/app.test.ts`, `app.hardening.test.ts`, `workspaceRoutes.test.ts`, `analysisRoutes.test.ts`, `flowRoutes.test.ts`) | `activeRun` 칸이 필수가 된다(R227). `activeRun: null`을 더한다 |
 | 8 | `test/web/recentFlows.test.tsx`, `test/web/data.test.ts`의 R131 묶음 | R175로 지운다 |
 | 8 | `test/web/errorBoundary.test.tsx`, `test/web/views.test.tsx`의 「첫 화면」 글 | R174로 글이 「세션 목록」이 된다 |
 | 8 | `test/web/format.test.ts`의 2-1 자리표시 화면 문구 | R220으로 점검 문구가 바뀐다(작업 11에서 마저 고침) |
+- 필수 칸이 늘어 타입 검사만 깨지는 픽스처는 표에 없더라도 그 칸의 값만 더한다(단언은 그대로 둔다).
 - 타입의 필수 칸은 그 값을 만드는 코드와 같은 작업에서 더한다. 그래야 작업마다 `sh scripts/check`가 통과한다.
 
 ## Review Focus
@@ -50,7 +53,7 @@
 ### Task 1: 공유 타입, 문구, 마이그레이션 6
 
 **Files:**
-- Modify: `src/shared/api.ts`, `src/shared/labels.ts`, `src/server/store/migrations.ts`, `src/server/store/workspaceStore.ts`, `src/server/store/analysisStore.ts`, `src/server/workspaces/registry.ts`(`list()`에 개수 둘)
+- Modify: `src/shared/api.ts`, `src/shared/labels.ts`, `src/server/store/migrations.ts`, `src/server/store/workspaceStore.ts`, `src/server/store/analysisStore.ts`, `src/server/workspaces/registry.ts`(`list()`에 개수 둘), `src/server/http/analysisRoutes.ts`(`toSummary`와 `toDetail`이 새 칸을 옮김)
 - Create: `src/server/store/settingsStore.ts`
 - Test: `test/server/store.test.ts`(마이그레이션), `test/server/store/settingsStore.test.ts`, `test/server/store/analysisStore.test.ts`, `test/server/store/mapStore.test.ts`(INSERT만), `test/shared/labels.test.ts`
 
@@ -72,7 +75,7 @@
 
 **Files:**
 - Modify: `src/server/git/git.ts`, `src/server/repos/scan.ts`, `src/server/repos/repoKey.ts`, `src/server/workspaces/registry.ts`(부르는 곳만)
-- Test: `test/server/git/git.test.ts`, `test/server/repos/scan.test.ts`, `test/server/repos/repoKey.test.ts`
+- Test: `test/server/git/git.test.ts`, `test/server/repos/scan.test.ts`, `test/server/repos/repoKey.test.ts`, `test/server/workspaces/registry.test.ts`(가짜 `scanFn`만)
 
 **Interfaces:**
 - Produces: domain-entities §2.2의 `runGit`/`runGitWrite`(`signal`, `reason: "aborted"`), `repoKeyAt`/`identifyRepoAt`(`signal`, `timeoutMs`, `aborted`), §2.1의 `ScanOutcome`, `scanWorkspace(root, env, opts & { signal?; budgetMs?; now?: () => number })`. `SCAN_BUDGET_MS = 60_000`. 기본 사본 고르기는 이미 export된 `chooseDefaultCopy`를 그대로 쓴다(새 함수를 만들지 않음).
@@ -151,7 +154,7 @@
 - [ ] R179 테스트: 가짜 타이머로 25초를 넘기면 주석 줄이 온다. 클라이언트가 끊으면 `size`가 0으로 돌아간다.
 - [ ] R180 테스트: 16개를 연 뒤 17번째는 503 `too_many_streams`, `close()` 뒤에는 503 `server_stopping`이다.
 - [ ] R181 테스트(허브만): 같은 실행의 알림 다섯 개를 100ms 간격으로 내면 처음 것이 바로, 나머지는 500ms마다 하나씩 마지막 값으로 온다. `terminal`이면 모아 둔 것을 버리고 바로 온다. 다른 실행의 알림은 서로 모으지 않는다. `status`와 `workspace`는 늘 바로다.
-- [ ] R182 테스트(`startServer`): 스트림 둘을 연 채 멈추면 `stop()`이 1초 안에 끝나고 두 클라이언트가 스트림의 끝을 받는다. 단계 순서가 probe → analysis → workspaces → events → http → db이고, 작업 폴더 목록의 거절과 중단 신호는 analysis 단계보다 먼저 일어난다(실행기의 시작 중 새로 고침이 바로 끊김).
+- [ ] R182 테스트(`startServer`): 스트림 둘을 연 채 멈추면 `stop()`이 1초 안에 끝나고 두 클라이언트가 스트림의 끝을 받는다. 단계 순서가 probe → analysis → workspaces → events → http → db이고, 작업 폴더 목록의 거절과 중단 신호는 analysis 단계보다 먼저 일어난다(실행기의 시작 중 새로 고침이 바로 끊김). 시작 중에 멈추면 시작 요청이 503 `server_stopping`이고 실행 행이 생기지 않으며, 500이나 처리되지 않은 거절이 없다.
 - [ ] R181 테스트(점검): 점검의 시작과 끝에 `status`가 난다.
 - [ ] 구현하고 `sh scripts/check` 뒤 커밋한다.
 
@@ -165,6 +168,8 @@
 **Interfaces:**
 - Consumes: 작업 3과 4의 메서드, 작업 1의 저장소 함수.
 - Produces: R199, R210, R212, R213의 경로와 응답, R227의 `activeRun`. 고칠 앞 테스트는 전역 제약의 표를 따른다.
+
+- [ ] 먼저 확인: Fastify 5.12.8이 `DELETE`의 JSON 본문을 읽는지, `Content-Type`만 있고 본문이 빈 요청이 어떤 오류 모양이 되는지 `buildApp` 테스트로 본다. `invalid_body`로 맞출 수 없으면 `?expectedAnalyses=`(쿼리 값, 민감하지 않음)로 바꾸고 R210과 편차 2를 고친다.
 
 - [ ] R210 테스트: `DELETE`의 200, 400 `invalid_id`, 400 `invalid_body`(본문 없음, 음수, 모르는 칸), 404, 409 세 가지(`analysis_running`은 `activeRunId` 포함, `analyses_changed`는 개수 포함), 503. Origin이 다르면 R20대로 거절한다.
 - [ ] R212 테스트: Zod `strict`(모르는 칸은 400 `invalid_body`), 길이 한도, 오류 코드 다섯 가지, 성공 응답이 `WorkspaceReposResponse`다.
