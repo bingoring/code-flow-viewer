@@ -281,6 +281,8 @@ describe("R209, R192: a completed run with no flows to show", () => {
   it("R209: says why in the words of its row in the list, and only then", () => {
     expect(completedNoteOf(runDetail("completed", { verified: true, flowCount: 0 }))).toBe("코드를 바꾸지 않은 세션이면 흐름이 없을 수 있습니다.");
     expect(completedNoteOf(runDetail("completed", { verified: false }))).toBe("다시 분석하면 흐름을 만들고 단계마다 확인합니다.");
+    // As the row (runStateOf): a run from before verification says so whatever its count.
+    expect(completedNoteOf(runDetail("completed", { verified: false, flowCount: 0 }))).toBe("다시 분석하면 흐름을 만들고 단계마다 확인합니다.");
     expect(completedNoteOf(runDetail("completed", { verified: true, flowCount: 2 }))).toBeNull();
     for (const status of ["analyzing", "failed", "cancelled"] as const) expect(completedNoteOf(runDetail(status))).toBeNull();
   });
