@@ -492,7 +492,7 @@ select[aria-invalid="true"] {
   border: 1.5px dashed var(--edge);
 }
 
-/* ---- the pages of 2-1 (.page): the error pages keep it; the rest goes with the old first page (2-6 task 11) ---- */
+/* ---- the pages of 2-1 (.page): the error pages keep it (an unknown address, a screen that could not be drawn) ---- */
 .page {
   max-width: 40rem;
   margin-inline: auto;
@@ -503,87 +503,6 @@ select[aria-invalid="true"] {
   margin: 0 0 var(--space);
   font-size: 1.125rem;
   line-height: 1.4;
-}
-
-.subtitle {
-  margin: 4px 0 calc(var(--space) * 2);
-  color: var(--muted);
-}
-
-.page .facts {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 4px var(--space);
-  margin: 0 0 calc(var(--space) * 2);
-}
-
-.page .facts dt {
-  color: var(--muted);
-  font-size: inherit;
-}
-
-.page .facts dd {
-  margin: 0;
-  min-width: 0;
-  font-size: inherit;
-  font-variant-numeric: tabular-nums;
-}
-
-.page .path {
-  overflow-wrap: anywhere;
-}
-
-.recent {
-  margin-top: calc(var(--space) * 2);
-  padding-top: calc(var(--space) * 2);
-  border-top: 1px solid var(--line);
-}
-
-.recent p {
-  margin: 0 0 var(--space);
-}
-
-.recent-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.recent-list li {
-  display: flex;
-  flex-direction: column;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--line);
-}
-
-.recent-meta {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.page .probe {
-  padding-top: calc(var(--space) * 2);
-  border-top: 1px solid var(--line);
-}
-
-/* The probe result of the settings (screens.css) is a row whose first line is green: here it stays a column, and a
-   failed probe stays red. */
-.page .probe-result {
-  display: block;
-  margin-top: var(--space);
-}
-
-.page .probe-result p {
-  margin: 0 0 var(--space);
-}
-
-.page .probe-result p:first-child {
-  color: var(--fg);
-  font-weight: 400;
-}
-
-.page .probe-result p.problem {
-  color: var(--problem);
 }
 
 .problem {

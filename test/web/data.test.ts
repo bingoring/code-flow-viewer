@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { getJson } from "../../src/web/api";
-import { loadFlow, loadLatestFlows, loadRecentFlows, openFlow, snippetReader, type FlowExtras, type FlowLoad, type FlowPart } from "../../src/web/flow/data";
-import type { AnalysisRunSummary, FlowListItem } from "../../src/shared/api";
+import { loadFlow, loadLatestFlows, openFlow, snippetReader, type FlowExtras, type FlowLoad, type FlowPart } from "../../src/web/flow/data";
+import type { FlowListItem } from "../../src/shared/api";
 import { shopGraph } from "../helpers/flowGraph";
 
 type Get = typeof getJson;
@@ -358,76 +358,5 @@ describe("R132: loadLatestFlows and the latest field of loadFlow", () => {
     const r = await loadFlow(get, 5);
     expect(r.kind === "ok" && (await r.latest)).toBeNull();
     expect(paths.some((p) => p.includes("/sessions/"))).toBe(false);
-  });
-});
-
-const run = (id: string, over: Partial<AnalysisRunSummary>): AnalysisRunSummary =>
-  ({ id, workspaceId: 1, sessionId: "S", status: "completed", verified: true, startedAt: "2026-12-01T00:00:00Z", finishedAt: "2026-12-01T00:01:00Z", ...over }) as AnalysisRunSummary;
-const workspaces = (...names: [number, string][]) => ok({ workspaces: names.map(([id, name]) => ({ id, name, root: "/x", repoCount: 1 })) });
-
-describe("R131: loadRecentFlows", () => {
-  it("R131: skips runs that are not verified and flows that are superseded", async () => {
-    const { get, paths } = fake({
-      "/api/workspaces": workspaces([1, "shop"]),
-      "/api/workspaces/1/analyses": ok({ analyses: [run("a", {}), run("b", { verified: false })] }),
-      "/api/analyses/a/flows": ok({ flows: [item({ id: 1, title: "Pay" }), item({ id: 2, status: "superseded" })] }),
-    });
-    const r = await loadRecentFlows(get);
-    expect(r).toEqual([{ flowId: 1, title: "Pay", workspaceName: "shop", finishedAt: "2026-12-01T00:01:00Z", confirmedSteps: 3, countedSteps: 4 }]);
-    expect(paths).not.toContain("/api/analyses/b/flows");
-  });
-
-  it("R131: mixes the runs of two workspaces, newest first", async () => {
-    const { get } = fake({
-      "/api/workspaces": workspaces([1, "shop"], [2, "blog"]),
-      "/api/workspaces/1/analyses": ok({ analyses: [run("a", { finishedAt: "2026-12-01T00:00:00Z" }), run("c", { finishedAt: "2026-12-03T00:00:00Z" })] }),
-      "/api/workspaces/2/analyses": ok({ analyses: [run("b", { workspaceId: 2, finishedAt: "2026-12-02T00:00:00Z" })] }),
-      "/api/analyses/a/flows": ok({ flows: [item({ id: 1, title: "A" })] }),
-      "/api/analyses/b/flows": ok({ flows: [item({ id: 2, title: "B" })] }),
-      "/api/analyses/c/flows": ok({ flows: [item({ id: 3, title: "C" })] }),
-    });
-    const r = await loadRecentFlows(get);
-    expect(Array.isArray(r) && r.map((f) => `${f.title}@${f.workspaceName}`)).toEqual(["C@shop", "B@blog", "A@shop"]);
-  });
-
-  it("R131: reads the flows of only the ten newest of twelve runs spread over two workspaces", async () => {
-    const mk = (i: number, ws: number) => run(`r${i}`, { workspaceId: ws, finishedAt: `2026-12-${String(i + 1).padStart(2, "0")}T00:00:00Z` });
-    const odd = [1, 3, 5, 7, 9, 11].map((i) => mk(i, 2));
-    const even = [0, 2, 4, 6, 8, 10].map((i) => mk(i, 1));
-    const table: Record<string, Outcome> = {
-      "/api/workspaces": workspaces([1, "shop"], [2, "blog"]),
-      "/api/workspaces/1/analyses": ok({ analyses: even }),
-      "/api/workspaces/2/analyses": ok({ analyses: odd }),
-    };
-    for (const r of [...even, ...odd]) table[`/api/analyses/${r.id}/flows`] = ok({ flows: [item({ id: Number(r.id.slice(1)) })] });
-    const { get, paths } = fake(table);
-    const r = await loadRecentFlows(get);
-    expect(Array.isArray(r) && r.map((f) => f.flowId)).toEqual([11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
-    expect(paths.filter((p) => p.endsWith("/flows"))).toHaveLength(10);
-    expect(paths).not.toContain("/api/analyses/r0/flows");
-    expect(paths).not.toContain("/api/analyses/r1/flows");
-  });
-
-  it("R131: no workspace gives an empty list, and so do runs without flows", async () => {
-    expect(await loadRecentFlows(fake({ "/api/workspaces": ok({ workspaces: [] }) }).get)).toEqual([]);
-    const { get } = fake({
-      "/api/workspaces": workspaces([1, "shop"]),
-      "/api/workspaces/1/analyses": ok({ analyses: [run("a", {})] }),
-      "/api/analyses/a/flows": ok({ flows: [] }),
-    });
-    expect(await loadRecentFlows(get)).toEqual([]);
-  });
-
-  it("R131: 401 is no_session and any other failure is error", async () => {
-    expect(await loadRecentFlows(fake({ "/api/workspaces": { kind: "no_session" } }).get)).toBe("no_session");
-    expect(await loadRecentFlows(fake({ "/api/workspaces": { kind: "error" } }).get)).toBe("error");
-    const mid = fake({ "/api/workspaces": workspaces([1, "shop"]), "/api/workspaces/1/analyses": { kind: "error" } });
-    expect(await loadRecentFlows(mid.get)).toBe("error");
-    const last = fake({
-      "/api/workspaces": workspaces([1, "shop"]),
-      "/api/workspaces/1/analyses": ok({ analyses: [run("a", {})] }),
-      "/api/analyses/a/flows": { kind: "no_session" },
-    });
-    expect(await loadRecentFlows(last.get)).toBe("no_session");
   });
 });

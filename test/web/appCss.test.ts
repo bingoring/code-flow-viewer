@@ -105,18 +105,10 @@ describe("R234: the flow screen keeps its own buttons, icons, marks and margins"
     expect(all.filter((s) => /^(h2|h3|h4|p|dl|dd)$/.test(s))).toEqual([]);
   });
 
-  it("R234: the rules of the 2-1 page that share a name with a screen of 2-6 hold only inside .page", () => {
-    for (const name of ["facts", "path", "probe", "probe-result"]) {
-      const old = selectors(app).filter((s) => new RegExp(`\\.${name}(?![\\w-])`).test(s));
-      expect([name, old.every((s) => s.startsWith(".page "))]).toEqual([name, true]);
-    }
-  });
-
-  it("R234: on the 2-1 page a failed probe is not drawn in the green of the settings' first probe line", () => {
-    expect(rule(app, ".page .probe-result p:first-child")).toContain("color: var(--fg)");
-    expect(rule(app, ".page .probe-result p.problem")).toEqual(["color: var(--problem)"]);
-    expect(app.indexOf("\n.page .probe-result p.problem {")).toBeGreaterThan(app.indexOf("\n.page .probe-result p:first-child {"));
-    expect(rule(app, ".page .probe-result")).toContain("display: block");
+  it("R175, R234: the rules of the first page of 2-1 went with it; the error pages keep .page, and no rule of it reaches a screen of 2-6", () => {
+    const old = selectors(app).filter((s) => /\.(subtitle|recent|recent-list|recent-meta|facts|path|probe|probe-result)(?![\w-])/.test(s));
+    expect(old).toEqual([]);
+    expect(selectors(app).filter((s) => /\.page(?![\w-])/.test(s))).toEqual([":where(h2, h3, h4, p, dl, dd):where(:not(.flow-screen *, .page *))", ".page", ":where(.page, .flow-screen) h2"]);
   });
 });
 
