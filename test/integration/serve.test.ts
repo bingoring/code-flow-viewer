@@ -468,21 +468,22 @@ describe("startServer (in process)", () => {
 
   it("R181: serve wires the hub into the registry, the probe and the runner: their workspace, status and analysis events reach an open stream", async () => {
     const saved = { HOME: process.env.HOME, PATH: process.env.PATH };
-    t = mk(); installFakeClaude(t);
-    // The in-process server hands process.env to the analyzer, so point it at the temp HOME and fake claude.
-    process.env.HOME = t.home; process.env.PATH = t.env.PATH;
-    const base = join(t.home, "ws-root");
-    mkdirSync(base);
-    const shop = materializeShop(base, t.env);
-    const sb = new SessionBuilder({ home: t.home, cwd: shop.api, branch: "main" });
-    sb.user("고쳐 줘");
-    sb.toolUse("Read", { file_path: join(shop.api, "src/app.ts") });
-    sb.assistant("done");
-    const sessionId = sb.write().sessionId;
-    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
-    const url = `http://127.0.0.1:${s.info.port}`;
+    let s: Awaited<ReturnType<typeof startServer>> | null = null;
     let stream: Awaited<ReturnType<typeof openEventStream>> | null = null;
     try {
+      t = mk(); installFakeClaude(t);
+      // The in-process server hands process.env to the analyzer, so point it at the temp HOME and fake claude.
+      process.env.HOME = t.home; process.env.PATH = t.env.PATH;
+      const base = join(t.home, "ws-root");
+      mkdirSync(base);
+      const shop = materializeShop(base, t.env);
+      const sb = new SessionBuilder({ home: t.home, cwd: shop.api, branch: "main" });
+      sb.user("고쳐 줘");
+      sb.toolUse("Read", { file_path: join(shop.api, "src/app.ts") });
+      sb.assistant("done");
+      const sessionId = sb.write().sessionId;
+      s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+      const url = `http://127.0.0.1:${s.info.port}`;
       const cookie = await cookieFor(s.info.port, s.info.key);
       const api = (path: string, body?: unknown) =>
         fetch(`${url}${path}`, { method: "POST", headers: { cookie, origin: url, "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
@@ -512,7 +513,7 @@ describe("startServer (in process)", () => {
       expect(await waitFor(() => events.text().includes(runBlock) && statusCount() >= 3, 5000, 5)).toBe(true);
     } finally {
       stream?.destroy();
-      await s.stop("test");
+      await s?.stop("test");
       for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     }
   });
