@@ -77,6 +77,11 @@ h1 {
   font-weight: 600;
 }
 
+/* R194: the calls change while the run runs; figures of one width keep the words after them still. */
+.calls {
+  font-variant-numeric: tabular-nums;
+}
+
 .run-band a {
   margin-inline-start: auto;
   font-weight: 600;
@@ -265,6 +270,7 @@ h1 {
   color: var(--muted);
   font-size: var(--text-xs);
   line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
 
 .s-actions {
@@ -486,6 +492,17 @@ h1 {
   color: var(--unsure);
 }
 
+/* R229: a band with a button (to read again) sends the button to the next line when the room runs out, and its sentence
+   keeps a readable width instead of being pressed into a column of a few letters. */
+.warn-band:has(> button) {
+  flex-wrap: wrap;
+}
+
+.warn-band > p {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
 /* R207: the current code first, then the server's warnings, one to a line. */
 .warn-band ul {
   margin: 0;
@@ -558,6 +575,7 @@ h1 {
   margin-block-start: 2px;
   color: var(--muted);
   font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
 }
 
 .steps progress {
@@ -947,6 +965,11 @@ h1 {
   .live:is([data-state="connecting"], [data-state="checking"])::before {
     background: Canvas;
     box-shadow: inset 0 0 0 1.5px CanvasText;
+  }
+
+  /* R174: the current tab's underline is a shadow, which forced colors drop. */
+  .app-nav a[aria-current="page"] {
+    border-block-end: 2px solid CanvasText;
   }
 }
 
