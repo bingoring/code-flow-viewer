@@ -238,6 +238,12 @@ describe("R218: deleting a workspace", () => {
     expect(textOf(blocked)).toContain("이 작업 폴더의 세션을 분석하고 있어 지금은 지울 수 없습니다.");
     // The next send clears it.
     expect(confirm({ state: deleteConfirmReducer(running, { type: "send" }) })).not.toContain(DELETE_RUNNING_TEXT);
+    // Through the card: the status's activeRun is null (the run is starting) or not of this workspace, then names it.
+    expect(card({ activeRun: null }, { confirm: running })).toContain(alert);
+    expect(card({ activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 2, sessionId: "s" } }, { confirm: running })).toContain(alert);
+    const named = card({ activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 1, sessionId: "s" } }, { confirm: running });
+    expect(named).not.toContain(DELETE_RUNNING_TEXT);
+    expect(textOf(named)).toContain("이 작업 폴더의 세션을 분석하고 있어 지금은 지울 수 없습니다.");
   });
 });
 
