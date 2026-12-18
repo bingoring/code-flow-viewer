@@ -6,6 +6,7 @@ import type { AnalysisEstimateResponse, StartAnalysisResponse } from "../../shar
 import { requestJson } from "../api";
 import { Icon } from "../flow/icons";
 import { NO_SESSION_TEXT } from "../format";
+import { parseRoute, routeKey } from "../route";
 import { useServerEvent } from "../serverEvents";
 import type { Blocker } from "./model";
 import {
@@ -54,6 +55,9 @@ export interface StartConfirmProps {
   /** 409 analysis_running: the screen reads the status and the analyses again (R198). */
   onRunning(): void;
 }
+
+/** R173: the screen the address shows now (its route key: another run is another screen). */
+const screenNow = (): string => routeKey(parseRoute(location.hash));
 
 /** The focus fell out of everything: the control that had it was taken away (WCAG 2.4.3). */
 const focusFell = (): boolean => {
@@ -128,11 +132,13 @@ export function StartConfirm(props: StartConfirmProps) {
     sending.current = true;
     onBusy(true);
     dispatch({ type: "start" });
+    // The screen it is sent from: an answer that comes after the user left it moves nothing (R198).
+    const from = screenNow();
     void requestJson<StartAnalysisResponse>(`/api/workspaces/${workspaceId}/analyses`, { method: "POST", body: startRequestOf(session.id, state.view.estimate) }).then((res) => {
       sending.current = false;
       const action = sentActionOf(res);
       // R198: what the answer does does not wait for this confirm to be there (its row may be filtered away meanwhile).
-      const then = afterAnswer(action, mounted.current);
+      const then = afterAnswer(action, mounted.current, screenNow() !== from);
       onBusy(false);
       if (action.type === "sent" && action.outcome.kind === "running") onRunning();
       if (then.navigate !== null) location.hash = then.navigate;

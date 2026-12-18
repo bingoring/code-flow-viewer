@@ -138,10 +138,11 @@ export function focusAfter(before: StartConfirmState, after: StartConfirmState, 
 
 /**
  * R198: what the answer of a start does besides its step. A 202 goes to the progress of the run even when the confirm is
- * gone meanwhile; any other answer to a confirm that is gone closes its place in the list (nobody would see it).
+ * gone meanwhile (its row filtered away), but not when the user has left the screen it was sent from (`left`): the answer
+ * then moves nothing. Any other answer to a confirm that is gone closes its place (nobody would see it).
  */
-export function afterAnswer(action: StartConfirmAction, mounted: boolean): { navigate: string | null; close: boolean } {
-  const navigate = action.type === "sent" && action.outcome.kind === "started" ? `#/analyses/${action.outcome.runId}` : null;
+export function afterAnswer(action: StartConfirmAction, mounted: boolean, left = false): { navigate: string | null; close: boolean } {
+  const navigate = !left && action.type === "sent" && action.outcome.kind === "started" ? `#/analyses/${action.outcome.runId}` : null;
   return { navigate, close: !mounted && navigate === null };
 }
 
