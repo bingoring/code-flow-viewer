@@ -8,7 +8,7 @@ updated: 2026-12-18
 
 # Build Spec: 2-6 Session List and Settings
 
-> 스테이지 문서: [../2-6-session-list.md](../2-6-session-list.md). 규칙 번호는 2-5의 R129~R172에 이어 R173~R232를 쓴다. 「결정 N」은 스테이지 문서의 「정해야 할 것」, 「판단 N」은 「AI 판단」 번호다.
+> 스테이지 문서: [../2-6-session-list.md](../2-6-session-list.md). 규칙 번호는 2-5의 R129~R172에 이어 R173~R234를 쓴다. 「결정 N」은 스테이지 문서의 「정해야 할 것」, 「판단 N」은 「AI 판단」 번호다.
 
 ## §0. 개요와 범위
 
@@ -60,6 +60,7 @@ updated: 2026-12-18
 | HTTP/2가 아니면 `EventSource` 연결은 브라우저와 도메인당 6개로 모든 탭에 걸치며, Chrome과 Firefox에서 「Won't fix」다 | 2026-12-18 | MDN EventSource https://developer.mozilla.org/en-US/docs/Web/API/EventSource | 공식 확인(MDN 경고문). 두 탭에서 3개씩 열어 다른 요청이 막히는 것을 직접 시험(계획 중 확인 3) |
 | Fastify 5.12.8은 `reply.send(PassThrough)`를 조각으로 흘려 보내고, onSend 헤더가 붙으며, 열린 스트림은 처리 중 요청으로 남아 `close()`를 막는다 | 2026-12-18 | 직접 시험(계획 중 확인 1) | 공식 확인(직접 시험). 구현에서 `buildApp` 테스트로 고정한다 |
 | `claude --model`은 별칭(`sonnet`, `opus`, `haiku`, `fable`)이나 모델 전체 이름을 받는다. 별칭 표에는 `default`, `best`, `sonnet[1m]`, `opus[1m]`, `opusplan`도 있다 | 2026-12-18 | https://code.claude.com/docs/en/cli-reference.md, https://code.claude.com/docs/en/model-config.md | 공식 확인. 2-7 첫 시험에서 오너 계정으로 다시 확인한다 |
+| 화면 디자인 지침 세 가지(impeccable, design-for-ai, ui-ux-pro-max)가 꼽는 AI 티와 도구형 화면의 원칙 | 2026-12-18 | https://impeccable.style/docs/, https://github.com/ryanthedev/design-for-ai, https://github.com/nextlevelbuilder/ui-ux-pro-max-skill | 2차 자료(디자인 지침, 문서 일부만 읽음, 검사 도구는 실행하지 않음). 값에 기대는 결정은 없다([design.md](design.md) §8) |
 | git 2.54.0에서 서브모듈 worktree의 공통 git dir은 gitdir에서 두 단계 위이고, 등록된 사본에서 `worktree remove --force --force`는 잠긴 등록도 지운다 | 2026-12-18 | 직접 시험(계획 중 확인 4, 임시 HOME) | 공식 확인(직접 시험) |
 
 ### 의존성
@@ -93,18 +94,21 @@ updated: 2026-12-18
 | business-rules | [business-rules.md](business-rules.md) | DRAFT |
 | business-logic-model | [business-logic-model.md](business-logic-model.md) | DRAFT |
 | frontend-components | [frontend-components.md](frontend-components.md) | DRAFT |
-| 화면 목업 | [mockup/](mockup/) | DRAFT |
+| 디자인 방향과 토큰 | [design.md](design.md) | DRAFT |
+| 화면 목업 | [mockup/](mockup/)(사진 아홉 장, `screens.css`, `app.css`, `tokens.css`, `palette.mjs`, 가짜 데이터의 마크업 `app.jsx`) | DRAFT |
 | 구현 계획 | [plan.md](plan.md) | DRAFT |
 
 ## §3. 미해결 질문 (Open Questions)
 
-스테이지 문서의 「정해야 할 것」 1~3이다. 오너의 답을 받기 전에는 구현하지 않는다(`status: QUESTIONS_OPEN`). 추천안대로 정해지면 규칙을 바꾸지 않고 `READY`로 둔다. 다르게 정해지면 바뀌는 규칙은 다음과 같다.
+스테이지 문서의 「정해야 할 것」 1~5다. 오너의 답을 받기 전에는 구현하지 않는다(`status: QUESTIONS_OPEN`). 추천안대로 정해지면 규칙을 바꾸지 않고 `READY`로 둔다. 다르게 정해지면 바뀌는 규칙은 다음과 같다.
 
 | 결정 | 추천안과 다를 때 바뀌는 규칙 |
 |---|---|
 | 1. 시작 전 예상을 늘 보일까 | R195~R198(기준을 넘을 때만 확인하면 「분석」이 바로 시작하고 R197은 `confirmation_required`일 때만 열림. `expectedCalls`는 확인을 연 경우에만 보냄) |
 | 2. 모델 설정을 어디에 둘까 | R176, R200, R213, R219, R222(`settings` 표), R185(`settings` 알림) |
 | 3. 작업 폴더를 지울 때 분석과 흐름을 어떻게 할까 | R210(`expectedAnalyses`와 `analyses_changed` 포함), R218, R227(`flowCount`, `expectedAnalyses`) |
+| 4. 새 색 토큰을 흐름 화면에도 적용할까 | R234(새 화면에만 쓰면 `app.css`는 그대로 두고, 새 토큰을 `screens.css`의 `.screen` 범위에 두며 머리는 두 벌이 됨), design.md §3 |
+| 5. 글꼴 파일을 묶을까 | R234, R231(묶으면 `src/web/fonts/`의 woff2와 `@font-face`, 라이선스 파일, 빌드 크기 확인이 작업 8에 더해짐), design.md §5 |
 
 ## §4. 구현 체크리스트
 

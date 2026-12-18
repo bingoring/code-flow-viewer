@@ -7,7 +7,7 @@ updated: 2026-12-18
 
 # Domain Entities: 2-6 Session List and Settings
 
-> 인덱스: [index.md](index.md). 규칙은 [business-rules.md](business-rules.md)(R173~R232).
+> 인덱스: [index.md](index.md). 규칙은 [business-rules.md](business-rules.md)(R173~R234).
 
 ## 1. 엔티티 개요
 
@@ -266,6 +266,9 @@ export function rowStateOf(item: SessionItem): RowState; // R192: from the run t
 export function latestVerifiedFlows(item: SessionItem): { run: AnalysisRunSummary; count: number } | null;
 export function filterSessions(items: SessionItem[], f: { workspaceId: number | null; query: string }): SessionItem[]; // R187
 export function startFolderLabel(path: string, workspace: { name: string; root: string }): string; // R190, R215
+export interface DayGroup { key: string; label: string; total: number; items: SessionItem[] } // key: local date yyyy-mm-dd
+/** R190: groups the visible items by local start date, keeping their order. total counts that date in the filtered list, so paging does not change it. */
+export function dayGroupsOf(visible: SessionItem[], filtered: SessionItem[], opts: { now: Date; timeZone?: string }): DayGroup[];
 export function runningRun(items: SessionItem[]): { run: AnalysisRunSummary; title: string } | null; // R194, R196
 export const PAGE_SIZE = 50; // R188
 ```
