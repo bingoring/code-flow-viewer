@@ -88,7 +88,7 @@ describe("R234: the flow screen keeps its own buttons, icons, marks and margins"
     const bare = all.filter((s) => /^(button|\.icon|\.mark)(?=[\s:]|$)/.test(s) && !s.startsWith(`${s.match(/^\S+?(?=[\s:]|$)/)![0]}${FENCE}`));
     // A button that cannot be pressed looked so on the flow screen before 2-6 too.
     expect(bare).toEqual(["button:disabled"]);
-    for (const s of [`button${FENCE}`, `.icon${FENCE}`, `.mark${FENCE}`, `.mark${FENCE} .icon`, `button${FENCE}:hover`]) expect(all).toContain(s);
+    for (const s of [`button${FENCE}`, `.icon${FENCE}`, `.mark${FENCE}`, `.mark${FENCE} .icon`, `button${FENCE}:not(:disabled, [aria-disabled="true"]):hover`]) expect(all).toContain(s);
   });
 
   it("R234: the buttons of the flow screen keep what they had from the base before 2-6", () => {
@@ -144,5 +144,50 @@ describe("R183: the dot of the live state", () => {
     expect(rule(app, '.live[data-state="off"]::before')).toEqual(["content: none"]);
     expect(rule(app, '.live:is([data-state="offline"], [data-state="no_session"])::before')).toEqual(["background: var(--problem)"]);
     expect(rule(app, '.live-band:is([data-state="offline"], [data-state="no_session"])')).toEqual(["background: var(--problem-soft)"]);
+  });
+});
+
+describe("R228, R230: a button that keeps the focus but cannot be pressed now, and buttons alike", () => {
+  // A button or a link drawn as one (not .link-button, a button drawn as a link, whose hover sets no fill).
+  const buttonHovers = selectors(app).filter((s) => s.endsWith(":hover") && /(?<![\w-])\.?button(?![\w-])/.test(s));
+
+  it("R228: aria-disabled looks like disabled (2-1): dimmed, with no pointer", () => {
+    expect(rule(app, 'button:disabled,\n:is(button:where(:not(.flow-screen *)), .button)[aria-disabled="true"]')).toEqual(["opacity: 0.5", "cursor: not-allowed"]);
+  });
+
+  it("R228: no button changes its color on hover while it cannot be pressed", () => {
+    expect(buttonHovers.length).toBeGreaterThanOrEqual(4);
+    for (const s of buttonHovers) expect([s, s.includes(':not(:disabled, [aria-disabled="true"])')]).toEqual([s, true]);
+  });
+
+  it("R230: a link drawn as a button shrinks when pressed, as a button does; neither does while it cannot be pressed", () => {
+    expect(selectors(app)).toContain(':is(button:where(:not(.flow-screen *)), .button):not(:disabled, [aria-disabled="true"]):active');
+    expect(selectors(app).filter((s) => s.endsWith(":active"))).toEqual([':is(button:where(:not(.flow-screen *)), .button):not(:disabled, [aria-disabled="true"]):active']);
+  });
+
+  it("R230: an expanded primary button looks pressed, as an expanded secondary one does", () => {
+    expect(rule(app, 'button:where(:not(.flow-screen *)):not(.secondary, .danger)[aria-expanded="true"]')).toEqual(["background: color-mix(in oklab, var(--accent), var(--fg) 14%)"]);
+  });
+});
+
+describe("R229: words of no fixed length do not push out of a narrow screen", () => {
+  it("R229: a band with a button wraps it to the next line, and its sentence keeps a readable width", () => {
+    expect(rule(screens, ".warn-band:has(> button)")).toEqual(["flex-wrap: wrap"]);
+    expect(rule(screens, ".warn-band > p")).toEqual(["flex: 1 1 12rem", "min-width: 0"]);
+    expect(rule(app, ".actions")).toContain("flex-wrap: wrap");
+  });
+
+  it("R229: a button that carries a workspace name wraps its words and breaks inside a long name", () => {
+    expect(rule(app, ":is(button, .button).long-label")).toEqual(["padding-block: var(--s1)", "white-space: normal", "overflow-wrap: anywhere", "text-align: start"]);
+  });
+});
+
+describe("R183, R194, R206, R233: what changes while a run runs, and forced colors", () => {
+  it("R194, R206: the call counts that change while a run runs have figures of one width", () => {
+    for (const s of [".calls", ".st-sub", ".step-detail"]) expect([s, rule(screens, s)]).toEqual([s, expect.arrayContaining(["font-variant-numeric: tabular-nums"])]);
+  });
+
+  it("R233: in forced colors the current screen's tab keeps a mark (its underline is a shadow, which goes)", () => {
+    expect(block(screens, "@media (forced-colors: active)")).toContain('  .app-nav a[aria-current="page"] {\n    border-block-end: 2px solid CanvasText;\n  }');
   });
 });
