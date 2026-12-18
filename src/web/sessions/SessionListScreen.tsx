@@ -179,6 +179,7 @@ export function SessionListScreen() {
         pages={pages}
         openConfirm={confirm.key}
         confirmTakesFocus={confirm.takeFocus}
+        confirmSending={confirm.sending}
         openFlows={openFlows}
         now={now}
         on={on}
@@ -202,6 +203,8 @@ export interface SessionListViewProps {
   openConfirm: string | null;
   /** The open confirm is still to take the focus (it was opened by its button and has not mounted yet). */
   confirmTakesFocus?: boolean;
+  /** The open confirm is sending (R198): no row's 「분석」 or 「다시 분석」 can open or close one meanwhile. */
+  confirmSending?: boolean;
   openFlows: ReadonlySet<string>;
   now: number;
   /** The browser's own when absent; tests give one. */
@@ -226,7 +229,7 @@ export interface SessionListViewProps {
 }
 
 export function SessionListView(props: SessionListViewProps) {
-  const { load, activeRun, judgeKey, filter, pages, openConfirm, confirmTakesFocus = false, openFlows, now, timeZone, headingRef, queryRef, onFocus, onBlur, on } = props;
+  const { load, activeRun, judgeKey, filter, pages, openConfirm, confirmTakesFocus = false, confirmSending = false, openFlows, now, timeZone, headingRef, queryRef, onFocus, onBlur, on } = props;
   const parts = load.kind === "ok" ? load.parts : [];
   const workspaces = parts.map((p) => p.workspace);
   const { items, skippedFiles } = mergeSessions(parts.flatMap((p) => (p.data ? [{ workspace: p.workspace, ...p.data }] : [])));
@@ -332,6 +335,7 @@ export function SessionListView(props: SessionListViewProps) {
                     judgeKey={judgeKey}
                     confirmOpen={confirmOpen}
                     confirmTakesFocus={confirmOpen && confirmTakesFocus}
+                    confirmSending={confirmSending}
                     flowsOpen={openFlows.has(key)}
                     now={now}
                     timeZone={timeZone}

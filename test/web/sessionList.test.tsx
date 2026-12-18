@@ -284,6 +284,26 @@ describe("R193, R195: what a row opens", () => {
     expect(html).toMatch(/<section class="day" aria-labelledby="[^"]+"><h2 class="day-head" id="[^"]+" tabindex="-1">/);
   });
 
+  it("R198, R228: while a confirm sends, every row's 「분석」 and 「다시 분석」 says it cannot be pressed, with its words and no busy look", () => {
+    const analyzeButtons = (html: string) => [...html.matchAll(/<button class="secondary small"[^>]*>(?:분석|다시 분석)<\/button>/g)].map((m) => m[0]);
+    const sending = draw(ALL_STATES, { openConfirm: `1:${uuid(3)}`, confirmSending: true });
+    // Every row but the running one has one; the sending row's own trigger is among them, still expanded.
+    const buttons = analyzeButtons(sending);
+    expect(buttons).toHaveLength(6);
+    for (const b of buttons) {
+      expect(b).toContain(' aria-disabled="true"');
+      expect(b).not.toContain("data-busy");
+    }
+    expect(rowOf(sending, "분석 전")).toContain(`aria-expanded="true" aria-describedby="session-1-${uuid(3)}" aria-disabled="true">분석</button>`);
+    expect(rowOf(sending, "실패")).toContain(`aria-expanded="false" aria-describedby="session-1-${uuid(2)}" aria-disabled="true">다시 분석</button>`);
+    // 「흐름 보기」 has nothing to do with the confirm.
+    expect(rowOf(sending, "흐름 있음")).toContain(`aria-describedby="session-1-${uuid(1)}">흐름 보기</button>`);
+    // Nothing sends: none is marked.
+    const idle = analyzeButtons(draw(ALL_STATES, { openConfirm: `1:${uuid(3)}` }));
+    expect(idle).toHaveLength(6);
+    for (const b of idle) expect(b).not.toContain("aria-disabled");
+  });
+
   it("R196: a run in progress in the list or in the status opens the confirm blocked by it", () => {
     const byList = rowOf(draw(ALL_STATES, { openConfirm: `1:${uuid(3)}` }), "분석 전");
     expect(textOf(byList)).toContain("지금은 분석을 시작할 수 없습니다. 다른 세션을 분석하고 있습니다: 「분석 중」. 분석은 한 번에 하나만 합니다.");
