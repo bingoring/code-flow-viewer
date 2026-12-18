@@ -1,14 +1,19 @@
 // Dev-only demo server (R171): runs the server on example repos in a temporary home, with the fake claude and a finished
-// analysis, so that the flow screen can be looked at in a browser. Nothing of the real home is read or written.
+// analysis, so that the flow screen can be looked at in a browser; `sessions` builds the scene of the session list instead
+// (./sessions.ts). Nothing of the real home is read or written.
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { runBig } from "../../test/helpers/bigFlow";
 import { exampleGit } from "../../test/helpers/exampleRepos";
 import { blockOf, claimedNode, lineOf, runShop, type AnalysisRun, type ShopParts } from "../../test/helpers/shopRun";
+import { startSessionsDemo } from "./sessions";
 
-const DEMOS = ["normal", "gaps", "fallback", "big"] as const;
-export type DemoName = (typeof DEMOS)[number];
+/** The demos that open the flow of one finished analysis. */
+const FLOW_DEMOS = ["normal", "gaps", "fallback", "big"] as const;
+export type DemoName = (typeof FLOW_DEMOS)[number];
+/** Every demo `pnpm demo` knows: the flow demos and the scene of the session list. */
+const DEMOS = [...FLOW_DEMOS, "sessions"] as const;
 export const USAGE = `사용법: pnpm demo [${DEMOS.join("|")}]  (기본 normal)`;
 
 /** Input and output values by step: the shop's flow has none. */
@@ -128,6 +133,27 @@ export function startDemo(name: DemoName, opts: StartOptions = {}): Promise<Anal
   return START[name](opts);
 }
 
+/** What `main` shows of a started demo: a line about it and the address that opens it. */
+interface Shown {
+  home: string;
+  server: { done: Promise<void> };
+  headline: string;
+  /** Works once, for 10 minutes: it goes to the terminal only. */
+  openUrl(): Promise<string>;
+  stop(): Promise<void>;
+}
+
+async function show(name: (typeof DEMOS)[number], opts: StartOptions): Promise<Shown> {
+  if (name === "sessions") {
+    const scene = await startSessionsDemo(opts);
+    const minutes = Math.round(scene.runningMs / 60_000);
+    const headline = `작업 폴더 ${scene.workspaceCount}개, 세션 ${scene.sessionCount}개와 읽지 못하는 세션 파일 1개. 진행 중인 분석은 약 ${minutes}분 뒤에 끝납니다.`;
+    return { ...scene, headline };
+  }
+  const run = await startDemo(name, opts);
+  return { home: run.home, server: run.server, headline: run.graph.flow.title, openUrl: () => run.openUrl(run.flowId), stop: run.stop };
+}
+
 /** Stops a demo and removes its folder. A failure is told with the folder that may be left, and gives false. */
 export async function stopDemo(run: Pick<AnalysisRun, "home" | "stop">): Promise<boolean> {
   try {
@@ -163,11 +189,11 @@ export async function main(argv: string[], webDir: string): Promise<number> {
 
   let stopped = true;
   try {
-    const run = await startDemo(name, { webDir, signal: start.signal });
+    const run = await show(name, { webDir, signal: start.signal });
     try {
       if (!interrupted) {
-        console.log(`데모 ${name}: ${run.graph.flow.title}`);
-        console.log(`화면 주소(한 번만, 10분 안에 열 수 있음): ${await run.openUrl(run.flowId)}`);
+        console.log(`데모 ${name}: ${run.headline}`);
+        console.log(`화면 주소(한 번만, 10분 안에 열 수 있음): ${await run.openUrl()}`);
         console.log("멈추려면 Ctrl+C를 누르세요.");
         await Promise.race([signal, run.server.done]);
       }
