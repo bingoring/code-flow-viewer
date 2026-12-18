@@ -47,15 +47,16 @@ function FlowLinks({ flows, label }: { flows: FlowListItem[]; label: string }) {
 
 /** R193: the latest flows as links, the replaced ones in a disclosure in the same shape. */
 export function SessionFlowsView({ state, onRetry }: { state: FlowsLoad; onRetry: () => void }) {
-  if (state.kind === "loading") return <p role="status">흐름 목록을 불러오는 중입니다.</p>;
+  // Not a live region: one that comes with its words may not be read (R228). 「흐름 보기」 keeps the focus and says it is expanded.
+  if (state.kind === "loading") return <p>흐름 목록을 불러오는 중입니다.</p>;
   if (state.kind === "failed") {
     return (
-      <>
+      <div className="run-problem">
         <p role="alert">흐름 목록을 불러오지 못했습니다.</p>
         <button className="secondary small" type="button" onClick={onRetry}>
           흐름 목록 다시 읽기
         </button>
-      </>
+      </div>
     );
   }
   const latest = state.flows.filter((f) => f.status === "latest");

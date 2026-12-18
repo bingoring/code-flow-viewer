@@ -2,12 +2,13 @@
 // What was read before stays drawn under it.
 import { Icon } from "../flow/icons";
 
-export function WarnBand({ text, retryText, onRetry }: { text: string; retryText: string; onRetry(): void }) {
+/** `longLabel`: the button's words carry a workspace name, which has no end; they wrap (R229). */
+export function WarnBand({ text, retryText, longLabel = false, onRetry }: { text: string; retryText: string; longLabel?: boolean; onRetry(): void }) {
   return (
     <div className="warn-band">
       <Icon name="warning" />
       <p role="alert">{text}</p>
-      <button className="secondary small" type="button" onClick={onRetry}>
+      <button className={longLabel ? "secondary small long-label" : "secondary small"} type="button" onClick={onRetry}>
         {retryText}
       </button>
     </div>
