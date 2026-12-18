@@ -30,20 +30,28 @@ export function remoteKey(url: string): string | null {
   return scp ? joinKey(scp[1]!, scp[2]!) : null;
 }
 
-export type RepoKeyResult = { ok: true; key: string; remote: boolean } | { ok: false; reason: "no_commits" | "git_failed" };
+export type RepoKeyResult = { ok: true; key: string; remote: boolean } | { ok: false; reason: "no_commits" | "git_failed" | "aborted" };
 
 /** R50, R51: origin-based key, else root:<smallest root commit>. */
-export async function repoKeyAt(topLevel: string, env: NodeJS.ProcessEnv): Promise<RepoKeyResult> {
-  const cfg = await runGit(topLevel, ["config", "--get", "remote.origin.url"], { env });
+export async function repoKeyAt(
+  topLevel: string,
+  env: NodeJS.ProcessEnv,
+  opts: { signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<RepoKeyResult> {
+  const o = { env, signal: opts.signal, timeoutMs: opts.timeoutMs };
+  const cfg = await runGit(topLevel, ["config", "--get", "remote.origin.url"], o);
+  if (!cfg.ok && cfg.reason === "aborted") return { ok: false, reason: "aborted" };
   if (cfg.ok) {
     const key = remoteKey(cfg.stdout.split("\n")[0] ?? "");
     if (key !== null) return { ok: true, key, remote: true };
   } else if (!(cfg.reason === "exit" && cfg.code === 1)) {
     return { ok: false, reason: "git_failed" };
   }
-  const head = await runGit(topLevel, ["rev-parse", "--verify", "--quiet", "HEAD"], { env });
+  const head = await runGit(topLevel, ["rev-parse", "--verify", "--quiet", "HEAD"], o);
+  if (!head.ok && head.reason === "aborted") return { ok: false, reason: "aborted" };
   if (!head.ok) return { ok: false, reason: head.reason === "exit" && head.code === 1 ? "no_commits" : "git_failed" };
-  const roots = await runGit(topLevel, ["rev-list", "--max-parents=0", "HEAD"], { env });
+  const roots = await runGit(topLevel, ["rev-list", "--max-parents=0", "HEAD"], o);
+  if (!roots.ok && roots.reason === "aborted") return { ok: false, reason: "aborted" };
   if (!roots.ok) return { ok: false, reason: "git_failed" };
   const first = roots.stdout.split("\n").filter((l) => l !== "").sort()[0];
   return first ? { ok: true, key: `root:${first}`, remote: false } : { ok: false, reason: "git_failed" };
@@ -51,10 +59,14 @@ export async function repoKeyAt(topLevel: string, env: NodeJS.ProcessEnv): Promi
 
 export type IdentifyResult =
   | { ok: true; topLevel: string; key: string }
-  | { ok: false; reason: "not_a_repo" | "no_commits" | "git_failed" };
+  | { ok: false; reason: "not_a_repo" | "no_commits" | "git_failed" | "aborted" };
 
 /** R53, R85: finds the repo top level and key for any path (a file uses its folder; a missing path uses its nearest existing ancestor). */
-export async function identifyRepoAt(path: string, env: NodeJS.ProcessEnv): Promise<IdentifyResult> {
+export async function identifyRepoAt(
+  path: string,
+  env: NodeJS.ProcessEnv,
+  opts: { signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<IdentifyResult> {
   let dir = await realPathWithMissingTail(path);
   for (;;) {
     try {
@@ -67,10 +79,11 @@ export async function identifyRepoAt(path: string, env: NodeJS.ProcessEnv): Prom
       dir = parent;
     }
   }
-  const top = await runGit(dir, ["rev-parse", "--show-toplevel"], { env });
+  const top = await runGit(dir, ["rev-parse", "--show-toplevel"], { env, signal: opts.signal, timeoutMs: opts.timeoutMs });
+  if (!top.ok && top.reason === "aborted") return { ok: false, reason: "aborted" };
   if (!top.ok) return { ok: false, reason: top.reason === "exit" && top.code === 128 ? "not_a_repo" : "git_failed" };
   const topLevel = await realPathOrSelf(top.stdout.replace(/\n$/, ""));
   if (topLevel === "") return { ok: false, reason: "git_failed" };
-  const k = await repoKeyAt(topLevel, env);
+  const k = await repoKeyAt(topLevel, env, opts);
   return k.ok ? { ok: true, topLevel, key: k.key } : { ok: false, reason: k.reason };
 }
