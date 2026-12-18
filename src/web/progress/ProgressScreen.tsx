@@ -85,7 +85,7 @@ export function ProgressScreen({ runId }: { runId: string }) {
   }, [readAll]);
 
   // R185: every open of the stream reads everything again; each event reads what reloadPlanOf says (this run's events
-  // the run, a run starting or ending also the workspace's runs and the status).
+  // the run, a run starting or ending also the workspace list, the workspace's sessions and runs, and the status).
   useReread(readAll);
   const onEvent = (kind: ServerEvent["kind"]) => (data: unknown) => {
     const e = serverEventOf(kind, data);
