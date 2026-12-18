@@ -222,6 +222,8 @@ export function SessionListView(props: SessionListViewProps) {
   const running = runningRun(items);
   const blocker = blockerOf(items, activeRun);
   const words = filter.query.normalize("NFC").trim();
+  // R186, R189: a workspace in the filter's scope that could not be read may have sessions; it is named above instead.
+  const unreadInScope = failedWorkspaces.some((w) => chosen === null || w.id === chosen.id);
 
   const status =
     load.kind === "loading"
@@ -315,7 +317,7 @@ export function SessionListView(props: SessionListViewProps) {
           </button>
         </div>
       )}
-      {load.kind === "ok" && workspaces.length > 0 && filtered.length === 0 && words === "" && (
+      {load.kind === "ok" && workspaces.length > 0 && filtered.length === 0 && words === "" && !unreadInScope && (
         <div className="empty">
           <p className="empty-title">{noSessionsTitle(chosen?.name ?? null)}</p>
           <p>Claude Code를 작업 폴더 안에서 시작하면 여기에 나옵니다.</p>

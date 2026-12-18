@@ -184,6 +184,16 @@ describe("R186: reading problems", () => {
     expect(html).toContain(">읽힌 세션</h3>");
   });
 
+  it("R186, R189: a workspace that could not be read is not said to have no sessions", () => {
+    const only: ListLoad = { kind: "ok", parts: [{ workspace: SHOP, data: null }] };
+    expect(draw(only)).toContain("shop의 세션을 불러오지 못했습니다.");
+    expect(draw(only)).not.toContain('class="empty"');
+    const two: ListLoad = { kind: "ok", parts: [{ workspace: SHOP, data: { sessions: { sessions: [], skippedFiles: 0 }, analyses: [] } }, { workspace: NOTES, data: null }] };
+    expect(draw(two)).not.toContain('class="empty"');
+    expect(draw(two, { filter: { workspaceId: 2, query: "" } })).not.toContain('class="empty"');
+    expect(draw(two, { filter: { workspaceId: 1, query: "" } })).toContain('<p class="empty-title">shop 작업 폴더에서 시작한 세션이 없습니다</p>');
+  });
+
   it("R186: the list that could not be read at all says so, with 「세션 다시 읽기」", () => {
     const html = draw({ kind: "failed" });
     expect(html).toContain('<p role="alert" class="problem">세션을 불러오지 못했습니다.</p><button type="button">세션 다시 읽기</button>');
