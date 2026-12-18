@@ -56,7 +56,7 @@ App (src/web/App.tsx)              화면마다 ErrorBoundary(key = routeKey(rou
 ### AppHeader
 - **props:** `route: Route`.
 - `header` 안에 막대(`div.app-bar`: 앱 이름 링크, `nav aria-label="화면"`, 실시간 상태 점과 글 `p.live`)를 두고, `stopped`와 `offline`일 때만 막대 아래에 띠(`div.live-band`: 글과 「다시 연결」 버튼)를 둔다. 상태 글은 라이브 영역이 아니다(바뀔 때마다 읽으면 시끄럽다). 상태별 글은 business-logic-model §3.1의 표를 따른다.
-- 머리는 `overflow-wrap: normal`이고 이름, 탭, 상태 글은 `white-space: nowrap`이다. 30rem 이하에서는 열림과 다시 연결하는 중의 글을 화면 밖으로 옮기고 탭의 좌우 여백을 8px로 줄인다(R183, R229). 띠의 명령 「(/code-flow-viewer:open)을」은 `span.keep`(`inline-block`)으로 한 덩어리로 줄을 바꾼다.
+- 머리는 자기 높이를 `ResizeObserver`로 재어 루트의 `--header-block-size`에 쓰고(떠날 때 지움), 페이지의 `scroll-padding-block-start`가 그 값에 `--s2`를 더해 쓴다(R228, WCAG 2.4.11). 머리는 `overflow-wrap: normal`이고 이름, 탭, 상태 글은 `white-space: nowrap`이다. 30rem 이하에서는 열림과 다시 연결하는 중의 글을 화면 밖으로 옮기고 탭의 좌우 여백을 8px로 줄인다(R183, R229). 띠의 명령 「(/code-flow-viewer:open)을」은 `span.keep`(`inline-block`)으로 한 덩어리로 줄을 바꾼다.
 
 ### MetaRow
 - **props:** `items: ReactNode[]`, `className`. `p` 안에 항목마다 `span`을 두고 항목 사이에 `span.visually-hidden`(「, 」)을 둔다. 보이는 구분 글자는 없고 `gap`(16px)으로 나눈다. 항목은 줄 끝에서 통째로 다음 줄로 가고, 한 줄보다 길 때만 안에서 줄을 바꾼다. 세션 칸의 메타, 작업 폴더의 메타, 분석 중 띠의 라이브 영역, 점검 결과가 쓴다(R190).
@@ -87,8 +87,8 @@ App (src/web/App.tsx)              화면마다 ErrorBoundary(key = routeKey(rou
 - **props:** `runId: string`.
 - **로컬 상태:** 실행 상세, 세션 제목, 흐름 목록, 취소 확인과 시작 확인의 열림, 지난 시간을 다시 그릴 시계 값.
 - 상태 글은 `p.run-status[role=status]`(앞에 `Mark`)이고 처음부터 그린다. 상태가 바뀔 때만 글을 바꾸기 위해 마지막으로 쓴 상태를 `ref`에 둔다.
-- 본문(상태 글, 실패 글, 경고 띠, 단계 목록이나 흐름 목록, 분석기가 남긴 내용)과 `aside.run-aside`(이름 「분석 정보」, `RunFacts`)의 두 열이다. 완료된 실행은 단계 목록 없이 흐름 목록(`ul.result-flows`)만 두고, 그 밖의 상태는 단계 목록을 둔다. 56rem 이하에서는 옆 칸이 본문 아래로 간다(R229).
-- 모든 읽기는 화면의 `ReloadQueue<ProgressScope>` 하나를 지난다(R185). 실행 상세(완료면 그 흐름도)는 늘 읽고, `context: true`면 작업 폴더의 분석 목록(세션 제목, 「다시 분석」의 막힘)과 상태도 읽는다. 자기 실행의 `analysis` 알림은 `{context: false}`, `status` 알림은 `{context: true}`다(`reloadPlanOf`).
+- 본문(상태 글, 실패 글, 경고 띠, 단계 목록이나 흐름 목록, 분석기가 남긴 내용)과 `aside.run-aside`(이름 「분석 정보」, `RunFacts`)의 두 열이다. 완료된 실행은 단계 목록 없이 흐름 목록(`ul.result-flows`)을 두고, 보일 흐름이 없으면(검증 전, 흐름 0개) 그 자리에 R192의 글(`p.steps-note`, `completedNoteOf`)과 옆 칸의 「다시 분석」(`againOfferedFor`)을 둔다. 그 밖의 상태는 단계 목록을 둔다. 56rem 이하에서는 옆 칸이 본문 아래로 간다(R229).
+- 모든 읽기는 화면의 `ReloadQueue<ProgressScope>` 하나를 지난다(R185). 실행 상세(완료면 그 흐름도)는 늘 읽고, `context: true`면 작업 폴더 목록, 그 작업 폴더의 세션과 분석 목록(작업 폴더 이름, 세션 제목, 「다시 분석」의 막힘)과 상태도 읽는다. 자기 실행의 `analysis` 알림은 `{context: false}`, `status` 알림은 `{context: true}`다(`reloadPlanOf`).
 
 ### ProgressSteps
 - **props:** `steps: StepView[]`, `stoppedWord: string`(`stoppedWordOf(run)`: 취소면 「취소됨」, 그 밖은 「멈춤」). `ol.steps`의 `li`마다 `Mark`(끝남 채운 원, 지금 반 채운 원, 멈춤 문제색 원, 기다림 빈 원), 이름(끝난·지금·기다리는 단계는 화면 밖 글 「 (끝남)」 「 (진행 중)」 「 (기다림)」, 멈춘 단계는 보이는 글 「 ({stoppedWord})」), 설명, `progress`. 표시는 세션 목록과 같은 세로선으로 잇는다.
@@ -146,9 +146,9 @@ App (src/web/App.tsx)              화면마다 ErrorBoundary(key = routeKey(rou
 | 「분석 취소」 | 진행 화면 안에 확인을 펼친다 |
 | 「다시 연결」 | 기다리지 않고 연결을 연다 |
 
-강제 색상(`forced-colors: active`)에서는 바탕색과 그림자가 사라지므로 띠, 머리 아래 띠, 실패 글, 경고 띠, 확인에 `1px solid CanvasText` 테두리를 두고, 상태 표시와 머리의 연결 점은 `CanvasText` 테두리와 채움으로 다시 그린다(R183, R233).
+강제 색상(`forced-colors: active`)에서는 바탕색과 그림자가 사라지므로 띠, 머리 아래 띠, 실패 글, 경고 띠, 확인에 `1px solid CanvasText` 테두리를 두고, 상태 표시와 머리의 연결 점은 `CanvasText` 테두리와 채움으로 다시 그린다. 머리의 지금 탭은 밑줄이 그림자라서 `CanvasText` 아래 테두리 2px로 다시 긋는다(R183, R233).
 
-등장 효과는 넣지 않는다. 버튼은 누를 때 0.96으로 줄고(150ms, `prefers-reduced-motion: no-preference`일 때만, `disabled`·`aria-disabled`는 제외), hover 색은 `@media (hover: hover)` 안에서만 바꾼다. 진행 막대는 4px 높이(바탕 `--line`)로 모양만 바꾸고 움직이는 효과를 더하지 않는다(R230).
+등장 효과는 넣지 않는다. 버튼과 버튼 모양의 링크(`a.button`)는 누를 때 0.96으로 줄고(150ms, `prefers-reduced-motion: no-preference`일 때만, `disabled`·`aria-disabled`는 제외), hover 색은 `@media (hover: hover)` 안에서만 바꾸며 `disabled`·`aria-disabled`에는 바꾸지 않는다. `aria-disabled` 버튼은 `disabled`처럼 흐리게(0.5) 그린다(R228). 펼친 기본 버튼(진행 화면의 「다시 분석」)은 hover와 같은 바탕으로 눌린 모양이다. 작업 폴더 이름이 들어가는 버튼은 `.long-label`로 글을 줄바꿈하고, 버튼이 있는 경고 띠는 `flex-wrap`으로 버튼을 다음 줄로 보낸다(R229). 실시간으로 바뀌는 호출 수(`.calls`, `.st-sub`, `.step-detail`)는 고정폭 숫자다. 진행 막대는 4px 높이(바탕 `--line`)로 모양만 바꾸고 움직이는 효과를 더하지 않는다(R230).
 
 펼침(`details`의 「이전 분석의 흐름」, 「분석기가 남긴 내용」)은 글 뒤에 아래를 향한 꺾쇠를 두고, 열리면 위를 향한다. 첫 지시 앞의 「>」와 같은 열에 같은 모양이 오지 않게 하려는 것이다. 회전은 `prefers-reduced-motion: no-preference`일 때만 150ms로 한다. 펼친 상태의 보조 버튼(`aria-expanded="true"`)은 `--control-hover` 바탕과 `--edge` 테두리로 눌린 모양이다. 흐름 목록과 결과 목록의 링크는 밑줄 없이 두고 hover에서만 밑줄을 긋는다(목록 안의 링크라 글과 섞이지 않는다).
 

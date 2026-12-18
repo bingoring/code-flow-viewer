@@ -249,7 +249,7 @@ export class ReloadQueue<Scope> {
 }
 export type SessionListScope = { all: true } | { all: false; analysesOf: ReadonlySet<number> };
 export type SettingsScope = { workspaces: boolean; reposOf: ReadonlySet<number>; server: boolean; model: boolean };
-/** The progress screen always reads the run (and the flows of a completed run); context adds its workspace's runs and the status. */
+/** The progress screen always reads the run (and the flows of a completed run); context adds the workspace list, its sessions and runs, and the status. */
 export type ProgressScope = { context: boolean };
 /**
  * R185: what a screen reads again for an event. Pure; tested as a table. The progress screen reads { context: false } for its
