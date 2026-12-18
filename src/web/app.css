@@ -158,6 +158,12 @@ h1:focus-visible {
 }
 
 /* ---- top bar ---- */
+/* WCAG 2.4.11: what gets the focus or is linked to scrolls below the sticky header: the bar (52px), the band (a small
+   button of 32px between two --s2 paddings), their two 1px borders, and --s2 of room. */
+html:has(.app-header) {
+  scroll-padding-block-start: calc(52px + var(--s2) + 32px + var(--s2) + 2px + var(--s2));
+}
+
 .app-header {
   position: sticky;
   top: 0;
