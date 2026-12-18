@@ -86,3 +86,24 @@ export function reloadPlanOf(screen: "sessions" | "analysis" | "settings", e: Se
       return null;
   }
 }
+
+/**
+ * R178: the event as its kind and data came in the stream, or null when the data is not of that kind's shape (the data
+ * comes as parsed JSON, unchecked). The ids are what a screen reads again by.
+ */
+export function serverEventOf(kind: ServerEvent["kind"], data: unknown): ServerEvent | null {
+  const d = (typeof data === "object" && data !== null ? data : null) as Record<string, unknown> | null;
+  if (d === null) return null;
+  const isId = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 1;
+  switch (kind) {
+    case "analysis":
+      return typeof d.runId === "string" && isId(d.workspaceId) && typeof d.sessionId === "string"
+        ? { kind, data: { runId: d.runId, workspaceId: d.workspaceId, sessionId: d.sessionId } }
+        : null;
+    case "workspace":
+      return isId(d.workspaceId) ? { kind, data: { workspaceId: d.workspaceId } } : null;
+    case "status":
+    case "settings":
+      return { kind, data: {} };
+  }
+}

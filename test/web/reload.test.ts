@@ -6,6 +6,7 @@ import {
   mergeSettingsScopes,
   ReloadQueue,
   reloadPlanOf,
+  serverEventOf,
   type SessionListScope,
   type SettingsScope,
 } from "../../src/web/reload";
@@ -180,5 +181,21 @@ describe("R185: what each screen reads again for an event", () => {
 
   it("R185: the progress screen without its run reads nothing", () => {
     expect(reloadPlanOf("analysis", analysisOf(RUN, 4), {})).toBeNull();
+  });
+});
+
+describe("R178, R185: the data of an event, checked before a screen reads by it", () => {
+  it("R178: an analysis or workspace event of the right shape keeps its ids; anything else is no event", () => {
+    const data = { runId: RUN, workspaceId: 2, sessionId: "5a1b2c3d-0000-4000-8000-000000000001" };
+    expect(serverEventOf("analysis", data)).toEqual({ kind: "analysis", data });
+    expect(serverEventOf("analysis", { ...data, extra: "x" })).toEqual({ kind: "analysis", data });
+    expect(serverEventOf("analysis", { ...data, workspaceId: "2" })).toBeNull();
+    expect(serverEventOf("analysis", { runId: RUN })).toBeNull();
+    expect(serverEventOf("workspace", { workspaceId: 3 })).toEqual(workspaceOf(3));
+    expect(serverEventOf("workspace", { workspaceId: 0 })).toBeNull();
+    expect(serverEventOf("workspace", null)).toBeNull();
+    expect(serverEventOf("status", {})).toEqual(STATUS);
+    expect(serverEventOf("settings", {})).toEqual(SETTINGS);
+    expect(serverEventOf("status", "x")).toBeNull();
   });
 });

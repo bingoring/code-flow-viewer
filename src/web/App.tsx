@@ -4,6 +4,7 @@ import { ErrorBoundary } from "./ErrorBoundary";
 import { FlowScreen } from "./flow/FlowScreen";
 import { HomePage } from "./HomePage";
 import { documentTitleOf, parseRoute, routeKey, type Route } from "./route";
+import { SessionListScreen } from "./sessions/SessionListScreen";
 
 /** R129, R173: the hash picks the screen. */
 export function App() {
@@ -29,8 +30,9 @@ export function App() {
     <>
       {withHeader && <AppHeader route={route} />}
       <ErrorBoundary key={key} home={route.page === "sessions"}>
-        {/* Until their screens come (2-6 tasks 9 and 11), the session list and the settings show the 2-1 page. */}
-        {(route.page === "sessions" || route.page === "settings") && <HomePage />}
+        {route.page === "sessions" && <SessionListScreen />}
+        {/* Until its screen comes (2-6 task 11), the settings show the 2-1 page. */}
+        {route.page === "settings" && <HomePage />}
         {route.page === "analysis" && <AnalysisPlaceholder />}
         {route.page === "flow" && <FlowScreen flowId={route.flowId} />}
         {route.page === "unknown" && <UnknownPage />}
