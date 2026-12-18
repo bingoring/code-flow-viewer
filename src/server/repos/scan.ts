@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import { basename, join } from "node:path";
 import type { ScanResult } from "../../shared/api";
-import { runGit } from "../git/git";
+import { GIT_TIMEOUT_MS, runGit } from "../git/git";
 import { isInsideOrEqual, realPathOrSelf } from "../paths";
 import { repoKeyAt } from "./repoKey";
 
@@ -16,7 +16,6 @@ export interface ScanOutcome {
 
 /** R226: the time one scan may take. */
 export const SCAN_BUDGET_MS = 60_000;
-const GIT_TIMEOUT_MS = 10_000;
 
 function abortError(): Error {
   const e = new Error("The scan was aborted");

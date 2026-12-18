@@ -2,6 +2,9 @@ import { execFile } from "node:child_process";
 import { allowlistedEnv } from "../env";
 import { MAX_CONTENT_BYTES } from "../limits";
 
+/** Default time limit of one git call. */
+export const GIT_TIMEOUT_MS = 10_000;
+
 type GitFailure = { ok: false; reason: "exit" | "timeout" | "output_limit" | "spawn" | "aborted"; code: number | null };
 export type GitResult = { ok: true; stdout: string } | GitFailure;
 
@@ -18,7 +21,7 @@ function execGit(
       args,
       {
         env: { ...allowlistedEnv(opts.env), ...extraEnv, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
-        timeout: opts.timeoutMs ?? 10000,
+        timeout: opts.timeoutMs ?? GIT_TIMEOUT_MS,
         maxBuffer: opts.maxBuffer ?? 1024 * 1024,
         killSignal: "SIGKILL",
         encoding: "buffer",
