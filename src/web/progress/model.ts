@@ -293,6 +293,8 @@ export interface FocusView {
   cancel: CancelState;
   /** The flows of a completed run could not be read: 「분석 정보 다시 읽기」 is in their place. */
   flowsFailed: boolean;
+  /** 「다시 분석」 (and the start confirm it opens) is there: a failed run whose session is known. */
+  again: boolean;
 }
 
 export type FocusTarget = "heading" | "status" | "cancel_title" | "cancel_trigger";
