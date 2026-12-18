@@ -977,6 +977,16 @@ h1 {
   .app-nav a[aria-current="page"] {
     border-block-end: 2px solid CanvasText;
   }
+
+  /* R228: forced colors replace the faded fill and words of a button that cannot be pressed, so it would look like one
+     that can: GrayText marks it. As heavy as each rule of app.css that fades the words, and later, so GrayText wins. The
+     focus outline keeps its system color, and a busy button (data-busy) keeps its look. */
+  :is(button:where(:not(.flow-screen *)), .button)[aria-disabled="true"]:not([data-busy="true"]),
+  :is(button, .button).secondary[aria-disabled="true"]:not([data-busy="true"]),
+  button.secondary.danger-trigger[aria-disabled="true"]:not([data-busy="true"]) {
+    border-color: GrayText;
+    color: GrayText;
+  }
 }
 
 /* ======== wide: the start confirm opens under the button that opened it ======== */
