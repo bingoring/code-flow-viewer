@@ -1,11 +1,12 @@
 // R214: registering a workspace. The path is checked when sent (never by turning the button off), an error is said under
 // the input that names it and the input takes the focus; a registration done is said by the screen, after the form.
-import { useEffect, useRef, useState, type Ref } from "react";
+import { useRef, useState, type Ref } from "react";
 import type { RegisterWorkspaceResponse, WorkspaceListItem } from "../../shared/api";
 import { requestJson } from "../api";
 import { Icon } from "../flow/icons";
 import { isComposingKey } from "../keys";
 import { REGISTER_BUTTON, registeredText, registerErrorText, ROOT_HINT, ROOT_LABEL, rootInputError, SCANNING_TEXT, scanMemo } from "./model";
+import { useMounted } from "./useMounted";
 
 export interface Registered {
   id: number;
@@ -27,16 +28,9 @@ export function RegisterForm({ workspaces, formRef, on }: RegisterFormProps) {
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
-  const mounted = useRef(false);
+  const mounted = useMounted();
   const known = useRef(workspaces);
   known.current = workspaces;
-
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   const fail = (text: string) => {
     setError(text);
@@ -88,19 +82,21 @@ export function RegisterFormView({ value, sending, error, formRef, inputRef, onC
         onSubmit();
       }}
     >
-      <label htmlFor="root">{ROOT_LABEL}</label>
-      <p className="hint" id="root-hint">
+      {/* Not id="root": index.html mounts the app on <div id="root">. */}
+      <label htmlFor="ws-root">{ROOT_LABEL}</label>
+      <p className="hint" id="ws-root-hint">
         {ROOT_HINT}
       </p>
       <div className="register-row">
         <div className="register-field">
           <input
-            id="root"
+            id="ws-root"
             ref={inputRef}
             type="text"
+            name="root"
             value={value}
             aria-invalid={error !== null ? "true" : undefined}
-            aria-describedby={error !== null ? "root-hint root-err" : "root-hint"}
+            aria-describedby={error !== null ? "ws-root-hint ws-root-err" : "ws-root-hint"}
             autoComplete="off"
             spellCheck={false}
             onChange={(e) => onChange(e.target.value)}
@@ -110,7 +106,7 @@ export function RegisterFormView({ value, sending, error, formRef, inputRef, onC
             }}
           />
           {error !== null && (
-            <p className="field-error" id="root-err">
+            <p className="field-error" id="ws-root-err">
               <Icon name="error" />
               {error}
             </p>

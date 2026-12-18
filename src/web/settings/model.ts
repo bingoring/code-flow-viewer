@@ -123,6 +123,15 @@ export function copyChoicesOf(repo: Repo, workspace: Named): { value: string; la
 /** R215: the chosen value: automatic, or the copy the owner chose. */
 export const copyValueOf = (repo: Repo): string => (repo.defaultCopyBy === "auto" ? AUTO_COPY : repo.defaultCopyPath);
 
+/**
+ * R185, R216: after a read of a workspace's repos, the saved changes are theirs to show; one still on its way stays, and
+ * a read that failed leaves every change shown (the save stands).
+ */
+export function pendingAfterReposRead<P extends { done: boolean }>(pending: ReadonlyMap<string, P>, read: { failed: boolean } | undefined): ReadonlyMap<string, P> {
+  if (read === undefined || read.failed || ![...pending.values()].some((p) => p.done)) return pending;
+  return new Map([...pending].filter(([, p]) => !p.done));
+}
+
 /** R216: the card's status after a change. */
 export function copyChangedText(repo: Repo, value: string, workspace: Named): string {
   return value === AUTO_COPY ? `${repo.displayName}의 기본 사본을 자동으로 고르게 했습니다.` : `${repo.displayName}의 기본 사본을 바꿨습니다: ${copyNameOf(value, workspace)}`;

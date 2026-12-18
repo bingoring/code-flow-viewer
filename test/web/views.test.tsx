@@ -161,6 +161,9 @@ describe("R173, R174: the app puts a screen at each address", () => {
     const html = at("#/settings");
     expect(html).toContain('<main class="screen screen-mid"><h1 tabindex="-1">설정</h1>');
     expect(html).not.toContain('class="page"');
+    // index.html mounts the app on <div id="root">: no element of the screen may take that id (a label would name the div).
+    expect(html).not.toMatch(/\sid="root"/);
+    expect(html).toMatch(/<input id="ws-root"[^>]*name="root"/);
   });
 
   it("R173: the progress screen has its place, with the link to the session list and its title", () => {

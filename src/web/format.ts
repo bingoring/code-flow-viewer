@@ -1,13 +1,10 @@
 import type { ProbeResult } from "../shared/api";
-import { FAILURE_TEXT } from "../shared/labels";
 
 /**
- * R220: what a probe says: its head sentence and the items of the meta row under it (R190). A probe that passed has the
- * version (left out when unknown), when it ran and how long it took; one that failed has the short text of its failure
- * (R204), which the screen draws with what to do.
+ * R220: what a probe that passed says: its sentence and the items of the meta row under it (R190): the version (left out
+ * when unknown), when it ran and how long it took. A probe that failed is said by FailureReason, in one place.
  */
-export function describeProbe(r: ProbeResult, timeZone?: string): { text: string; meta: string[] } {
-  if (r.outcome !== "ok") return { text: FAILURE_TEXT[r.outcome].short, meta: [] };
+export function describeProbe(r: ProbeResult & { outcome: "ok" }, timeZone?: string): { text: string; meta: string[] } {
   const meta = [r.claudeVersion !== null ? `Claude Code ${r.claudeVersion}` : null, `${formatDateTime(r.finishedAt, timeZone)}에 점검`, `${(Math.round(Math.max(0, r.durationMs) / 100) / 10).toFixed(1)}초 걸림`];
   return { text: "점검을 통과했습니다.", meta: meta.filter((m): m is string => m !== null) };
 }

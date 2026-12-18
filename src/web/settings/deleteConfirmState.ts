@@ -37,8 +37,12 @@ export type DeleteAnswer =
   | { kind: "deleted" }
   /** 409 analyses_changed: the counts now. */
   | { kind: "changed"; analyses: number; flows: number }
-  /** `running`: a run of this workspace is in progress (the status is read again); `gone`: the workspace is gone (404). */
-  | { kind: "failed"; text: string; running: boolean; gone: boolean }
+  /**
+   * 409 analysis_running: a run of this workspace is in progress. The status is read again and the confirm drawn blocked
+   * by it (DELETE_BLOCKED_TEXT); no sentence is kept, so none stays once the run ends.
+   */
+  | { kind: "running" }
+  | { kind: "failed"; text: string }
   | { kind: "no_session" };
 
 const isCount = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
@@ -48,18 +52,18 @@ export function deleteAnswerOf(res: HttpResult<DeleteWorkspaceResponse>): Delete
   if (res.ok) return { kind: "deleted" };
   if (res.status === 401) return { kind: "no_session" };
   const body = res.body;
-  const failed = (text: string, how: { running?: boolean; gone?: boolean } = {}): DeleteAnswer => ({ kind: "failed", text, running: how.running ?? false, gone: how.gone ?? false });
+  const failed = (text: string): DeleteAnswer => ({ kind: "failed", text });
   switch (body?.error) {
     case "analyses_changed":
       return isCount(body.analyses) && isCount(body.flows) ? { kind: "changed", analyses: body.analyses, flows: body.flows } : failed(DELETE_FAILED_TEXT);
     case "analysis_running":
-      return failed(DELETE_BLOCKED_TEXT, { running: true });
+      return { kind: "running" };
     case "scan_running":
       return failed("레포를 찾는 중이라 지우지 못했습니다.");
     case "server_stopping":
       return failed("서버가 멈추는 중이라 지우지 못했습니다.");
   }
-  return failed(DELETE_FAILED_TEXT, { gone: res.status === 404 });
+  return failed(DELETE_FAILED_TEXT);
 }
 
 /** The counts of a 409 analyses_changed, and the list's counts when it came (`seen`). */
@@ -111,8 +115,9 @@ export function deleteConfirmReducer(state: DeleteState, action: DeleteAction): 
           return { ...open, changed: { analyses: answer.analyses, flows: answer.flows, seen: action.seen }, failure: null };
         case "failed":
           return { ...open, changed: state.changed, failure: answer.text };
+        case "running":
         case "no_session":
-          // The whole screen says how to open it again (R176).
+          // The blocked shape says the one; the whole screen says how to open it again for the other (R176).
           return { ...open, changed: state.changed, failure: null };
       }
     }

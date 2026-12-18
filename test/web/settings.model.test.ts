@@ -8,6 +8,7 @@ import {
   copyChoicesOf,
   copyErrorText,
   copyValueOf,
+  pendingAfterReposRead,
   foundText,
   registeredText,
   registerErrorText,
@@ -40,6 +41,7 @@ import {
   modelInputError,
   modelSavedText,
   modelSaveErrorText,
+  modelLocalAfterRead,
   modelViewOf,
   presetOf,
   probeAnswerOf,
@@ -48,7 +50,7 @@ import {
   serverRowsOf,
   shownProbe,
 } from "../../src/web/settings/analyzer";
-import { anchorsAround, fallbackOf, type FocusNode } from "../../src/web/settings/focus";
+import { anchorsAround, fallbackOf, keptAfterBlur, registerFocusStep, type FocusNode } from "../../src/web/settings/focus";
 import { NOTES, SHOP } from "./sessionFixtures";
 import { API, DOCS, PASSED, scan, STATUS, WEB } from "./settingsFixtures";
 
@@ -174,6 +176,18 @@ describe("R215: a workspace card", () => {
     expect(copyChangedText(WEB, "", SHOP)).toBe("web의 기본 사본을 자동으로 고르게 했습니다.");
   });
 
+  it("R185, R216: a saved change is shown until the repos are read again, not until a read of them fails", () => {
+    const pending = new Map([
+      [WEB.key, { value: "/home/dev/projects/shop-web-fix", done: true }],
+      [API.key, { value: "", done: false }],
+    ]);
+    expect(pendingAfterReposRead(pending, { failed: true })).toBe(pending);
+    expect(pendingAfterReposRead(pending, undefined)).toBe(pending);
+    expect([...pendingAfterReposRead(pending, { failed: false })]).toEqual([[API.key, { value: "", done: false }]]);
+    const sending = new Map([[API.key, { value: "", done: false }]]);
+    expect(pendingAfterReposRead(sending, { failed: false })).toBe(sending);
+  });
+
   it("R216: a refused change says why", () => {
     expect(copyErrorText(refused(409, { error: "analysis_running" }))).toBe("이 작업 폴더의 세션을 분석하는 중이라 바꾸지 못했습니다.");
     expect(copyErrorText(refused(409, { error: "scan_running" }))).toBe("레포를 찾는 중이라 바꾸지 못했습니다.");
@@ -209,11 +223,12 @@ describe("R218: deleting a workspace", () => {
   it("R218: every answer of the server has its meaning", () => {
     expect(deleteAnswerOf({ ok: true, status: 200, value: { deleted: { analyses: 4, flows: 9 } } })).toEqual({ kind: "deleted" });
     expect(deleteAnswerOf(refused(409, { error: "analyses_changed", analyses: 5, flows: 11 }))).toEqual({ kind: "changed", analyses: 5, flows: 11 });
-    expect(deleteAnswerOf(refused(409, { error: "analysis_running", activeRunId: "r" }))).toEqual({ kind: "failed", text: DELETE_BLOCKED_TEXT, running: true, gone: false });
-    expect(deleteAnswerOf(refused(409, { error: "scan_running" }))).toEqual({ kind: "failed", text: "레포를 찾는 중이라 지우지 못했습니다.", running: false, gone: false });
-    expect(deleteAnswerOf(refused(503, { error: "server_stopping" }))).toEqual({ kind: "failed", text: "서버가 멈추는 중이라 지우지 못했습니다.", running: false, gone: false });
-    expect(deleteAnswerOf(refused(404, { error: "workspace_not_found" }))).toEqual({ kind: "failed", text: "작업 폴더를 지우지 못했습니다. 잠시 뒤 다시 시도하세요.", running: false, gone: true });
-    expect(deleteAnswerOf(refused(500, { error: "workspaces_file_write_failed" }))).toEqual({ kind: "failed", text: "작업 폴더를 지우지 못했습니다. 잠시 뒤 다시 시도하세요.", running: false, gone: false });
+    // The blocked shape says it once the status names the run (R218): the answer carries no words of its own.
+    expect(deleteAnswerOf(refused(409, { error: "analysis_running", activeRunId: "r" }))).toEqual({ kind: "running" });
+    expect(deleteAnswerOf(refused(409, { error: "scan_running" }))).toEqual({ kind: "failed", text: "레포를 찾는 중이라 지우지 못했습니다." });
+    expect(deleteAnswerOf(refused(503, { error: "server_stopping" }))).toEqual({ kind: "failed", text: "서버가 멈추는 중이라 지우지 못했습니다." });
+    expect(deleteAnswerOf(refused(404, { error: "workspace_not_found" }))).toEqual({ kind: "failed", text: "작업 폴더를 지우지 못했습니다. 잠시 뒤 다시 시도하세요." });
+    expect(deleteAnswerOf(refused(500, { error: "workspaces_file_write_failed" }))).toEqual({ kind: "failed", text: "작업 폴더를 지우지 못했습니다. 잠시 뒤 다시 시도하세요." });
     expect(deleteAnswerOf(refused(401))).toEqual({ kind: "no_session" });
     // A 409 without its counts cannot be drawn anew; it is a failure to press again.
     expect(deleteAnswerOf(refused(409, { error: "analyses_changed" })).kind).toBe("failed");
@@ -252,9 +267,16 @@ describe("R218: deleting a workspace", () => {
   it("R218: a failure stays open with its words; a deletion is done", () => {
     const sending = deleteConfirmReducer(OPEN, { type: "send" });
     const seen = { analyses: 0, flows: 0 };
-    expect(deleteConfirmReducer(sending, { type: "answer", answer: { kind: "failed", text: "x", running: false, gone: false }, seen })).toMatchObject({ kind: "open", failure: "x" });
+    expect(deleteConfirmReducer(sending, { type: "answer", answer: { kind: "failed", text: "x" }, seen })).toMatchObject({ kind: "open", failure: "x" });
     expect(deleteConfirmReducer(sending, { type: "answer", answer: { kind: "deleted" }, seen })).toEqual({ kind: "deleted" });
     expect(deleteConfirmReducer({ kind: "deleted" }, { type: "close" })).toEqual({ kind: "deleted" });
+  });
+
+  it("R218: a run in progress leaves no sentence behind: once the run ends, the body comes back without 「지금은 지울 수 없습니다」", () => {
+    const seen = { analyses: 4, flows: 9 };
+    const failed = deleteConfirmReducer(deleteConfirmReducer(OPEN, { type: "send" }), { type: "answer", answer: { kind: "failed", text: "x" }, seen });
+    const running = deleteConfirmReducer(deleteConfirmReducer(failed, { type: "send" }), { type: "answer", answer: { kind: "running" }, seen });
+    expect(running).toMatchObject({ kind: "open", failure: null });
   });
 
   it("R228: Escape closes the confirm, but not a key of a composition", () => {
@@ -300,6 +322,22 @@ describe("R219: the analysis model", () => {
     expect(modelViewOf("opus", { draft: null, pending: { model: "claude-x" } })).toEqual({ select: CUSTOM_MODEL, custom: "claude-x" });
   });
 
+  it("R219, R228: a preset's name typed into 「직접 입력」 keeps its input (and the focus at its button) while it is saved", () => {
+    expect(modelViewOf("sonnet", { draft: "opus", pending: { model: "opus", typed: true } })).toEqual({ select: CUSTOM_MODEL, custom: "opus" });
+    // Saved and read again: the stored preset is shown as itself.
+    expect(modelViewOf("opus", { draft: null, pending: null })).toEqual({ select: "opus", custom: null });
+    // Chosen from the select, a preset is shown at once.
+    expect(modelViewOf("sonnet", { draft: null, pending: { model: "opus" } })).toEqual({ select: "opus", custom: null });
+  });
+
+  it("R185, R219: what was saved is shown until the setting is read again, not until a read of it fails", () => {
+    const saved = { draft: null, pending: { model: "opus" }, sending: false };
+    expect(modelLocalAfterRead(saved, { failed: true })).toBe(saved);
+    expect(modelLocalAfterRead(saved, { failed: false })).toEqual({ draft: null, pending: null, sending: false });
+    const sending = { ...saved, sending: true };
+    expect(modelLocalAfterRead(sending, { failed: false })).toBe(sending);
+  });
+
   it("R219: what a save says, and what a typed name must be", () => {
     expect(modelSavedText("sonnet")).toBe("분석 모델을 바꿨습니다: sonnet. 다음 분석부터 씁니다.");
     expect(modelSavedText(null)).toBe("분석 모델을 계정 기본 모델로 바꿨습니다.");
@@ -333,11 +371,11 @@ describe("R220: the analyzer probe", () => {
     expect(probeViewOf({ requesting: false, running: true, received: null, last: PASSED, note: null }).busy).toBe(true);
   });
 
-  it("R220: every answer of a probe request but a 401 has the status read again (whether a probe runs, its last result)", () => {
-    expect(probeAnswerOf({ ok: true, status: 200, value: PASSED })).toEqual({ kind: "result", result: PASSED, rereadStatus: true });
-    expect(probeAnswerOf(refused(409, { error: "probe_running" }))).toEqual({ kind: "note", text: "이미 점검하고 있습니다.", rereadStatus: true });
-    expect(probeAnswerOf(refused(500))).toEqual({ kind: "note", text: "분석기 점검을 요청하지 못했습니다. 잠시 뒤 다시 누르세요.", rereadStatus: true });
-    expect(probeAnswerOf(refused(null))).toEqual({ kind: "note", text: "분석기 점검을 요청하지 못했습니다. 잠시 뒤 다시 누르세요.", rereadStatus: true });
+  it("R220: a probe request is answered by a result, a note in the region, or the lost session (after the first two the status is read again)", () => {
+    expect(probeAnswerOf({ ok: true, status: 200, value: PASSED })).toEqual({ kind: "result", result: PASSED });
+    expect(probeAnswerOf(refused(409, { error: "probe_running" }))).toEqual({ kind: "note", text: "이미 점검하고 있습니다." });
+    expect(probeAnswerOf(refused(500))).toEqual({ kind: "note", text: "분석기 점검을 요청하지 못했습니다. 잠시 뒤 다시 누르세요." });
+    expect(probeAnswerOf(refused(null))).toEqual({ kind: "note", text: "분석기 점검을 요청하지 못했습니다. 잠시 뒤 다시 누르세요." });
     expect(probeAnswerOf(refused(401))).toEqual({ kind: "no_session" });
   });
 
@@ -389,6 +427,29 @@ function fakeTree() {
   };
   return { node, nodes };
 }
+
+describe("R214: the heading of a workspace just registered takes the focus once", () => {
+  it("R214: when its card is drawn; dropped when a read that started after the registration came without it; else it waits", () => {
+    const pending = { id: 3, after: 5 };
+    expect(registerFocusStep(pending, { drawn: true, applied: 5 })).toBe("focus");
+    expect(registerFocusStep(pending, { drawn: false, applied: 5 })).toBe("wait");
+    expect(registerFocusStep(pending, { drawn: false, applied: 6 })).toBe("drop");
+    expect(registerFocusStep(null, { drawn: true, applied: 9 })).toBe("wait");
+  });
+});
+
+describe("R228: a control the user left for a blank place does not call the focus back when it goes later", () => {
+  it("R228: a blur while the control is still drawn forgets it; a control taken away while it had the focus is kept", () => {
+    const { node } = fakeTree();
+    const select = node("select", [".ws#3", ".set-sec#ws"]);
+    const last = { el: select, anchors: [] };
+    expect(keptAfterBlur(last, select)).toBeNull();
+    select.connected = false;
+    expect(keptAfterBlur(last, select)).toBe(last);
+    expect(keptAfterBlur(last, node("other", []))).toBe(last);
+    expect(keptAfterBlur(null, select)).toBeNull();
+  });
+});
 
 describe("R228: where the focus goes when its control is taken away", () => {
   // The settings drawn as nested containers: a section, a card in it, its confirm in the card.

@@ -37,6 +37,9 @@ export interface SettingsRead {
   model?: JsonOutcome<SettingsResponse>;
 }
 
+/** A scope that reads what `over` names, and nothing else. */
+export const scopeOf = (over: Partial<SettingsScope>): SettingsScope => ({ workspaces: false, reposOf: new Set(), server: false, model: false, ...over });
+
 /** R185: everything, with the repos of every workspace shown (those listed by the read are added when it comes). */
 export function fullScope(state: SettingsState): SettingsScope {
   return { workspaces: true, reposOf: new Set((state.workspaces.value ?? []).map((w) => w.id)), server: true, model: true };
@@ -110,15 +113,14 @@ export function retryPart(state: SettingsState, of: RetryOf): SettingsState {
 
 /** The scope a retry reads. */
 export function retryScope(of: RetryOf): SettingsScope {
-  const none: SettingsScope = { workspaces: false, reposOf: new Set(), server: false, model: false };
   switch (of.part) {
     case "workspaces":
-      return { ...none, workspaces: true };
+      return scopeOf({ workspaces: true });
     case "status":
-      return { ...none, server: true };
+      return scopeOf({ server: true });
     case "model":
-      return { ...none, model: true };
+      return scopeOf({ model: true });
     case "repos":
-      return { ...none, reposOf: new Set([of.id]) };
+      return scopeOf({ reposOf: new Set([of.id]) });
   }
 }

@@ -33,21 +33,48 @@ export function fallbackOf<T extends Pick<FocusNode, "isConnected">>(anchors: re
   return anchors.find((a) => a.isConnected) ?? h1;
 }
 
+/**
+ * R228: after a blur. A control the user left while it is still drawn (a click on a blank place) is forgotten, so that
+ * its going later calls no focus back; one that was taken away while it had the focus is kept for the check.
+ */
+export function keptAfterBlur<L extends { el: Pick<FocusNode, "isConnected"> }>(last: L | null, blurred: Pick<FocusNode, "isConnected">): L | null {
+  return last !== null && last.el === blurred && blurred.isConnected ? null : last;
+}
+
+/**
+ * R214: the heading of a workspace just registered takes the focus when its card is drawn. `after`: the reads started
+ * before the registration; a read started after it (`applied` greater) that came without the card drops the wish, so
+ * that a later read does not take the focus from wherever the user went.
+ */
+export function registerFocusStep(pending: { id: number; after: number } | null, now: { drawn: boolean; applied: number }): "focus" | "drop" | "wait" {
+  if (pending === null) return "wait";
+  if (now.drawn) return "focus";
+  return now.applied > pending.after ? "drop" : "wait";
+}
+
 interface Keeper {
   onFocus(e: FocusEvent<HTMLElement>): void;
+  onBlur(e: FocusEvent<HTMLElement>): void;
   /** After a change: gives the focus to the nearest heading when the control that had it went. */
   check(): void;
 }
 
 const KeeperContext = createContext<Keeper | null>(null);
 
-/** The screen's keeper: put `onFocus` on its main and give `keeper` to its parts (FocusKeeper). */
+/** The screen's keeper: put `onFocus` and `onBlur` on its main and give `keeper` to its parts (FocusKeeper). */
 export function useFocusKeeper(h1: RefObject<HTMLElement | null>): Keeper {
   const last = useRef<{ el: HTMLElement; anchors: FocusNode[] } | null>(null);
   const onFocus = useCallback((e: FocusEvent<HTMLElement>) => {
     const el = e.target;
     // The headings found are HTML elements (h2, h3, h4), which can take the focus.
     last.current = { el, anchors: anchorsAround(el as unknown as FocusNode) };
+  }, []);
+  const onBlur = useCallback((e: FocusEvent<HTMLElement>) => {
+    const el = e.target;
+    // Once the blur settles: some browsers blur a control as it is taken away, which is connected until then.
+    queueMicrotask(() => {
+      last.current = keptAfterBlur(last.current, el);
+    });
   }, []);
   const check = useCallback(() => {
     const was = last.current;
@@ -56,7 +83,7 @@ export function useFocusKeeper(h1: RefObject<HTMLElement | null>): Keeper {
     fallbackOf(was.anchors, h1.current)?.focus();
   }, [h1]);
   // One object for the life of the screen, so that its parts do not draw again because of it.
-  const keeper = useRef<Keeper>({ onFocus, check });
+  const keeper = useRef<Keeper>({ onFocus, onBlur, check });
   return keeper.current;
 }
 
