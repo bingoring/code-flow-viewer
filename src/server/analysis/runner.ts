@@ -328,14 +328,19 @@ export class AnalysisRunner {
     return { ok: true, run: getAnalysisRun(this.deps.db, runId)! };
   }
 
-  /** R103: server stop. Refuses later starts, cancels the run and waits for its cleanup (call before db.close()). */
+  /**
+   * R103: server stop. Refuses later starts and estimates, cancels the run and waits for its cleanup and for the
+   * estimates in progress, which still read the database (call before db.close()).
+   */
   async shutdown(): Promise<void> {
     this.stopped = true;
     await this.startWork?.catch(() => undefined);
     const active = this.active;
-    if (active === null) return;
-    active.controller.abort();
-    await active.promise;
+    if (active !== null) {
+      active.controller.abort();
+      await active.promise;
+    }
+    await this.estimateTail; // R199: never rejects; estimates queued after the stop answer server_stopping at once
   }
 
   /** R181: fire-and-forget; a failing listener never breaks the run. */
