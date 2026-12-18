@@ -1,6 +1,6 @@
 // R174, R183: the header of the session list, the progress screen and the settings: the name, the two screens and the
 // state of the live connection. The words of the state are no live region: read at every change they would be noise.
-import type { ReactNode } from "react";
+import { useCallback, type ReactNode } from "react";
 import { NO_SESSION_TEXT } from "./format";
 import type { Route } from "./route";
 import { useLiveState, useRetryNow, type LiveState } from "./serverEvents";
@@ -51,10 +51,41 @@ function keepCommand(text: string): ReactNode {
   );
 }
 
+/** Something on the page that can take the focus. */
+export interface Focusable {
+  focus(): void;
+}
+export interface FocusRoot {
+  querySelector(selector: string): Focusable | null;
+}
+
+/**
+ * R184: pressing 「다시 연결」 makes the state `connecting`, and the band goes with its button. Before that the focus moves
+ * to what stays: the h1 of the screen (tabIndex=-1, R173), else the screen's tab in the nav, else the name of the app.
+ */
+export const RETRY_FOCUS_ORDER = ['main h1[tabindex="-1"]', '.app-nav a[aria-current="page"]', ".app-name"] as const;
+
+export function retryFocusTarget(root: FocusRoot): Focusable | null {
+  for (const selector of RETRY_FOCUS_ORDER) {
+    const found = root.querySelector(selector);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Keeps keyboard focus on an element that stays, then asks the connection to open again. */
+export function retryKeepingFocus(root: FocusRoot, retry: () => void): void {
+  retryFocusTarget(root)?.focus();
+  retry();
+}
+
+const DOCUMENT_ROOT: FocusRoot = { querySelector: (selector) => document.querySelector<HTMLElement>(selector) };
+
 export function AppHeader({ route }: { route: Route }) {
   const live = useLiveState();
   const retry = useRetryNow();
-  return <AppHeaderView route={route} live={live} onRetry={retry} />;
+  const onRetry = useCallback(() => retryKeepingFocus(DOCUMENT_ROOT, retry), [retry]);
+  return <AppHeaderView route={route} live={live} onRetry={onRetry} />;
 }
 
 export function AppHeaderView({ route, live, onRetry }: { route: Route; live: LiveState; onRetry: () => void }) {
