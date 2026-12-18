@@ -100,7 +100,8 @@ export function DeleteConfirmView({ workspace, counts, state, blockedRunId, titl
           {state.kind === "open" && state.failure !== null && <p role="alert">{state.failure}</p>}
           <div className="actions">
             {/* R228: while it sends both keep their place and the focus; a press does nothing. */}
-            <button className="danger" type="button" aria-disabled={sending ? "true" : undefined} onClick={onSend}>
+            {/* R229: its words carry the workspace name, so they wrap. */}
+            <button className="danger long-label" type="button" aria-disabled={sending ? "true" : undefined} onClick={onSend}>
               {deleteButtonText(workspace.name)}
             </button>
             <button className="secondary" type="button" aria-disabled={sending ? "true" : undefined} onClick={() => onAction({ type: "close" })}>

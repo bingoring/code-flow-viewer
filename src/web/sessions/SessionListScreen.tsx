@@ -254,7 +254,7 @@ export function SessionListView(props: SessionListViewProps) {
         <div className="warn-band" key={w.id}>
           <Icon name="warning" />
           <p>{workspaceFailedText(w.name)}</p>
-          <button className="secondary small" type="button" onClick={on.reload}>
+          <button className="secondary small long-label" type="button" onClick={on.reload}>
             {workspaceRetryText(w.name)}
           </button>
         </div>
@@ -265,14 +265,14 @@ export function SessionListView(props: SessionListViewProps) {
       </p>
 
       {load.kind === "failed" && (
-        <>
+        <div className="run-problem">
           <p role="alert" className="problem">
             세션을 불러오지 못했습니다.
           </p>
           <button type="button" onClick={on.reload}>
             세션 다시 읽기
           </button>
-        </>
+        </div>
       )}
 
       {load.kind === "ok" && workspaces.length === 0 && (

@@ -76,8 +76,9 @@ describe("R215: a workspace card", () => {
     expect(html).toContain('<p class="path mono">/home/dev/projects/shop</p>');
     expect(textOf(html)).toContain("레포 2개 , 12월 18일 09:02에 찾음 , 분석 3개");
     noDot(html);
-    expect(html).toContain('<button class="secondary small" type="button">레포 다시 찾기</button>');
-    expect(html).toContain('<button class="secondary small danger-trigger" type="button" aria-expanded="false">작업 폴더 지우기</button>');
+    // R215: each card's two buttons are described by its name, so that the same two of every card tell their workspace.
+    expect(html).toContain('<button class="secondary small" type="button" aria-describedby="ws-1">레포 다시 찾기</button>');
+    expect(html).toContain('<button class="secondary small danger-trigger" type="button" aria-expanded="false" aria-describedby="ws-1">작업 폴더 지우기</button>');
   });
 
   it("R215: a workspace never scanned says so in its meta", () => {
@@ -123,7 +124,7 @@ describe("R215: a workspace card", () => {
     expect(textOf(card({ repos: { value: [], failed: false } }))).toContain("이 작업 폴더에서 찾은 레포가 없습니다.");
     const failed = card({ repos: { value: null, failed: true } });
     expect(failed).not.toContain("<table");
-    expect(failed).toMatch(/<div class="warn-band"><svg[^]*<\/svg><p role="alert">shop의 레포를 불러오지 못했습니다\.<\/p><button class="secondary small" type="button">shop 레포 다시 읽기<\/button><\/div>/);
+    expect(failed).toMatch(/<div class="warn-band"><svg[^]*<\/svg><p role="alert">shop의 레포를 불러오지 못했습니다\.<\/p><button class="secondary small long-label" type="button">shop 레포 다시 읽기<\/button><\/div>/);
     // What was read stays drawn under the band.
     const kept = card({ repos: { value: [WEB], failed: true } });
     expect(kept).toContain("shop의 레포를 불러오지 못했습니다.");
@@ -133,7 +134,7 @@ describe("R215: a workspace card", () => {
 
 describe("R217: scanning a workspace again", () => {
   it("R217: while it scans the button keeps its place with other words", () => {
-    expect(card({}, { scanning: true })).toContain('<button class="secondary small" type="button" aria-disabled="true">레포를 찾는 중입니다</button>');
+    expect(card({}, { scanning: true })).toContain('<button class="secondary small" type="button" aria-disabled="true" aria-describedby="ws-1">레포를 찾는 중입니다</button>');
   });
 
   it("R217: what it found, the folders it left out and a cut scan, in the card's status", () => {
@@ -160,7 +161,7 @@ describe("R218: deleting a workspace", () => {
 
   it("R218: the trigger says the confirm is open, and the confirm is drawn in the card", () => {
     const html = card({}, { confirm: OPEN });
-    expect(html).toContain('aria-expanded="true">작업 폴더 지우기</button>');
+    expect(html).toContain('aria-expanded="true" aria-describedby="ws-1">작업 폴더 지우기</button>');
     expect(html).toContain('<section class="confirm confirm-danger" aria-labelledby="del-1">');
   });
 
@@ -170,7 +171,7 @@ describe("R218: deleting a workspace", () => {
     expect(html).toContain("<p>이 작업 폴더의 분석 4개와 흐름 9개를 함께 지웁니다. 지운 뒤에는 되돌릴 수 없습니다. 레포와 세션 기록 파일은 그대로 남습니다.</p>");
     expect(html).toContain('<label for="del-name-2">지우려면 작업 폴더 이름을 그대로 적으세요: <span class="keep">notes-app</span></label>');
     expect(html).toMatch(/<input id="del-name-2"[^>]*autoComplete="off"|<input id="del-name-2"[^>]*autocomplete="off"/);
-    expect(html).toContain('<div class="actions"><button class="danger" type="button">notes-app 지우기</button><button class="secondary" type="button">취소</button></div>');
+    expect(html).toContain('<div class="actions"><button class="danger long-label" type="button">notes-app 지우기</button><button class="secondary" type="button">취소</button></div>');
   });
 
   it("R218: a name that is not the workspace's is said under the input, which names it", () => {
@@ -201,7 +202,7 @@ describe("R218: deleting a workspace", () => {
 
   it("R218, R228: while it sends, both buttons keep their place and do nothing", () => {
     const html = confirm({ state: deleteConfirmReducer(OPEN, { type: "send" }) });
-    expect(html).toContain('<button class="danger" type="button" aria-disabled="true">notes-app 지우기</button><button class="secondary" type="button" aria-disabled="true">취소</button>');
+    expect(html).toContain('<button class="danger long-label" type="button" aria-disabled="true">notes-app 지우기</button><button class="secondary" type="button" aria-disabled="true">취소</button>');
   });
 
   it("R218: a changed count is drawn with the new counts and says to look again", () => {

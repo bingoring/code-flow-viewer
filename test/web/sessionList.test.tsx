@@ -181,7 +181,7 @@ describe("R186: reading problems", () => {
       ],
     };
     const html = draw(load);
-    expect(html).toMatch(/<div class="warn-band"><svg class="icon icon-warning"[^>]*>.*?<\/svg><p>notes-app의 세션을 불러오지 못했습니다\.<\/p><button class="secondary small" type="button">notes-app 세션 다시 읽기<\/button><\/div>/);
+    expect(html).toMatch(/<div class="warn-band"><svg class="icon icon-warning"[^>]*>.*?<\/svg><p>notes-app의 세션을 불러오지 못했습니다\.<\/p><button class="secondary small long-label" type="button">notes-app 세션 다시 읽기<\/button><\/div>/);
     expect(html.indexOf("warn-band")).toBeLessThan(html.indexOf("session-list"));
     expect(html).toContain(">읽힌 세션</h3>");
   });
@@ -198,7 +198,7 @@ describe("R186: reading problems", () => {
 
   it("R186: the list that could not be read at all says so, with 「세션 다시 읽기」", () => {
     const html = draw({ kind: "failed" });
-    expect(html).toContain('<p role="alert" class="problem">세션을 불러오지 못했습니다.</p><button type="button">세션 다시 읽기</button>');
+    expect(html).toContain('<div class="run-problem"><p role="alert" class="problem">세션을 불러오지 못했습니다.</p><button type="button">세션 다시 읽기</button></div>');
     expect(html).toContain('<p class="count" role="status"></p>');
   });
 
@@ -215,35 +215,37 @@ describe("R192: the state and the buttons of a row", () => {
   const html = draw(ALL_STATES);
   const stateOf = (title: string) => /<div class="s-state">(.*?)<\/div>/.exec(rowOf(html, title))![1];
   const actionsOf = (title: string) => /<div class="s-actions actions">(.*?)<\/div>/.exec(rowOf(html, title))![1];
+  /** R190: the row's buttons and links are described by its title, so that 50 of the same name tell their session. */
+  const by = (title: string) => ` aria-describedby="${/<h3 id="([^"]+)"/.exec(rowOf(html, title))![1]}"`;
 
   it("R192: not analyzed: 「분석」 that opens the confirm", () => {
     expect(stateOf("분석 전")).toBe('<p class="st-head is-quiet">아직 분석하지 않았습니다</p>');
-    expect(actionsOf("분석 전")).toBe('<button class="secondary small" type="button" aria-expanded="false">분석</button>');
+    expect(actionsOf("분석 전")).toBe(`<button class="secondary small" type="button" aria-expanded="false"${by("분석 전")}>분석</button>`);
   });
 
   it("R192: flows: the count, when, 「흐름 보기」 for the list and 「다시 분석」", () => {
     expect(stateOf("흐름 있음")).toBe('<p class="st-head">흐름 3개</p><p class="st-sub">12월 16일 17:10에 분석</p>');
     expect(actionsOf("흐름 있음")).toBe(
-      `<button class="secondary small" type="button" aria-expanded="false" aria-controls="flows-1-${uuid(1)}">흐름 보기</button><button class="secondary small" type="button" aria-expanded="false">다시 분석</button>`,
+      `<button class="secondary small" type="button" aria-expanded="false" aria-controls="flows-1-${uuid(1)}"${by("흐름 있음")}>흐름 보기</button><button class="secondary small" type="button" aria-expanded="false"${by("흐름 있음")}>다시 분석</button>`,
     );
   });
 
   it("R192: running: the step with its calls, the time gone by, and 「진행 보기」", () => {
     expect(stateOf("분석 중")).toBe('<p class="st-head is-run">분석 중</p><p class="st-sub">코드 분석: 모델 호출 7번 중 3번</p><p class="st-sub">4분째</p>');
-    expect(actionsOf("분석 중")).toBe(`<a class="button secondary small" href="#/analyses/${uuid(7, "a0a0")}">진행 보기</a>`);
+    expect(actionsOf("분석 중")).toBe(`<a class="button secondary small" href="#/analyses/${uuid(7, "a0a0")}"${by("분석 중")}>진행 보기</a>`);
   });
 
   it("R192: no flows, before verification and cancelled", () => {
-    expect(actionsOf("흐름 0개")).toBe(`<a class="text-link" href="#/analyses/${uuid(5, "a0a0")}">분석 결과 보기</a><button class="secondary small" type="button" aria-expanded="false">다시 분석</button>`);
+    expect(actionsOf("흐름 0개")).toBe(`<a class="text-link" href="#/analyses/${uuid(5, "a0a0")}"${by("흐름 0개")}>분석 결과 보기</a><button class="secondary small" type="button" aria-expanded="false"${by("흐름 0개")}>다시 분석</button>`);
     expect(stateOf("검증 전")).toContain("단계를 확인하기 전 버전의 분석입니다");
-    expect(actionsOf("검증 전")).toBe('<button class="secondary small" type="button" aria-expanded="false">다시 분석</button>');
+    expect(actionsOf("검증 전")).toBe(`<button class="secondary small" type="button" aria-expanded="false"${by("검증 전")}>다시 분석</button>`);
     expect(stateOf("취소")).toBe('<p class="st-head is-quiet">분석을 취소했습니다</p><p class="st-sub">12월 17일 17:10에 취소</p>');
   });
 
   it("R192: a failed row whose earlier analysis left flows says so and can show them; the newest run's reason is linked", () => {
     expect(stateOf("실패")).toBe('<p class="st-head is-problem">분석하지 못했습니다</p><p class="st-sub">사용량 한도에 걸려 분석을 멈췄습니다.</p><p class="st-sub">12월 17일 17:10에 분석</p><p class="st-sub">앞 분석의 흐름 2개</p>');
     expect(actionsOf("실패")).toBe(
-      `<button class="secondary small" type="button" aria-expanded="false" aria-controls="flows-1-${uuid(2)}">흐름 보기</button><a class="text-link" href="#/analyses/${uuid(2, "a0a0")}">실패 이유 보기</a><button class="secondary small" type="button" aria-expanded="false">다시 분석</button>`,
+      `<button class="secondary small" type="button" aria-expanded="false" aria-controls="flows-1-${uuid(2)}"${by("실패")}>흐름 보기</button><a class="text-link" href="#/analyses/${uuid(2, "a0a0")}"${by("실패")}>실패 이유 보기</a><button class="secondary small" type="button" aria-expanded="false"${by("실패")}>다시 분석</button>`,
     );
   });
 
@@ -257,14 +259,15 @@ describe("R193, R195: what a row opens", () => {
   it("R193: an open flow list is under the row, named by the button that opened it", () => {
     const html = draw(ALL_STATES, { openFlows: new Set([`1:${uuid(1)}`]) });
     const row = rowOf(html, "흐름 있음");
-    expect(row).toContain(`aria-expanded="true" aria-controls="flows-1-${uuid(1)}">흐름 접기</button>`);
-    expect(row).toContain(`<div class="s-extra" id="flows-1-${uuid(1)}"><p role="status">흐름 목록을 불러오는 중입니다.</p></div>`);
+    expect(row).toContain(`aria-expanded="true" aria-controls="flows-1-${uuid(1)}" aria-describedby="session-1-${uuid(1)}">흐름 접기</button>`);
+    // R228: no live region that comes with its words; the button keeps the focus and says it is expanded.
+    expect(row).toContain(`<div class="s-extra" id="flows-1-${uuid(1)}"><p>흐름 목록을 불러오는 중입니다.</p></div>`);
   });
 
   it("R195: an open confirm sits in its row after everything else, and its button says it is expanded", () => {
     const html = draw(ok([{ sessions: [session(3, { title: "분석 전" })] }]), { openConfirm: `1:${uuid(3)}` });
     const row = rowOf(html, "분석 전");
-    expect(row).toContain('<button class="secondary small" type="button" aria-expanded="true">분석</button>');
+    expect(row).toContain(`<button class="secondary small" type="button" aria-expanded="true" aria-describedby="session-1-${uuid(3)}">분석</button>`);
     expect(row).toMatch(/<div class="s-extra is-confirm"><section class="confirm" aria-labelledby="[^"]+"><h4 id="[^"]+" tabindex="-1">「분석 전」 분석을 시작할까요\?<\/h4><p>예상을 계산하는 중입니다\.<\/p>/);
   });
 
@@ -309,9 +312,9 @@ describe("R193, R195: what a row opens", () => {
 
   it("R193: no replaced flows, no disclosure; reading and failing to read", () => {
     expect(renderToStaticMarkup(<SessionFlowsView state={{ kind: "ok", flows: [flow(12, "a", "latest", 1, 1)] }} onRetry={() => {}} />)).not.toContain("details");
-    expect(renderToStaticMarkup(<SessionFlowsView state={{ kind: "loading" }} onRetry={() => {}} />)).toBe('<p role="status">흐름 목록을 불러오는 중입니다.</p>');
+    expect(renderToStaticMarkup(<SessionFlowsView state={{ kind: "loading" }} onRetry={() => {}} />)).toBe("<p>흐름 목록을 불러오는 중입니다.</p>");
     expect(renderToStaticMarkup(<SessionFlowsView state={{ kind: "failed" }} onRetry={() => {}} />)).toBe(
-      '<p role="alert">흐름 목록을 불러오지 못했습니다.</p><button class="secondary small" type="button">흐름 목록 다시 읽기</button>',
+      '<div class="run-problem"><p role="alert">흐름 목록을 불러오지 못했습니다.</p><button class="secondary small" type="button">흐름 목록 다시 읽기</button></div>',
     );
   });
 });

@@ -181,10 +181,11 @@ export function WorkspaceCardView({ workspace, repos, activeRun, local, timeZone
         </div>
         <div className="actions">
           {/* R217, R228: while it scans, the button keeps its place and the focus; a press does nothing. */}
-          <button className="secondary small" type="button" aria-disabled={scanning || inert ? "true" : undefined} onClick={on.rescan}>
+          {/* Every card has these two: each is described by the workspace's name, which tells whose they are. */}
+          <button className="secondary small" type="button" aria-disabled={scanning || inert ? "true" : undefined} aria-describedby={headingId} onClick={on.rescan}>
             {scanning ? SCANNING_TEXT : RESCAN_BUTTON}
           </button>
-          <button ref={refs?.trigger} className="secondary small danger-trigger" type="button" aria-expanded={open} aria-disabled={inert ? "true" : undefined} onClick={on.toggleDelete}>
+          <button ref={refs?.trigger} className="secondary small danger-trigger" type="button" aria-expanded={open} aria-disabled={inert ? "true" : undefined} aria-describedby={headingId} onClick={on.toggleDelete}>
             {DELETE_TRIGGER}
           </button>
         </div>
@@ -199,7 +200,7 @@ export function WorkspaceCardView({ workspace, repos, activeRun, local, timeZone
         onAction={on.deleteAction}
         onSend={on.sendDelete}
       />
-      {repos?.failed === true && <WarnBand text={reposFailedText(workspace.name)} retryText={reposRetryText(workspace.name)} onRetry={on.retryRepos} />}
+      {repos?.failed === true && <WarnBand text={reposFailedText(workspace.name)} retryText={reposRetryText(workspace.name)} longLabel onRetry={on.retryRepos} />}
       {(repos === undefined || (repos.value === null && !repos.failed)) && <p className="ws-note">{REPOS_LOADING_TEXT}</p>}
       {repos?.value?.length === 0 && <p className="ws-note">{REPOS_EMPTY_TEXT}</p>}
       {repos?.value != null && repos.value.length > 0 && <RepoTable workspace={workspace} repos={repos.value} pending={copyPending} error={copyError} onChange={on.changeCopy} />}

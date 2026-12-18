@@ -70,20 +70,23 @@ export function SessionRow(props: SessionRowProps) {
   const branch = item.branches[0];
   const problem = readProblemText(item);
   const flowsId = sessionFlowsId(item);
+  // Every row has the same buttons and links: each is described by its session's title, so that a list of controls or a
+  // pass with Tab tells whose 「다시 분석」 it is (the visible words stay).
+  const describedBy = sessionHeadingId(item);
 
   const analyze = (label: string): ReactNode => (
-    <button className="secondary small" type="button" aria-expanded={confirmOpen} ref={trigger} onClick={() => onToggleConfirm(!confirmOpen)}>
+    <button className="secondary small" type="button" aria-expanded={confirmOpen} aria-describedby={describedBy} ref={trigger} onClick={() => onToggleConfirm(!confirmOpen)}>
       {label}
     </button>
   );
   // R192, R193: 「흐름 보기」 for the flows that are the latest: the newest run's own, or an earlier analysis's.
   const flowsButton = previousFlows && (
-    <button className="secondary small" type="button" aria-expanded={flowsOpen} aria-controls={flowsId} onClick={onToggleFlows}>
+    <button className="secondary small" type="button" aria-expanded={flowsOpen} aria-controls={flowsId} aria-describedby={describedBy} onClick={onToggleFlows}>
       {flowsOpen ? "흐름 접기" : "흐름 보기"}
     </button>
   );
   const progress = (run: AnalysisRunSummary, label: string) => (
-    <a className="text-link" href={`#/analyses/${run.id}`}>
+    <a className="text-link" href={`#/analyses/${run.id}`} aria-describedby={describedBy}>
       {label}
     </a>
   );
@@ -95,7 +98,7 @@ export function SessionRow(props: SessionRowProps) {
         return (
           <>
             {flowsButton}
-            <a className="button secondary small" href={`#/analyses/${state.run.id}`}>
+            <a className="button secondary small" href={`#/analyses/${state.run.id}`} aria-describedby={describedBy}>
               진행 보기
             </a>
           </>
@@ -134,7 +137,7 @@ export function SessionRow(props: SessionRowProps) {
       </time>
       <Mark kind={markKindOf(state)} className="s-mark" />
       <div className="s-main">
-        <h3 id={sessionHeadingId(item)} tabIndex={-1}>
+        <h3 id={describedBy} tabIndex={-1}>
           {item.title}
         </h3>
         <MetaRow
