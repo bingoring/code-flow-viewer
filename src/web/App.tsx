@@ -15,9 +15,12 @@ export function App() {
   }, []);
 
   // R173: the progress screen names the document after its session and the flow screen after its flow, once they know them.
+  // Keyed like the screen, so the route is read for its key only: another hash for the same screen (a run id in capitals)
+  // keeps the title that screen has set.
+  const key = routeKey(route);
   useEffect(() => {
     document.title = documentTitleOf(route);
-  }, [route]);
+  }, [key]);
 
   // R174: the common header stays when a screen cannot be drawn. R173: another address, also another run or flow, draws
   // anew, also after a screen that could not be drawn.
@@ -25,7 +28,7 @@ export function App() {
   return (
     <>
       {withHeader && <AppHeader route={route} />}
-      <ErrorBoundary key={routeKey(route)} home={route.page === "sessions"}>
+      <ErrorBoundary key={key} home={route.page === "sessions"}>
         {/* Until their screens come (2-6 tasks 9 and 11), the session list and the settings show the 2-1 page. */}
         {(route.page === "sessions" || route.page === "settings") && <HomePage />}
         {route.page === "analysis" && <AnalysisPlaceholder />}
