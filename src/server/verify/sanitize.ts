@@ -1,3 +1,5 @@
+import { constants } from "node:fs";
+import { open, realpath } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import type { ActivityBatchOutput } from "../../shared/analyzerSchema";
 import { parseLocator } from "../../shared/locator";
@@ -43,13 +45,38 @@ function relativeOk(rel: string): boolean {
   return !rel.split(/[\\/]/).includes("..");
 }
 
+/**
+ * Errors of a path that leads nowhere, or that may not be read. realpath gives them for some paths that do open, so they
+ * say nothing about opening until opening itself has failed.
+ */
+const CANNOT_OPEN = new Set(["ENOENT", "ENOTDIR", "EACCES", "ELOOP"]);
+
+const codeOf = (err: unknown): string => (err as NodeJS.ErrnoException).code ?? "";
+
 /** R108: the real absolute path of relPath inside the copy, or null when it is not a safe relative path inside it. */
 export async function resolveInCopy(copyRoot: string, relPath: string): Promise<string | null> {
   const rel = stripDot(relPath);
   if (!relativeOk(rel)) return null;
   const real = await realPathWithMissingTail(join(copyRoot, rel));
   const root = await realPathOrSelf(copyRoot);
-  return isInsideOrEqual(real, root) ? real : null;
+  if (!isInsideOrEqual(real, root)) return null;
+  // realPathWithMissingTail takes every error for "not there yet", so `real` can still go through a link that leads out of
+  // the copy, and opening it would follow that link. Only a confirmed path, or one that does not open, may be used.
+  let tooLong = false;
+  try {
+    return (await realpath(real)) === real ? real : null;
+  } catch (err) {
+    tooLong = codeOf(err) === "ENAMETOOLONG";
+    if (!tooLong && !CANNOT_OPEN.has(codeOf(err))) return null;
+  }
+  // On macOS a link that may not be read itself, an ACL that denies readattr or a resource fork stops realpath but not open.
+  try {
+    await (await open(real, constants.O_RDONLY | constants.O_NONBLOCK)).close(); // O_NONBLOCK: a FIFO must not wait
+    return null;
+  } catch (err) {
+    // A long path can be a link that the system still follows, so then only a name that is too long for opening too will do.
+    return (tooLong ? codeOf(err) === "ENAMETOOLONG" : CANNOT_OPEN.has(codeOf(err))) ? real : null;
+  }
 }
 
 /** Everything reachable from `starts` along link direction, `starts` included. */

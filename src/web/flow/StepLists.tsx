@@ -1,0 +1,85 @@
+// The lists of a step's panel (2-5 R157): the steps of a group, the steps in front and what the session did here.
+import type { FlowCard } from "./model";
+import { Section, SessionProblem, VerdictLine, verdictOf, type PanelProps } from "./PanelParts";
+import { activitiesOf, stepsBefore, stepsInside } from "./panelRows";
+import { cardLabel, ErrorTag, kindOf, Mark, MARK_LABELS, Stale } from "./StepCard";
+import { Dot, timeLabels } from "./Timeline";
+
+/** The steps of a group. Their buttons are named as in the diagram. */
+export function ChildSteps({ card, repoName, onSelect }: Pick<PanelProps, "repoName" | "onSelect"> & { card: FlowCard }) {
+  if (card.children.length === 0) return null;
+  return (
+    <Section title="하위 단계">
+      <ul className="panel-list">
+        {stepsInside(card).map(({ card: c, target }) => (
+          <li key={c.id}>
+            <button type="button" className="panel-row" aria-label={cardLabel(c, repoName)} onClick={() => onSelect(target)}>
+              {c.error && <ErrorTag>에러</ErrorTag>}
+              <span className="panel-name">{c.name}</span>
+              <span className="panel-note">{kindOf(c)}</span>
+              {c.stale && <Stale stale={c.stale} />}
+              <Mark mark={c.mark} />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+/** R157: the links into the step, each with a way to its panel. One without a line has no panel, so its reason stands here. */
+export function StepsBefore({ flow, model, onSelect, stepId }: Pick<PanelProps, "flow" | "model" | "onSelect"> & { stepId: number }) {
+  const rows = stepsBefore(flow, model, stepId);
+  if (rows.length === 0) return null;
+  return (
+    <Section title="앞 단계">
+      <ul className="panel-list">
+        {rows.map(({ card: { name }, kind, verdict: v, target }, i) => {
+          const verdict = verdictOf(v);
+          const what = <><span className="panel-name">{name}</span><span className="panel-note">{kind}</span></>;
+          return (
+            <li key={i}>
+              {target === null ? (
+                <div className="panel-row is-text">{what}<VerdictLine {...verdict} /></div>
+              ) : (
+                <button type="button" className="panel-row" aria-label={`${name}, ${kind}, ${MARK_LABELS[verdict.mark]}`} onClick={() => onSelect(target)}>
+                  {what}<Mark mark={verdict.mark} />
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </Section>
+  );
+}
+
+/** R157: the activities of the step, guesses too, each with a way to its panel. */
+export function SeenBy({ model, sessionView, onRetrySessionView, onSelect, stepId }: Pick<PanelProps, "model" | "sessionView" | "onRetrySessionView" | "onSelect"> & { stepId: number }) {
+  const rows = activitiesOf(model, stepId);
+  if (rows.length === 0) return null;
+  const details = sessionView?.kind === "ok" ? sessionView.value.activities : [];
+  const times = timeLabels(rows.map((r) => r.item), details);
+  return (
+    <Section title="세션이 본 순서">
+      <ul className="panel-list">
+        {rows.map(({ item: { seq, number, summary, match }, target }) => {
+          const detail = details.find((d) => d.seq === seq);
+          const time = times.get(seq);
+          return (
+            <li key={seq}>
+              <button type="button" className="panel-row" onClick={() => onSelect(target)}>
+                <Dot number={number} guess={match === "guess"} />
+                <span>{summary}</span>
+                {match === "guess" && <span className="panel-note">추정</span>}
+                {detail?.result === "error" && <span className="problem">실패</span>}
+                {time && <time className="panel-note" dateTime={detail!.at}>{time}</time>}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {sessionView !== null && sessionView.kind !== "ok" && <SessionProblem onRetry={onRetrySessionView} />}
+    </Section>
+  );
+}

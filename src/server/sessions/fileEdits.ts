@@ -1,9 +1,10 @@
 import { constants as fsConstants, promises as fs } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Activity, Content, FileEdit, Hunk, LineRange } from "../../shared/api";
+import { afterRangesOf, mergeRanges } from "../../shared/hunks";
 import { realPathOrSelf } from "../paths";
 import type { RawBackup, RawToolResult, RawToolUse } from "./activities";
-import { afterRangesOf, DIFF_MAX_INPUT_LENGTH, diffContents, diffInputLength, lineCountOf, mergeRanges } from "./diff";
+import { DIFF_MAX_INPUT_LENGTH, diffContents, diffInputLength, lineCountOf } from "./diff";
 
 const BACKUP_NAME = /^[A-Za-z0-9_-]{1,128}@v[0-9]{1,9}$/;
 const PER_FILE_DIFF_MS = 2000;
@@ -11,6 +12,10 @@ const DEFAULT_DIFF_BUDGET_MS = 5000;
 const DEFAULT_BACKUP_FILE_MAX_BYTES = 16 * 1024 * 1024; // R69
 const DEFAULT_BACKUP_TOTAL_MAX_BYTES = 64 * 1024 * 1024; // R69, apart from the originalFile budget of R68
 const CREATED_PREFIX = "File created successfully";
+
+/** R68: the tools whose calls edit a file. */
+const EDIT_TOOLS = ["Write", "Edit", "MultiEdit"] as const;
+export const isEditTool = (toolName: string): toolName is (typeof EDIT_TOOLS)[number] => (EDIT_TOOLS as readonly string[]).includes(toolName);
 
 interface EditStep {
   oldString: string;
@@ -278,7 +283,7 @@ function fileKeyMaker(): (absPath: string) => Promise<string> {
 
 /** The edit tool's input when it has the R68 shape; anything else is not an edit op. */
 function opOf(toolName: string, input: unknown): { filePath: string; body: OpBody } | null {
-  if (!isObject(input) || typeof input.file_path !== "string" || input.file_path === "") return null;
+  if (!isEditTool(toolName) || !isObject(input) || typeof input.file_path !== "string" || input.file_path === "") return null;
   const filePath = input.file_path;
   if (toolName === "Write") {
     return typeof input.content === "string" ? { filePath, body: { kind: "Write", content: input.content } } : null;
@@ -287,17 +292,15 @@ function opOf(toolName: string, input: unknown): { filePath: string; body: OpBod
     const step = stepOf(input);
     return step ? { filePath, body: { kind: "Edit", edits: [step] } } : null;
   }
-  if (toolName === "MultiEdit") {
-    if (!Array.isArray(input.edits)) return null;
-    const edits: EditStep[] = [];
-    for (const e of input.edits) {
-      const step = stepOf(e);
-      if (!step) return null;
-      edits.push(step);
-    }
-    return { filePath, body: { kind: "MultiEdit", edits } };
+  if (!Array.isArray(input.edits)) return null;
+  const edits: EditStep[] = [];
+  for (const e of input.edits) {
+    const step = stepOf(e);
+    if (!step) return null;
+    edits.push(step);
   }
-  return null;
+  // The only tool left: one more name in EDIT_TOOLS does not compile until it is handled here.
+  return { filePath, body: { kind: toolName, edits } };
 }
 
 function stepOf(e: unknown): EditStep | null {

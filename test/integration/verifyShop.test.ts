@@ -1,232 +1,26 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { makeTestHome, type TestHome } from "../helpers/testHome";
-import { scratch } from "../helpers/scratch";
-import { materializeShop } from "../helpers/exampleRepos";
-import { installFakeClaude } from "../helpers/fakeClaude";
-import { SessionBuilder } from "../helpers/sessionBuilder";
-import { waitFor } from "../helpers/wait";
+import { runShop as startShop, type ShopRun } from "../helpers/shopRun";
 import { dataDirPaths } from "../../src/server/dataDir";
-import { startServer, type RunningServer } from "../../src/server/serve";
-import type {
-  AnalysisDetailResponse,
-  CodeStatusResponse,
-  FlowGraph,
-  FlowGraphResponse,
-  FlowListResponse,
-  SessionRead,
-} from "../../src/shared/api";
+import type { CodeStatusResponse, FlowGraph, FlowGraphResponse, SessionRead, StatusResponse } from "../../src/shared/api";
 
 // R128: the examples/shop scenario (domain-model §12, items 1 to 6) through the whole path: a session file, code
 // preparation, the fake analyzer, merge, verify, store and the HTTP API, with real git repos and a real file edit.
 
-const s = scratch();
-let t: TestHome;
-let server: RunningServer | null = null;
+let current: ShopRun | null = null;
 afterEach(async () => {
-  await server?.stop("test");
-  server = null;
-  t?.cleanup();
-  s.cleanup();
+  await current?.stop();
+  current = null;
 });
+const runShop = async (opts?: Parameters<typeof startShop>[0]): Promise<ShopRun> => (current = await startShop(opts));
 
-/** The 1-based number of the first line holding `needle`. Numbers come from the file text so that a comment added to an example file cannot break the test. */
-function lineOf(text: string, needle: string): number {
-  const i = text.split("\n").findIndex((l) => l.includes(needle));
-  if (i < 0) throw new Error(`no line with ${needle}`);
-  return i + 1;
+/** The run's database, for what the API does not show. */
+async function openDb(run: ShopRun): Promise<DatabaseSync> {
+  const { dataDir } = await run.get<StatusResponse>("/api/status");
+  return new DatabaseSync(dataDirPaths(dirname(dataDir)).db, { readOnly: true });
 }
-
-/** The first line holding `needle` and the first line after it that closes the block (`closer`, default: a lone `}` at the same indent). */
-function blockOf(text: string, needle: string, closer?: string): [number, number] {
-  const all = text.split("\n");
-  const start = lineOf(text, needle);
-  const indent = /^\s*/.exec(all[start - 1]!)![0];
-  const want = closer ?? `${indent}}`;
-  for (let i = start; i < all.length; i++) if (all[i]!.trimEnd() === want) return [start, i + 1];
-  throw new Error(`no end of the block of ${needle}`);
-}
-
-interface Shop {
-  web: string;
-  api: string;
-  worker: string;
-}
-
-/** The analyzer's flow for the shop, with real line numbers read from the materialized files. `payBoundaryLine` moves the claimed evidence line of the payment side's boundary. */
-function shopFlow(shop: Shop, beforeLine: number, opts: { payBoundaryLine?: (sendLine: number, lastLine: number) => number } = {}) {
-  const read = (repo: string, rel: string): string => readFileSync(join(repo, rel), "utf8");
-  const checkout = read(shop.web, "src/pages/checkout.tsx");
-  const orders = read(shop.api, "src/routes/orders.ts");
-  const subs = read(shop.api, "src/routes/subscriptions.ts");
-  const auth = read(shop.api, "src/middleware/auth.ts");
-  const rate = read(shop.api, "src/middleware/rateLimit.ts");
-  const orderSvc = read(shop.api, "src/orders/service.ts");
-  const subSvc = read(shop.api, "src/subscriptions/service.ts");
-  const index = read(shop.worker, "src/actions/index.ts");
-  const payment = read(shop.worker, "src/actions/payment.ts");
-  const gateway = read(shop.worker, "src/gateway.ts");
-  const response = read(shop.worker, "src/gateway-response.ts");
-
-  const node = (repo: string, kind: string, locator: string, name: string, path: string, [lineStart, lineEnd]: [number, number]) => ({
-    repo,
-    kind,
-    locator,
-    name,
-    path,
-    lineStart,
-    lineEnd,
-    inputs: [],
-    outputs: [],
-  });
-  const one = (n: number): [number, number] => [n, n];
-  const ev = (repo: string, path: string, line: number) => [{ repo, path, line }];
-
-  const checkoutPath = "src/pages/checkout.tsx";
-  const ordersPath = "src/routes/orders.ts";
-  const subsPath = "src/routes/subscriptions.ts";
-  const orderSvcPath = "src/orders/service.ts";
-  const subSvcPath = "src/subscriptions/service.ts";
-  const payLine = lineOf(orders, "router.post('/:id/pay'");
-  const orderSend = lineOf(orderSvc, "queue.send({ action: 'paymentRequested'");
-  const subSend = lineOf(subSvc, "queue.send({ action: 'paymentRequested'");
-  const payBoundary = opts.payBoundaryLine?.(orderSend, orderSvc.trimEnd().split("\n").length) ?? orderSend;
-
-  const step = (ref: string, n: ReturnType<typeof node>, extra: Record<string, unknown> = {}) => ({ ref, node: n, ...extra });
-  const steps = [
-    step("screen", node(shop.web, "screen", "screen:/checkout", "Checkout page", checkoutPath, blockOf(checkout, "export default function CheckoutPage"))),
-    step("sendWeb", node(shop.web, "send", `send:http:POST /orders/:id/pay@${checkoutPath}#submitPayment`, "send http POST /orders/:id/pay", checkoutPath, blockOf(checkout, "async function submitPayment"))),
-    step("epPay", node(shop.api, "endpoint", "POST /orders/:id/pay", "POST /orders/:id/pay", ordersPath, blockOf(orders, "router.post('/:id/pay'", "});"))),
-    { ref: "filters", group: { name: "필터", ownerRef: "epPay" } },
-    step("requireUser", node(shop.api, "filter", "src/middleware/auth.ts#requireUser", "requireUser", "src/middleware/auth.ts", blockOf(auth, "export function requireUser")), { child: { groupRef: "filters", order: 0 } }),
-    step("rateLimit", node(shop.api, "filter", "src/middleware/rateLimit.ts#rateLimit", "rateLimit", "src/middleware/rateLimit.ts", blockOf(rate, "export function rateLimit")), { child: { groupRef: "filters", order: 1 } }),
-    step("requireAdmin", node(shop.api, "filter", "src/middleware/auth.ts#requireAdmin", "requireAdmin", "src/middleware/auth.ts", blockOf(auth, "export function requireAdmin")), { child: { groupRef: "filters", order: 2 } }),
-    step("orderPay", node(shop.api, "function", `${orderSvcPath}#OrderService.pay`, "OrderService.pay", orderSvcPath, blockOf(orderSvc, "async pay("))),
-    step("sendPay", node(shop.api, "send", `send:action:paymentRequested@${orderSvcPath}#OrderService.pay`, "send action paymentRequested", orderSvcPath, one(orderSend))),
-    step("action", node(shop.worker, "queue_action", "action:paymentRequested", "action paymentRequested", "src/actions/index.ts", one(lineOf(index, "export const actions")))),
-    step("handler", node(shop.worker, "function", "src/actions/payment.ts#handlePaymentRequested", "handlePaymentRequested", "src/actions/payment.ts", blockOf(payment, "export async function handlePaymentRequested"))),
-    step("charge", node(shop.worker, "external_call", "src/gateway.ts#PaymentGateway.charge@http:pay.example.com", "PaymentGateway.charge", "src/gateway.ts", blockOf(gateway, "async charge(")), {}),
-    step("parse", node(shop.worker, "function", "src/gateway-response.ts#parseGatewayResponse", "parseGatewayResponse", "src/gateway-response.ts", blockOf(response, "export function parseGatewayResponse")), { isError: true }),
-    step("epSub", node(shop.api, "endpoint", "POST /subscriptions/renew", "POST /subscriptions/renew", subsPath, blockOf(subs, "router.post('/renew'", "});"))),
-    step("subRenew", node(shop.api, "function", `${subSvcPath}#SubscriptionService.renew`, "SubscriptionService.renew", subSvcPath, blockOf(subSvc, "async renew("))),
-    step("sendSub", node(shop.api, "send", `send:action:paymentRequested@${subSvcPath}#SubscriptionService.renew`, "send action paymentRequested (renew)", subSvcPath, one(subSend))),
-  ];
-
-  const link = (from: string, to: string, kind: string, evidence: unknown[], linkKey?: unknown) => ({ from, to, kind, evidence, ...(linkKey ? { linkKey } : {}) });
-  const links = [
-    link("screen", "sendWeb", "call", ev(shop.web, checkoutPath, lineOf(checkout, "submitPayment(orderId)"))),
-    link("sendWeb", "epPay", "boundary", ev(shop.web, checkoutPath, lineOf(checkout, "method: 'POST'")), { type: "http", value: "POST /orders/:id/pay" }),
-    link("epPay", "requireUser", "register", ev(shop.api, ordersPath, payLine)),
-    link("epPay", "rateLimit", "register", ev(shop.api, ordersPath, payLine)),
-    // requireAdmin is not in the payment endpoint's registration statement: its link is the one unconfirmed link.
-    link("epPay", "requireAdmin", "register", ev(shop.api, ordersPath, payLine)),
-    link("epPay", "orderPay", "call", ev(shop.api, ordersPath, lineOf(orders, "orderService.pay("))),
-    link("orderPay", "sendPay", "contain", []),
-    link("sendPay", "action", "boundary", ev(shop.api, orderSvcPath, payBoundary), { type: "action", value: "paymentRequested" }),
-    link("action", "handler", "register", []),
-    link("handler", "charge", "call", ev(shop.worker, "src/actions/payment.ts", lineOf(payment, ".charge("))),
-    link("charge", "parse", "call", ev(shop.worker, "src/gateway.ts", lineOf(gateway, "parseGatewayResponse(await"))),
-    link("epSub", "subRenew", "call", ev(shop.api, subsPath, lineOf(subs, "subscriptionService.renew("))),
-    link("subRenew", "sendSub", "contain", []),
-    link("sendSub", "action", "boundary", ev(shop.api, subSvcPath, subSend), { type: "action", value: "paymentRequested" }),
-  ];
-
-  return {
-    title: "결제 요청 흐름",
-    sessionTaskIndex: 1,
-    steps,
-    links,
-    entries: [
-      { step: "screen", basis: "error_request" },
-      { step: "epSub", basis: "none" },
-    ],
-    debug: {
-      symptom: { source: "errtrack", errorType: "ParseError", message: "gateway status was not recognized", count: 12, requestPath: "/orders/42/pay", activitySeq: 1 },
-      errorStep: "parse",
-      causes: [{ step: "parse", line: { repo: shop.worker, path: "src/gateway-response.ts", beforeLine }, name: "status compared to APPROVED", activitySeqs: [3] }],
-    },
-  };
-}
-
-/** Builds the shop repos, applies the session's fix to the worker copy (uncommitted), writes the session, runs the analysis through a real server and returns an API caller. */
-async function runShop(opts: { payBoundaryLine?: (sendLine: number, lastLine: number) => number } = {}) {
-  t = makeTestHome();
-  const base = s.realDir("cfv-shop-");
-  const shop = materializeShop(base, t.env);
-
-  // The session's fix: parseGatewayResponse compared to 'APPROVED' while the gateway sends 'approved'. It stays uncommitted.
-  const fixed = join(shop.worker, "src/gateway-response.ts");
-  const original = readFileSync(fixed, "utf8");
-  const causeBeforeLine = lineOf(original, "=== 'APPROVED'");
-  writeFileSync(fixed, original.replace("'APPROVED'", "'approved'"));
-
-  const b = new SessionBuilder({ home: t.home, cwd: shop.worker, branch: "main" });
-  b.user("결제 버튼을 누르면 가끔 결제가 실패해요. 원인을 찾아서 고쳐 줘");
-  b.toolUse("mcp__errtrack__search_issues", { query: "parseGatewayResponse", requestPath: "/orders/42/pay" }); // seq 1
-  b.toolUse("Bash", { command: `sed -n '1,40p' ${fixed}`, description: "read the gateway response parser" }); // seq 2
-  b.toolUse(
-    "Edit",
-    { file_path: fixed, old_string: "'APPROVED'", new_string: "'approved'" },
-    { timestamp: "2026-01-01T00:10:00.000Z", resultTimestamp: "2026-01-01T00:10:01.000Z" },
-  ); // seq 3
-  b.delta({ path: fixed, version: 1, backupFileName: "gwresponse0001@v1", backupTime: "2026-01-01T00:10:00.500Z" });
-  b.backupFile("gwresponse0001@v1", original);
-  b.assistant("parseGatewayResponse compared the status to the wrong spelling; fixed.");
-  const { sessionId } = b.write();
-
-  const flow = shopFlow(shop, causeBeforeLine, opts);
-  const gw = { repo: shop.worker, path: "src/gateway-response.ts" };
-  installFakeClaude(t, {
-    name: "analyzer",
-    flows: [flow],
-    batchActivities: {
-      1: { kind: "external", targets: [], summary: "error tracker lookup", mapping: [{ flow: 0, step: null }] },
-      2: { kind: "read", targets: [{ ...gw, lineStart: 1, lineEnd: 40 }], summary: "read the response parser", mapping: [{ flow: 0, step: "parse" }] },
-      3: { kind: "edit", targets: [{ ...gw }], summary: "fix the status spelling", mapping: [{ flow: 0, step: "parse" }] },
-    },
-  });
-
-  server = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
-  const origin = `http://127.0.0.1:${server.info.port}`;
-  const tok = (await (await fetch(`${origin}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": server.info.key } })).json()) as { url: string };
-  const cookie = (await fetch(tok.url, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
-  const call = (method: string, path: string, body?: unknown) =>
-    fetch(`${origin}${path}`, {
-      method,
-      headers: { cookie, origin, ...(body === undefined ? {} : { "content-type": "application/json" }) },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
-  const get = async <T>(path: string): Promise<T> => {
-    const r = await call("GET", path);
-    expect([path, r.status]).toEqual([path, 200]);
-    return (await r.json()) as T;
-  };
-
-  const reg = await call("POST", "/api/workspaces", { path: base });
-  expect(reg.status).toBe(201);
-  const workspaceId = ((await reg.json()) as { workspace: { id: number } }).workspace.id;
-  const url = `/api/workspaces/${workspaceId}/analyses`;
-  let started = await call("POST", url, { sessionId });
-  if (started.status === 409) started = await call("POST", url, { sessionId, confirm: true });
-  expect(started.status).toBe(202);
-  const runId = ((await started.json()) as { analysis: { id: string } }).analysis.id;
-  expect(
-    await waitFor(async () => {
-      const st = (await get<AnalysisDetailResponse>(`/api/analyses/${runId}`)).analysis.status;
-      return ["completed", "failed", "cancelled"].includes(st);
-    }, 30_000, 50),
-  ).toBe(true);
-  const analysis = (await get<AnalysisDetailResponse>(`/api/analyses/${runId}`)).analysis;
-
-  const list = await get<FlowListResponse>(`/api/analyses/${runId}/flows`);
-  const flowId = list.flows[0]?.id;
-  const graph = flowId === undefined ? null : await get<FlowGraphResponse>(`/api/flows/${flowId}`);
-  return { shop, base, sessionId, runId, analysis, list, graph, flowId, get, causeBeforeLine };
-}
-
-type Run = Awaited<ReturnType<typeof runShop>>;
 
 /** The graph's helpers by step ref. */
 function views(graph: FlowGraphResponse) {
@@ -260,7 +54,7 @@ const MAIN_SCOPE = ["screen", "sendWeb", "epPay", "filters", "requireUser", "rat
 const COUNTED_MAIN = MAIN_SCOPE.length - 1; // 12 steps without the group
 const OTHER_ONLY = ["epSub", "subRenew", "sendSub"];
 
-function expectCompleted(run: Run): FlowGraph {
+function expectCompleted(run: ShopRun): FlowGraph {
   const a = run.analysis;
   expect([a.status, a.failureCode, a.failureDetail, a.verified, a.codeBasis]).toEqual(["completed", null, null, true, "session_copy"]);
   expect(run.graph).not.toBeNull();
@@ -352,7 +146,7 @@ describe("R128: the shop scenario through the whole path", () => {
     expect(cause).toMatchObject({ stepId: v.stepOf("parse").id, activitySeqs: [3], verdict: { confirmed: true } });
     expect(cause.line).toEqual({ kind: "edit", fileEditIndex: expect.any(Number), beforeLine: run.causeBeforeLine });
     if (cause.line.kind !== "edit") throw new Error("unreachable");
-    const db = new DatabaseSync(dataDirPaths(t.home).db, { readOnly: true });
+    const db = await openDb(run);
     try {
       const row = db.prepare("SELECT session_snapshot_json FROM analysis_runs WHERE id = ?").get(run.runId) as { session_snapshot_json: string };
       const snap = JSON.parse(row.session_snapshot_json) as SessionRead;
@@ -410,7 +204,7 @@ describe("R128: the shop scenario through the whole path", () => {
     expect(flow.entries.find((e) => e.stepId === v.stepOf("screen").id)).toMatchObject({ role: "main", basisVerdict: "accepted" });
 
     // the stored observations of the two boundaries: one run, two map links, two verdicts
-    const db = new DatabaseSync(dataDirPaths(t.home).db, { readOnly: true });
+    const db = await openDb(run);
     try {
       const rows = db
         .prepare(

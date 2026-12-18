@@ -76,7 +76,7 @@ describe("verifyRun", () => {
     expect(out.nodes[0]).toMatchObject({ name: "alpha", lineStart: 1, lineEnd: 1, verdict: { confirmed: true } });
     const warns = out.warnings.filter((w) => w.includes("다른 위치"));
     expect(warns).toHaveLength(1);
-    expect(warns[0]).toBe("같은 노드가 다른 위치 2곳에도 나와 flows[0].steps[0]의 위치를 썼습니다.");
+    expect(warns[0]).toBe("같은 단계가 다른 위치 2곳에도 나와 flows[0].steps[0]의 위치를 썼습니다.");
     expect(warns[0]).not.toContain("export function");
     // Every step of every flow still points at that one node.
     expect(out.flows.flatMap((f) => f.steps.map((st) => st.nodeKey))).toEqual(Array(5).fill(out.nodes[0]!.key));
@@ -86,13 +86,13 @@ describe("verifyRun", () => {
     const { repos } = copy();
     const out = await run([flow({ steps: [step("s1", "alpha", 1), { ...step("s2", "alpha", 1), node: { ...step("s2", "alpha", 1).node!, path: "src/b.ts" } }] })], repos);
     expect(out.nodes).toHaveLength(1);
-    expect(out.warnings.filter((w) => w.includes("다른 위치"))).toEqual(["같은 노드가 다른 위치 1곳에도 나와 flows[0].steps[0]의 위치를 썼습니다."]);
+    expect(out.warnings.filter((w) => w.includes("다른 위치"))).toEqual(["같은 단계가 다른 위치 1곳에도 나와 flows[0].steps[0]의 위치를 썼습니다."]);
     // An unparsable locator is raw analyzer text (it can hold a source line): it never reaches a warning.
     const secret = "const apiToken = 'abc123'; // do not print";
     const bad = (ref: string, line: number): Step => ({ ref, node: { repo: "app", kind: "function", locator: secret, name: "x", path: "src/a.ts", lineStart: line, lineEnd: line, inputs: [], outputs: [] } });
     const out2 = await run([flow({ steps: [step("s0", "alpha", 1), bad("s1", 1), bad("s2", 2)] })], repos);
     const w = out2.warnings.filter((x) => x.includes("다른 위치"));
-    expect(w).toEqual(["같은 노드가 다른 위치 1곳에도 나와 flows[0].steps[1]의 위치를 썼습니다."]);
+    expect(w).toEqual(["같은 단계가 다른 위치 1곳에도 나와 flows[0].steps[1]의 위치를 썼습니다."]);
     expect(out2.warnings.join("\n")).not.toContain("apiToken");
   });
 
@@ -146,6 +146,53 @@ describe("verifyRun", () => {
     );
     expect(out.links[0]!.verdict).toEqual({ confirmed: false, reason: "path_outside_copy" });
     expect(out.fileStates.map((f) => f.path)).not.toContain("../outside.ts");
+  });
+
+  it("R172: a link keeps the place its evidence was claimed at, whatever the verdict", async () => {
+    const { repos } = copy();
+    const steps = [step("s1", "alpha", 1), step("s2", "beta", 2), step("s3", "gamma", 3), step("s4", "b", 1, 1, "src/b.ts"), step("s5", "missing", 2)];
+    const at = (path: string, line: number) => [{ repo: "app", path, line }];
+    const out = await run(
+      [
+        flow({
+          steps,
+          links: [
+            { from: "s1", to: "s2", kind: "call", evidence: at("src/a.ts", 3) }, // settles on line 1
+            { from: "s2", to: "s3", kind: "call", evidence: at("./src/a.ts", 40) },
+            { from: "s1", to: "s3", kind: "call", evidence: at("src/b.ts", 1) },
+            { from: "s5", to: "s3", kind: "call", evidence: at("src/a.ts", 2) },
+            { from: "s1", to: "s2", kind: "contain", evidence: at("src/a.ts", 1) },
+            { from: "s1", to: "s4", kind: "call", evidence: [] },
+            { from: "s2", to: "s4", kind: "call", evidence: at("../outside.ts", 1) },
+            { from: "s5", to: "s4", kind: "call", evidence: at("../outside.ts", 1) },
+          ],
+        }),
+      ],
+      repos,
+    );
+    expect(out.links.map((l) => [l.verdict.confirmed || l.verdict.reason, l.evidence?.line ?? null, l.claimed])).toEqual([
+      [true, 1, { repoKey: "app", path: "src/a.ts", line: 3 }],
+      ["evidence_outside_from", null, { repoKey: "app", path: "src/a.ts", line: 40 }],
+      ["evidence_outside_from", null, { repoKey: "app", path: "src/b.ts", line: 1 }],
+      ["from_unconfirmed", null, { repoKey: "app", path: "src/a.ts", line: 2 }],
+      ["link_kind_mismatch", null, null],
+      ["no_evidence", null, null],
+      ["path_outside_copy", null, null],
+      ["from_unconfirmed", null, null],
+    ]);
+  });
+
+  it("R172: a repeated link pair keeps the claimed place of its first link, like the verdict", async () => {
+    const { repos } = copy();
+    const call = (from: string, to: string, line: number) => ({ from, to, kind: "call" as const, evidence: [{ repo: "app", path: "src/a.ts", line }] });
+    const out = await run(
+      [
+        flow({ steps: [step("s1", "alpha", 1), step("s2", "beta", 2)], links: [call("s1", "s2", 1)] }),
+        flow({ steps: [step("s3", "alpha", 1), step("s4", "beta", 2)], links: [call("s3", "s4", 40)] }),
+      ],
+      repos,
+    );
+    expect(out.links.map((l) => l.claimed?.line)).toEqual([1]);
   });
 
   it("R112: file states come after all verdicts, one row per file read, with the blob hash", async () => {

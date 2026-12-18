@@ -1,0 +1,88 @@
+// What the three panels have in common (2-5 §2 DetailPanel).
+import type { ReactNode, Ref } from "react";
+import type { CodeStatusFile, CodeStatusResponse, FlowGraph, SessionViewResponse } from "../../shared/api";
+import { REASON_LABELS, type Verdict } from "../../shared/verdicts";
+import type { JsonOutcome } from "../api";
+import type { ReadSnippet } from "./data";
+import type { Selection } from "./FlowScreen";
+import { Icon } from "./icons";
+import { isSameFile, type FlowCard, type FlowModel, type RepoFile, type StepMark } from "./model";
+import { RetryButton } from "./RetryButton";
+import { Mark, MARK_LABELS, titleOf } from "./StepCard";
+
+export interface PanelProps {
+  flow: FlowGraph;
+  model: FlowModel;
+  repoName: (repoKey: string) => string;
+  /** Null until it comes. */
+  codeStatus: JsonOutcome<CodeStatusResponse> | null;
+  /** Null until it comes: nothing is said about edits, times and results then. */
+  sessionView: JsonOutcome<SessionViewResponse> | null;
+  onRetrySessionView: () => void;
+  readSnippet: ReadSnippet;
+  onSelect: (selection: Selection) => void;
+  onClose: () => void;
+  titleRef?: Ref<HTMLHeadingElement>;
+}
+
+export const PANEL_TITLE_ID = "panel-title";
+
+/** The name of a card in the font of code; that of a group is not from the code. */
+export function CardName({ card }: { card: FlowCard }) {
+  return card.kind === "group" ? titleOf(card) : <span className="code-name">{card.name}</span>;
+}
+
+/** Values from the code or from the analyzer. */
+export const Chips = ({ values }: { values: string[] }) => (
+  <ul className="chips">{values.map((v, i) => <li key={i} className="code-name">{v}</li>)}</ul>
+);
+
+export function PanelHead({ overline, title, onClose, titleRef }: { overline: string; title: ReactNode } & Pick<PanelProps, "onClose" | "titleRef">) {
+  return (
+    <header className="panel-head">
+      <div>
+        <p className="panel-over">{overline}</p>
+        <h2 className="panel-title" id={PANEL_TITLE_ID} ref={titleRef} tabIndex={-1}>{title}</h2>
+      </div>
+      <button type="button" className="panel-close" aria-label="세부 닫기" onClick={onClose}><Icon name="close" /></button>
+    </header>
+  );
+}
+
+export function Section({ title, children }: { title: string; children: ReactNode }) {
+  return <section><h3>{title}</h3>{children}</section>;
+}
+
+/** R150: a verdict in words, with the reasons one below the other. */
+export function VerdictLine({ mark, reasons }: { mark: StepMark; reasons: string[] }) {
+  return (
+    <div className={mark === "confirmed" ? "verdict" : "verdict is-unsure"}>
+      <span><Mark mark={mark} />{mark === "confirmed" && MARK_LABELS.confirmed}</span>
+      {reasons.length > 0 && <span>{reasons.map((r) => <span key={r}>{r}</span>)}</span>}
+    </div>
+  );
+}
+
+/** The verdict of a link or a cause as the props of a VerdictLine. */
+export const verdictOf = (v: Verdict): { mark: StepMark; reasons: string[] } => (v.confirmed ? { mark: "confirmed", reasons: [] } : { mark: "unconfirmed", reasons: [REASON_LABELS[v.reason]] });
+
+/** A file as the panels name it: its path, with the repo in front when it is not the one the panel is about. */
+export const placeOf = (file: RepoFile, homeRepo: string, repoName: PanelProps["repoName"]): string =>
+  file.repoKey === homeRepo ? file.path : `${repoName(file.repoKey)} · ${file.path}`;
+
+/** R151: the state of a file now. Null until the answer comes; a file it says nothing about is as unknown as after a failure. */
+export function stateNow(codeStatus: PanelProps["codeStatus"], file: RepoFile): CodeStatusFile["state"] | null {
+  if (codeStatus === null) return null;
+  const found = codeStatus.kind === "ok" ? codeStatus.value.files.find((f) => isSameFile(f, file)) : undefined;
+  return found?.state ?? "unknown";
+}
+
+/** R130: stands where the session view would. The timeline has the same text as a status, so a screen reader hears it once. */
+export function SessionProblem({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="panel-problem">
+      <p className="problem">세션 기록을 불러오지 못했습니다.</p>
+      <RetryButton what="세션 기록" onRetry={onRetry} />
+    </div>
+  );
+}

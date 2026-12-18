@@ -2,13 +2,11 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { maskImports } from "../../shared/locator";
+import { MAX_CONTENT_BYTES } from "../limits";
 import type { FileStateRow } from "./types";
 import { resolveInCopy, stripDot } from "./sanitize";
 
 // R111, R112, R113: reads files of the code copy once, hashes them as git blobs and splits them into lines.
-
-/** Files above this size get a hash but no line content (R111). */
-const MAX_LINE_BYTES = 8 * 1024 * 1024;
 
 /** The lines of a readable file. */
 class FileLines {
@@ -36,7 +34,7 @@ interface Loaded {
   blobSha1: string | null;
 }
 
-interface BlobRead {
+export interface BlobRead {
   sha1: string;
   /** The whole content, or null when it is over the line limit or has a NUL byte. */
   content: Buffer | null;
@@ -52,14 +50,14 @@ export function splitLines(text: string): string[] {
 }
 
 /** Streams the file once: git blob sha1 of its bytes (R112), and the bytes when they are fit for line content (R111). */
-async function readBlob(absPath: string): Promise<BlobRead> {
+export async function readBlob(absPath: string): Promise<BlobRead> {
   // O_NONBLOCK: opening a FIFO must not wait for a writer; the isFile check below then rejects it.
   const fh = await open(absPath, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const st = await fh.stat();
     if (!st.isFile()) throw Object.assign(new Error("not a regular file"), { code: "EISDIR" });
     const hash = createHash("sha1").update(`blob ${st.size}\0`);
-    const keep = st.size <= MAX_LINE_BYTES;
+    const keep = st.size <= MAX_CONTENT_BYTES;
     const chunks: Buffer[] = [];
     let total = 0;
     let hasNul = false;
@@ -77,9 +75,9 @@ async function readBlob(absPath: string): Promise<BlobRead> {
   }
 }
 
-/** R112: sha1("blob <size>\0" + bytes) as lowercase hex, streamed regardless of file size. */
-export async function blobSha1File(absPath: string): Promise<string> {
-  return (await readBlob(absPath)).sha1;
+/** R112: sha1("blob <size>\0" + bytes) as lowercase hex, for bytes in memory. readBlob gives the same hash for a file. */
+export function blobSha1OfBytes(bytes: Buffer): string {
+  return createHash("sha1").update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
 }
 
 export class CodeReader {

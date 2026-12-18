@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { AnalysisRunStatus, AnalysisRunSummary, CodeBasis, CodeState, FailureCode, SessionRead } from "../../shared/api";
+import type { AnalysisRunStatus, AnalysisRunSummary, CodeBasis, CodeState, FailureCode, RepoCodeState, SessionRead } from "../../shared/api";
 
 /** Server-side analysis run record (domain-entities §2.4). Includes sessionFile, which never leaves the server (2-2 R64). */
 export interface AnalysisRunRow {
@@ -205,6 +205,13 @@ export function cancelAnalysisRun(db: DatabaseSync, id: string, r: { finishedAt:
 export function getAnalysisRun(db: DatabaseSync, id: string): AnalysisRunRow | null {
   const r = db.prepare("SELECT * FROM analysis_runs WHERE id = ?").get(id) as Raw | undefined;
   return r ? toRow(r) : null;
+}
+
+/** R136: what choosing a copy needs from a run. Never reads the large snapshot and output columns. null: no such run. */
+export function loadRunCopies(db: DatabaseSync, runId: string): { workspaceId: number; repos: RepoCodeState[] } | null {
+  const r = db.prepare("SELECT workspace_id, code_state_json FROM analysis_runs WHERE id = ?").get(runId) as Pick<Raw, "workspace_id" | "code_state_json"> | undefined;
+  if (!r) return null;
+  return { workspaceId: r.workspace_id, repos: r.code_state_json === null ? [] : (JSON.parse(r.code_state_json) as CodeState).repos };
 }
 
 /** Newest first. Rows carry the full snapshot and output; callers map to summaries. */

@@ -352,6 +352,8 @@ export interface FlowGraphLink {
   toStepId: number;
   kind: LinkKind;
   evidence: { repoKey: string; path: string; line: number } | null;
+  /** Where the analyzer said the evidence is, whatever the verdict. null: no evidence given, a kind that uses none, a path outside the copies, or a run from before migration 5. */
+  claimed: { repoKey: string; path: string; line: number } | null;
   linkKey: LinkKey | null;
   verdict: Verdict;
 }
@@ -398,3 +400,54 @@ export interface CodeStatusResponse {
   comparedWithDefault: boolean;
   files: CodeStatusFile[];
 }
+
+// Flow screen (2-5, domain-entities §2.1).
+export interface FlowActivityDetail {
+  seq: number;
+  at: string;
+  actor: { kind: "main" } | { kind: "subagent"; agentType: string | null };
+  toolName: string;
+  inputPreview: string;
+  result: Activity["result"];
+}
+
+export interface FlowEdit {
+  /** Index in the session snapshot's fileEdits: CauseLine.fileEditIndex points here. */
+  index: number;
+  repoKey: string;
+  /** Repo-relative. The absolute path never leaves the server. */
+  path: string;
+  activitySeqs: number[];
+  /** At most 1,000 lines per edit, 500 characters per line (R134). An empty array: the edits cancelled out. */
+  hunks: Hunk[] | null;
+  /** Lines after the edit that changed, from the whole diff and not from what the limit leaves of it. Null when hunks is null. */
+  afterRanges: LineRange[] | null;
+  omittedLines: number;
+  cutLines: boolean;
+  /** Why hunks is null. other_tool: no file edit tool call touched the file (shell commands, notebooks, MCP tools). */
+  noDiff: "other_tool" | "unknown_content" | "timed_out" | null;
+  shellMentionAfterLastEdit: boolean;
+}
+
+export interface SessionViewResponse {
+  activities: FlowActivityDetail[];
+  edits: FlowEdit[];
+  /** Edits that belong to this flow but sit in no repo of the run. */
+  unmappedEdits: number;
+  /** Session activities that were not mapped to this flow. */
+  otherActivities: number;
+}
+
+export type CodeSnippetResponse =
+  | {
+      repoKey: string;
+      path: string;
+      /** analyzed: the bytes match the hash stored with the verdicts. current: the file as it is now. */
+      content: "analyzed" | "current";
+      from: number;
+      totalLines: number;
+      lines: string[];
+      /** True when at least one returned line was cut to 500 characters. */
+      cutLines: boolean;
+    }
+  | { repoKey: string; path: string; content: "unavailable"; reason: "missing" | "repo_missing" | "unreadable" | "too_large_or_binary" };

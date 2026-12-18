@@ -3,26 +3,32 @@ import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "n
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Creates a git repo at dir with one commit (fixed author and date, R80). The message is `init <folder name>` so different repos get different root commits. */
+/** git in an example repo: fixed author and date, no hooks, no signing, and no settings of the user or the system (R80). */
+export function exampleGit(dir: string, args: string[], env?: NodeJS.ProcessEnv): void {
+  execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args], {
+    cwd: dir,
+    env: {
+      ...(env ?? { PATH: process.env.PATH, HOME: dir }),
+      GIT_AUTHOR_NAME: "Example",
+      GIT_AUTHOR_EMAIL: "example@example.com",
+      GIT_COMMITTER_NAME: "Example",
+      GIT_COMMITTER_EMAIL: "example@example.com",
+      GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
+      GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+    },
+    stdio: "pipe",
+  });
+}
+
+/** Creates a git repo at dir with one commit. The message is `init <folder name>` so different repos get different root commits. */
 export function makeGitRepo(
   dir: string,
   files: Record<string, string>,
   opts: { env?: NodeJS.ProcessEnv; origin?: string } = {},
 ): void {
-  const env: NodeJS.ProcessEnv = {
-    ...(opts.env ?? { PATH: process.env.PATH, HOME: dir }),
-    GIT_AUTHOR_NAME: "Example",
-    GIT_AUTHOR_EMAIL: "example@example.com",
-    GIT_COMMITTER_NAME: "Example",
-    GIT_COMMITTER_EMAIL: "example@example.com",
-    GIT_AUTHOR_DATE: "2026-01-01T00:00:00Z",
-    GIT_COMMITTER_DATE: "2026-01-01T00:00:00Z",
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: "/dev/null",
-  };
-  const git = (...args: string[]): void => {
-    execFileSync("git", ["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args], { cwd: dir, env, stdio: "pipe" });
-  };
+  const git = (...args: string[]): void => exampleGit(dir, args, opts.env);
   mkdirSync(dir, { recursive: true });
   git("init", "-q", "-b", "main");
   if (opts.origin) git("remote", "add", "origin", opts.origin);

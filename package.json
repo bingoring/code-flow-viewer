@@ -8,13 +8,15 @@
   },
   "packageManager": "pnpm@12.28.0",
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json && tsc -p src/web/tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p src/web/tsconfig.json && tsc -p test/web/tsconfig.json",
     "build": "node scripts/build.mjs",
     "test": "vitest run",
     "check": "sh scripts/check",
-    "crosscheck": "node scripts/crosscheck.mjs"
+    "crosscheck": "node scripts/crosscheck.mjs",
+    "demo": "node scripts/demo.mjs"
   },
   "dependencies": {
+    "@xyflow/react": "13.1.0",
     "diff": "9.0.0",
     "fastify": "5.12.8",
     "react": "19.3.1",

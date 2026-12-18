@@ -1,11 +1,12 @@
 import type { LinkKey, LinkKind, NodeKind } from "../../shared/analyzerSchema";
+import { HANDLER_KINDS, usesNoEvidence } from "../../shared/evidence";
 import { isParam, lastName, needleIndex, normalizeLocator, parseLocator, registrationStrings, type Needle } from "../../shared/locator";
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
 import type { CodeReader } from "./codeReader";
 import { GAP, leadingLiteral, receiverOf, skipBlockGap, skipGap } from "./codeText";
 import { allIn, closesStatement } from "./nodes";
 import { stripDot } from "./sanitize";
-import type { VerifiedNode } from "./types";
+import type { VerifiedLink, VerifiedNode } from "./types";
 
 // R117, R118: judges one claimed link between two verified nodes against the real code copy.
 
@@ -41,8 +42,6 @@ export function findNearLine(
 }
 
 const START_KINDS: readonly NodeKind[] = ["endpoint", "socket_event", "queue_action", "cron", "screen"];
-/** What a start point can register by name as its handler; a filter is the other thing it registers. */
-const HANDLER_KINDS: readonly NodeKind[] = ["function", "db_query", "external_call"];
 const LINK_KEY_TARGET: Record<LinkKey["type"], NodeKind> = { action: "queue_action", http: "endpoint", socket: "socket_event" };
 
 /** The rows of the R118 link-kind table. */
@@ -248,7 +247,7 @@ function filterSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], ori
  * `pathIssues` holds the "repoKey\0path" keys that failed R108 (from sanitizeFlows).
  */
 export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: VerifiedNode, reader: CodeReader, pathIssues: Set<string>): Promise<LinkVerdict> {
-  const ignoresEvidence = link.kind === "contain" || (link.kind === "register" && HANDLER_KINDS.includes(to.kind));
+  const ignoresEvidence = usesNoEvidence(link.kind, to.kind);
   const claim = ignoresEvidence ? undefined : link.evidence[0];
   const claimedLine = claim?.line ?? null;
   const confirmed = (evidence: LinkVerdict["evidence"]): LinkVerdict => ({ verdict: { confirmed: true }, evidence, claimedLine });
@@ -303,4 +302,13 @@ export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: Verifi
   // 7. receiving side: its strings were searched when its place was confirmed, and step 3 compared them with the key.
   if (row === "boundary" && (!to.verdict.confirmed || startsInside(to, from))) return fail("not_in_registration", evidence);
   return confirmed(evidence);
+}
+
+/** R172: the place the analyzer gave as evidence, whatever the verdict. null for a link without evidence, a kind that ignores it (as in verifyLink) and a path that failed R108. */
+export function claimedEvidence(link: LinkClaim, to: VerifiedNode, pathIssues: Set<string>): VerifiedLink["claimed"] {
+  if (usesNoEvidence(link.kind, to.kind)) return null;
+  const claim = link.evidence[0];
+  if (claim === undefined) return null;
+  const path = stripDot(claim.path);
+  return pathIssues.has(`${claim.repo}\0${path}`) ? null : { repoKey: claim.repo, path, line: claim.line };
 }

@@ -6,7 +6,7 @@ import { verifyActivities } from "./activities";
 import { verifyCauses } from "./causes";
 import { CodeReader } from "./codeReader";
 import { verifyEntries } from "./entries";
-import { verifyLink } from "./links";
+import { claimedEvidence, verifyLink } from "./links";
 import { verifyNode } from "./nodes";
 import { sanitizeFlows, stripDot, type SanitizedFlow } from "./sanitize";
 import type { VerifiedFlow, VerifiedLink, VerifiedNode, VerifiedRun } from "./types";
@@ -85,7 +85,7 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
     }
   }
   for (const [key, set] of otherPositions) {
-    warnings.push(`같은 노드가 다른 위치 ${set.size}곳에도 나와 ${firstAt.get(key)}의 위치를 썼습니다.`);
+    warnings.push(`같은 단계가 다른 위치 ${set.size}곳에도 나와 ${firstAt.get(key)}의 위치를 썼습니다.`);
   }
 
   // W2 step 2: one verdict per (from key, to key, kind), from the first link; every flow link points at that entry.
@@ -102,10 +102,11 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
       let idx = linkIndex.get(id);
       if (idx === undefined) {
         ensureLive(signal);
-        const { verdict, evidence, claimedLine } = await verifyLink(l, nodes.get(fromKey)!, nodes.get(toKey)!, reader, pathIssues);
+        const to = nodes.get(toKey)!;
+        const { verdict, evidence, claimedLine } = await verifyLink(l, nodes.get(fromKey)!, to, reader, pathIssues);
         idx = links.length;
         linkIndex.set(id, idx);
-        links.push({ fromKey, toKey, kind: l.kind, evidence, claimedLine, linkKey: l.linkKey ?? null, verdict });
+        links.push({ fromKey, toKey, kind: l.kind, evidence, claimedLine, claimed: claimedEvidence(l, to, pathIssues), linkKey: l.linkKey ?? null, verdict });
         await nextTurn();
       }
       mine.push({ fromRef: l.from, toRef: l.to, linkIdx: idx });

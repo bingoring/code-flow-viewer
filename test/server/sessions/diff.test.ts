@@ -5,8 +5,9 @@ import { SessionBuilder } from "../../helpers/sessionBuilder";
 import { scanSession } from "../../../src/server/sessions/readSession";
 import { collectActivities } from "../../../src/server/sessions/activities";
 import { buildFileEdits } from "../../../src/server/sessions/fileEdits";
-import { afterRangesOf, DIFF_MAX_INPUT_LENGTH, diffContents } from "../../../src/server/sessions/diff";
+import { DIFF_MAX_INPUT_LENGTH, diffContents } from "../../../src/server/sessions/diff";
 import type { Hunk } from "../../../src/shared/api";
+import { afterRangesOf } from "../../../src/shared/hunks";
 
 const homes: { cleanup(): void }[] = [];
 afterEach(() => {

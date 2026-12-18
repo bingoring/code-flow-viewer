@@ -1,0 +1,1241 @@
+/* The flow screen. Outside any cascade layer, so it wins over the stylesheet of React Flow (2-5 R167). */
+
+/* What the widths below are measured against: an element cannot ask for its own (R166). */
+.flow-screen {
+  container-type: inline-size;
+}
+
+/* A full-height page: header, canvas, panel, timeline. The canvas takes what the others leave, but never less than 200px: then the page scrolls (R166). */
+.flow-grid {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto minmax(200px, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  min-height: 100dvh;
+}
+
+/* The panel beside the diagram and the timeline (R166). The screen has the height of the window then: a long panel scrolls inside. */
+@container (width >= 960px) {
+  .flow-grid:has(> .panel) {
+    grid-template-columns: minmax(0, 1fr) 24rem;
+    height: 100dvh;
+  }
+
+  .flow-grid:has(> .panel) > .flow-header {
+    grid-column: 1 / -1;
+  }
+
+  .flow-grid > .panel {
+    grid-area: 2 / 2 / span 2;
+    max-height: none;
+    border-block-start: 0;
+    border-inline-start: 1px solid var(--line);
+  }
+}
+
+/* Takes back the filled look that app.css gives every button. */
+.flow-screen button {
+  min-height: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font-weight: inherit;
+  transition: none;
+}
+
+.flow-screen button:hover:not(:disabled) {
+  opacity: 1;
+}
+
+.flow-screen button:focus-visible {
+  outline-color: var(--accent);
+}
+
+.flow-screen .flow-button {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  white-space: nowrap;
+}
+
+.flow-screen .flow-button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+@media (hover: hover) {
+  .flow-screen .flow-button:not([aria-pressed="true"]):hover {
+    background: var(--lane);
+  }
+}
+
+/* Over the corner of the diagram while it has the focus, and neither seen nor in the way otherwise (R164). */
+.flow-screen .skip-button {
+  position: absolute;
+  z-index: 1;
+  grid-area: 2 / 1;
+  align-self: start;
+  justify-self: start;
+  margin: 12px var(--space);
+  font-size: 0.8125rem;
+}
+
+.skip-button:not(:focus) {
+  clip-path: inset(50%);
+  pointer-events: none;
+}
+
+.flow-empty {
+  margin: 0;
+  padding: var(--space);
+}
+
+/* Header. The legend hangs from its edge, not from the button, which wraps to the left on a narrow screen. */
+
+.flow-header {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 24px;
+  padding: 12px var(--space);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.flow-header p,
+.flow-header ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flow-heading {
+  flex: 1 1 18rem;
+  min-width: 0;
+}
+
+.flow-title {
+  font-size: 1.125rem;
+}
+
+.flow-symptom,
+.flow-note {
+  color: var(--muted);
+}
+
+/* Its own baseline is the lower edge of the icon. */
+.flow-symptom .error-tag {
+  margin-inline-end: 4px;
+  vertical-align: bottom;
+}
+
+.flow-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.flow-ratio {
+  margin-inline-end: 8px;
+}
+
+.flow-ratio strong {
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Without a button the text is an item of the row itself. */
+.flow-part {
+  display: contents;
+}
+
+/* More room behind the button than in front of it: it belongs to the text. */
+.flow-part:has(button) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-inline-end: 8px;
+}
+
+/* Out of the row while it is empty, so that it takes no gap; `display: none` would take it from screen readers. */
+.flow-note:empty {
+  position: absolute;
+}
+
+.flow-superseded,
+.flow-superseded ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.flow-superseded {
+  flex: 1 1 100%;
+}
+
+.flow-band {
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--unsure-soft);
+  color: var(--unsure);
+}
+
+.flow-band .icon {
+  width: 16px;
+  height: 16px;
+  margin-inline-end: 8px;
+  vertical-align: -3px;
+}
+
+/* A fixed basis: unfolded, the long texts must not send the summary to the next row from under the pointer. */
+.flow-warnings {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.flow-band .flow-warnings {
+  flex-basis: 16rem;
+}
+
+.flow-warnings summary {
+  width: fit-content;
+  margin-block: -3px;
+  padding-block: 3px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.flow-warnings summary:focus-visible,
+.timeline-title:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.flow-warnings > :not(summary) {
+  margin-block-start: 4px;
+  color: var(--fg);
+}
+
+/* Legend */
+
+.legend-panel {
+  position: absolute;
+  z-index: 10;
+  inset-inline-end: var(--space);
+  width: 22rem;
+  margin-block-start: 4px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+/* The button may be at the left edge here, so the panel takes the whole width to stay under it. */
+@media (width < 40rem) {
+  .legend-panel {
+    width: calc(100% - 2 * var(--space));
+  }
+}
+
+.flow-header .legend-rows {
+  display: grid;
+  gap: 8px;
+}
+
+.legend-rows li {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+}
+
+.legend-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 24px;
+  font-size: 0.75rem;
+}
+
+/* On a card these two go to the right. */
+.legend-mark > .mark,
+.legend-mark > .numbers {
+  margin: 0;
+}
+
+.legend-frame {
+  width: 3.25rem;
+  height: 1.375rem;
+  white-space: nowrap;
+}
+
+.legend-frame .card {
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+}
+
+.legend-line {
+  position: relative;
+  width: 64px;
+  height: 24px;
+}
+
+.legend-line svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* `clip`, not `hidden`: a focused card must not make the browser scroll the canvas, the camera moves it (R163). */
+.flow-canvas {
+  position: relative;
+  overflow: clip;
+  line-height: 1.4;
+}
+
+.flow-canvas .react-flow {
+  position: absolute;
+  inset: 0;
+  --xy-background-color: var(--bg);
+  --xy-attribution-background-color: var(--bg);
+}
+
+.flow-canvas .react-flow__attribution {
+  font-size: 0.75rem;
+}
+
+.flow-canvas .react-flow__attribution a {
+  color: var(--muted);
+}
+
+.flow-canvas .react-flow__handle {
+  visibility: hidden;
+}
+
+.icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+/* Lanes, behind everything else on the canvas. */
+
+.lanes {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.lane {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  background: var(--lane);
+}
+
+.lane-name {
+  position: absolute;
+  inset-inline-start: 18px;
+  top: 8px;
+  max-width: calc(100% - 36px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+/* Cards. The border is drawn over the box, not as part of it: the child lines are placed from the edge of the card (childBox). */
+
+.card {
+  --edge-style: solid;
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+}
+
+.card::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border: 1.5px var(--edge-style) var(--edge);
+  border-radius: inherit;
+  background: var(--surface);
+}
+
+/* A second card behind a closed group. Its edge is solid or dashed like the first one: solid means "the session saw it" (R148). */
+.card.is-group:not(.is-open)::after {
+  content: "";
+  position: absolute;
+  z-index: -2;
+  inset: 4px -4px -4px 4px;
+  border: 1.5px var(--edge-style) var(--edge);
+  border-radius: inherit;
+  background: var(--lane);
+}
+
+.card.is-filled {
+  --edge-style: dashed;
+}
+
+.card.is-error::before {
+  border-width: 2px;
+  border-color: var(--problem);
+}
+
+.card.is-selected {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* React Flow turns pointer events off on its nodes and on the portal of the marks (frontend-components §2). The buttons of
+   a card inherit this; the card has it too, so that a press between two child lines is not one on the empty canvas. */
+.flow-canvas .card,
+.flow-canvas .wire-mark {
+  pointer-events: all;
+}
+
+.flow-canvas .card-button {
+  display: grid;
+  align-content: center;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  width: 100%;
+  padding: 0 10px;
+  border-radius: 10px;
+  text-align: start;
+}
+
+/* Inside the card: the ring outside it means "selected". */
+.card-button:focus-visible {
+  outline-offset: -5px;
+}
+
+.card-top {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.card-kind {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+
+.card-top .icon-chevron {
+  color: var(--muted);
+}
+
+.is-open .icon-chevron {
+  rotate: 90deg;
+}
+
+.error-tag {
+  display: inline-flex;
+  align-items: center;
+  color: var(--problem);
+  font-weight: 600;
+}
+
+.mark {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  margin-inline-start: auto;
+  color: var(--muted);
+}
+
+.mark.is-unsure {
+  padding-inline: 3px 5px;
+  border-radius: 6px;
+  background: var(--unsure-soft);
+  color: var(--unsure);
+  font-weight: 600;
+}
+
+.card-name,
+.child-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 0.8125rem;
+}
+
+.card-name {
+  font-weight: 600;
+}
+
+.is-group .card-name {
+  font-family: inherit;
+}
+
+/* The chips hang over the lower edge. They are part of the button, so a press on the part outside the card counts too. */
+.card-foot {
+  position: absolute;
+  inset-inline: 8px;
+  bottom: -0.625rem;
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.card-foot > * {
+  flex: none;
+  pointer-events: all;
+}
+
+.numbers {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+
+.number {
+  display: grid;
+  place-items: center;
+  min-width: 1.125rem;
+  height: 1.125rem;
+  padding: 0 4px;
+  border-radius: 1rem;
+  background: var(--fg);
+  color: var(--surface);
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.card-foot .number {
+  box-shadow: 0 0 0 2px var(--lane);
+}
+
+.stale {
+  display: inline-flex;
+  color: var(--unsure);
+}
+
+.stale.is-chip {
+  padding: 0 5px;
+  border: 1px solid var(--unsure);
+  border-radius: 1rem;
+  background: var(--unsure-soft);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1rem;
+  white-space: nowrap;
+}
+
+/* Child lines of an opened group. Place and size are inline, from childBox. */
+
+.children {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flow-canvas .child {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  border: 1.5px solid var(--edge);
+  border-radius: 6px;
+  text-align: start;
+}
+
+.flow-canvas .child.is-filled {
+  border-style: dashed;
+}
+
+/* The padding gives way to the border. Where 1.5px is laid out as 1px, on a screen without finer pixels, the text still moves by half a pixel. */
+.flow-canvas .child[aria-pressed="true"] {
+  padding-inline: 4.5px;
+  border-width: 3px;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.child:focus-visible {
+  outline-offset: 1px;
+}
+
+.child-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.child .mark.is-unsure {
+  padding-inline: 3px;
+}
+
+/* Lines */
+
+.wire-line {
+  fill: none;
+  stroke: var(--edge);
+  stroke-width: 1.75;
+}
+
+.wire-tip {
+  fill: var(--edge);
+}
+
+.wire.is-unsure .wire-line {
+  stroke: var(--unsure);
+  stroke-dasharray: 6 5;
+}
+
+.wire.is-unsure .wire-tip {
+  fill: var(--unsure);
+}
+
+.wire.is-selected .wire-line {
+  stroke-width: 3;
+}
+
+:is(.flow-canvas, .legend-line) .wire-mark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--unsure);
+  border-radius: 50%;
+  background: var(--unsure-soft);
+  color: var(--unsure);
+}
+
+.wire-mark[aria-pressed="true"] {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Two rings: selected and focused. */
+.wire-mark[aria-pressed="true"]:focus-visible {
+  outline: 8px double var(--accent);
+}
+
+/* Zoom buttons. They end above the name of the library in the corner. */
+
+.zoom-buttons {
+  position: absolute;
+  z-index: 5;
+  inset-inline-end: 12px;
+  bottom: 32px;
+  display: grid;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.flow-canvas .zoom-button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+}
+
+.zoom-button:focus-visible {
+  outline-offset: -3px;
+}
+
+.zoom-button .icon {
+  width: 16px;
+  height: 16px;
+}
+
+@media (hover: hover) {
+  .flow-canvas .zoom-button:hover {
+    background: var(--lane);
+  }
+}
+
+/* Timeline. The last item on the screen is cut by the edge, which shows that there are more. */
+
+.timeline {
+  min-width: 0;
+  padding-block: 8px;
+  border-top: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.timeline-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding-inline: var(--space);
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.timeline-head p,
+.timeline-empty {
+  margin: 0;
+}
+
+/* A status that says nothing yet takes no gap. */
+.timeline-head p:empty {
+  position: absolute;
+}
+
+/* Low enough to leave the height of the row, and with it the diagram, as it is. */
+.flow-screen .timeline-head .flow-button {
+  min-height: 24px;
+  margin-block: -3px;
+  color: var(--fg);
+}
+
+.timeline-title {
+  margin: 0;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.timeline-empty {
+  padding: 8px var(--space);
+  font-size: 0.875rem;
+}
+
+.timeline-items {
+  display: flex;
+  margin: 0;
+  padding: 4px var(--space);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: var(--space);
+  list-style: none;
+}
+
+.timeline-items li {
+  position: relative;
+  flex: none;
+  width: 13.5rem;
+}
+
+/* The line from circle to circle. */
+.timeline-items li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0.75rem -0.75rem;
+  top: calc(0.75rem + 5px);
+  height: 2px;
+  background: var(--line);
+}
+
+.flow-screen .activity {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  width: calc(100% - 8px);
+  padding: 6px 6px 4px 0;
+  text-align: start;
+}
+
+.dot {
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 2px solid var(--fg);
+  border-radius: 50%;
+  background: var(--surface);
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.dot.is-guess {
+  border-style: dashed;
+}
+
+.dot.is-error {
+  border-color: var(--problem);
+  color: var(--problem);
+}
+
+.activity[aria-pressed="true"] .dot {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+
+/* Not filled: the dashes would be lost in the fill, and with them that the step is a guess. The ring tells it without the pale color. */
+.activity[aria-pressed="true"] .dot.is-guess {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.activity-name,
+.activity-meta > .may-cut {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-name {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+/* Whole words first: only the name of the step gives way, and when less than 2rem are left for it, it gets a second row. */
+.activity-meta {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 0.25em;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-meta > span {
+  flex: none;
+}
+
+.activity-meta > .may-cut {
+  flex: 1 1 2rem;
+  max-width: max-content;
+}
+
+.activity-meta .icon {
+  margin-inline-end: 4px;
+  vertical-align: -2px;
+}
+
+/* Panel */
+
+/* Below the diagram, unless the screen is wide (R166). Positioned, so that it also holds the empty statuses inside, which are out of the row. */
+.panel {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 16px;
+  min-width: 0;
+  max-height: 44dvh;
+  padding: var(--space);
+  border-block-start: 1px solid var(--line);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--surface);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.panel :is(h2, h3, h4, p, ul, dl, dd, figure, pre) {
+  margin: 0;
+  padding: 0;
+}
+
+.panel ul {
+  list-style: none;
+}
+
+/* Not a grid: in Safari the rows of a grid inside another one keep the height for another width, and text hangs out of its button. */
+.panel section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.panel :is(h3, h4) {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.panel-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.panel-over,
+.panel-note {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+/* The space in front is for its ring, which would touch the line above. */
+.panel .panel-title {
+  margin-block-start: 4px;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.code-name,
+.panel-name,
+.code-lines {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+.panel :is(.panel-title, .code, .code-lines, summary):focus-visible {
+  outline: 2px solid var(--accent);
+}
+
+.panel-title:focus-visible,
+.code:focus-visible {
+  outline-offset: 2px;
+}
+
+.flow-screen .panel-close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line);
+}
+
+.verdict {
+  display: flex;
+  gap: 8px;
+}
+
+.verdict.is-unsure {
+  color: var(--unsure);
+}
+
+.verdict > :first-child {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.verdict .mark {
+  margin: 0;
+}
+
+.verdict > :nth-child(2) > span {
+  display: block;
+}
+
+.panel .error-box {
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--problem-soft);
+}
+
+.error-box :is(h3, strong) {
+  color: var(--problem);
+}
+
+.error-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.error-box .panel-row {
+  margin-block-start: 4px;
+}
+
+.panel-values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin-block-end: 8px;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.chips li {
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--lane);
+  font-size: 0.75rem;
+}
+
+/* Rows that open something else, and a link to the step itself, which opens nothing. */
+
+.panel-list {
+  display: grid;
+  gap: 8px;
+}
+
+.panel-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.flow-screen button.panel-row {
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  text-align: start;
+}
+
+.panel-name {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.panel-row > time {
+  margin-inline-start: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (hover: hover) {
+  .flow-screen :is(.panel-row, .panel-close):hover {
+    background: var(--lane);
+  }
+}
+
+.panel-buttons,
+.panel-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.step-edit,
+.cause {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.step-edit {
+  gap: 8px;
+}
+
+.step-edit + .step-edit {
+  margin-block-start: 8px;
+}
+
+.panel .panel-link {
+  gap: 16px;
+  padding-block-start: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.panel-link h3 {
+  color: var(--fg);
+}
+
+.panel-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 16px;
+}
+
+.panel-facts dt {
+  color: var(--muted);
+}
+
+.panel .panel-input {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--lane);
+  font-size: 0.8125rem;
+  white-space: pre-wrap;
+}
+
+/* Code and diffs. A long line scrolls inside its block. */
+
+.code {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.panel .code > figcaption {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.panel :is(.code-note, .code-warning) {
+  padding: 6px 10px;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+}
+
+/* The height it is given while the code is read is that of the lines, without the padding. */
+.code-note {
+  box-sizing: content-box;
+}
+
+/* A status that says nothing takes no room. */
+.code-note:empty {
+  position: absolute;
+}
+
+.code-warning {
+  background: var(--unsure-soft);
+  color: var(--unsure);
+}
+
+.panel .code-lines {
+  padding-block: 6px;
+  overflow-x: auto;
+  font-size: 0.8125rem;
+  line-height: 1.6;
+}
+
+/* Inside the block, which cuts what is outside. */
+.panel :is(.code-lines, summary):focus-visible {
+  outline-offset: -2px;
+}
+
+/* Two hunks of one file are not next to each other in it. */
+.hunk + .hunk,
+.code-rest {
+  border-top: 1px solid var(--line);
+}
+
+.code-lines code {
+  display: block;
+  width: max-content;
+  min-width: 100%;
+  font: inherit;
+}
+
+.code-line {
+  display: flex;
+  background: var(--surface);
+}
+
+.line-number {
+  flex: none;
+  width: calc(var(--digits) * 1ch + 16px);
+  padding-inline-end: 8px;
+  color: var(--muted);
+  text-align: end;
+  user-select: none;
+}
+
+.line-sign {
+  flex: none;
+  width: 2ch;
+}
+
+.line-text {
+  flex: 1 0 auto;
+  min-height: 1lh;
+  padding-inline-end: 10px;
+}
+
+/* Stays at the end of the block while the line is scrolled under it. */
+.line-label {
+  position: sticky;
+  inset-inline-end: 0;
+  padding-inline: 8px 10px;
+  background: inherit;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-weight: 600;
+}
+
+.code-line.is-context .line-text {
+  color: var(--muted);
+}
+
+.code-line.is-add {
+  background: var(--add);
+  color: var(--add-fg);
+}
+
+.code-line.is-del {
+  background: var(--del);
+  color: var(--del-fg);
+}
+
+.code-line.is-marked.is-cause {
+  background: var(--problem-soft);
+}
+
+.code-line.is-cause {
+  box-shadow: inset 3px 0 0 var(--problem);
+}
+
+.code-line.is-cause .line-label {
+  color: var(--problem);
+}
+
+.code-line.is-evidence {
+  background: var(--lane);
+  box-shadow: inset 3px 0 0 var(--fg);
+}
+
+.code-rest summary {
+  padding: 6px 10px;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+
+/* The button for lines that are not shown, and what is to be said about them. */
+.more-lines {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 6px 10px;
+  font-size: 0.8125rem;
+}
+
+/* Here the browser draws every color itself and leaves out fills and shadows: what is told by them gets a shape. */
+@media (forced-colors: active) {
+  .flow-screen .flow-button[aria-pressed="true"] {
+    padding-inline: 10px;
+    border-width: 3px;
+  }
+
+  .activity[aria-pressed="true"] .dot {
+    outline: 2px solid;
+    outline-offset: 2px;
+  }
+
+  .code-line:is(.is-cause, .is-evidence) {
+    outline: 2px solid;
+    outline-offset: -2px;
+  }
+}

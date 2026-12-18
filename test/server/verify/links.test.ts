@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { CodeReader } from "../../../src/server/verify/codeReader";
-import { findNearLine, verifyLink, type LinkClaim, type LinkVerdict } from "../../../src/server/verify/links";
+import { claimedEvidence, findNearLine, verifyLink, type LinkClaim, type LinkVerdict } from "../../../src/server/verify/links";
 import { verifyNode } from "../../../src/server/verify/nodes";
 import type { VerifiedNode } from "../../../src/server/verify/types";
 import { NODE_KINDS, type LinkKey, type LinkKind, type NodeKind } from "../../../src/shared/analyzerSchema";
@@ -1071,5 +1071,44 @@ describe("verifyLink", () => {
       const wide = await node("api", "send", `send:action:paymentRequested@${SERVICE}#OrderService.pay`, SERVICE, 5, 12);
       expect(await judge(link("boundary", [service(10)], PAY_KEY), wide, to)).toEqual(no("string_missing", 10));
     });
+  });
+});
+
+describe("claimedEvidence", () => {
+  const ofKind = (kind: NodeKind): VerifiedNode => ({
+    key: `k:${kind}`, repoKey: "api", kind, locator: "src/a.ts#a", name: "a", path: "src/a.ts", lineStart: 1, lineEnd: 2,
+    inputs: [], outputs: [], verdict: { confirmed: false, reason: "symbol_missing" }, registrationEnd: null,
+  });
+  const at = (path: string, line: number) => ({ repo: "api", path, line });
+  const none = new Set<string>();
+
+  it("R172: the first evidence entry as it was written: repo, path and line", () => {
+    const link: LinkClaim = { kind: "call", evidence: [at("src/b.ts", 7), at("src/c.ts", 9)] };
+    expect(claimedEvidence(link, ofKind("function"), none)).toEqual({ repoKey: "api", path: "src/b.ts", line: 7 });
+    expect(claimedEvidence({ kind: "call", evidence: [at("./src/b.ts", 7)] }, ofKind("function"), none)).toEqual({ repoKey: "api", path: "src/b.ts", line: 7 });
+  });
+
+  it("R172: no evidence is null", () => {
+    expect(claimedEvidence({ kind: "call", evidence: [] }, ofKind("function"), none)).toBeNull();
+  });
+
+  it("R172: a path outside the copy is null, in the repo it was written for only", () => {
+    const issues = new Set(["api\0../x.ts"]);
+    for (const path of ["../x.ts", "./../x.ts"]) expect(claimedEvidence({ kind: "call", evidence: [at(path, 1)] }, ofKind("function"), issues)).toBeNull();
+    expect(claimedEvidence({ kind: "call", evidence: [{ repo: "web", path: "../x.ts", line: 1 }] }, ofKind("function"), issues)).toEqual({ repoKey: "web", path: "../x.ts", line: 1 });
+  });
+
+  it("R172: the kinds that use no evidence are the ones whose verdict has no claimed line", async () => {
+    const reader = new CodeReader(new Map());
+    const evidence = [at("src/b.ts", 7)];
+    for (const kind of ["call", "register", "contain", "boundary"] as const) {
+      for (const to of NODE_KINDS) {
+        const { claimedLine } = await verifyLink({ kind, evidence }, ofKind("endpoint"), ofKind(to), reader, none);
+        expect([kind, to, claimedEvidence({ kind, evidence }, ofKind(to), none)?.line ?? null]).toEqual([kind, to, claimedLine]);
+      }
+    }
+    expect(claimedEvidence({ kind: "contain", evidence }, ofKind("send"), none)).toBeNull();
+    expect(claimedEvidence({ kind: "register", evidence }, ofKind("function"), none)).toBeNull();
+    expect(claimedEvidence({ kind: "register", evidence }, ofKind("filter"), none)).not.toBeNull();
   });
 });

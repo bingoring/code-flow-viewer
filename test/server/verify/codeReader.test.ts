@@ -3,13 +3,14 @@ import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { closeSync, constants, openSync } from "node:fs";
-import { CodeReader, blobSha1File, splitLines } from "../../../src/server/verify/codeReader";
+import { CodeReader, blobSha1OfBytes, readBlob, splitLines } from "../../../src/server/verify/codeReader";
 import { scratch } from "../../helpers/scratch";
 
 const s = scratch();
 afterEach(() => s.cleanup());
 
 const MIB = 1024 * 1024;
+const blobSha1File = async (absPath: string): Promise<string> => (await readBlob(absPath)).sha1;
 
 function gitHash(dir: string, file: string): string {
   const cfg = join(dir, "empty-gitconfig");
@@ -47,6 +48,13 @@ describe("blobSha1File", () => {
     for (const [name, bytes] of Object.entries(files)) writeFileSync(join(dir, name), bytes);
     for (const name of Object.keys(files)) {
       expect(await blobSha1File(join(dir, name))).toBe(gitHash(dir, name));
+    }
+  });
+  it("R112: blobSha1OfBytes gives the same hash for the same bytes", async () => {
+    const dir = s.realDir("cr-bytes-");
+    for (const bytes of [Buffer.alloc(0), Buffer.from("안녕\r\n"), Buffer.from([0xff, 0x00, 0x0a])]) {
+      writeFileSync(join(dir, "f"), bytes);
+      expect(blobSha1OfBytes(bytes)).toBe(await blobSha1File(join(dir, "f")));
     }
   });
 });
@@ -136,6 +144,14 @@ describe("CodeReader", () => {
     expect(r.fileStates()).toEqual([{ repoKey: "repo", path: "locked.ts", state: "unreadable", blobSha1: null }]);
   });
 
+  it("R111, R112: a name that is too long for any file is file_unreadable, not outside the copy, and has a file state", async () => {
+    const { root } = setup();
+    const path = `${"n".repeat(300)}.ts`;
+    const r = new CodeReader(new Map([["repo", root]]));
+    expect(await r.read("repo", path)).toEqual({ ok: false, reason: "file_unreadable" });
+    expect(r.fileStates()).toEqual([{ repoKey: "repo", path, state: "unreadable", blobSha1: null }]);
+  });
+
   it("R111: a directory is file_unreadable", async () => {
     const { root } = setup();
     mkdirSync(join(root, "dir"));
@@ -154,6 +170,18 @@ describe("CodeReader", () => {
     expect(await r.read("repo", "/etc/hosts")).toEqual({ ok: false, reason: "path_outside_copy" });
     expect(await r.read("repo", "link/x.ts")).toEqual({ ok: false, reason: "path_outside_copy" });
     expect(await r.read("other", "a.ts")).toEqual({ ok: false, reason: "repo_missing" });
+    expect(r.fileStates()).toEqual([]);
+  });
+
+  // Only macOS asks for permission to read a link itself. Root may read anything.
+  it.skipIf(process.platform !== "darwin" || process.getuid?.() === 0)("R108: a link out of the copy that may not be read itself is outside the copy and leaves no row", async () => {
+    const { root } = setup();
+    const outside = s.realDir("cr-out-");
+    writeFileSync(join(outside, "x.ts"), "x\n");
+    symlinkSync(join(outside, "x.ts"), join(root, "x.ts"));
+    execFileSync("chmod", ["-h", "000", join(root, "x.ts")]);
+    const r = new CodeReader(new Map([["repo", root]]));
+    expect(await r.read("repo", "x.ts")).toEqual({ ok: false, reason: "path_outside_copy" });
     expect(r.fileStates()).toEqual([]);
   });
 

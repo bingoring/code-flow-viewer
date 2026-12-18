@@ -1,4 +1,5 @@
 import type { Activity, Actor } from "../../shared/api";
+import { NO_TIME } from "../../shared/noTime";
 import { cutCodePoints } from "./records";
 
 // Raw material scanSession collects from a session's records; collectActivities (R66) and the
@@ -31,7 +32,6 @@ export interface RawBackup {
 }
 
 const PREVIEW_CODE_POINTS = 200;
-const NO_TIME = "1970-01-01T00:00:00.000Z";
 
 // R66: activities in time order (ties: main file, agent id, line, block), with result and instruction index.
 export function collectActivities(

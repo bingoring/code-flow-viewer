@@ -11,3 +11,14 @@ describe("R106: reason codes", () => {
     expect(REASON_LABELS.edit_not_found).toBe("수정 기록에 없음");
   });
 });
+
+describe("R154: reason labels", () => {
+  it("R154: the six reasons use the spec wording", () => {
+    expect(REASON_LABELS.from_unconfirmed).toBe("앞 단계가 확인 안 됨");
+    expect(REASON_LABELS.evidence_outside_from).toBe("근거 줄이 앞 단계의 코드 밖");
+    expect(REASON_LABELS.symbol_missing).toBe("적힌 위치에 이름이 없음");
+    expect(REASON_LABELS.locator_invalid).toBe("위치 표기 형식이 틀림");
+    expect(REASON_LABELS.path_outside_copy).toBe("파일 경로가 레포 밖");
+    expect(REASON_LABELS.link_kind_mismatch).toBe("연결 종류가 두 단계와 맞지 않음");
+  });
+});
