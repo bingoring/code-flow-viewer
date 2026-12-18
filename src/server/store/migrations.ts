@@ -181,4 +181,11 @@ ALTER TABLE analysis_runs ADD COLUMN verified INTEGER NOT NULL DEFAULT 0;`,
     name: "link_claims",
     sql: `ALTER TABLE link_observations ADD COLUMN claimed_json TEXT`,
   },
+  {
+    version: 6,
+    name: "settings_and_stopped_phase",
+    sql: `ALTER TABLE outside_copies ADD COLUMN repo_key TEXT;
+ALTER TABLE analysis_runs ADD COLUMN stopped_phase TEXT;
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;`,
+  },
 ];

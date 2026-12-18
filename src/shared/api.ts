@@ -73,6 +73,10 @@ export interface Workspace {
 
 export interface WorkspaceListItem extends Workspace {
   repoCount: number;
+  /** R227: analysis runs of this workspace (SQL COUNT). */
+  analysisCount: number;
+  /** R227: flows saved by this workspace's runs (SQL COUNT). */
+  flowCount: number;
 }
 
 export interface ScanResult {
@@ -259,6 +263,8 @@ export interface AnalysisRunSummary {
   failureDetail: string | null;
   /** R124: true only for runs whose verification result was stored. */
   verified: boolean;
+  /** R227: flows saved for this run; 0 while running, after failure, or when not verified. */
+  flowCount: number;
   startedAt: string;
   finishedAt: string | null;
   durationMs: number | null;
@@ -268,6 +274,8 @@ export interface AnalysisRunDetail extends AnalysisRunSummary {
   claudePath: string | null;
   claudeVersion: string | null;
   codeState: CodeState | null;
+  /** R205: status before failed/cancelled; null when running, completed or stored before migration 6. */
+  stoppedPhase: "queued" | "reading_session" | "preparing_code" | "analyzing" | "verifying" | null;
   summary: {
     flowCount: number;
     activityCount: number;
@@ -451,3 +459,43 @@ export type CodeSnippetResponse =
       cutLines: boolean;
     }
   | { repoKey: string; path: string; content: "unavailable"; reason: "missing" | "repo_missing" | "unreadable" | "too_large_or_binary" };
+
+// R178: ids only; the screen reads the rest again.
+export type ServerEvent =
+  | { kind: "analysis"; data: { runId: string; workspaceId: number; sessionId: string } }
+  | { kind: "workspace"; data: { workspaceId: number } }
+  | { kind: "status"; data: Record<string, never> }
+  | { kind: "settings"; data: Record<string, never> };
+export const SERVER_EVENT_KINDS = ["analysis", "workspace", "status", "settings"] as const;
+
+// R213
+export interface SettingsResponse {
+  model: string | null;
+}
+export interface UpdateSettingsRequest {
+  model: string | null;
+}
+
+// R199
+export interface AnalysisEstimateResponse {
+  estimate: AnalysisEstimate;
+  /** The stored setting the start will use (R200). */
+  model: string | null;
+}
+
+// R210
+export interface DeleteWorkspaceRequest {
+  /** Integer >= 0: the count the confirm showed. */
+  expectedAnalyses: number;
+}
+export interface DeleteWorkspaceResponse {
+  deleted: { analyses: number; flows: number };
+}
+
+// R212
+export interface SetDefaultCopyRequest {
+  /** 1..512 */
+  repoKey: string;
+  /** 1..4096, or null for auto (R55). */
+  path: string | null;
+}

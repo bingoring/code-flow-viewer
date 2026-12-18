@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import * as labels from "../../src/shared/labels";
-import { ACTIVITY_KIND_LABELS, GROUP_LABEL, LINK_KIND_LABELS, NODE_KIND_LABELS, STALE_LABELS } from "../../src/shared/labels";
+import { FailureCodeSchema } from "../../src/shared/api";
+import { FAILURE_TEXT, PROBE_LINK_CODES, SKIP_REASON_TEXT, ACTIVITY_KIND_LABELS, GROUP_LABEL, LINK_KIND_LABELS, NODE_KIND_LABELS, STALE_LABELS } from "../../src/shared/labels";
 import { NODE_KINDS } from "../../src/shared/analyzerSchema";
 import { REASON_LABELS } from "../../src/shared/verdicts";
 
@@ -41,5 +42,29 @@ describe("R151: stale labels", () => {
   it("R151: the three file states that mark a card have the spec wording, distinct from the reason of a file missing at analysis time", () => {
     expect(STALE_LABELS).toEqual({ changed: "코드 바뀜", missing: "지금 파일 없음", repo_missing: "지금 레포 없음" });
     expect(STALE_LABELS.missing).not.toBe(REASON_LABELS.file_missing);
+  });
+});
+
+describe("R204: failure text", () => {
+  it("R204: FAILURE_TEXT covers every failure code with the spec wording and a next step except cancelled", () => {
+    expect(Object.keys(FAILURE_TEXT).sort()).toEqual([...FailureCodeSchema.options].sort());
+    for (const [code, t] of Object.entries(FAILURE_TEXT)) {
+      expect(t.short.length).toBeGreaterThan(0);
+      expect(code === "cancelled" ? t.next === null : typeof t.next === "string" && t.next.length > 0).toBe(true);
+    }
+    expect(FAILURE_TEXT.auth_failed).toEqual({ short: "Claude Code에 로그인되어 있지 않습니다.", next: "터미널에서 claude를 실행해 로그인한 뒤 다시 분석하세요." });
+    expect(FAILURE_TEXT.usage_limit).toEqual({ short: "사용량 한도에 걸려 분석을 멈췄습니다.", next: "한도가 풀린 뒤 다시 분석하세요." });
+    expect(FAILURE_TEXT.timeout).toEqual({ short: "분석이 시간 제한을 넘었습니다.", next: "다시 분석하세요." });
+    expect(FAILURE_TEXT.schema_mismatch).toEqual({ short: "분석기의 답이 정해진 형식에 맞지 않았습니다.", next: "다시 분석하세요. 되풀이되면 분석기 점검을 실행하세요." });
+    expect(FAILURE_TEXT.incomplete_output).toEqual({ short: "분석기의 답이 중간에 끊겼습니다.", next: "다시 분석하세요." });
+    expect(FAILURE_TEXT.process_exit).toEqual({ short: "분석기가 도중에 끝났습니다.", next: "다시 분석하세요. 되풀이되면 분석기 점검을 실행하세요." });
+    expect(FAILURE_TEXT.start_check_failed).toEqual({ short: "분석기를 시작하지 못했습니다.", next: "설정에서 분석기 점검을 실행해 원인을 확인하세요." });
+    expect(FAILURE_TEXT.cancelled).toEqual({ short: "분석을 취소했습니다.", next: null });
+    expect(FAILURE_TEXT.server_restart).toEqual({ short: "서버가 다시 시작되어 분석이 멈췄습니다.", next: "다시 분석하세요." });
+    expect([...PROBE_LINK_CODES].sort()).toEqual(["auth_failed", "process_exit", "schema_mismatch", "start_check_failed"]);
+  });
+
+  it("R204: SKIP_REASON_TEXT names the three skip reasons", () => {
+    expect(SKIP_REASON_TEXT).toEqual({ no_commits: "커밋이 없음", not_toplevel: "레포의 맨 위 폴더가 아님", git_failed: "git이 읽지 못함" });
   });
 });

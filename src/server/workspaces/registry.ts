@@ -15,6 +15,7 @@ import {
   listWorkspaces,
   ownerDefaults,
   repoCounts,
+  workspaceCounts,
   replaceRepos,
   upsertOutsideCopies,
 } from "../store/workspaceStore";
@@ -138,7 +139,13 @@ export class WorkspaceRegistry {
 
   list(): WorkspaceListItem[] {
     const counts = repoCounts(this.db);
-    return listWorkspaces(this.db).map((w) => ({ ...w, repoCount: counts.get(w.id) ?? 0 }));
+    const runs = workspaceCounts(this.db);
+    return listWorkspaces(this.db).map((w) => ({
+      ...w,
+      repoCount: counts.get(w.id) ?? 0,
+      analysisCount: runs.get(w.id)?.analyses ?? 0,
+      flowCount: runs.get(w.id)?.flows ?? 0,
+    }));
   }
 
   repos(id: number): ScanResult["repos"] | null {
