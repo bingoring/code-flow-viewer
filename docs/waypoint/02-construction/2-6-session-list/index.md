@@ -1,7 +1,7 @@
 ---
 build-spec: 2-6-session-list
 stage: 02-construction/2-6-session-list
-status: QUESTIONS_OPEN
+status: READY
 depth: comprehensive
 updated: 2026-12-18
 ---
@@ -90,17 +90,17 @@ updated: 2026-12-18
 
 | 아티팩트 | 파일 | 상태 |
 |---|---|---|
-| domain-entities | [domain-entities.md](domain-entities.md) | DRAFT |
-| business-rules | [business-rules.md](business-rules.md) | DRAFT |
-| business-logic-model | [business-logic-model.md](business-logic-model.md) | DRAFT |
-| frontend-components | [frontend-components.md](frontend-components.md) | DRAFT |
-| 디자인 방향과 토큰 | [design.md](design.md) | DRAFT |
-| 화면 목업 | [mockup/](mockup/)(사진 아홉 장, `screens.css`, `app.css`, `tokens.css`, `palette.mjs`, 가짜 데이터의 마크업 `app.jsx`) | DRAFT |
-| 구현 계획 | [plan.md](plan.md) | DRAFT |
+| domain-entities | [domain-entities.md](domain-entities.md) | READY |
+| business-rules | [business-rules.md](business-rules.md) | READY |
+| business-logic-model | [business-logic-model.md](business-logic-model.md) | READY |
+| frontend-components | [frontend-components.md](frontend-components.md) | READY |
+| 디자인 방향과 토큰 | [design.md](design.md) | READY |
+| 화면 목업 | [mockup/](mockup/)(사진 아홉 장, `screens.css`, `app.css`, `tokens.css`, `palette.mjs`, 가짜 데이터의 마크업 `app.jsx`) | READY |
+| 구현 계획 | [plan.md](plan.md) | READY |
 
 ## §3. 미해결 질문 (Open Questions)
 
-스테이지 문서의 「정해야 할 것」 1~5다. 오너의 답을 받기 전에는 구현하지 않는다(`status: QUESTIONS_OPEN`). 추천안대로 정해지면 규칙을 바꾸지 않고 `READY`로 둔다. 다르게 정해지면 바뀌는 규칙은 다음과 같다.
+스테이지 문서의 「정해야 할 것」 1~5다. 2026-12-18 오너가 다섯 가지 모두 추천안대로 정했으므로 아래 표의 규칙은 바뀌지 않는다(`status: READY`). 추천안대로 정해지면 규칙을 바꾸지 않고 `READY`로 둔다. 다르게 정해지면 바뀌는 규칙은 다음과 같다.
 
 | 결정 | 추천안과 다를 때 바뀌는 규칙 |
 |---|---|
