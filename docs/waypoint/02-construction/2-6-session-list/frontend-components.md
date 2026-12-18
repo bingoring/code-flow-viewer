@@ -145,7 +145,7 @@ App (src/web/App.tsx)              화면마다 ErrorBoundary(key = routeKey(rou
 | 「분석 취소」 | 진행 화면 안에 확인을 펼친다 |
 | 「다시 연결」 | 기다리지 않고 연결을 연다 |
 
-강제 색상(`forced-colors: active`)에서는 바탕색과 그림자가 사라지므로 띠, 머리 아래 띠, 실패 글, 경고 띠, 확인에 `1px solid CanvasText` 테두리를 두고, 상태 표시는 `CanvasText` 테두리와 채움으로 다시 그린다(R233).
+강제 색상(`forced-colors: active`)에서는 바탕색과 그림자가 사라지므로 띠, 머리 아래 띠, 실패 글, 경고 띠, 확인에 `1px solid CanvasText` 테두리를 두고, 상태 표시와 머리의 연결 점은 `CanvasText` 테두리와 채움으로 다시 그린다(R183, R233).
 
 등장 효과는 넣지 않는다. 버튼은 누를 때 0.96으로 줄고(150ms, `prefers-reduced-motion: no-preference`일 때만, `disabled`·`aria-disabled`는 제외), hover 색은 `@media (hover: hover)` 안에서만 바꾼다. 진행 막대는 4px 높이(바탕 `--line`)로 모양만 바꾸고 움직이는 효과를 더하지 않는다(R230).
 
