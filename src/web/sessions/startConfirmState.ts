@@ -127,14 +127,21 @@ function controlsOf(state: StartConfirmState): string {
 
 /**
  * R195, R228 (WCAG 2.4.3): where the focus goes after a step. The title when it opens; the button that opened it when it
- * closes; and the title again when a step took away the control that had the focus (`focusLost`: the focus fell to the
- * page), so that it never falls out of the confirm.
+ * closes; and the title again when a step took away the control that had the focus (`focusLost`, confirmFocusLost: the
+ * confirm's own control went and the focus fell to the page), so that it never falls out of the confirm.
  */
 export function focusAfter(before: StartConfirmState, after: StartConfirmState, focusLost: boolean): "title" | "trigger" | null {
   if (after.kind === "closed") return before.kind !== "closed" && after.returnFocus ? "trigger" : null;
   if (before.kind === "closed") return "title";
   return focusLost && controlsOf(before) !== controlsOf(after) ? "title" : null;
 }
+
+/**
+ * R195, R228: focusAfter's `focusLost`. The focus counts as lost only when the element of the confirm that had it
+ * (`last`, kept by keptAfterBlur; null when none has: the focus was elsewhere, on the page itself included) is gone and
+ * the focus fell to the page. A focus that was on the page before, for another reason, is not pulled to the title.
+ */
+export const confirmFocusLost = (last: { readonly isConnected: boolean } | null, fell: boolean): boolean => last !== null && !last.isConnected && fell;
 
 /**
  * R198: what the answer of a start does besides its step. A 202 goes to the progress of the run even when the confirm is

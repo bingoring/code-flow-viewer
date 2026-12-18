@@ -1,10 +1,11 @@
 // R195-R198: the start confirm inside a session row (and, from task 10, the progress screen). The machine and every
 // decision it takes (where the focus goes, what an answer does) are in startConfirmState.ts; this file draws it and does
 // its requests.
-import { useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, type KeyboardEvent, type Ref } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, type FocusEvent, type KeyboardEvent, type Ref } from "react";
 import type { AnalysisEstimateResponse, StartAnalysisResponse } from "../../shared/api";
 import { requestJson } from "../api";
 import { Icon } from "../flow/icons";
+import { keptAfterBlur } from "../focusKeeper";
 import { focusFell } from "../focusLoss";
 import { NO_SESSION_TEXT } from "../format";
 import { parseRoute, routeKey } from "../route";
@@ -16,6 +17,7 @@ import {
   BLOCKED_LEAD,
   blockedText,
   CLOSED,
+  confirmFocusLost,
   confirmTitleText,
   ESTIMATE_FAILED_TEXT,
   ESTIMATE_LOADING_TEXT,
@@ -69,6 +71,19 @@ export function StartConfirm(props: StartConfirmProps) {
   const sending = useRef(false);
   const mounted = useRef(false);
   const shown = useRef(state);
+  // R228: the element of the confirm that has the focus, or had it when a step took it away (confirmFocusLost). One the
+  // user left for another place while it is still drawn is forgotten (keptAfterBlur).
+  const lastFocus = useRef<{ el: HTMLElement } | null>(null);
+  const onFocus = useCallback((e: FocusEvent<HTMLElement>) => {
+    lastFocus.current = { el: e.target };
+  }, []);
+  const onBlur = useCallback((e: FocusEvent<HTMLElement>) => {
+    const el = e.target;
+    // Once the blur settles: some browsers blur a control as it is taken away, which is connected until then.
+    queueMicrotask(() => {
+      lastFocus.current = keptAfterBlur(lastFocus.current, el, document.activeElement);
+    });
+  }, []);
 
   useEffect(() => {
     mounted.current = true;
@@ -85,11 +100,11 @@ export function StartConfirm(props: StartConfirmProps) {
     // Only on mounting: a confirm that mounts again later was not opened by the user.
   }, []);
 
-  // R195, R228: a step that took away the control with the focus gives the focus to the title.
+  // R195, R228: a step that took away the control of the confirm that had the focus gives the focus to the title.
   useLayoutEffect(() => {
     const before = shown.current;
     shown.current = state;
-    if (before !== state && focusAfter(before, state, focusFell()) === "title") title.current?.focus();
+    if (before !== state && focusAfter(before, state, confirmFocusLost(lastFocus.current?.el ?? null, focusFell())) === "title") title.current?.focus();
   }, [state]);
 
   // R196: judged again whenever the screen's knowledge changes: after a status read (judgeKey) or another blocker.
@@ -142,7 +157,19 @@ export function StartConfirm(props: StartConfirmProps) {
     });
   }, [state, workspaceId, session.id, onBusy, onRunning, onClose]);
 
-  return <StartConfirmView state={state} titleId={titleId} titleRef={title} title={session.title} previousFlows={previousFlows} onAction={onAction} onStart={onStart} />;
+  return (
+    <StartConfirmView
+      state={state}
+      titleId={titleId}
+      titleRef={title}
+      title={session.title}
+      previousFlows={previousFlows}
+      onAction={onAction}
+      onStart={onStart}
+      onFocus={onFocus}
+      onBlur={onBlur}
+    />
+  );
 }
 
 export interface StartConfirmViewProps {
@@ -154,10 +181,13 @@ export interface StartConfirmViewProps {
   previousFlows: number | null;
   onAction(action: StartConfirmAction): void;
   onStart(): void;
+  /** R228: where the focus is in the confirm (confirmFocusLost). */
+  onFocus?(e: FocusEvent<HTMLElement>): void;
+  onBlur?(e: FocusEvent<HTMLElement>): void;
 }
 
 /** R195-R198: one section whose h4 title is the same in every state, so the focus always has a place. */
-export function StartConfirmView({ state, titleId, titleRef, title, previousFlows, onAction, onStart }: StartConfirmViewProps) {
+export function StartConfirmView({ state, titleId, titleRef, title, previousFlows, onAction, onStart, onFocus, onBlur }: StartConfirmViewProps) {
   if (state.kind === "closed") return null;
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     const action = escapeAction({ key: e.key, isComposing: e.nativeEvent.isComposing, keyCode: e.nativeEvent.keyCode });
@@ -171,7 +201,7 @@ export function StartConfirmView({ state, titleId, titleRef, title, previousFlow
     </button>
   );
   return (
-    <section className="confirm" aria-labelledby={titleId} onKeyDown={onKeyDown}>
+    <section className="confirm" aria-labelledby={titleId} onKeyDown={onKeyDown} onFocus={onFocus} onBlur={onBlur}>
       <h4 id={titleId} tabIndex={-1} ref={titleRef}>
         {confirmTitleText(title)}
       </h4>

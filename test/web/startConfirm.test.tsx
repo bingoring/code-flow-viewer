@@ -2,12 +2,14 @@ import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AnalysisEstimate } from "../../src/shared/api";
 import type { Blocker } from "../../src/web/sessions/model";
+import { keptAfterBlur } from "../../src/web/focusKeeper";
 import { isComposingKey } from "../../src/web/keys";
 import { StartConfirm, StartConfirmView } from "../../src/web/sessions/StartConfirm";
 import {
   afterAnswer,
   awaitsEstimate,
   CLOSED,
+  confirmFocusLost,
   confirmSlotReducer,
   escapeAction,
   estimateActionOf,
@@ -98,6 +100,25 @@ describe("R195, R196: opening the start confirm", () => {
     // A control that is still there keeps the focus; a step that changes nothing moves nothing.
     expect(focusAfter(STATES.estimate_failed!, STATES.loading!, false)).toBeNull();
     expect(focusAfter(STATES.blocked!, STATES.blocked!, true)).toBeNull();
+  });
+
+  it("R195, R228: a focus that was on the page before a step stays there; only the confirm's own control going moves it", () => {
+    // A status read takes the block away: 「닫기」 and 「진행 보기」 go (blocked -> loading), a step the server causes.
+    const before = STATES.blocked!;
+    const after = run(before, { type: "judge", blocker: null });
+    // The focus was on the page for another reason, nothing of the confirm had it: no move.
+    expect(focusAfter(before, after, confirmFocusLost(null, true))).toBeNull();
+    // What of the confirm had it last is still drawn (its title): no move.
+    expect(focusAfter(before, after, confirmFocusLost({ isConnected: true }, true))).toBeNull();
+    // 「닫기」 had it and went, and the focus fell to the page: the title.
+    expect(focusAfter(before, after, confirmFocusLost({ isConnected: false }, true))).toBe("title");
+    // 「닫기」 went, but the focus is somewhere else already: no move.
+    expect(focusAfter(before, after, confirmFocusLost({ isConnected: false }, false))).toBeNull();
+    // The user left 「닫기」 for a blank place before it went: it is forgotten, so its going moves nothing.
+    const close = { isConnected: true };
+    const kept = keptAfterBlur({ el: close }, close, null);
+    close.isConnected = false;
+    expect(focusAfter(before, after, confirmFocusLost(kept?.el ?? null, true))).toBeNull();
   });
 });
 
