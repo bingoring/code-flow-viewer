@@ -90,7 +90,7 @@ function ProbeDetails({ result }: { result: ProbeResult | null }) {
   if (!result) return null;
   return (
     <>
-      <p className={result.outcome === "ok" ? "" : "problem"}>{describeProbe(result)}</p>
+      <p className={result.outcome === "ok" ? "" : "problem"}>{describeProbe(result).text}</p>
       <dl className="facts">
         <dt>Claude Code 경로</dt>
         <dd className="path">{result.claudePath ?? "알 수 없음"}</dd>

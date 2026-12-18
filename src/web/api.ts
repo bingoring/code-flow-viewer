@@ -46,12 +46,12 @@ export type HttpResult<T> =
   | { ok: false; status: number | null; body: Record<string, unknown> | null };
 
 /**
- * A JSON request to this server (R133: same origin, cookie, no other host). A POST sends `body` as JSON. A success
- * without a JSON body, a network failure and an aborted request are failures.
+ * A JSON request to this server (R133: same origin, cookie, no other host). A POST or a DELETE (R210) sends `body` as
+ * JSON. A success without a JSON body, a network failure and an aborted request are failures.
  */
 export async function requestJson<T>(
   path: string,
-  init: { method?: "GET" | "POST"; body?: unknown; signal?: AbortSignal } = {},
+  init: { method?: "GET" | "POST" | "DELETE"; body?: unknown; signal?: AbortSignal } = {},
   fetchFn: (url: string, init: RequestInit) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }> = (url, i) => fetch(url, i),
 ): Promise<HttpResult<T>> {
   const withBody = init.body !== undefined;

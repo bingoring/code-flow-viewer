@@ -64,3 +64,9 @@ export const SKIP_REASON_TEXT: Record<ScanResult["skipped"][number]["reason"], s
 
 /** R219: model names offered as presets, from the Claude Code docs (2026-12-18). */
 export const MODEL_PRESETS = ["opus", "sonnet", "haiku", "fable"] as const;
+
+/**
+ * R104, R213, R219: a model name the server passes to `claude --model`: plain characters that never start like a flag.
+ * The server checks the bodies with it and the settings screen the name typed in 「직접 입력」.
+ */
+export const MODEL_PATTERN = /^[A-Za-z0-9._:/][A-Za-z0-9._:/-]{0,127}$/;

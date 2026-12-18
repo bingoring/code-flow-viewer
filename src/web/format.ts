@@ -1,14 +1,21 @@
 import type { ProbeResult } from "../shared/api";
+import { FAILURE_TEXT } from "../shared/labels";
 
-export function describeProbe(r: ProbeResult): string {
-  if (r.outcome === "ok") return "성공: 분석기가 오너의 로그인으로 실행되었습니다.";
-  return `실패(${r.outcome}): ${r.detail ?? ""}`;
+/**
+ * R220: what a probe says: its head sentence and the items of the meta row under it (R190). A probe that passed has the
+ * version (left out when unknown), when it ran and how long it took; one that failed has the short text of its failure
+ * (R204), which the screen draws with what to do.
+ */
+export function describeProbe(r: ProbeResult, timeZone?: string): { text: string; meta: string[] } {
+  if (r.outcome !== "ok") return { text: FAILURE_TEXT[r.outcome].short, meta: [] };
+  const meta = [r.claudeVersion !== null ? `Claude Code ${r.claudeVersion}` : null, `${formatDateTime(r.finishedAt, timeZone)}에 점검`, `${(Math.round(Math.max(0, r.durationMs) / 100) / 10).toFixed(1)}초 걸림`];
+  return { text: "점검을 통과했습니다.", meta: meta.filter((m): m is string => m !== null) };
 }
 
-/** Text for a failed probe request; null means 401 (the whole screen becomes "no session"). */
+/** R220: text for a failed probe request; null means 401 (the whole screen becomes "no session"). */
 export function probeRequestErrorText(status: number | null): string | null {
   if (status === 401) return null;
-  if (status === 409) return "이미 분석기를 점검하는 중입니다.";
+  if (status === 409) return "이미 점검하고 있습니다.";
   return "분석기 점검을 요청하지 못했습니다. 잠시 뒤 다시 누르세요.";
 }
 
