@@ -123,14 +123,6 @@ export function SessionListScreen() {
     return () => clearInterval(timer);
   }, [anyRunning]);
 
-  // R188: after 「세션 더 보기」, the title of the first session it added takes the focus. Before the keeper's check, so
-  // that the button going with the last page does not send the focus to the h1 first.
-  useLayoutEffect(() => {
-    if (focusRow === null) return;
-    document.getElementById(focusRow)?.focus();
-    setFocusRow(null);
-  }, [focusRow]);
-
   // R228, WCAG 2.4.3: a control of the screen that went (a reread that succeeded, a band or a 「진행 보기」 whose run
   // ended, an 「분석」 whose run started elsewhere, a confirm that closed under a row that runs now) gives the focus to the
   // nearest heading still drawn: the confirm's h4, the row's h3, the day's h2, else the h1 (SESSION_AROUND).
@@ -171,6 +163,7 @@ export function SessionListScreen() {
 
   return (
     <FocusKeeper keeper={keeper}>
+      <FocusAfterMore id={focusRow} setId={setFocusRow} />
       <SessionListView
         load={load}
         activeRun={status.activeRun}
@@ -190,6 +183,21 @@ export function SessionListScreen() {
       />
     </FocusKeeper>
   );
+}
+
+/**
+ * R188: after 「세션 더 보기」, the title of the first session it added takes the focus. Drawn before the list, so that
+ * this runs before every keeper check of the list (a child's layout effects run before its parent's, an earlier sibling's
+ * before a later one's, so an open flow list checks before the screen does): the button that goes with the last page
+ * then does not send the focus to the h1 first.
+ */
+function FocusAfterMore({ id, setId }: { id: string | null; setId: (id: null) => void }) {
+  useLayoutEffect(() => {
+    if (id === null) return;
+    document.getElementById(id)?.focus();
+    setId(null);
+  }, [id, setId]);
+  return null;
 }
 
 export interface SessionListViewProps {
