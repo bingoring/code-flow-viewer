@@ -14,7 +14,7 @@
 | 2-3 | Analysis Run | MERGED | | | | [2-3](02-construction/2-3-analysis-run.md) · [PR #19](https://github.com/bingoring/code-flow-viewer/pull/19) |
 | 2-4 | Verifier and Map | MERGED | | | | [2-4](02-construction/2-4-verifier-and-map.md) · [PR #20](https://github.com/bingoring/code-flow-viewer/pull/20) |
 | 2-5 | Flow Screen | MERGED | | | | [2-5](02-construction/2-5-flow-screen.md) · [PR #21](https://github.com/bingoring/code-flow-viewer/pull/21) |
-| 2-6 | Session List and Settings | PENDING | | | | |
+| 2-6 | Session List and Settings | IN_PROGRESS | | 계획: 스테이지 문서와 Build Spec 작성 | | [PR #23](https://github.com/bingoring/code-flow-viewer/pull/23) |
 | 2-7 | First Real Trial | PENDING | | | | |
 | R-1 | Independent Code Review 🔍 | PENDING | | | | |
 | 3-1 | Deployment | PENDING | | | | |
