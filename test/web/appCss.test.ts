@@ -2,6 +2,7 @@
 // Read from the files: nothing here lays a page out.
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
+import { colorOf, contrast } from "../helpers/contrast";
 
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 const MOCKUP = "../../docs/waypoint/02-construction/2-6-session-list/mockup/";
@@ -153,8 +154,80 @@ describe("R228, R230: a button that keeps the focus but cannot be pressed now, a
   // A button or a link drawn as one (not .link-button, a button drawn as a link, whose hover sets no fill).
   const buttonHovers = selectors(app).filter((s) => s.endsWith(":hover") && /(?<![\w-])\.?button(?![\w-])/.test(s));
 
-  it("R228: aria-disabled looks like disabled (2-1): dimmed, with no pointer", () => {
-    expect(rule(app, 'button:disabled,\n:is(button:where(:not(.flow-screen *)), .button)[aria-disabled="true"]')).toEqual(["opacity: 0.5", "cursor: not-allowed"]);
+  const INACTIVE = ':not([data-busy="true"])';
+  // Read in each test, so that a missing rule fails its tests, not the file.
+  const inactiveRules = () => ({
+    primary: rule(app, `:is(button:where(:not(.flow-screen *)), .button)[aria-disabled="true"]${INACTIVE}`),
+    secondary: rule(app, `:is(button, .button).secondary[aria-disabled="true"]${INACTIVE}`),
+    inBand: rule(app, `:is(.confirm, .run-band, .live-band) :is(button, .button).secondary[aria-disabled="true"]${INACTIVE}`),
+    danger: rule(app, `button.danger[aria-disabled="true"]${INACTIVE}`),
+    trigger: rule(app, `button.secondary.danger-trigger[aria-disabled="true"]${INACTIVE}`),
+  });
+  const value = (decls: string[], prop: string): string => {
+    const d = decls.find((x) => x.startsWith(`${prop}: `));
+    if (!d) throw new Error(`no ${prop}`);
+    return d.slice(prop.length + 2);
+  };
+
+  it("R228: a button that cannot be pressed now and keeps its words fades its fill and words toward the surface", () => {
+    expect(inactiveRules()).toEqual({
+      primary: ["background: color-mix(in oklab, var(--accent), var(--surface) 35%)", "cursor: not-allowed"],
+      secondary: ["background: color-mix(in oklab, var(--control), var(--surface) 50%)", "box-shadow: inset 0 0 0 1px var(--line)", "color: color-mix(in oklab, var(--fg), var(--surface) 45%)"],
+      inBand: ["background: var(--surface)"],
+      danger: ["background: color-mix(in oklab, var(--problem), var(--surface) 35%)"],
+      trigger: ["color: color-mix(in oklab, var(--problem), var(--surface) 25%)"],
+    });
+  });
+
+  it("R228: no rule fades a button that keeps the focus as a whole, which would fade its focus ring too", () => {
+    const fading = selectors(app).filter((s) => s.includes("aria-disabled") && !s.includes(":hover") && !s.includes(":active"));
+    expect(fading.length).toBeGreaterThanOrEqual(6);
+    for (const s of fading) expect([s, rule(app, s).some((d) => d.startsWith("opacity"))]).toEqual([s, false]);
+    // A disabled button (2-1, the flow screen) takes no focus: it fades as a whole, as before.
+    expect(rule(app, "button:disabled")).toEqual(["opacity: 0.5", "cursor: not-allowed"]);
+  });
+
+  it("R228: a button whose words say it is busy keeps its colors; only the pointer says it waits", () => {
+    expect(rule(app, ':is(button:where(:not(.flow-screen *)), .button)[aria-disabled="true"][data-busy="true"]')).toEqual(["cursor: progress"]);
+    // Every rule that colors a button that cannot be pressed leaves out a busy one (hover and press leave out both).
+    const coloring = selectors(app).filter((x) => x.includes('[aria-disabled="true"]') && !/:(hover|active)$/.test(x) && rule(app, x).some((d) => /^(background|color|box-shadow):/.test(d)));
+    expect(coloring.length).toBe(5);
+    for (const s of coloring) expect([s, s.endsWith(INACTIVE)]).toEqual([s, true]);
+  });
+
+  describe("R228: the faded words stay readable and the ring keeps full strength, light and dark", () => {
+    /** Each inactive look: [faded words, faded fill, the same button's words and fill while it can be pressed]. */
+    const pairsOf = (): Record<string, [string, string, string, string]> => {
+      const inactive = inactiveRules();
+      const fill = value(inactive.secondary, "background");
+      const words = value(inactive.secondary, "color");
+      return {
+        primary: ["var(--accent-fg)", value(inactive.primary, "background"), "var(--accent-fg)", "var(--accent)"],
+        secondary: [words, fill, "var(--fg)", "var(--control)"],
+        "secondary in a confirm": [words, value(inactive.inBand, "background"), "var(--fg)", "var(--surface)"],
+        danger: ["var(--surface)", value(inactive.danger, "background"), "var(--surface)", "var(--problem)"],
+        "delete trigger": [value(inactive.trigger, "color"), fill, "var(--problem)", "var(--control)"],
+      };
+    };
+    const themes = { light: props(block(app, ":root")), dark: props(block(app, DARK)) };
+    for (const [theme, tokens] of Object.entries(themes)) {
+      const c = (v: string) => colorOf(v, tokens);
+
+      it(`R228 (${theme}): every faded label keeps 3:1 or more and is fainter than when it can be pressed`, () => {
+        const pairs = pairsOf();
+        for (const [name, [fg, bg, activeFg, activeBg]] of Object.entries(pairs)) {
+          const faded = contrast(c(fg), c(bg));
+          expect([name, faded >= 3, faded < contrast(c(activeFg), c(activeBg))]).toEqual([name, true, true]);
+        }
+      });
+
+      it(`R228 (${theme}): a busy button's words keep 4.5:1 (its colors do not change), and the focus ring 3:1 on every ground`, () => {
+        expect(contrast(c("var(--accent-fg)"), c("var(--accent)"))).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(c("var(--fg)"), c("var(--control)"))).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(c("var(--fg)"), c("var(--surface)"))).toBeGreaterThanOrEqual(4.5);
+        for (const ground of ["--bg", "--surface", "--lane"]) expect(contrast(c("var(--accent)"), c(`var(${ground})`))).toBeGreaterThanOrEqual(3);
+      });
+    }
   });
 
   it("R228: no button changes its color on hover while it cannot be pressed", () => {

@@ -311,7 +311,9 @@ describe("R195-R198: drawing the start confirm", () => {
   it("R198, R228: while sending the button keeps its place and focus, aria-disabled, and says it is starting", () => {
     for (const state of [STATES.sending!, STATES.started!]) {
       const html = draw(state);
-      expect(html).toContain('<button type="button" aria-disabled="true">시작하는 중입니다</button>');
+      expect(html).toContain('<button type="button" aria-disabled="true" data-busy="true">시작하는 중입니다</button>');
+      // R228: the other button keeps its words, so it is drawn inactive, not busy.
+      expect(html).toContain('<button class="secondary" type="button" aria-disabled="true">취소</button>');
       expect(html).not.toContain(" disabled=");
     }
   });

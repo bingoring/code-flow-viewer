@@ -180,9 +180,17 @@ export function WorkspaceCardView({ workspace, repos, activeRun, local, timeZone
           <MetaRow className="ws-meta" items={workspaceMetaOf(workspace, timeZone)} />
         </div>
         <div className="actions">
-          {/* R217, R228: while it scans, the button keeps its place and the focus; a press does nothing. */}
+          {/* R217, R228: while it scans, the button keeps its place and the focus; a press does nothing. Scanning, its
+              words say so and it keeps its colors (data-busy); once the workspace is deleted it is drawn faded. */}
           {/* Every card has these two: each is described by the workspace's name, which tells whose they are. */}
-          <button className="secondary small" type="button" aria-disabled={scanning || inert ? "true" : undefined} aria-describedby={headingId} onClick={on.rescan}>
+          <button
+            className="secondary small"
+            type="button"
+            aria-disabled={scanning || inert ? "true" : undefined}
+            data-busy={scanning ? "true" : undefined}
+            aria-describedby={headingId}
+            onClick={on.rescan}
+          >
             {scanning ? SCANNING_TEXT : RESCAN_BUTTON}
           </button>
           <button ref={refs?.trigger} className="secondary small danger-trigger" type="button" aria-expanded={open} aria-disabled={inert ? "true" : undefined} aria-describedby={headingId} onClick={on.toggleDelete}>

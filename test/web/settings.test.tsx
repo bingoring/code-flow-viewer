@@ -46,9 +46,9 @@ describe("R214: the register form", () => {
     expect(html).toMatch(/<p class="field-error" id="ws-root-err"><svg[^]*<\/svg>\/로 시작하는 절대 경로를 적으세요\.<\/p>/);
   });
 
-  it("R214, R228: while its scan runs the button keeps its place with other words; a press does nothing", () => {
+  it("R214, R228: while its scan runs the button keeps its place with other words, marked busy (not dimmed); a press does nothing", () => {
     const html = form({ value: "/home/dev/projects/shop", sending: true });
-    expect(html).toContain('<button type="submit" aria-disabled="true">레포를 찾는 중입니다</button>');
+    expect(html).toContain('<button type="submit" aria-disabled="true" data-busy="true">레포를 찾는 중입니다</button>');
     expect(html).not.toMatch(/<button[^>]* disabled/);
   });
 });
@@ -133,8 +133,15 @@ describe("R215: a workspace card", () => {
 });
 
 describe("R217: scanning a workspace again", () => {
-  it("R217: while it scans the button keeps its place with other words", () => {
-    expect(card({}, { scanning: true })).toContain('<button class="secondary small" type="button" aria-disabled="true" aria-describedby="ws-1">레포를 찾는 중입니다</button>');
+  it("R217, R228: while it scans the button keeps its place with other words, marked busy (not dimmed)", () => {
+    expect(card({}, { scanning: true })).toContain('<button class="secondary small" type="button" aria-disabled="true" data-busy="true" aria-describedby="ws-1">레포를 찾는 중입니다</button>');
+  });
+
+  it("R218, R228: once deleted, both buttons of the card cannot be pressed and keep their words: inactive, not busy", () => {
+    const html = card({}, { confirm: { kind: "deleted" } });
+    expect(html).toContain('<button class="secondary small" type="button" aria-disabled="true" aria-describedby="ws-1">레포 다시 찾기</button>');
+    expect(html).toMatch(/<button class="secondary small danger-trigger" type="button" aria-expanded="false" aria-disabled="true" aria-describedby="ws-1">/);
+    expect(html).not.toContain("data-busy");
   });
 
   it("R217: what it found, the folders it left out and a cut scan, in the card's status", () => {
@@ -295,10 +302,10 @@ describe("R220: the analyzer probe", () => {
 
   it("R220, R228: while it probes the button keeps its place with aria-disabled, not disabled; the region stays", () => {
     const html = probe({ requesting: true, last: PASSED });
-    expect(html).toContain('<button class="secondary" type="button" aria-disabled="true">점검하는 중입니다</button>');
+    expect(html).toContain('<button class="secondary" type="button" aria-disabled="true" data-busy="true">점검하는 중입니다</button>');
     expect(html).not.toMatch(/<button[^>]* disabled/);
     expect(html).toContain('<div role="status" class="probe-result"></div>');
-    expect(probe({ running: true })).toContain('aria-disabled="true">점검하는 중입니다</button>');
+    expect(probe({ running: true })).toContain('aria-disabled="true" data-busy="true">점검하는 중입니다</button>');
   });
 
   it("R220: a probe that passed: its sentence and three meta items without 「·」", () => {
