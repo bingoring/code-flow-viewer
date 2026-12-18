@@ -253,6 +253,9 @@ describe("R229: words of no fixed length do not push out of a narrow screen", ()
   it("R229: a band with a button wraps it to the next line, and its sentence keeps a readable width", () => {
     expect(rule(screens, ".warn-band:has(> button)")).toEqual(["flex-wrap: wrap"]);
     expect(rule(screens, ".warn-band > p")).toEqual(["flex: 1 1 12rem", "min-width: 0"]);
+    // On the next line the button starts under the sentence, not under the icon (16px) and the gap.
+    expect(rule(app, ".icon:where(:not(.flow-screen *))")).toContain("width: 16px");
+    expect(rule(screens, ".warn-band:has(> button) > button")).toEqual(["margin-inline-start: calc(16px + var(--s2))"]);
     expect(rule(app, ".actions")).toContain("flex-wrap: wrap");
   });
 

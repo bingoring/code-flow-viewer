@@ -503,6 +503,12 @@ h1 {
   min-width: 0;
 }
 
+/* On the next line the button starts under the sentence, not under the icon (16px) and the gap. On the sentence's line
+   the sentence grows to the button, so the room only widens a gap that is there anyway. */
+.warn-band:has(> button) > button {
+  margin-inline-start: calc(16px + var(--s2));
+}
+
 /* R207: the current code first, then the server's warnings, one to a line. */
 .warn-band ul {
   margin: 0;
