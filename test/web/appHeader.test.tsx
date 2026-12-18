@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AppHeader, AppHeaderView, LIVE_TEXT, liveMessageOf } from "../../src/web/AppHeader";
+import { AppHeader, AppHeaderView, LIVE_TEXT, liveMessageOf, RETRY_FOCUS_ORDER, retryFocusTarget, retryKeepingFocus, type FocusRoot } from "../../src/web/AppHeader";
 import { NO_SESSION_TEXT } from "../../src/web/format";
 import type { Route } from "../../src/web/route";
 import { LiveConnection, LiveProvider, useLiveState, useReread, useRetryNow, useServerEvent, type EventSourceLike, type LiveState } from "../../src/web/serverEvents";
@@ -39,7 +39,7 @@ describe("R174: the common header", () => {
     expect(current({ page: "analysis", runId: "0f8e2c4a-1b3d-4e5f-8a9b-c0d1e2f3a4b5" })).toEqual([]);
   });
 
-  it("R183: under the provider the header and the hooks draw the state of the one connection", () => {
+  it("R183: under the provider the header draws the state of the one connection; static drawing runs useLiveState, and a component with the other hooks draws (their effects do not run)", () => {
     const listeners = new Map<string, (ev: { data?: unknown }) => void>();
     const source: EventSourceLike = { readyState: 0, addEventListener: (type, l) => void listeners.set(type, l), close: () => {} };
     const conn = new LiveConnection({
@@ -142,6 +142,32 @@ describe("R183: the live state in the header", () => {
     const button = find(AppHeaderView({ route: SESSIONS, live: STATES.stopped!, onRetry }), (e) => e.type === "button");
     (button.props as { onClick: () => void }).onClick();
     expect(onRetry).toHaveBeenCalledOnce();
+  });
+
+  it("R184: when 「다시 연결」 goes with its band, the focus moves first to what stays: the h1 of the screen, else its tab, else the name", () => {
+    expect(RETRY_FOCUS_ORDER).toEqual(['main h1[tabindex="-1"]', '.app-nav a[aria-current="page"]', ".app-name"]);
+    const root = (present: string[]): FocusRoot & { asked: string[] } => {
+      const asked: string[] = [];
+      return { asked, querySelector: (s) => (asked.push(s), present.includes(s) ? { focus: () => {}, name: s } as never : null) };
+    };
+    const nameOf = (r: FocusRoot) => (retryFocusTarget(r) as { name?: string } | null)?.name ?? null;
+    expect(nameOf(root([...RETRY_FOCUS_ORDER]))).toBe('main h1[tabindex="-1"]');
+    expect(nameOf(root(['.app-nav a[aria-current="page"]', ".app-name"]))).toBe('.app-nav a[aria-current="page"]');
+    expect(nameOf(root([".app-name"]))).toBe(".app-name");
+    expect(nameOf(root([]))).toBeNull();
+  });
+
+  it("R184: the targets are in the drawn header: the current tab, and the name of the app", () => {
+    expect(draw(STATES.stopped!)).toContain('<a href="#/" aria-current="page">세션</a>');
+    expect(draw(STATES.stopped!, { page: "analysis", runId: "0f8e2c4a-1b3d-4e5f-8a9b-c0d1e2f3a4b5" })).toContain('<a class="app-name" href="#/">');
+  });
+
+  it("R184: the focus moves before the connection is asked again, so it never falls to the body", () => {
+    const log: string[] = [];
+    retryKeepingFocus({ querySelector: (s) => (s === ".app-name" ? { focus: () => void log.push("focus") } : null) }, () => log.push("retry"));
+    expect(log).toEqual(["focus", "retry"]);
+    retryKeepingFocus({ querySelector: () => null }, () => log.push("retry"));
+    expect(log).toEqual(["focus", "retry", "retry"]);
   });
 
   it("R190: no 「·」 in the header, in any state", () => {
