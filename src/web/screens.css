@@ -486,6 +486,34 @@ h1 {
   color: var(--unsure);
 }
 
+/* R207: the current code first, then the server's warnings, one to a line. */
+.warn-band ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.warn-band p + ul,
+.warn-band li + li {
+  margin-block-start: var(--s1);
+}
+
+/* R205: a run from before the phase was recorded, in place of the steps. */
+.steps-note {
+  margin-block-start: var(--s5);
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+/* R202, R209: what could not be read, and the way to read it again or to leave. */
+.run-problem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s3);
+  margin-block-start: var(--s4);
+}
+
 .steps {
   --mc: 20px;
   margin: var(--s5) 0 0;
@@ -609,6 +637,11 @@ h1 {
 
 .run-aside .actions {
   margin-block-start: var(--s5);
+}
+
+/* R209: the confirm opens right under the button that opened it. */
+.run-aside .confirm {
+  margin-block-start: var(--s3);
 }
 
 .run-aside .actions a:not(.button) {

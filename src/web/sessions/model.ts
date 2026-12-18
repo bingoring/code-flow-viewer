@@ -63,7 +63,11 @@ export function mergeSessions(parts: { workspace: WorkspaceListItem; sessions: S
 /** R192: the state of a session is that of its run that started last. */
 export function rowStateOf(item: SessionItem): RowState {
   const run = item.runs[0];
-  if (!run) return { kind: "none" };
+  return run ? runStateOf(run) : { kind: "none" };
+}
+
+/** R192, R203: the state of one run, as its session's row and the progress screen (its mark) show it. */
+export function runStateOf(run: AnalysisRunSummary): Exclude<RowState, { kind: "none" }> {
   if (isRunningStatus(run.status)) return { kind: "running", run };
   if (run.status === "failed") return { kind: "failed", run };
   if (run.status === "cancelled") return { kind: "cancelled", run };

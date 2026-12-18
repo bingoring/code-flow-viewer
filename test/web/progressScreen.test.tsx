@@ -1,0 +1,412 @@
+// R202-R209, R230: the progress screen drawn without a DOM (renderToStaticMarkup), and what it reads.
+import { describe, it, expect } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { AnalysisRunDetail, FailureCode, FlowListItem } from "../../src/shared/api";
+import { FAILURE_TEXT } from "../../src/shared/labels";
+import type { JsonOutcome } from "../../src/web/api";
+import { applyProgressRead, INITIAL_PROGRESS, readProgress, sessionOf, type FlowsLoad, type ProgressLoad, type ProgressState } from "../../src/web/progress/data";
+import { CANCEL_CLOSED, type CancelState } from "../../src/web/progress/model";
+import { ProgressScreenView, type ProgressScreenViewProps } from "../../src/web/progress/ProgressScreen";
+import { NO_CONFIRM } from "../../src/web/sessions/startConfirmState";
+import { NO_SESSION_TEXT } from "../../src/web/format";
+import { textOf } from "../helpers/html";
+import { item, run, runDetail, session, SHOP, uuid } from "./sessionFixtures";
+
+const RUN = uuid(7, "a0a0");
+const NOW = Date.parse("2026-12-18T05:06:30.000Z");
+const TITLE = "주문 API에 쿠폰 할인 추가";
+const ACTIONS: ProgressScreenViewProps["on"] = {
+  retry: () => {},
+  cancel: () => {},
+  sendCancel: () => {},
+  toggleAgain: () => {},
+  againOpened: () => {},
+  againBusy: () => {},
+  againClosed: () => {},
+  running: () => {},
+  focusIn: () => {},
+};
+const SUMMARY = { flowCount: 3, activityCount: 412, fileEditCount: 9, truncatedFieldCount: 0 };
+
+/** The screen once its run, its session and the status are read. */
+function shown(r: AnalysisRunDetail, flows: FlowsLoad = { kind: "none" }, opts: { context?: boolean } = {}): ProgressState {
+  const context = opts.context === false ? null : { workspace: SHOP, items: [item(1, [r], { title: TITLE, startedAt: "2026-12-18T00:40:00.000Z" })] };
+  return { load: { kind: "ok", run: r, flows }, context, status: { activeRun: null, judgeKey: 1 } };
+}
+const draw = (state: ProgressState, over: Partial<ProgressScreenViewProps> = {}) =>
+  renderToStaticMarkup(<ProgressScreenView state={state} cancel={CANCEL_CLOSED} again={NO_CONFIRM} now={NOW} timeZone="Asia/Seoul" on={ACTIONS} {...over} />);
+const loadOnly = (load: ProgressLoad): ProgressState => ({ ...INITIAL_PROGRESS, load });
+
+/** The live region of the status sentence and what it holds. */
+const statusOf = (html: string): string => {
+  const m = /<p class="run-status[^"]*" role="status" tabindex="-1">(.*?)<\/p>/.exec(html);
+  if (!m) throw new Error("no status region");
+  return textOf(m[1]!);
+};
+const asideOf = (html: string): string => html.slice(html.indexOf("<aside"), html.indexOf("</aside>"));
+/** What is seen: the text without the parts moved off the screen. */
+const seen = (html: string) => textOf(html.replace(/<span class="visually-hidden">[^<]*<\/span>/g, ""));
+
+const flow = (id: number, title: string, counted: number, confirmed: number): FlowListItem => ({
+  id,
+  runId: RUN,
+  sessionId: uuid(1),
+  title,
+  sessionTaskIndex: null,
+  status: "latest",
+  stepCount: counted,
+  confirmedSteps: confirmed,
+  countedSteps: counted,
+});
+
+describe("R173, R202: the head of the progress screen", () => {
+  it("R202, R173: 「세션 목록」 above an h1 that takes the focus and names the session, and where and when it started", () => {
+    const html = draw(shown(runDetail("analyzing")));
+    expect(html).toContain('<a class="crumb" href="#/">세션 목록</a><h1 tabindex="-1">분석: 주문 API에 쿠폰 할인 추가</h1>');
+    expect(html).toContain('<p class="lead">shop 작업 폴더에서 12월 18일 09:40에 시작한 세션</p>');
+  });
+
+  it("R202: without its session (its workspace could not be read), the h1 is 「분석」 and there is no lead", () => {
+    const html = draw(shown(runDetail("analyzing"), { kind: "none" }, { context: false }));
+    expect(html).toContain('<h1 tabindex="-1">분석</h1>');
+    expect(html).not.toContain('class="lead"');
+  });
+
+  it("R173, R228: the h1 and the status region are there in every state, the region drawn before it says anything", () => {
+    const states: [ProgressState, string][] = [
+      [INITIAL_PROGRESS, "분석 정보를 불러오는 중입니다."],
+      [loadOnly({ kind: "not_found" }), ""],
+      [loadOnly({ kind: "failed" }), ""],
+      [loadOnly({ kind: "no_session" }), NO_SESSION_TEXT],
+      [shown(runDetail("analyzing")), "코드를 분석하고 있습니다."],
+    ];
+    for (const [state, text] of states) {
+      const html = draw(state);
+      expect([state.load.kind, html.includes('<h1 tabindex="-1">')]).toEqual([state.load.kind, true]);
+      expect([state.load.kind, statusOf(html)]).toEqual([state.load.kind, text]);
+    }
+  });
+
+  it("R202: a run that is not there says so, with 「세션 목록으로」; any other failure can be read again", () => {
+    const missing = draw(loadOnly({ kind: "not_found" }));
+    expect(missing).toContain('<p role="alert">이 분석을 찾을 수 없습니다.</p>');
+    expect(missing).toContain('<a href="#/">세션 목록으로</a>');
+    expect(missing).not.toContain("<aside");
+    const failed = draw(loadOnly({ kind: "failed" }));
+    expect(failed).toContain('<p role="alert" class="problem">분석 정보를 불러오지 못했습니다.</p>');
+    expect(failed).toMatch(/<button type="button">분석 정보 다시 읽기<\/button>/);
+  });
+});
+
+describe("R203, R230: the status sentence and the time gone by", () => {
+  it("R203: the sentence of the status, with its mark, in the live region", () => {
+    const html = draw(shown(runDetail("analyzing")));
+    expect(html).toMatch(/<p class="run-status" role="status" tabindex="-1"><span class="mark mark-run" aria-hidden="true"><\/span>코드를 분석하고 있습니다.<\/p>/);
+    expect(statusOf(draw(shown(runDetail("completed", { verified: true, flowCount: 3 }))))).toBe("분석을 마쳤습니다. 흐름 3개를 찾았습니다.");
+    const failed = draw(shown(runDetail("failed", { failureCode: "auth_failed" })));
+    expect(failed).toContain('<p class="run-status is-problem" role="status" tabindex="-1"><span class="mark mark-fail" aria-hidden="true">');
+    expect(statusOf(failed)).toBe("분석하지 못했습니다.");
+  });
+
+  it("R230: the time gone by is outside the live region, in the facts", () => {
+    const html = draw(shown(runDetail("analyzing")));
+    expect(statusOf(html)).not.toContain("분째");
+    expect(asideOf(html)).toContain("<dt>지난 시간</dt><dd>4분째</dd>");
+  });
+
+  it("R203: only the calls changing leaves the live region as it was", () => {
+    const before = draw(shown(runDetail("analyzing", { totalCalls: 7, completedCalls: 3 })));
+    const after = draw(shown(runDetail("analyzing", { totalCalls: 7, completedCalls: 4 })));
+    expect(statusOf(after)).toBe(statusOf(before));
+    expect(after).not.toBe(before);
+  });
+});
+
+describe("R205, R206: the step list", () => {
+  it("R205: an ol of the four steps: done ones say so off the screen, the current one is the current step, the rest wait", () => {
+    const html = draw(shown(runDetail("analyzing", { totalCalls: 7, completedCalls: 3, toolCalls: 42 })));
+    expect(html).toContain('<ol class="steps">');
+    expect(html).toContain('<li class="done"><span class="mark mark-done" aria-hidden="true">');
+    expect(html).toContain('<span class="step-name">세션 읽기<span class="visually-hidden"> (끝남)</span></span>');
+    expect(html).toContain('<li class="current" aria-current="step"><span class="mark mark-run" aria-hidden="true"></span><span class="step-name">코드 분석<span class="visually-hidden"> (진행 중)</span></span>');
+    expect(html).toContain('<li class="waiting"><span class="mark" aria-hidden="true"></span><span class="step-name">단계 확인<span class="visually-hidden"> (기다림)</span></span></li>');
+  });
+
+  it("R206: the current 「코드 분석」 says its calls and draws a named progress bar", () => {
+    const html = draw(shown(runDetail("analyzing", { totalCalls: 7, completedCalls: 3, toolCalls: 42 })));
+    expect(html).toContain('<p class="step-detail">모델 호출 7번 중 3번, 도구 호출 42번</p><progress max="7" value="3" aria-label="코드 분석 진행">3/7</progress>');
+  });
+
+  it("R205: the stopped step has the failure mark and a visible 「(멈춤)」, or 「(취소됨)」 for a cancel", () => {
+    const failed = draw(shown(runDetail("failed", { failureCode: "auth_failed", stoppedPhase: "analyzing", totalCalls: 7, completedCalls: 1 })));
+    expect(failed).toContain('<li class="failed"><span class="mark mark-fail" aria-hidden="true">');
+    expect(failed).toContain('<span class="step-name">코드 분석 (멈춤)</span><p class="step-detail">모델 호출 7번 중 1번에서 멈춤</p>');
+    const cancelled = draw(shown(runDetail("cancelled", { failureCode: "cancelled", stoppedPhase: "preparing_code" })));
+    expect(cancelled).toContain('<span class="step-name">코드 준비 (취소됨)</span>');
+  });
+
+  it("R205: a run from before the phase was recorded has a note instead of the list", () => {
+    const html = draw(shown(runDetail("failed", { failureCode: "server_restart" })));
+    expect(html).not.toContain('<ol class="steps">');
+    expect(html).toContain('<p class="steps-note">멈춘 단계를 기록하기 전의 분석입니다.</p>');
+  });
+
+  it("R206: the temporary worktree is named by its target branch once the code is prepared", () => {
+    const html = draw(
+      shown(
+        runDetail("analyzing", {
+          codeBasis: "temp_worktree",
+          codeState: {
+            basis: "temp_worktree",
+            repos: [{ repoKey: "github.com/example/shop-api", displayName: "api", copyPath: "/c", baseCopyPath: "/b", usedTempWorktree: true, commit: "0123456789", branch: null, targetBranch: "feature/coupon", dirty: false }],
+            missingEditFiles: [],
+            skippedEditFiles: [],
+          },
+        }),
+      ),
+    );
+    expect(html).toContain('<span class="step-name">코드 준비<span class="visually-hidden"> (끝남)</span></span><p class="step-detail">임시 worktree(feature/coupon)</p>');
+  });
+});
+
+describe("R204: the failure", () => {
+  const CODES = Object.keys(FAILURE_TEXT) as FailureCode[];
+  const PROBE = new Set(["auth_failed", "start_check_failed", "schema_mismatch", "process_exit"]);
+
+  it("R204: each of the nine codes: its short sentence in bold and what to do, in the problem band", () => {
+    expect(CODES).toHaveLength(9);
+    for (const code of CODES) {
+      const html = draw(shown(runDetail("failed", { failureCode: code, stoppedPhase: "analyzing" })));
+      const { short, next } = FAILURE_TEXT[code];
+      expect([code, html.includes(`<div class="reason"><strong>${short}</strong>${next ?? ""}</div>`)]).toEqual([code, true]);
+    }
+  });
+
+  it("R204: four codes add 「설정에서 분석기 점검」 beside 「다시 분석」; the others do not", () => {
+    for (const code of CODES) {
+      const aside = asideOf(draw(shown(runDetail("failed", { failureCode: code, stoppedPhase: "analyzing" }))));
+      expect([code, aside.includes('<a href="#/settings">설정에서 분석기 점검</a>')]).toEqual([code, PROBE.has(code)]);
+      expect([code, aside.includes('<button type="button" aria-expanded="false">다시 분석</button>')]).toEqual([code, true]);
+    }
+  });
+
+  it("R204: what the analyzer left is in a disclosure, as text", () => {
+    const html = draw(shown(runDetail("failed", { failureCode: "auth_failed", stoppedPhase: "analyzing", failureDetail: "Invalid API key\n<b>Please run /login</b>" })));
+    expect(html).toContain('<details class="detail"><summary>분석기가 남긴 내용<svg');
+    expect(html).toContain("<pre>Invalid API key\n&lt;b&gt;Please run /login&lt;/b&gt;</pre></details>");
+    // The disclosure comes after the steps (the approved design), and there is none without a detail.
+    expect(html.indexOf("<details")).toBeGreaterThan(html.indexOf('<ol class="steps">'));
+    expect(draw(shown(runDetail("failed", { failureCode: "auth_failed", stoppedPhase: "analyzing" })))).not.toContain("<details");
+  });
+
+  it("R204, R209: a cancelled run has no failure band and no 「다시 분석」", () => {
+    const html = draw(shown(runDetail("cancelled", { failureCode: "cancelled", stoppedPhase: "analyzing" })));
+    expect(html).not.toContain('class="reason"');
+    expect(html).not.toContain("다시 분석</button>");
+    expect(statusOf(html)).toBe("분석을 취소했습니다.");
+  });
+});
+
+describe("R207: the copy warning", () => {
+  it("R207: one warning of the server is said as it came, with the warning icon", () => {
+    const html = draw(shown(runDetail("analyzing", { codeBasis: "temp_worktree", warnings: ["세션 브랜치의 임시 worktree에서 분석합니다."] })));
+    expect(html).toMatch(/<p class="warn-band"><svg class="icon icon-warning"[^>]*>.*?<\/svg>세션 브랜치의 임시 worktree에서 분석합니다.<\/p>/);
+  });
+
+  it("R207: the current code leads in bold, then the server's warnings as a list", () => {
+    const html = draw(shown(runDetail("analyzing", { codeBasis: "current_fallback", warnings: ["첫 경고", "둘째 경고"] })));
+    expect(html).toMatch(/<div class="warn-band"><svg class="icon icon-warning"[^>]*>.*?<\/svg><div><p><strong>세션의 수정이 이 코드에 없습니다.<\/strong> 지금 코드로 분석합니다.<\/p><ul><li>첫 경고<\/li><li>둘째 경고<\/li><\/ul><\/div><\/div>/);
+    expect(draw(shown(runDetail("completed", { codeBasis: "current_fallback", verified: true, flowCount: 0 })))).toContain("<strong>세션의 수정이 이 코드에 없습니다.</strong> 지금 코드로 분석했습니다.");
+  });
+
+  it("R207: a copy of the session and no warning: no band", () => {
+    expect(draw(shown(runDetail("analyzing", { codeBasis: "session_copy" })))).not.toContain("warn-band");
+  });
+});
+
+describe("R208: the facts", () => {
+  it("R208: an aside named 「분석 정보」 with the model in the monospaced face, the start, the time and Claude Code", () => {
+    const aside = asideOf(draw(shown(runDetail("analyzing", { model: "opus" }))));
+    expect(aside).toContain('<aside class="run-aside" aria-label="분석 정보"><dl class="facts">');
+    expect(aside).toContain('<div><dt>모델</dt><dd class="mono">opus</dd></div><div><dt>시작</dt><dd>12월 18일 14:02</dd></div><div><dt>지난 시간</dt><dd>4분째</dd></div><div><dt>Claude Code</dt><dd>2.4.1</dd></div></dl>');
+  });
+
+  it("R208: a run stopped by a restart has no time it took", () => {
+    const aside = asideOf(draw(shown(runDetail("failed", { failureCode: "server_restart", durationMs: null }))));
+    expect(aside).not.toContain("걸린 시간");
+    expect(aside).not.toContain("지난 시간");
+  });
+});
+
+describe("R209: what can be done", () => {
+  it("R209: running, a secondary 「분석 취소」 that opens the confirm", () => {
+    const aside = asideOf(draw(shown(runDetail("analyzing"))));
+    expect(aside).toContain('<div class="actions"><button class="secondary" type="button" aria-expanded="false">분석 취소</button></div>');
+    expect(aside).not.toContain('class="confirm"');
+  });
+
+  it("R209, R228: the open confirm: its h4 title takes the focus, what a cancel loses, a danger 「분석 취소」 and 「계속 분석」", () => {
+    const aside = asideOf(draw(shown(runDetail("analyzing")), { cancel: { kind: "open" } }));
+    expect(aside).toContain('<button class="secondary" type="button" aria-expanded="true">분석 취소</button>');
+    expect(aside).toMatch(/<section class="confirm" aria-labelledby="([^"]+)"><h4 id="\1" tabindex="-1">분석을 취소할까요\?<\/h4>/);
+    expect(aside).toContain("<p>지금까지 받은 결과는 저장하지 않습니다. 다시 분석하면 처음부터 합니다.</p>");
+    expect(aside).toContain('<div class="actions"><button class="danger" type="button">분석 취소</button><button class="secondary" type="button">계속 분석</button></div></section>');
+  });
+
+  it("R209, R228: sending, both buttons keep their place and the focus, unpressable; a failure asks to press again", () => {
+    const sending = asideOf(draw(shown(runDetail("analyzing")), { cancel: { kind: "sending" } }));
+    expect(sending).toContain('<button class="danger" type="button" aria-disabled="true">분석 취소</button><button class="secondary" type="button" aria-disabled="true">계속 분석</button>');
+    const failed = asideOf(draw(shown(runDetail("analyzing")), { cancel: { kind: "failed" } }));
+    expect(failed).toContain('<p role="alert">분석을 취소하지 못했습니다. 다시 누르세요.</p>');
+    expect(failed).toContain('<button class="danger" type="button">분석 취소</button>');
+  });
+
+  it("R209: answered, 「분석 취소」 does not come back while the run is read again; an ended run has no cancel at all", () => {
+    expect(asideOf(draw(shown(runDetail("analyzing")), { cancel: { kind: "answered" } }))).not.toContain("분석 취소");
+    const ended: CancelState = { kind: "open" };
+    expect(asideOf(draw(shown(runDetail("cancelled", { stoppedPhase: "analyzing" })), { cancel: ended }))).not.toContain("분석 취소");
+  });
+
+  it("R209, R196: failed, 「다시 분석」 opens the start confirm in this screen, named after the session", () => {
+    const aside = asideOf(draw(shown(runDetail("failed", { failureCode: "usage_limit", stoppedPhase: "analyzing" })), { again: { key: "again", sending: false, takeFocus: false } }));
+    expect(aside).toContain('<button type="button" aria-expanded="true">다시 분석</button>');
+    expect(aside).toContain(">「주문 API에 쿠폰 할인 추가」 분석을 시작할까요?</h4>");
+    expect(aside).toContain("예상을 계산하는 중입니다.");
+  });
+
+  it("R196: a run in progress elsewhere opens it blocked, naming that session when the screen knows it", () => {
+    const failed = runDetail("failed", { failureCode: "usage_limit", stoppedPhase: "analyzing" });
+    const other = run(8, 2, "analyzing");
+    const state: ProgressState = {
+      ...shown(failed),
+      context: { workspace: SHOP, items: [item(1, [failed], { title: TITLE }), item(2, [other], { title: "다른 세션" })] },
+      status: { activeRun: { runId: other.id, workspaceId: 1, sessionId: uuid(2) }, judgeKey: 2 },
+    };
+    const aside = asideOf(draw(state, { again: { key: "again", sending: false, takeFocus: false } }));
+    expect(aside).toContain("지금은 분석을 시작할 수 없습니다.");
+    expect(aside).toContain("다른 세션을 분석하고 있습니다: 「다른 세션」.");
+  });
+
+  it("R209: without its session, the screen offers no start (the confirm needs its title)", () => {
+    const html = draw(shown(runDetail("failed", { failureCode: "usage_limit", stoppedPhase: "analyzing" }), { kind: "none" }, { context: false }));
+    expect(html).not.toContain("다시 분석</button>");
+  });
+
+  it("R209: completed, the flows with their verified steps, and 「세션 목록으로」; nothing moves to another screen by itself", () => {
+    const flows: FlowsLoad = { kind: "ok", flows: [flow(21, "쿠폰 코드 검증과 할인 계산", 7, 6), flow(22, "주문 저장 때 할인 금액 기록", 5, 5)] };
+    const html = draw(shown(runDetail("completed", { verified: true, flowCount: 2, summary: SUMMARY }), flows));
+    expect(html).toContain(
+      '<ul class="result-flows"><li><a href="#/flows/21">쿠폰 코드 검증과 할인 계산</a><span class="confirmed">단계 7개 중 6개 확인됨</span></li><li><a href="#/flows/22">주문 저장 때 할인 금액 기록</a><span class="confirmed">단계 5개 중 5개 확인됨</span></li></ul>',
+    );
+    expect(asideOf(html)).toContain('<div class="actions"><a href="#/">세션 목록으로</a></div>');
+    expect(asideOf(html)).toContain("<dt>분석한 작업</dt><dd>412개</dd>");
+    // The flows come first, then the steps that made them.
+    expect(html.indexOf('<ul class="result-flows">')).toBeLessThan(html.indexOf('<ol class="steps">'));
+    expect(html).toContain('<p class="step-detail">작업 412개, 수정한 파일 9개</p>');
+  });
+
+  it("R202, R209: flows that could not be read can be read again; no flows, no list", () => {
+    const failed = draw(shown(runDetail("completed", { verified: true, flowCount: 2 }), { kind: "failed" }));
+    expect(failed).toContain('<p role="alert" class="problem">분석 정보를 불러오지 못했습니다.</p><button class="secondary" type="button">분석 정보 다시 읽기</button>');
+    const none = draw(shown(runDetail("completed", { verified: true, flowCount: 0 }), { kind: "ok", flows: [] }));
+    expect(none).not.toContain("result-flows");
+  });
+});
+
+describe("F7: no 「·」 on the progress screen", () => {
+  it("F7, R202, R206: the head, the steps, the band, the facts and the confirms say nothing with 「·」", () => {
+    const flows: FlowsLoad = { kind: "ok", flows: [flow(21, "흐름", 7, 6)] };
+    const pages = [
+      draw(INITIAL_PROGRESS),
+      draw(loadOnly({ kind: "not_found" })),
+      draw(loadOnly({ kind: "failed" })),
+      draw(shown(runDetail("analyzing", { codeBasis: "current_fallback", warnings: ["w"], totalCalls: 7, completedCalls: 3 })), { cancel: { kind: "failed" } }),
+      draw(shown(runDetail("failed", { failureCode: "auth_failed", stoppedPhase: "analyzing", failureDetail: "detail" })), { again: { key: "again", sending: false, takeFocus: false } }),
+      draw(shown(runDetail("completed", { verified: true, flowCount: 1, summary: SUMMARY }), flows)),
+      draw(shown(runDetail("cancelled", { stoppedPhase: "queued" }))),
+    ];
+    for (const html of pages) {
+      expect(html).not.toContain("·");
+      expect(seen(html)).not.toContain("·");
+    }
+  });
+});
+
+describe("R185, R202: reading the run", () => {
+  type Answers = Record<string, JsonOutcome<unknown>>;
+  const fake = (answers: Answers) => {
+    const asked: string[] = [];
+    const get = async <T,>(path: string): Promise<JsonOutcome<T>> => {
+      asked.push(path);
+      return (answers[path] ?? { kind: "error" }) as JsonOutcome<T>;
+    };
+    return { get, asked };
+  };
+  const ok = (value: unknown): JsonOutcome<unknown> => ({ kind: "ok", value });
+  const failedRun = runDetail("failed", { failureCode: "usage_limit", stoppedPhase: "analyzing" });
+  const context = (r: AnalysisRunDetail): Answers => ({
+    "/api/workspaces": ok({ workspaces: [SHOP] }),
+    "/api/workspaces/1/sessions": ok({ sessions: [session(1, { title: TITLE })], skippedFiles: 0 }),
+    "/api/workspaces/1/analyses": ok({ analyses: [r] }),
+    "/api/status": ok({ activeRun: null }),
+  });
+
+  it("R202: the run, then its workspace (name, sessions, analyses) and the status; the session is found by the run", async () => {
+    const { get, asked } = fake({ [`/api/analyses/${RUN}`]: ok({ analysis: failedRun }), ...context(failedRun) });
+    const read = await readProgress(get, RUN, { context: true });
+    expect(asked[0]).toBe(`/api/analyses/${RUN}`);
+    expect(asked.slice(1).sort()).toEqual(["/api/status", "/api/workspaces", "/api/workspaces/1/analyses", "/api/workspaces/1/sessions"]);
+    expect(read.load).toEqual({ kind: "ok", run: failedRun, flows: { kind: "none" } });
+    const state = applyProgressRead(INITIAL_PROGRESS, read);
+    expect(sessionOf(state)?.title).toBe(TITLE);
+    expect(state.context?.workspace.name).toBe("shop");
+    expect(state.status).toEqual({ activeRun: null, judgeKey: 1 });
+  });
+
+  it("R202, R209: a completed run reads its flows too; an event reads the run alone", async () => {
+    const done = runDetail("completed", { verified: true, flowCount: 1 });
+    const flows = [flow(21, "흐름", 7, 6)];
+    const { get, asked } = fake({ [`/api/analyses/${RUN}`]: ok({ analysis: done }), [`/api/analyses/${RUN}/flows`]: ok({ flows }) });
+    const read = await readProgress(get, RUN, { context: false });
+    expect(asked).toEqual([`/api/analyses/${RUN}`, `/api/analyses/${RUN}/flows`]);
+    expect(read.load).toEqual({ kind: "ok", run: done, flows: { kind: "ok", flows } });
+    expect(read.context).toBeUndefined();
+    expect(read.activeRun).toBeUndefined();
+  });
+
+  it("R202, R176: 404 is a run not found, 401 a lost session, anything else a failure; nothing else is read then", async () => {
+    for (const [answer, kind] of [[{ kind: "not_found" }, "not_found"], [{ kind: "no_session" }, "no_session"], [{ kind: "error" }, "failed"]] as const) {
+      const { get, asked } = fake({ [`/api/analyses/${RUN}`]: answer, ...context(failedRun) });
+      expect((await readProgress(get, RUN, { context: true })).load).toEqual({ kind });
+      expect(asked).toEqual([`/api/analyses/${RUN}`]);
+    }
+  });
+
+  it("R202: the workspace failing leaves the run without its session; the flows failing leave the run with that said", async () => {
+    const { get } = fake({ [`/api/analyses/${RUN}`]: ok({ analysis: failedRun }), ...context(failedRun), "/api/workspaces/1/sessions": { kind: "error" } });
+    const read = await readProgress(get, RUN, { context: true });
+    expect(read.context).toBeUndefined();
+    expect(sessionOf(applyProgressRead(INITIAL_PROGRESS, read))).toBeNull();
+    const done = runDetail("completed", { verified: true, flowCount: 1 });
+    const noFlows = fake({ [`/api/analyses/${RUN}`]: ok({ analysis: done }) });
+    expect((await readProgress(noFlows.get, RUN, { context: false })).load).toEqual({ kind: "ok", run: done, flows: { kind: "failed" } });
+  });
+
+  it("R185: a read that fails keeps what is shown; flows that fail keep those shown; a run gone or a lost session replaces it", () => {
+    const done = runDetail("completed", { verified: true, flowCount: 1 });
+    const before = shown(done, { kind: "ok", flows: [flow(21, "흐름", 7, 6)] });
+    expect(applyProgressRead(before, { load: { kind: "failed" }, context: undefined, activeRun: undefined })).toEqual(before);
+    expect(applyProgressRead(before, { load: { kind: "ok", run: done, flows: { kind: "failed" } }, context: undefined, activeRun: undefined }).load).toEqual(before.load);
+    expect(applyProgressRead(before, { load: { kind: "not_found" }, context: undefined, activeRun: undefined }).load).toEqual({ kind: "not_found" });
+    expect(applyProgressRead(before, { load: { kind: "no_session" }, context: undefined, activeRun: undefined }).load).toEqual({ kind: "no_session" });
+    // A first read that fails is the failure.
+    expect(applyProgressRead(INITIAL_PROGRESS, { load: { kind: "failed" }, context: undefined, activeRun: undefined }).load).toEqual({ kind: "failed" });
+  });
+
+  it("R196: every status read judges an open start confirm again; one that failed changes nothing", () => {
+    const before = shown(failedRun);
+    const activeRun = { runId: uuid(8, "a0a0"), workspaceId: 1, sessionId: uuid(2) };
+    expect(applyProgressRead(before, { load: before.load as never, context: undefined, activeRun }).status).toEqual({ activeRun, judgeKey: 2 });
+    expect(applyProgressRead(before, { load: before.load as never, context: undefined, activeRun: undefined }).status).toEqual(before.status);
+  });
+});
