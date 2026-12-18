@@ -15,13 +15,13 @@ describe("R129: a screen that cannot be drawn", () => {
     for (const home of [true, false]) expect(renderToStaticMarkup(<ErrorBoundary home={home}><p>the screen</p></ErrorBoundary>)).toBe("<p>the screen</p>");
   });
 
-  it("R129: a failure shows the text, the retry button and the link to the first page in place of the screen", () => {
+  it("R129, R174: a failure shows the text, the retry button and the link to the session list in place of the screen", () => {
     expect(drawn(false, failed())).toBe(
-      '<main class="page"><p role="alert" class="problem">화면을 그리지 못했습니다.</p><button type="button">다시 시도</button><p><a href="#/">첫 화면</a></p></main>',
+      '<main class="page"><p role="alert" class="problem">화면을 그리지 못했습니다.</p><button type="button">다시 시도</button><p><a href="#/">세션 목록</a></p></main>',
     );
   });
 
-  it("R129: the first page has no link to itself", () => {
+  it("R129, R175: the session list, the first page, has no link to itself", () => {
     expect(drawn(true, failed())).toBe('<main class="page"><p role="alert" class="problem">화면을 그리지 못했습니다.</p><button type="button">다시 시도</button></main>');
   });
 
