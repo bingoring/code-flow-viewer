@@ -111,6 +111,14 @@ describe("R234: the flow screen keeps its own buttons, icons, marks and margins"
       expect([name, old.every((s) => s.startsWith(".page "))]).toEqual([name, true]);
     }
   });
+
+  it("R234: on the 2-1 page a failed probe is not drawn in the green of the settings' first probe line", () => {
+    expect(rule(screens, ".probe-result p:first-child")).toContain("color: var(--ok)");
+    expect(rule(app, ".page .probe-result p:first-child")).toContain("color: var(--fg)");
+    expect(rule(app, ".page .probe-result p.problem")).toEqual(["color: var(--problem)"]);
+    expect(app.indexOf("\n.page .probe-result p.problem {")).toBeGreaterThan(app.indexOf("\n.page .probe-result p:first-child {"));
+    expect(rule(app, ".page .probe-result")).toContain("display: block");
+  });
 });
 
 describe("R183: the dot of the live state", () => {

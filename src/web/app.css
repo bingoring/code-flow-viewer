@@ -512,11 +512,13 @@ input[aria-invalid="true"] {
 
 .page .facts dt {
   color: var(--muted);
+  font-size: inherit;
 }
 
 .page .facts dd {
   margin: 0;
   min-width: 0;
+  font-size: inherit;
   font-variant-numeric: tabular-nums;
 }
 
@@ -557,12 +559,24 @@ input[aria-invalid="true"] {
   border-top: 1px solid var(--line);
 }
 
+/* The probe result of the settings (screens.css) is a row whose first line is green: here it stays a column, and a
+   failed probe stays red. */
 .page .probe-result {
+  display: block;
   margin-top: var(--space);
 }
 
 .page .probe-result p {
   margin: 0 0 var(--space);
+}
+
+.page .probe-result p:first-child {
+  color: var(--fg);
+  font-weight: 400;
+}
+
+.page .probe-result p.problem {
+  color: var(--problem);
 }
 
 .problem {
