@@ -6,6 +6,7 @@ import { startServer, type RunningServer } from "../../src/server/serve";
 import type { FlowCallOutput } from "../../src/shared/analyzerSchema";
 import type {
   AnalysisDetailResponse,
+  AnalysisRunDetail,
   FlowGraphResponse,
   FlowListResponse,
   OpenTokenResponse,
@@ -75,6 +76,75 @@ export function claimedLink(from: string, to: string, kind: AnalyzerLink["kind"]
   return { from, to, kind, evidence, ...(linkKey ? { linkKey } : {}) };
 }
 
+/** A server in a test home and a browser's sign-in to it, as the screen talks to it. */
+export interface SignedInServer {
+  server: RunningServer;
+  /** GET of an API path with the web session; throws unless the answer is 200. */
+  get<T>(path: string): Promise<T>;
+  call(method: string, path: string, body?: unknown): Promise<Response>;
+  /** A call that throws unless the answer has `status`. */
+  answer<T>(method: string, path: string, status: number, body?: unknown): Promise<T>;
+  /** A new address that signs a browser in and leads to "/". It holds an open token: it works once, for 10 minutes. */
+  signInUrl(): Promise<string>;
+}
+
+/** Starts the server in t.home (no log) and signs a web session in. A failure after the start stops the server again. */
+export async function serveSignedIn(t: TestHome, opts: { webDir?: string } = {}): Promise<SignedInServer> {
+  const server = await startServer({ home: t.home, version: "test", env: t.env, webDir: opts.webDir ?? join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+  try {
+    const { key, port } = server.info;
+    const origin = `http://127.0.0.1:${port}`;
+    const signInUrl = async (): Promise<string> => {
+      const r = await fetch(`${origin}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": key } });
+      return ((await r.json()) as OpenTokenResponse).url;
+    };
+    const opened = await fetch(await signInUrl(), { redirect: "manual" });
+    const cookie = opened.headers.get("set-cookie")!.split(";")[0]!;
+    const call = (method: string, path: string, body?: unknown): Promise<Response> =>
+      fetch(`${origin}${path}`, {
+        method,
+        headers: { cookie, origin, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    const answer = async <T>(method: string, path: string, status: number, body?: unknown): Promise<T> => {
+      const r = await call(method, path, body);
+      if (r.status !== status) throw new Error(`${method} ${path} answered ${r.status}, not ${status}`);
+      return (await r.json()) as T;
+    };
+    return { server, get: (path) => answer("GET", path, 200), call, answer, signInUrl };
+  } catch (err) {
+    await server.stop("test");
+    throw err;
+  }
+}
+
+/** Starts an analysis of a session, confirmed (so a long one needs no confirm), and gives its run id. */
+export async function startRun(api: SignedInServer, workspaceId: number, sessionId: string): Promise<string> {
+  const started = await api.answer<StartAnalysisResponse>("POST", `/api/workspaces/${workspaceId}/analyses`, 202, { sessionId, confirm: true });
+  return started.analysis.id;
+}
+
+export const runEnded = (a: AnalysisRunDetail): boolean => ["completed", "failed", "cancelled"].includes(a.status);
+
+/** Waits until the run passes `until` (default: it ended) and gives it then. Aborting `signal`, or 30 s without it, throws. */
+export async function waitForRun(
+  api: SignedInServer,
+  runId: string,
+  opts: { until?: (a: AnalysisRunDetail) => boolean; signal?: AbortSignal } = {},
+): Promise<AnalysisRunDetail> {
+  const until = opts.until ?? runEnded;
+  let last: AnalysisRunDetail | null = null;
+  const passed = async (): Promise<boolean> => {
+    opts.signal?.throwIfAborted();
+    last = (await api.get<AnalysisDetailResponse>(`/api/analyses/${runId}`)).analysis;
+    return until(last);
+  };
+  if (!(await waitFor(passed, ANALYSIS_TIMEOUT_MS, 50))) {
+    throw new Error(until === runEnded ? "the analysis did not finish in time" : `the analysis did not get there in time (it is ${last!.status})`);
+  }
+  return last!;
+}
+
 /**
  * Analyzes one session of the repos in workspaceDir with the fake claude and returns the finished run with an API caller.
  * It takes over `t`: stop() removes the home, and so does a failure. So workspaceDir has to be inside t.home.
@@ -101,43 +171,15 @@ export async function runAnalysis(args: {
   };
   try {
     installFakeClaude(t, { name: "analyzer", flows: args.flows, batchActivities: args.batchActivities });
-    server = await startServer({ home: t.home, version: "test", env: t.env, webDir: args.webDir ?? join(t.home, "no-web"), preferredPort: 0, log: () => {} });
-    const { key, port } = server.info;
-    const origin = `http://127.0.0.1:${port}`;
-
-    const signInUrl = async (): Promise<string> => {
-      const r = await fetch(`${origin}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": key } });
-      return ((await r.json()) as OpenTokenResponse).url;
-    };
-    const opened = await fetch(await signInUrl(), { redirect: "manual" });
-    const cookie = opened.headers.get("set-cookie")!.split(";")[0]!;
-    const call = (method: string, path: string, body?: unknown): Promise<Response> =>
-      fetch(`${origin}${path}`, {
-        method,
-        headers: { cookie, origin, ...(body === undefined ? {} : { "content-type": "application/json" }) },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-    const answer = async <T>(method: string, path: string, status: number, body?: unknown): Promise<T> => {
-      const r = await call(method, path, body);
-      if (r.status !== status) throw new Error(`${method} ${path} answered ${r.status}, not ${status}`);
-      return (await r.json()) as T;
-    };
-    const get = <T>(path: string): Promise<T> => answer<T>("GET", path, 200);
+    const api = await serveSignedIn(t, { webDir: args.webDir });
+    server = api.server;
+    const { get, call, answer, signInUrl } = api;
 
     const { workspace } = await answer<RegisterWorkspaceResponse>("POST", "/api/workspaces", 201, { path: args.workspaceDir });
 
     const analyze = async () => {
-      const started = await answer<StartAnalysisResponse>("POST", `/api/workspaces/${workspace.id}/analyses`, 202, { sessionId, confirm: true });
-      const runId = started.analysis.id;
-      const detail = async () => (await get<AnalysisDetailResponse>(`/api/analyses/${runId}`)).analysis;
-      const ended = async (): Promise<boolean> => {
-        signal?.throwIfAborted();
-        return ["completed", "failed", "cancelled"].includes((await detail()).status);
-      };
-      if (!(await waitFor(ended, ANALYSIS_TIMEOUT_MS, 50))) {
-        throw new Error("the analysis did not finish in time");
-      }
-      const analysis = await detail();
+      const runId = await startRun(api, workspace.id, sessionId);
+      const analysis = await waitForRun(api, runId, { signal });
       if (analysis.status !== "completed") throw new Error(`the analysis ended as ${analysis.status} (${analysis.failureCode}): ${analysis.failureDetail}`);
       const list = await get<FlowListResponse>(`/api/analyses/${runId}/flows`);
       const flowId = list.flows[0]?.id;
@@ -278,14 +320,58 @@ export interface ShopRun extends AnalysisRun {
   causeBeforeLine: number;
 }
 
+interface ShopOptions {
+  payBoundaryLine?: PayBoundaryLine;
+  /** false: the worker copy never gets the session's fix, so the analysis falls back to the code as it is. */
+  fix?: boolean;
+  /** The session works in a worktree of the worker, where Claude Code puts them. Next to the repos, a worktree with a short path would become the repo's default copy. */
+  worktree?: boolean;
+  /** The time of the session's first line (default 2026-01-01T00:00:00Z); its edit comes 10 minutes later. */
+  start?: string;
+}
+
+/**
+ * Builds the shop repos in workspaceDir, applies the session's fix to the worker copy (uncommitted) and makes the parts of
+ * its analysis: the session (not written yet), the analyzer's flow and its batch answers.
+ */
+export function shopParts(t: TestHome, workspaceDir: string, opts: ShopOptions = {}): ShopParts & { causeBeforeLine: number } {
+  const shop = materializeShop(workspaceDir, t.env);
+  if (opts.worktree) {
+    const path = join(shop.worker, ".claude/worktrees/fix");
+    exampleGit(shop.worker, ["worktree", "add", "-q", "-b", "fix", path], t.env);
+    shop.worker = path;
+  }
+
+  // The session's fix: parseGatewayResponse compared to 'APPROVED' while the gateway sends 'approved'. It stays uncommitted.
+  const fixed = join(shop.worker, "src/gateway-response.ts");
+  const original = readFileSync(fixed, "utf8");
+  const causeBeforeLine = lineOf(original, "=== 'APPROVED'");
+  if (opts.fix ?? true) writeFileSync(fixed, original.replace("'APPROVED'", "'approved'"));
+
+  const start = Date.parse(opts.start ?? "2026-01-01T00:00:00.000Z");
+  const at = (ms: number): string => new Date(start + ms).toISOString();
+  const session = new SessionBuilder({ home: t.home, cwd: shop.worker, branch: opts.worktree ? "fix" : "main", start: at(0) });
+  session.user("결제 버튼을 누르면 가끔 결제가 실패해요. 원인을 찾아서 고쳐 줘");
+  session.toolUse("mcp__errtrack__search_issues", { query: "parseGatewayResponse", requestPath: "/orders/42/pay" }); // seq 1
+  session.toolUse("Bash", { command: `sed -n '1,40p' ${fixed}`, description: "read the gateway response parser" }); // seq 2
+  session.toolUse("Edit", { file_path: fixed, old_string: "'APPROVED'", new_string: "'approved'" }, { timestamp: at(600_000), resultTimestamp: at(601_000) }); // seq 3
+  session.delta({ path: fixed, version: 1, backupFileName: "gwresponse0001@v1", backupTime: at(600_500) });
+  session.backupFile("gwresponse0001@v1", original);
+  session.assistant("parseGatewayResponse compared the status to the wrong spelling; fixed.");
+
+  const flow = shopFlow(shop, causeBeforeLine, opts);
+  const gw = { repo: shop.worker, path: "src/gateway-response.ts" };
+  const batch: BatchActivities = {
+    1: { kind: "external", targets: [], summary: "error tracker lookup", mapping: [{ flow: 0, step: null }] },
+    2: { kind: "read", targets: [{ ...gw, lineStart: 1, lineEnd: 40 }], summary: "read the response parser", mapping: [{ flow: 0, step: "parse" }] },
+    3: { kind: "edit", targets: [{ ...gw }], summary: "fix the status spelling", mapping: [{ flow: 0, step: "parse" }] },
+  };
+  return { shop, session, flow, batch, causeBeforeLine };
+}
+
 /** Builds the shop repos, applies the session's fix to the worker copy (uncommitted), writes the session and analyzes it. */
 export async function runShop(
-  opts: {
-    payBoundaryLine?: PayBoundaryLine;
-    /** false: the worker copy never gets the session's fix, so the analysis falls back to the code as it is. */
-    fix?: boolean;
-    /** The session works in a worktree of the worker, where Claude Code puts them. Next to the repos, a worktree with a short path would become the repo's default copy. */
-    worktree?: boolean;
+  opts: ShopOptions & {
     webDir?: string;
     signal?: AbortSignal;
     /** Changes the parts. Activities added here need a time after the edit's (00:10:01): without one they come before the edit and take its number. */
@@ -296,41 +382,10 @@ export async function runShop(
   try {
     const workspaceDir = join(t.home, "shop");
     mkdirSync(workspaceDir);
-    const shop = materializeShop(workspaceDir, t.env);
-    if (opts.worktree) {
-      const path = join(shop.worker, ".claude/worktrees/fix");
-      exampleGit(shop.worker, ["worktree", "add", "-q", "-b", "fix", path], t.env);
-      shop.worker = path;
-    }
+    const { causeBeforeLine, ...parts } = shopParts(t, workspaceDir, opts);
+    const { shop, session, flow, batch } = parts;
 
-    // The session's fix: parseGatewayResponse compared to 'APPROVED' while the gateway sends 'approved'. It stays uncommitted.
-    const fixed = join(shop.worker, "src/gateway-response.ts");
-    const original = readFileSync(fixed, "utf8");
-    const causeBeforeLine = lineOf(original, "=== 'APPROVED'");
-    if (opts.fix ?? true) writeFileSync(fixed, original.replace("'APPROVED'", "'approved'"));
-
-    const session = new SessionBuilder({ home: t.home, cwd: shop.worker, branch: opts.worktree ? "fix" : "main" });
-    session.user("결제 버튼을 누르면 가끔 결제가 실패해요. 원인을 찾아서 고쳐 줘");
-    session.toolUse("mcp__errtrack__search_issues", { query: "parseGatewayResponse", requestPath: "/orders/42/pay" }); // seq 1
-    session.toolUse("Bash", { command: `sed -n '1,40p' ${fixed}`, description: "read the gateway response parser" }); // seq 2
-    session.toolUse(
-      "Edit",
-      { file_path: fixed, old_string: "'APPROVED'", new_string: "'approved'" },
-      { timestamp: "2026-01-01T00:10:00.000Z", resultTimestamp: "2026-01-01T00:10:01.000Z" },
-    ); // seq 3
-    session.delta({ path: fixed, version: 1, backupFileName: "gwresponse0001@v1", backupTime: "2026-01-01T00:10:00.500Z" });
-    session.backupFile("gwresponse0001@v1", original);
-    session.assistant("parseGatewayResponse compared the status to the wrong spelling; fixed.");
-
-    const flow = shopFlow(shop, causeBeforeLine, opts);
-    const gw = { repo: shop.worker, path: "src/gateway-response.ts" };
-    const batch: BatchActivities = {
-      1: { kind: "external", targets: [], summary: "error tracker lookup", mapping: [{ flow: 0, step: null }] },
-      2: { kind: "read", targets: [{ ...gw, lineStart: 1, lineEnd: 40 }], summary: "read the response parser", mapping: [{ flow: 0, step: "parse" }] },
-      3: { kind: "edit", targets: [{ ...gw }], summary: "fix the status spelling", mapping: [{ flow: 0, step: "parse" }] },
-    };
-
-    opts.extend?.({ shop, session, flow, batch });
+    opts.extend?.(parts);
 
     const { sessionId } = session.write();
     const run = await runAnalysis({ t, workspaceDir, sessionId, flows: [flow], batchActivities: batch, webDir: opts.webDir, signal: opts.signal });
