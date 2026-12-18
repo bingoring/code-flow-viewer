@@ -18,10 +18,12 @@ updated: 2026-12-18
 | 설정 `Settings` | `src/shared/api.ts`, `settings` 표 | 새로 | 분석 모델 하나(R213) |
 | 분석 예상 응답 | `src/shared/api.ts` | 새로 | `AnalysisEstimate`(2-3)와 모델 |
 | 작업 폴더 지우기·기본 사본 요청 | `src/shared/api.ts` | 새로 | R210, R212 |
-| `StatusResponse`, `AnalysisRunSummary`, `WorkspaceListItem` | `src/shared/api.ts` | 고침 | 계약 확장(R227) |
+| `StatusResponse`, `AnalysisRunSummary`, `AnalysisRunDetail`, `WorkspaceListItem`, 시작·지우기 요청 | `src/shared/api.ts` | 고침 | 계약 확장(R227) |
+| `analysis_runs.stopped_phase` | 마이그레이션 6 | 고침 | 실패·취소 때의 직전 상태(R205, R222) |
 | `outside_copies.repo_key` | 마이그레이션 6 | 고침 | 바깥 사본을 낸 레포(R222, R223) |
 | 화면 주소 `Route` | `src/web/route.ts` | 고침 | `sessions`, `analysis`, `settings` 더함(R173) |
-| 연결 상태 `LiveState` | `src/web/serverEvents.ts` | 새로 | 머리에 보이는 실시간 상태(R183, R184) |
+| 연결 상태 `LiveState`, `LiveConnection` | `src/web/serverEvents.ts` | 새로 | 머리에 보이는 실시간 상태와 연결 관리(R183, R184) |
+| 읽기 줄 `ReloadQueue`, `reloadPlanOf` | `src/web/reload.ts` | 새로 | 화면마다 읽기를 한 줄로 세우고, 알림마다 읽을 범위를 정함(R185) |
 | 세션 목록 모델 `SessionListModel`, `RowState` | `src/web/sessions/model.ts` | 새로 | 합친 목록과 칸의 분석 상태(R186~R194) |
 | 진행 단계 `StepView` | `src/web/progress/model.ts` | 새로 | 단계 목록의 상태(R205, R206) |
 | 실패 글 `FAILURE_TEXT` | `src/shared/labels.ts` | 새로 | 실패 코드별 짧은 글과 할 일(R204) |
@@ -54,6 +56,9 @@ export interface AnalysisEstimateResponse {
 }
 
 // R210
+export interface DeleteWorkspaceRequest {
+  expectedAnalyses: number; // integer >= 0: the count the confirm showed
+}
 export interface DeleteWorkspaceResponse {
   deleted: { analyses: number; flows: number };
 }
@@ -68,11 +73,19 @@ export interface SetDefaultCopyRequest {
 // R227: contract extension
 export interface StatusResponse {
   // ...2-1 fields unchanged
-  activeRunId: string | null;
+  activeRun: { runId: string; workspaceId: number; sessionId: string } | null; // the running run
 }
 export interface AnalysisRunSummary {
   // ...2-3/2-4 fields unchanged
   flowCount: number; // flows saved for this run; 0 while running, after failure, or when not verified
+}
+export interface AnalysisRunDetail extends AnalysisRunSummary {
+  // ...2-3 fields unchanged
+  stoppedPhase: "queued" | "reading_session" | "preparing_code" | "analyzing" | "verifying" | null; // R205: status before failed/cancelled; null when running, completed or stored before migration 6
+}
+export interface StartAnalysisRequest {
+  // ...2-3 fields unchanged (sessionId, confirm, model?)
+  expectedCalls?: number; // R198: refuse with confirmation_required when the new estimate calls more
 }
 export interface WorkspaceListItem extends Workspace {
   repoCount: number;
@@ -90,8 +103,7 @@ export interface ScanOutcome {
   timedOut: boolean; // R226: the 60 s budget ran out; result.truncated is then true
 }
 export async function scanWorkspace(root: string, env: NodeJS.ProcessEnv, opts: ScanOptions & { signal?: AbortSignal; budgetMs?: number } = {}): Promise<ScanOutcome>;
-/** R55, taken out of scanWorkspace so setDefaultCopy can pick again from stored copies. */
-export function pickDefaultCopy(repoKey: string, displayName: string, root: string, copies: { path: string }[]): string;
+// R212 reuses the exported chooseDefaultCopy(key, copies, { root, ownerPath }) of 2-2 R55 unchanged.
 ```
 
 ### 2.2 git 호출 (`src/server/git/git.ts`)
@@ -103,6 +115,15 @@ export function runGitWrite(cwd: string, args: string[], opts: { env: NodeJS.Pro
 ```
 
 `execFile`의 `signal`로 끊기면 오류의 `name`이 `AbortError`다. 그때 `reason: "aborted"`를 돌려준다(R225).
+
+```ts
+// src/server/repos/repoKey.ts (R225, R226)
+export type RepoKeyResult = { ok: true; key: string; remote: boolean } | { ok: false; reason: "no_commits" | "git_failed" | "aborted" };
+export async function repoKeyAt(topLevel: string, env: NodeJS.ProcessEnv, opts?: { signal?: AbortSignal; timeoutMs?: number }): Promise<RepoKeyResult>;
+export async function identifyRepoAt(path: string, env: NodeJS.ProcessEnv, opts?: { signal?: AbortSignal; timeoutMs?: number }): Promise<IdentifyResult>;
+```
+
+`scanWorkspace`는 `aborted`를 받으면 `AbortError`를 던진다. `prepareCode`는 지금처럼 `signal` 없이 부르므로 `aborted`를 받지 않는다.
 
 ### 2.3 알림 허브 (`src/server/http/events.ts`)
 
@@ -132,7 +153,8 @@ class AnalysisRunner {
   busyWith(workspaceId: number): boolean; // R201
   estimate(workspaceId: number, sessionId: string): Promise<
     { ok: true; estimate: AnalysisEstimate } | { ok: false; error: "workspace_not_found" | "session_not_found" }
-  >; // R199
+  >; // R199: one at a time (a promise chain)
+  activeRun(): { runId: string; workspaceId: number; sessionId: string } | null; // R227
 }
 interface AnalysisRunnerDeps {
   // ...unchanged
@@ -142,14 +164,15 @@ interface AnalysisRunnerDeps {
 
 // src/server/workspaces/registry.ts
 class WorkspaceRegistry {
-  remove(id: number, busy: (id: number) => boolean): RemoveResult; // R210; synchronous: no await between checks and commit
+  remove(id: number, expectedAnalyses: number, busy: (id: number) => boolean): RemoveResult; // R210; synchronous: no await between checks and commit
   setDefaultCopy(id: number, repoKey: string, path: string | null, busy: (id: number) => boolean): SetDefaultResult; // R212
   scanning(id: number): boolean; // R210, R212
-  shutdown(): Promise<void>; // R225
+  shutdown(): Promise<void>; // R225: refuses and aborts at once (synchronous part); the promise settles when scans and refreshes end
 }
 type RemoveResult =
   | { ok: true; deleted: { analyses: number; flows: number } }
-  | { ok: false; status: 404 | 409 | 500 | 503; error: "workspace_not_found" | "analysis_running" | "scan_running" | "workspaces_file_write_failed" | "server_stopping"; activeRunId?: string | null };
+  | { ok: false; status: 404 | 409 | 500 | 503; error: "workspace_not_found" | "analysis_running" | "scan_running" | "workspaces_file_write_failed" | "server_stopping"; activeRunId?: string | null }
+  | { ok: false; status: 409; error: "analyses_changed"; analyses: number; flows: number };
 ```
 
 ### 2.5 화면 주소 (`src/web/route.ts`)
@@ -163,18 +186,19 @@ export type Route =
   | { page: "unknown" };
 ```
 
-2-5의 `{ page: "home" }`은 `sessions`로 바뀐다. `ErrorBoundary`의 `home` 속성은 `route.page === "sessions"`로 바꾼다.
+2-5의 `{ page: "home" }`은 `sessions`로 바뀐다. `ErrorBoundary`의 `home` 속성은 `route.page === "sessions"`로 바꾼다. `ErrorBoundary`의 `key`는 `routeKey(route)`(예: `"analysis:<runId>"`, `"flow:<flowId>"`, `"sessions"`)다(R173).
 
 ### 2.6 실시간 연결 (`src/web/serverEvents.ts`)
 
 ```ts
 export type LiveState =
   | { kind: "off" } // the document is hidden, or not started
-  | { kind: "connecting" } // first connection or browser reconnect (readyState CONNECTING)
+  | { kind: "connecting"; errors: number } // first connection or browser reconnect; errors since the last open (R184: 2 -> check status)
   | { kind: "live" }
-  | { kind: "stopped"; retryInMs: number; attempt: number } // CLOSED with status 200 (R184): 5 s, 10 s, 30 s...
-  | { kind: "offline" } // CLOSED and /api/status failed on the network
-  | { kind: "no_session" }; // CLOSED and /api/status gave 401
+  | { kind: "checking" } // the source is closed and GET /api/status is in flight
+  | { kind: "stopped"; retryInMs: number; attempt: number } // status 200 (R184): 5 s, 10 s, 30 s...
+  | { kind: "offline" } // /api/status failed on the network; checks again after 10 s
+  | { kind: "no_session" }; // /api/status gave 401; terminal (hidden/visible do not leave it)
 
 export type LiveInput =
   | { type: "open" }
@@ -183,12 +207,42 @@ export type LiveInput =
   | { type: "hidden" }
   | { type: "visible" }
   | { type: "retry_now" };
-/** R183, R184: pure transition, tested without a browser. `reopened` is true on an open that is not the first. */
-export function nextLiveState(s: LiveState, input: LiveInput): { state: LiveState; reopened: boolean; openSource: boolean; closeSource: boolean; checkStatus: boolean };
+/** R183, R184: pure transition. Every open asks the screens to re-read (R185). */
+export function nextLiveState(s: LiveState, input: LiveInput): { state: LiveState; reread: boolean; openSource: boolean; closeSource: boolean; checkStatus: boolean; checkAfterMs: number | null };
 export const RETRY_DELAYS_MS = [5_000, 10_000, 30_000];
+export const OFFLINE_RECHECK_MS = 10_000;
+
+/** The outer layer: owns the one EventSource, the timers and visibility. Everything it touches is injected, so it is tested without a DOM. */
+export class LiveConnection {
+  constructor(deps: {
+    createSource(url: string): EventSourceLike;
+    fetchStatus(): Promise<"ok" | "unauthorized" | "network">;
+    visibility: { isVisible(): boolean; onChange(cb: () => void): () => void };
+    setTimer: typeof setTimeout; clearTimer: typeof clearTimeout;
+  });
+  start(): void; stop(): void; retryNow(): void;
+  subscribe(kind: ServerEvent["kind"], handler: (data: unknown) => void): () => void;
+  onReread(handler: () => void): () => void;
+  onState(handler: (s: LiveState) => void): () => void;
+}
 ```
 
-`useServerEvent(kind, handler)`와 `useReopen(handler)`가 화면이 쓰는 면이고, `useLiveState()`가 머리에 상태를 준다.
+`useServerEvent(kind, handler)`와 `useReread(handler)`가 화면이 쓰는 면이고, `useLiveState()`가 머리에 상태를 준다. 훅은 `LiveConnection`을 얇게 감싸기만 한다.
+
+### 2.6.1 읽기 줄 (`src/web/reload.ts`)
+
+```ts
+/** R185: one read at a time per screen; requests during a read are merged and run once after it. */
+export class ReloadQueue<Scope> {
+  constructor(run: (scope: Scope) => Promise<void>, merge: (a: Scope, b: Scope) => Scope);
+  request(scope: Scope): void;
+  readonly busy: boolean;
+}
+export type SessionListScope = { all: true } | { all: false; analysesOf: ReadonlySet<number> };
+export type SettingsScope = { workspaces: boolean; reposOf: ReadonlySet<number>; server: boolean; model: boolean };
+/** R185: what a screen reads again for an event. Pure; tested as a table. */
+export function reloadPlanOf(screen: "sessions" | "analysis" | "settings", e: ServerEvent, ctx: { runId?: string }): SessionListScope | SettingsScope | { run: boolean } | null;
+```
 
 ### 2.7 세션 목록 모델 (`src/web/sessions/model.ts`)
 
@@ -207,7 +261,9 @@ export type RowState =
   | { kind: "cancelled"; run: AnalysisRunSummary };
 
 export function mergeSessions(parts: { workspace: WorkspaceListItem; sessions: SessionListResponse; analyses: AnalysisRunSummary[] }[]): { items: SessionItem[]; skippedFiles: number };
-export function rowStateOf(item: SessionItem): RowState; // R192
+export function rowStateOf(item: SessionItem): RowState; // R192: from the run that started last
+/** R192, R197: the newest completed and verified run, when it saved flows. Its flows are still latest (2-4 supersedes only in saveVerifiedRun). */
+export function latestVerifiedFlows(item: SessionItem): { run: AnalysisRunSummary; count: number } | null;
 export function filterSessions(items: SessionItem[], f: { workspaceId: number | null; query: string }): SessionItem[]; // R187
 export function startFolderLabel(path: string, workspace: { name: string; root: string }): string; // R190, R215
 export function runningRun(items: SessionItem[]): { run: AnalysisRunSummary; title: string } | null; // R194, R196
@@ -222,7 +278,7 @@ export const STEP_LABELS: Record<StepName, string> = { read: "세션 읽기", pr
 export type StepState = "done" | "current" | "waiting" | "stopped";
 export interface StepView { name: StepName; state: StepState; detail: string | null; progress: { value: number; max: number } | null }
 export function stepsOf(run: AnalysisRunDetail): StepView[]; // R205, R206
-export function stoppedStepOf(run: AnalysisRunDetail): StepName; // R205, failed or cancelled only
+export function stoppedStepOf(run: AnalysisRunDetail): StepName | null; // R205: from stoppedPhase; null when it is missing (rows from before migration 6)
 export const STATUS_TEXT: Record<AnalysisRunStatus, string>; // R203 (completed is built from the flow count)
 export const PHASE_SHORT: Record<AnalysisRunStatus, string>; // R192, R194: "시작 준비", "세션 읽기", "코드 준비", "코드 분석", "단계 확인", ...
 ```
@@ -238,7 +294,7 @@ export const MODEL_PRESETS = ["opus", "sonnet", "haiku", "fable"] as const; // R
 
 ## 3. 관계
 
-- 세션 하나는 작업 폴더 하나에 속하고(2-2 R63), 실행 여러 개를 가진다. 칸의 상태는 가장 늦게 시작한 실행이 정한다(R192).
+- 세션 하나는 작업 폴더 하나에 속하고(2-2 R63), 실행 여러 개를 가진다. 칸의 상태는 가장 늦게 시작한 실행이 정하고, 「흐름 보기」는 가장 늦은 검증 완료 실행이 정한다(R192).
 - 실행 하나는 흐름 여러 개를 가진다. 다시 분석해 새 실행이 검증되면 앞 실행의 흐름은 `superseded`가 된다(2-4, domain-model §8).
 - 작업 폴더를 지우면 그 작업 폴더의 레포, 사본, 바깥 사본, 실행, 지도, 흐름이 함께 지워진다(`ON DELETE CASCADE`, 2-2~2-5 마이그레이션). `session_index`와 `session_start_events`는 작업 폴더와 이어져 있지 않아 남는다(판단 5).
 - 바깥 사본 행은 `repo_key`로 레포와 이어진다. 외래 키는 두지 않는다: 레포가 다시 찾기로 사라져도 바깥 사본의 기록은 남아야 지워진 사본의 세션을 이을 수 있다(R223).
@@ -249,6 +305,7 @@ export const MODEL_PRESETS = ["opus", "sonnet", "haiku", "fable"] as const; // R
 |---|---|---|
 | 분석 모델 | `settings` 표 `key='model'` | 오너가 바꿀 때까지. 작업 폴더를 지워도 남는다 |
 | `outside_copies.repo_key` | DB | 찾기·새로 고침마다 고친다 |
+| `analysis_runs.stopped_phase` | DB | 실패·취소를 쓸 때 한 번 쓴다 |
 | 열린 스트림, 모으기 타이머 | 서버 메모리(`EventHub`) | 연결이 끊기거나 서버가 멈출 때까지 |
 | 연결 상태, 펼친 확인, 거르기, 보이는 개수 | 화면 메모리(React 상태) | 화면을 떠나거나 다시 읽을 때까지. 브라우저 저장소에 두지 않는다(R176) |
 | 찾기 메모(건너뛴 폴더, 잘림) | 화면 메모리 | 그 찾기의 응답을 받은 화면에서만(R217) |
@@ -257,8 +314,11 @@ export const MODEL_PRESETS = ["opus", "sonnet", "haiku", "fable"] as const; // R
 
 ```sql
 ALTER TABLE outside_copies ADD COLUMN repo_key TEXT;
+ALTER TABLE analysis_runs ADD COLUMN stopped_phase TEXT;
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
 ```
+
+실패를 쓰는 문장의 예(R222): `UPDATE analysis_runs SET stopped_phase = status, status = 'failed', failure_code = ?, … WHERE id = ?`. SQLite는 SET의 오른쪽을 모두 바꾸기 전 행으로 계산하므로 `stopped_phase`에는 직전 상태가 들어간다.
 
 ## 5. 허용값
 
@@ -271,6 +331,8 @@ CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
 | `repoKey` | 1~512자 | R212 |
 | `path`(기본 사본) | 1~4096자, 그 레포의 사본 경로 하나 | R212 |
 | 연결 상한 | 16 | R180 |
+| `expectedAnalyses` | 0 이상의 정수 | R210 |
+| `expectedCalls` | 1 이상의 정수(선택) | R198 |
 | 찾기 시간 상한 | 60초 | R226 |
 | 다시 연결 기다림 | 5초, 10초, 30초(이후 30초) | R184 |
 | 한 번에 보이는 세션 | 50 | R188 |

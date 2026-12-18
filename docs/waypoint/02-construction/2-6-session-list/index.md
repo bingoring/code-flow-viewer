@@ -1,7 +1,7 @@
 ---
 build-spec: 2-6-session-list
 stage: 02-construction/2-6-session-list
-status: DRAFT
+status: QUESTIONS_OPEN
 depth: comprehensive
 updated: 2026-12-18
 ---
@@ -43,12 +43,12 @@ updated: 2026-12-18
 | 2-2 결정 10 | 작업 폴더 지우기와 기본 사본 바꾸기 API(R77, `defaultCopyBy` `owner`) | R210, R212, 편차 2 |
 | 2-2 B4 | 서버를 멈춰도 돌고 있는 레포 찾기와 색인 새로 고침이 끊기지 않음 | R225. 「색인 새로 고침」은 바깥 사본 새로 고침(`refreshOutsideCopies`)과 찾기를 함께 끊는다. 세션 색인 읽기(`listSessions`)는 파일 읽기만 하므로 R11의 3초 대기 안에 끝난다고 보고 건드리지 않는다 |
 | 2-2 B10 | 레포 찾기 전체에 시간 상한이 없음 | R226(판단 4) |
-| 2-3 결과 1차 리뷰 9 | 서브모듈·분리 git dir의 worktree 등록을 복구가 정리하지 못함 | R224. 계획 중 확인 2로 실제 남는 틈(잠긴 등록)을 좁혔다 |
-| 2-3 판정 14 | prune 뒤 지워진 바깥 사본이 레포와 이어지지 않음 | R222, R223(`outside_copies.repo_key`) |
+| 2-3 결과 1차 리뷰 9, 결과 승인 4 | 서브모듈·분리 git dir의 worktree 등록을 복구가 정리하지 못함 | R224. 계획 중 확인 4로 실제 남는 틈(잠긴 등록)을 좁혔다 |
+| 2-3 판정 14, 결과 승인 4 | prune 뒤 지워진 바깥 사본이 레포와 이어지지 않음 | R222, R223(`outside_copies.repo_key`) |
 | 2-3 index §0 | 모델 선택 UI | R213, R219(결정 2) |
 | 2-3 index §0 | 진행 화면의 실패 이유 표시 | R204 |
-| 2-3 결과 승인 4 | 실행 중인 작업 폴더의 삭제 보호 | R201, R210 |
-| 2-3 index §0 | SSE 진행 알림 | R181 |
+| 2-3 domain-entities §4(150행) | 실행 중인 작업 폴더의 삭제 보호 | R201, R210 |
+| 2-3 index §0, business-logic-model 통합 지점 | SSE 진행 알림 | R181 |
 | 2-4 스테이지 문서 | 진행 표시와 SSE | R181, R202~R209 |
 | 2-5 결정 5 | 첫 화면의 「최근 흐름」(R131)을 세션 목록으로 바꿈 | R175. 흐름 화면 주소(R129)는 그대로 쓴다 |
 
@@ -71,14 +71,14 @@ updated: 2026-12-18
 | 모듈 | 파일 | 책임 |
 |---|---|---|
 | 공유 타입과 문구 | `src/shared/api.ts`, `src/shared/labels.ts` | 새 타입(R178, R199, R210, R212, R213, R227), 실패 글(R204), 건너뛴 이유(R217), 모델 프리셋(R219) |
-| 저장소 | `src/server/store/migrations.ts`, `workspaceStore.ts`, `analysisStore.ts`, `settingsStore.ts`(새로) | 마이그레이션 6(R222), 개수 세기(R227), 지우기(R210), 기본 사본 쓰기(R212), 설정(R213), `repo_key`(R223) |
-| git과 찾기 | `src/server/git/git.ts`, `src/server/repos/scan.ts` | `signal`(R225), 시간 상한(R226), `pickDefaultCopy` 떼기(R212) |
+| 저장소 | `src/server/store/migrations.ts`, `workspaceStore.ts`, `analysisStore.ts`, `settingsStore.ts`(새로) | 마이그레이션 6(R222), 개수 세기(R227), 멈춘 단계(R205, R222), 지우기(R210), 기본 사본 쓰기(R212), 설정(R213), `repo_key`(R223) |
+| git과 찾기 | `src/server/git/git.ts`, `src/server/repos/scan.ts`, `src/server/repos/repoKey.ts` | `signal`(R225), 시간 상한(R226). 기본 사본은 2-2의 `chooseDefaultCopy`를 그대로 쓴다(R212) |
 | 작업 폴더 목록 | `src/server/workspaces/registry.ts` | `remove`, `setDefaultCopy`, `scanning`, `shutdown`, 저장 전 확인(R210~R212, R225, R226), 알림(R181) |
 | 실행기와 복구 | `src/server/analysis/runner.ts`, `src/server/analysis/prepareCode.ts`, `src/server/lifecycle/recovery.ts` | `busyWith`, `estimate`, 설정 모델, 알림(R181, R199~R201), 바깥 사본 잇기(R223), 서브모듈 복구(R224) |
 | 알림 허브 | `src/server/http/events.ts` | 스트림, 하트비트, 상한, 모으기, 닫기(R178~R181) |
-| HTTP | `src/server/http/app.ts`, `workspaceRoutes.ts`, `analysisRoutes.ts`, `settingsRoutes.ts`(새로) | 새 경로(R178, R199, R210, R212, R213), `status.activeRunId`(R227) |
+| HTTP | `src/server/http/app.ts`, `workspaceRoutes.ts`, `analysisRoutes.ts`, `settingsRoutes.ts`(새로) | 새 경로(R178, R199, R210, R212, R213), 시작 요청의 `expectedCalls`(R198), `status.activeRun`(R227) |
 | 서버 조립 | `src/server/serve.ts`, `src/server/analyzer/probe.ts` | 허브와 알림 잇기, 멈춤 순서(R182), 점검 알림(R181) |
-| 화면 기반 | `src/web/route.ts`, `src/web/serverEvents.ts`, `src/web/useReload.ts`, `src/web/format.ts`, `src/web/App.tsx`, `src/web/AppHeader.tsx`, `src/web/main.tsx`, `src/web/screens.css` | 주소(R173), 공통 머리(R174), 연결(R183~R185), 시각(R177), 스타일(R229, R231) |
+| 화면 기반 | `src/web/route.ts`, `src/web/serverEvents.ts`, `src/web/reload.ts`, `src/web/format.ts`, `src/web/App.tsx`, `src/web/ErrorBoundary.tsx`, `src/web/AppHeader.tsx`, `src/web/main.tsx`, `src/web/screens.css`, `src/web/flow/FlowScreen.tsx`(링크만) | 주소와 `key`(R173), 공통 머리와 흐름 화면의 「세션 목록」 링크(R174), 연결과 읽기 줄(R183~R185), 시각(R177), 스타일(R229, R231) |
 | 세션 목록 | `src/web/sessions/model.ts`, `SessionListScreen.tsx`, `SessionRow.tsx`, `SessionFlows.tsx`, `StartConfirm.tsx` | R186~R198 |
 | 진행 화면 | `src/web/progress/model.ts`, `ProgressScreen.tsx`, `ProgressSteps.tsx` | R202~R209 |
 | 설정 | `src/web/settings/SettingsScreen.tsx`, `RegisterForm.tsx`, `WorkspaceCard.tsx`, `DeleteConfirm.tsx`, `ModelSetting.tsx`, `ProbeSection.tsx`, `ServerSection.tsx` | R214~R221 |
@@ -98,13 +98,13 @@ updated: 2026-12-18
 
 ## §3. 미해결 질문 (Open Questions)
 
-스테이지 문서의 「정해야 할 것」 1~3이다. 오너의 답을 받기 전에는 구현하지 않는다(`status: DRAFT`). 추천안대로 정해지면 규칙을 바꾸지 않고 `READY`로 둔다. 다르게 정해지면 바뀌는 규칙은 다음과 같다.
+스테이지 문서의 「정해야 할 것」 1~3이다. 오너의 답을 받기 전에는 구현하지 않는다(`status: QUESTIONS_OPEN`). 추천안대로 정해지면 규칙을 바꾸지 않고 `READY`로 둔다. 다르게 정해지면 바뀌는 규칙은 다음과 같다.
 
 | 결정 | 추천안과 다를 때 바뀌는 규칙 |
 |---|---|
-| 1. 시작 전 예상을 늘 보일까 | R195~R198(기준을 넘을 때만 확인하면 「분석」이 바로 시작하고 R197은 `confirmation_required`일 때만 열림) |
+| 1. 시작 전 예상을 늘 보일까 | R195~R198(기준을 넘을 때만 확인하면 「분석」이 바로 시작하고 R197은 `confirmation_required`일 때만 열림. `expectedCalls`는 확인을 연 경우에만 보냄) |
 | 2. 모델 설정을 어디에 둘까 | R176, R200, R213, R219, R222(`settings` 표), R185(`settings` 알림) |
-| 3. 작업 폴더를 지울 때 분석과 흐름을 어떻게 할까 | R210, R218, R227(`flowCount`) |
+| 3. 작업 폴더를 지울 때 분석과 흐름을 어떻게 할까 | R210(`expectedAnalyses`와 `analyses_changed` 포함), R218, R227(`flowCount`, `expectedAnalyses`) |
 
 ## §4. 구현 체크리스트
 
@@ -127,9 +127,9 @@ updated: 2026-12-18
 
 - `sh scripts/check`가 통과한다(타입 검사, `vitest run`, build, plugin validate).
 - PR 브랜치에 base merge 커밋이 없다: `git log --merges origin/main..HEAD`가 비어 있다.
-- 단위 테스트: 테스트 이름은 규칙 번호로 시작한다. 서버는 `buildApp`과 실제 HTTP(R178~R182, R199, R210, R212, R213, R227), 저장소와 마이그레이션(R222, R223), 늦게 답하는 가짜 `git`(R225, R226), 임시 서브모듈 레포(R224)로 본다. 화면은 순수 함수(R173, R177, R183~R185의 전이, R187, R190, R192, R205)와 `renderToStaticMarkup`(R188~R198, R202~R209, R214~R221)으로 본다. 모두 `makeTestHome()`/`scratch()`와 가짜 `claude`만 쓰고 임시 폴더를 남기지 않는다(R232).
+- 단위 테스트: 테스트 이름은 규칙 번호로 시작한다. 서버는 `buildApp`과 실제 HTTP(R178~R182, R199, R210, R212, R213, R227), 저장소와 마이그레이션(R222, R223), 늦게 답하는 가짜 `git`(R225, R226), 임시 서브모듈 레포(R224)로 본다. 화면은 React 밖으로 뗀 순수 함수(R173, R177, R183~R185의 전이와 `reloadPlanOf`, R187, R190, R192, R205)와 클래스(`LiveConnection`, `ReloadQueue`), `renderToStaticMarkup`(R188~R198, R202~R209, R214~R221)으로 본다. 테스트 환경에 DOM이 없으므로 포커스 이동은 브라우저 확인에서 본다. 모두 `makeTestHome()`/`scratch()`와 가짜 `claude`만 쓰고 임시 폴더를 남기지 않는다(R232).
 - 데모(작업 12): `pnpm demo sessions`가 임시 HOME에 작업 폴더 둘, 세션 여러 개, 실행의 모든 상태(진행 중은 가짜 `claude`의 `batchDelayMs`로 늘림, 실패, 취소, 검증 전, 흐름 0개, 흐름 있음)를 만든다. 실제 HOME과 실제 `claude`를 건드리지 않는다. 데모가 내는 열기 주소와 토큰은 터미널에만 나오고 문서, 커밋, 보고에 옮기지 않는다.
-- 브라우저 확인(작업 12): 데모 서버로 세션 목록, 시작 확인, 진행 화면(진행 중 → 완료가 알림만으로 바뀌는지), 취소, 설정(등록 오류, 기본 사본 바꾸기, 지우기 확인)을 1280, 768, 375, 320px에서 라이트와 다크로 본다. 탭을 숨겼다 보였을 때 다시 읽는지, 서버를 멈췄을 때 머리의 상태 글이 바뀌는지 본다. 결과를 스테이지 문서의 「확인 결과」 표에 적는다.
+- 브라우저 확인(작업 12): 데모 서버로 세션 목록, 시작 확인, 진행 화면(진행 중 → 완료가 알림만으로 바뀌는지), 취소, 설정(등록 오류, 기본 사본 바꾸기, 지우기 확인)을 1280, 768, 375, 320px에서 라이트와 다크로 본다. 탭을 숨겼다 보였을 때 다시 읽는지, 서버를 멈췄을 때 머리의 상태 글이 바뀌는지(그때 `EventSource`의 `readyState`도 기록), 키보드 포커스가 R228대로 옮겨지는지 본다. 결과를 스테이지 문서의 「확인 결과」 표에 적는다.
 - `better-interface` 묶음으로 세 화면을 리뷰하고 HIGH를 모두 고친다.
 - 실제 세션으로 하는 시험은 2-7에서 한다.
 
@@ -138,7 +138,7 @@ updated: 2026-12-18
 - **알림 지연:** DB 쓰기에서 화면 다시 읽기까지 진행 중에는 많아야 500ms(모으기), 끝 상태는 바로다(R181). 화면은 알림 하나에 요청 하나나 둘만 보낸다(R185).
 - **연결:** 탭마다 하나, 숨긴 탭은 0이다(R183). 서버는 16개까지 받는다(R180).
 - **세션 목록:** 작업 폴더 N개면 처음에 `2N + 2`개의 요청을 보낸다. 그리는 칸은 50개씩이라 세션이 수천 개여도 첫 그리기는 칸 50개다(R188). 세션 목록 API는 2-2 R62의 색인을 쓰므로 바뀌지 않은 세션 파일은 다시 읽지 않는다.
-- **찾기 상한:** 레포 찾기 하나는 60초 안에 끝난다(R226). 서버 멈춤은 돌고 있는 git을 끊으므로 R11의 3초 안에 끝난다(R225).
+- **찾기 상한:** 레포 찾기 하나는 60초 안에 끝난다(R226). 서버 멈춤은 분석 멈춤보다 먼저 돌고 있는 git을 끊는다(R182, R225). 처리 중 HTTP 요청은 R11대로 3초까지 기다린다. 다만 시작 중인 실행이 큰 세션 파일을 읽고 있으면(`scanSession`, 끊을 수 없는 파일 읽기) 그 읽기가 끝날 때까지 분석 멈춤이 기다린다.
 - **예상:** 예상(R199)은 세션 파일을 한 번 읽는다(`scanSession`). 2-3의 큰 세션 측정(작업 1,500개 이상)과 같은 비용이다.
 
 ## §7. 편차 로그 (Deviations)
@@ -146,8 +146,8 @@ updated: 2026-12-18
 계획 승인과 함께 확정하고, 승인 뒤 DECISIONS에 「계약 확장」으로 남긴다. 작업 12에서 원래 스테이지 문서에 한 줄 링크를 더한다.
 
 1. **설정 화면의 범위(prd §6.4):** 「작업 폴더 등록과 서버 상태」에 작업 폴더 지우기, 기본 사본 바꾸기(2-2 결정 10), 분석 모델(2-3 넘김), 분석기 점검(2-1 화면을 옮김)을 더한다.
-2. **2-2 계약 확장:** R77의 경로에 `DELETE /api/workspaces/:id`와 `POST /api/workspaces/:id/default-copy`를 더한다. 다시 찾기는 시간 상한을 넘으면 저장하지 않고 503 `scan_timeout`을 돌려준다(R226). `WorkspaceListItem`에 개수 둘을 더한다.
-3. **2-3 계약 확장:** 시작 요청에 `model`이 없으면 저장된 설정값을 쓴다(R200, 2-3은 `null`). `AnalysisRunSummary.flowCount`를 더한다. 예상만 읽는 경로를 더한다(R199). `outside_copies.repo_key`로 지워진 바깥 사본을 잇는다(R223, 2-3 판정 14의 「prune 뒤에는 잇지 못함」을 고침).
-4. **2-1 계약 확장:** `StatusResponse.activeRunId`를 더하고, 멈춤 단계에 작업 폴더와 알림 허브를 더한다(R182). 2-1의 자리표시 화면은 설정 화면으로 옮긴다.
-5. **2-5 계약 변경:** R131(최근 흐름)을 지운다(R175, 2-5 결정 5대로). 주소 `#/`의 화면이 세션 목록으로 바뀐다.
+2. **2-2 계약 확장:** R77의 경로에 `DELETE /api/workspaces/:id`(본문 `expectedAnalyses`)와 `POST /api/workspaces/:id/default-copy`를 더한다. `repoKeyAt`과 `identifyRepoAt`이 `signal`과 `timeoutMs`를 받는다. 다시 찾기는 시간 상한을 넘으면 저장하지 않고 503 `scan_timeout`을 돌려준다(R226). `WorkspaceListItem`에 개수 둘을 더한다.
+3. **2-3 계약 확장:** 시작 요청에 `model`이 없으면 저장된 설정값을 쓴다(R200, 2-3은 `null`). 시작 요청에 선택 칸 `expectedCalls`를 더한다(R198). `AnalysisRunSummary.flowCount`와 `AnalysisRunDetail.stoppedPhase`(`analysis_runs.stopped_phase`, R205, R222)를 더한다. 예상만 읽는 경로를 더한다(R199). `outside_copies.repo_key`로 지워진 바깥 사본을 잇는다(R223, 2-3 판정 14의 「prune 뒤에는 잇지 못함」을 고침).
+4. **2-1 계약 확장:** `StatusResponse.activeRun`을 더하고, 멈춤 단계에 작업 폴더와 알림 허브를 더한다(R182). 2-1의 자리표시 화면은 설정 화면으로 옮긴다.
+5. **2-5 계약 변경:** R131(최근 흐름)을 지운다(R175, 2-5 결정 5대로). 주소 `#/`의 화면이 세션 목록으로 바뀐다. 흐름 화면 머리에 「세션 목록」 링크를 더하고, 「첫 화면」 링크 글을 「세션 목록」으로 바꾼다(R174). `ErrorBoundary`의 `key`에 id를 넣는다(R173).
 6. **prd §7.2 「WebSocket 같은 방식」:** architecture §8대로 SSE로 만든다. 작업 12에서 prd §7.2의 그 문장을 「SSE」로 맞춘다.

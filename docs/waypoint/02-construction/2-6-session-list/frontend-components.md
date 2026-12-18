@@ -12,7 +12,7 @@ updated: 2026-12-18
 ## 1. 컴포넌트 트리
 
 ```
-App (src/web/App.tsx)              화면마다 ErrorBoundary로 감싼다(R129). LiveProvider가 연결 하나를 모든 화면에 준다(R183)
+App (src/web/App.tsx)              화면마다 ErrorBoundary(key = routeKey(route))로 감싼다(R129, R173). LiveProvider가 연결 하나를 모든 화면에 준다(R183)
 ├─ AppHeader (src/web/AppHeader.tsx)     앱 이름, 「세션」「설정」, 실시간 상태 글(R174, R183)
 ├─ SessionListScreen (src/web/sessions/)
 │  ├─ RunningBand                  다른 세션이 분석 중일 때의 띠(R194)
@@ -35,7 +35,7 @@ App (src/web/App.tsx)              화면마다 ErrorBoundary로 감싼다(R129)
 │  ├─ ModelSetting                 분석 모델(R219)
 │  ├─ ProbeSection                 분석기 점검(R220)
 │  └─ ServerSection                서버 정보(R221)
-└─ FlowScreen                       2-5 그대로. 머리의 「세션 목록」 링크만 `#/`를 가리킨다
+└─ FlowScreen                       2-5 그대로에 머리 맨 위의 「세션 목록」 링크(`#/`)를 더한다(R174). 「첫 화면」 링크 글은 「세션 목록」으로 바꾼다
 ```
 
 지우는 것: `src/web/HomePage.tsx`, `src/web/RecentFlows.tsx`, `src/web/flow/data.ts`의 최근 흐름 읽기와 그 테스트(R175). `describeProbe`, `probeRequestErrorText`는 `ProbeSection`이 쓰도록 `format.ts`에 남기고 R220에 맞게 고친다.
@@ -45,28 +45,28 @@ App (src/web/App.tsx)              화면마다 ErrorBoundary로 감싼다(R129)
 ## 2. 컴포넌트 상세
 
 ### LiveProvider와 훅 (`src/web/serverEvents.ts`)
-- **역할:** 탭에 `EventSource` 하나를 열고 닫는다(W4). `nextLiveState`의 결과대로 연결을 열고 닫고 타이머를 건다.
-- **면:** `useLiveState(): LiveState`, `useServerEvent(kind, handler)`(핸들러는 `ref`에 두어 다시 그려도 구독이 바뀌지 않음), `useReopen(handler)`, `retryNow()`.
-- 테스트는 `nextLiveState`를 순수 함수로, 바깥 층은 가짜 `EventSource`와 가짜 타이머로 본다.
+- **역할:** `LiveConnection` 하나를 만들어(`main.tsx`) 탭의 `EventSource` 하나를 열고 닫는다(W4). 연결, 타이머, 보임 상태는 모두 `LiveConnection`이 다루고, React 쪽은 얇게 감싸기만 한다.
+- **면:** `useLiveState(): LiveState`, `useServerEvent(kind, handler)`(핸들러는 `ref`에 두어 다시 그려도 구독이 바뀌지 않음), `useReread(handler)`, `retryNow()`.
+- 테스트 환경에 DOM이 없으므로(`vitest`만 있고 jsdom이 없다) `nextLiveState`는 순수 함수로, `LiveConnection`은 가짜 `EventSource`·보임 상태·타이머·상태 읽기를 넣어 본다. 훅은 `renderToStaticMarkup`으로 그려지는지만 본다.
 
 ### AppHeader
 - **props:** `route: Route`.
-- `header` 안에 앱 이름 링크, `nav aria-label="화면"`, 실시간 상태 글(`span`, 라이브 영역 아님. 바뀔 때마다 읽으면 시끄럽다). 「다시 연결」 버튼은 `stopped`와 `offline`일 때만 그린다.
+- `header` 안에 앱 이름 링크, `nav aria-label="화면"`, 실시간 상태 글(`span`, 라이브 영역 아님. 바뀔 때마다 읽으면 시끄럽다). 상태별 글은 business-logic-model §3.1의 표를 따른다. 「다시 연결」 버튼은 `stopped`와 `offline`일 때만 그린다. `offline` 글은 길어서 좁은 화면에서 머리 아래 줄로 내려간다.
 
 ### SessionListScreen
 - **역할:** W5의 읽기, 거르기와 보이는 개수, 펼친 확인 하나(`openConfirm: sessionId | null`), 펼친 흐름 목록(`Set<sessionId>`).
-- **소비 데이터:** `GET /api/workspaces`, `…/:id/sessions`, `…/:id/analyses`, `GET /api/status`(`activeRunId`만).
+- **소비 데이터:** `GET /api/workspaces`, `…/:id/sessions`, `…/:id/analyses`, `GET /api/status`(`activeRun`만). 모든 읽기는 화면의 `ReloadQueue<SessionListScope>` 하나를 지난다(R185).
 - 읽는 중: 「세션을 불러오는 중입니다.」(`role="status"`). 작업 폴더 목록을 읽지 못하면 「세션을 불러오지 못했습니다.」와 「세션 다시 읽기」.
 
 ### SessionRow
-- **props:** `item: SessionItem`, `state: RowState`, `blockedBy: { runId; title } | null`, `confirmOpen`, `flowsOpen`, `onToggleConfirm`, `onToggleFlows`.
+- **props:** `item: SessionItem`, `state: RowState`, `previousFlows: { run; count } | null`(`latestVerifiedFlows`, R192), `blockedBy: { runId; title } | null`, `confirmOpen`, `flowsOpen`, `onToggleConfirm`, `onToggleFlows`.
 - `li.session` 안에 `div`(제목 `h2`, 메타, 첫 지시, 경고)와 `RowStatus`. 펼친 것(흐름 목록, 시작 확인)은 `li`의 끝에 둔다. DOM 순서가 읽는 순서다.
 - 메타 줄의 항목은 `span`이고 구분자는 CSS `::before`(「·」)라서 화면 읽기 프로그램이 읽지 않는다.
 
 ### StartConfirm
 - **props:** `workspaceId`, `session: { id; title }`, `again: boolean`(다시 분석), `blockedBy`, `onClose()`.
-- 상태는 §3.2의 상태 기계(`useReducer`)다. 제목 `h3`에 `tabIndex=-1`을 두고 열릴 때 포커스를 준다.
-- `settings` 알림이 오면 예상을 다시 읽어 모델 줄을 바꾼다.
+- 상태는 §3.2의 상태 기계(`startConfirmReducer`, React 밖의 순수 함수를 `useReducer`로 씀)다. 제목 `h3`(「「{세션 제목}」 분석을 시작할까요?」)은 모든 상태에서 같은 요소이고 `tabIndex=-1`이며, 열릴 때 포커스를 준다(R195).
+- `settings` 알림이 오면 예상을 다시 읽어 모델 줄을 바꾼다. 읽는 동안 앞 내용과 버튼을 그대로 두어 포커스를 잃지 않는다. `status` 알림이 오면 막힘을 다시 판정한다(R196).
 
 ### ProgressScreen
 - **props:** `runId: string`.
@@ -80,8 +80,8 @@ App (src/web/App.tsx)              화면마다 ErrorBoundary로 감싼다(R129)
 - **역할:** 세 절(`section`, 제목 `h2`): 「작업 폴더」, 「분석기」, 「서버」. 각 절이 자기 데이터를 읽고 실패해도 다른 절은 그린다.
 
 ### WorkspaceCard
-- **props:** `workspace: WorkspaceListItem`, `activeRun: { runId } | null`(이 작업 폴더의 진행 중 실행), `onRemoved(name)`.
-- 레포 목록은 처음 그릴 때 읽고 `workspace` 알림에 다시 읽는다. 찾기 메모는 카드의 로컬 상태다(R217).
+- **props:** `workspace: WorkspaceListItem`, `activeRun: { runId } | null`(`status.activeRun`의 `workspaceId`가 이 작업 폴더일 때), `onRemoved(name)`, `onCountsStale()`(지우기 확인을 펼칠 때와 409 `analyses_changed` 뒤에 작업 폴더 목록을 다시 읽게 함).
+- 레포 목록은 처음 그릴 때 읽고 `workspace` 알림에 다시 읽는다. 작업 폴더 목록(분석 수와 흐름 수)은 `workspace`와 `status` 알림에 다시 읽는다(R185). 찾기 메모는 카드의 로컬 상태다(R217).
 
 ### ModelSetting, ProbeSection, ServerSection
 - `ModelSetting`은 `GET /api/settings`를 읽고 R219대로 저장한다. 선택과 입력은 `label`과 묶고 오류는 `aria-describedby`로 잇는다.
@@ -93,7 +93,7 @@ App (src/web/App.tsx)              화면마다 ErrorBoundary로 감싼다(R129)
 상태 라이브러리를 더하지 않는다. 전역은 `LiveProvider`(연결 상태와 구독) 하나다. 화면 데이터는 화면마다 갖고, 화면을 옮기면 버린다. 「세션 없음」(401)은 2-5처럼 `NO_SESSION_TEXT`로 앱 전체를 바꾼다.
 
 ### 3.1 다시 읽기 묶기
-화면마다 `useReload(load)`를 쓴다: 읽는 중에 다시 읽기를 부르면 표시만 해 두고, 끝난 뒤 한 번 더 읽는다(R185). 늦게 온 응답이 새 응답을 덮지 않도록 요청마다 번호를 매기고, 가장 새 번호의 응답만 반영한다.
+화면마다 `ReloadQueue` 하나로 모든 읽기를 한 줄로 세운다(R185): 한 번에 하나만 읽고, 읽는 중에 온 요청은 범위를 합쳐 두었다가 끝난 뒤 한 번 읽는다. 알림마다 무엇을 읽을지는 `reloadPlanOf`(순수 함수)가 정한다. 읽기가 겹치지 않으므로 늦게 끝난 읽기가 새 결과를 덮는 일이 없다. `ReloadQueue`와 `reloadPlanOf`는 React 밖의 모듈(`src/web/reload.ts`)이라 DOM 없이 시험한다.
 
 ### 3.2 시작 확인의 상태
 `closed → loading → ready | blocked | estimate_failed → sending → (주소 이동) | blocked | ready | send_failed` (W6, business-logic-model §3.2).
@@ -132,7 +132,7 @@ App (src/web/App.tsx)              화면마다 ErrorBoundary로 감싼다(R129)
 
 ## 6. 디자인 원본과 토큰
 
-목업이 모양의 원본이고, 목업과 규칙이 다르면 규칙이 우선한다. 목업에 없는 것은 시작 확인의 막힌 모양과 오류, 흐름 목록을 읽는 중과 실패, 진행 화면의 지금 코드 경고, 설정의 빈 상태, 직접 입력한 모델, 머리의 「다시 연결」이다.
+목업이 모양의 원본이고, 목업과 규칙이 다르면 규칙이 우선한다. 목업에 없는 것은 시작 확인의 막힌 모양과 오류, 흐름 목록을 읽는 중과 실패, 진행 화면의 지금 코드 경고, 설정의 빈 상태, 직접 입력한 모델, 머리의 「다시 연결」과 서버 없음 글, 앞 분석의 흐름이 있는 실패·취소·진행 중 칸의 「앞 분석의 흐름 {n}개」와 「흐름 보기」(R192), 흐름 화면 머리의 「세션 목록」 링크, 멈춘 단계를 기록하기 전 분석의 진행 화면이다. 목업 1의 실패 칸은 앞 분석의 흐름이 없는 경우다.
 
 | 사진 | 보이는 것 |
 |---|---|
