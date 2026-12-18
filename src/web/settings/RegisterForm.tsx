@@ -112,8 +112,9 @@ export function RegisterFormView({ value, sending, error, formRef, inputRef, onC
             </p>
           )}
         </div>
-        {/* R214, R228: while its scan runs, the button keeps its place and the focus; a press does nothing. */}
-        <button type="submit" aria-disabled={sending ? "true" : undefined}>
+        {/* R214, R228: while its scan runs, the button keeps its place and the focus; a press does nothing. Its words say
+            it is busy, so it keeps its colors (data-busy). */}
+        <button type="submit" aria-disabled={sending ? "true" : undefined} data-busy={sending ? "true" : undefined}>
           {sending ? SCANNING_TEXT : REGISTER_BUTTON}
         </button>
       </div>

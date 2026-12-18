@@ -71,7 +71,8 @@ export function ProbeSectionView({ view, timeZone, onProbe }: ProbeSectionViewPr
       <h3>{PROBE_TITLE}</h3>
       <p className="hint">{PROBE_HINT}</p>
       <div className="actions">
-        <button className="secondary" type="button" aria-disabled={view.busy ? "true" : undefined} onClick={onProbe}>
+        {/* R228: probing, its words say so (「점검하는 중입니다」) and it keeps its colors. */}
+        <button className="secondary" type="button" aria-disabled={view.busy ? "true" : undefined} data-busy={view.busy ? "true" : undefined} onClick={onProbe}>
           {view.buttonText}
         </button>
       </div>

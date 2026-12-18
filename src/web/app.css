@@ -387,11 +387,42 @@ button.danger-trigger {
   }
 }
 
-/* From 2-1: a button that cannot be pressed now. R228: one that keeps the focus meanwhile (aria-disabled) looks the same. */
-button:disabled,
-:is(button:where(:not(.flow-screen *)), .button)[aria-disabled="true"] {
+/* From 2-1 (the flow screen too): a disabled button takes no focus, so fading it as a whole fades no focus ring. */
+button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* R228: a button that keeps the focus but cannot be pressed now, and keeps its words, fades its fill and its words toward
+   the surface. Not by opacity, which would fade its focus ring too. Every faded label keeps 3:1 or more, light and dark
+   (appCss.test.ts measures them). */
+:is(button:where(:not(.flow-screen *)), .button)[aria-disabled="true"]:not([data-busy="true"]) {
+  background: color-mix(in oklab, var(--accent), var(--surface) 35%);
+  cursor: not-allowed;
+}
+
+:is(button, .button).secondary[aria-disabled="true"]:not([data-busy="true"]) {
+  background: color-mix(in oklab, var(--control), var(--surface) 50%);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: color-mix(in oklab, var(--fg), var(--surface) 45%);
+}
+
+:is(.confirm, .run-band, .live-band) :is(button, .button).secondary[aria-disabled="true"]:not([data-busy="true"]) {
+  background: var(--surface);
+}
+
+button.danger[aria-disabled="true"]:not([data-busy="true"]) {
+  background: color-mix(in oklab, var(--problem), var(--surface) 35%);
+}
+
+button.secondary.danger-trigger[aria-disabled="true"]:not([data-busy="true"]) {
+  color: color-mix(in oklab, var(--problem), var(--surface) 25%);
+}
+
+/* R228: a button whose words say it is busy (「…하는 중입니다」) keeps its colors, for those words are all that shows the
+   wait; it changes nothing under the pointer and is not pressed, and the pointer says it waits. */
+:is(button:where(:not(.flow-screen *)), .button)[aria-disabled="true"][data-busy="true"] {
+  cursor: progress;
 }
 
 .actions {

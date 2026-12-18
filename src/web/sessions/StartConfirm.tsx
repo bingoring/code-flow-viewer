@@ -238,8 +238,9 @@ export function StartConfirmView({ state, titleId, titleRef, title, previousFlow
           {state.kind === "send_failed" && <p role="alert">{SEND_FAILED_TEXT[state.error]}</p>}
           <div className="actions">
             {busy ? (
-              // R198, R228: the button keeps the focus while sending; a press does nothing.
-              <button type="button" aria-disabled="true">
+              // R198, R228: the button keeps the focus while sending; a press does nothing. Its words say it is busy,
+              // so it keeps its colors (data-busy).
+              <button type="button" aria-disabled="true" data-busy="true">
                 {STARTING_TEXT}
               </button>
             ) : (
