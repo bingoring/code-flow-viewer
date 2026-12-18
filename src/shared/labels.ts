@@ -53,8 +53,10 @@ export const FAILURE_TEXT: Record<FailureCode, { short: string; next: string | n
 };
 
 /**
- * R220: what to do after a probe that failed: R204's next step with 분석 as 점검. None points at the probe itself or at an
- * analysis; start_check_failed has none (the details say why), nor has cancelled.
+ * R220: what to do after a probe that failed, on the screen that has the probe. R204's next step with 분석 made 점검 and
+ * every pointer to the analyzer probe dropped, so schema_mismatch and process_exit keep only 「다시 점검하세요.」; none
+ * points at an analysis. null where nothing is left: start_check_failed, whose R204 step only points at the probe (the
+ * details say why the analyzer did not start), and cancelled, which has no step in R204 either.
  */
 export const PROBE_NEXT_TEXT: Record<FailureCode, string | null> = {
   auth_failed: "터미널에서 claude를 실행해 로그인한 뒤 다시 점검하세요.",
