@@ -1,7 +1,19 @@
 import { describe, it, expect, vi } from "vitest";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AppHeader, AppHeaderView, LIVE_TEXT, liveMessageOf, RETRY_FOCUS_ORDER, retryFocusTarget, retryKeepingFocus, type FocusRoot } from "../../src/web/AppHeader";
+import {
+  AppHeader,
+  AppHeaderView,
+  HEADER_SIZE_PROPERTY,
+  headerSizeValue,
+  LIVE_TEXT,
+  liveMessageOf,
+  RETRY_FOCUS_ORDER,
+  retryFocusTarget,
+  retryKeepingFocus,
+  watchHeaderSize,
+  type FocusRoot,
+} from "../../src/web/AppHeader";
 import { NO_SESSION_TEXT } from "../../src/web/format";
 import type { Route } from "../../src/web/route";
 import { LiveConnection, LiveProvider, useLiveState, useReread, useRetryNow, useServerEvent, type EventSourceLike, type LiveState } from "../../src/web/serverEvents";
@@ -193,3 +205,33 @@ function find(node: ReactNode, match: (e: ReactElement) => boolean): ReactElemen
   if (!found) throw new Error("no element");
   return found;
 }
+
+describe("R174: the sticky header gives the page its height to scroll below (WCAG 2.4.11)", () => {
+  it("R174: the height in whole pixels, rounded up so that nothing peeks out under the header", () => {
+    expect(HEADER_SIZE_PROPERTY).toBe("--header-block-size");
+    expect([headerSizeValue(53), headerSizeValue(101.2), headerSizeValue(155.9)]).toEqual(["53px", "102px", "156px"]);
+  });
+
+  it("R174: the root carries the header's height while it is there; on leaving the observer stops and the height goes", () => {
+    const set: [string, string][] = [];
+    const removed: string[] = [];
+    const style = { setProperty: (name: string, value: string) => void set.push([name, value]), removeProperty: (name: string) => void removed.push(name) };
+    let report: ((size: number) => void) | null = null;
+    const observed: unknown[] = [];
+    let disconnected = 0;
+    const header = { tagName: "HEADER" } as unknown as Element;
+    const stop = watchHeaderSize(header, style, (cb) => {
+      report = cb;
+      return { observe: (el) => void observed.push(el), disconnect: () => void disconnected++ };
+    });
+    expect(observed).toEqual([header]);
+    report!(53);
+    report!(154.4); // the band came: two lines and a button
+    expect(set).toEqual([
+      ["--header-block-size", "53px"],
+      ["--header-block-size", "155px"],
+    ]);
+    stop();
+    expect([disconnected, removed]).toEqual([1, ["--header-block-size"]]);
+  });
+});

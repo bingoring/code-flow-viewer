@@ -1,6 +1,6 @@
 // R174, R183: the header of the session list, the progress screen and the settings: the name, the two screens and the
 // state of the live connection. The words of the state are no live region: read at every change they would be noise.
-import { useCallback, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, type ReactNode, type Ref } from "react";
 import { NO_SESSION_TEXT } from "./format";
 import type { Route } from "./route";
 import { useLiveState, useRetryNow, type LiveState } from "./serverEvents";
@@ -81,18 +81,61 @@ export function retryKeepingFocus(root: FocusRoot, retry: () => void): void {
 
 const DOCUMENT_ROOT: FocusRoot = { querySelector: (selector) => document.querySelector<HTMLElement>(selector) };
 
+/**
+ * R174, WCAG 2.4.11: the custom property the page's scroll padding reads (app.css). The header is sticky and its band
+ * takes one line or three, so its height is measured rather than assumed.
+ */
+export const HEADER_SIZE_PROPERTY = "--header-block-size";
+
+/** The header's height as the property's value: whole pixels, rounded up so that nothing peeks out under it. */
+export const headerSizeValue = (blockSize: number): string => `${Math.ceil(blockSize)}px`;
+
+export interface SizeObserverLike {
+  observe(target: Element): void;
+  disconnect(): void;
+}
+export interface StyleTarget {
+  setProperty(name: string, value: string): void;
+  removeProperty(name: string): unknown;
+}
+
+/** Keeps HEADER_SIZE_PROPERTY on the root at the header's height while it is there; what it returns stops and removes it. */
+export function watchHeaderSize(header: Element, style: StyleTarget, observe: (report: (blockSize: number) => void) => SizeObserverLike): () => void {
+  const observer = observe((size) => style.setProperty(HEADER_SIZE_PROPERTY, headerSizeValue(size)));
+  observer.observe(header);
+  return () => {
+    observer.disconnect();
+    style.removeProperty(HEADER_SIZE_PROPERTY);
+  };
+}
+
+/** The browser's ResizeObserver, reporting the border box (the header's bottom border is part of what covers the page). */
+const resizeObserverOf = (report: (blockSize: number) => void): SizeObserverLike =>
+  new ResizeObserver((entries) => {
+    const entry = entries[entries.length - 1];
+    if (!entry) return;
+    const box = entry.borderBoxSize?.[0];
+    report(box ? box.blockSize : entry.target.getBoundingClientRect().height);
+  });
+
 export function AppHeader({ route }: { route: Route }) {
   const live = useLiveState();
   const retry = useRetryNow();
   const onRetry = useCallback(() => retryKeepingFocus(DOCUMENT_ROOT, retry), [retry]);
-  return <AppHeaderView route={route} live={live} onRetry={onRetry} />;
+  const header = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = header.current;
+    if (el === null || typeof ResizeObserver === "undefined") return;
+    return watchHeaderSize(el, document.documentElement.style, resizeObserverOf);
+  }, []);
+  return <AppHeaderView route={route} live={live} onRetry={onRetry} headerRef={header} />;
 }
 
-export function AppHeaderView({ route, live, onRetry }: { route: Route; live: LiveState; onRetry: () => void }) {
+export function AppHeaderView({ route, live, onRetry, headerRef }: { route: Route; live: LiveState; onRetry: () => void; headerRef?: Ref<HTMLElement> }) {
   const message = liveMessageOf(live);
   const band = message !== null && IN_BAND.has(message);
   return (
-    <header className="app-header">
+    <header className="app-header" ref={headerRef}>
       <div className="app-bar">
         <a className="app-name" href="#/">code-flow-viewer</a>
         <nav className="app-nav" aria-label="화면">
