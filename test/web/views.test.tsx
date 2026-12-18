@@ -149,6 +149,14 @@ describe("R173, R174: the app puts a screen at each address", () => {
     for (const hash of ["#/flows/3", "#/x"]) expect([hash, at(hash)]).toEqual([hash, expect.not.stringContaining("app-header")]);
   });
 
+  it("R175, R173: the first screen is the session list, its h1 ready for the focus and its count a status from the start", () => {
+    for (const hash of ["", "#", "#/"]) {
+      const html = at(hash);
+      expect([hash, html]).toEqual([hash, expect.stringContaining('<main class="screen"><div class="page-head"><div><h1 tabindex="-1">세션</h1>')]);
+      expect(html).toContain('<p class="count" role="status">세션을 불러오는 중입니다.</p>');
+    }
+  });
+
   it("R173: the progress screen has its place, with the link to the session list and its title", () => {
     const html = at(`#/analyses/${RUN}`);
     expect(html).toContain('<a class="crumb" href="#/">세션 목록</a><h1 tabindex="-1">분석</h1>');

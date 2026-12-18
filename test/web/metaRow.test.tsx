@@ -41,3 +41,10 @@ describe("R190: the meta row", () => {
     }
   });
 });
+
+describe("R194: a meta row as a live region", () => {
+  it("R194: with a role it is the live region itself, and it can be drawn empty before anything is said", () => {
+    expect(renderToStaticMarkup(<MetaRow role="status" className="band-status" items={[]} />)).toBe('<p role="status" class="band-status"></p>');
+    expect(renderToStaticMarkup(<MetaRow role="status" className="band-status" items={["a", "b"]} />)).toBe(`<p role="status" class="band-status"><span>a</span>${SEP}<span>b</span></p>`);
+  });
+});
