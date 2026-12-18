@@ -125,6 +125,21 @@ describe("serve", () => {
     expect(stdout.match(/stopping:/g)).toHaveLength(1);
   });
 
+  it("ends with code 0 when SIGTERM keeps coming until it is gone after /cli/stop (R11)", async () => {
+    // Node closes its signal watchers a few milliseconds before a process that ends on its own is gone. A SIGTERM in
+    // that gap ended the server by signal although the stop had run. One every millisecond until the exit hits the gap.
+    for (let round = 0; round < 3; round++) {
+      const info = await start();
+      let gone = false;
+      const exited = new Promise<number | null>((r) => child!.on("exit", (code) => { gone = true; r(code); }));
+      const res = await fetch(`http://127.0.0.1:${info.port}/cli/stop`, { method: "POST", headers: { "x-cfv-key": info.key } });
+      expect(res.status).toBe(200);
+      while (!gone && child!.kill("SIGTERM")) await new Promise((r) => setTimeout(r, 1));
+      expect(await exited).toBe(0);
+      expect(stdout.match(/stopping:/g)).toHaveLength(1);
+    }
+  });
+
   it("exits well under 10 s when stopped during the claude --version stage (R11)", async () => {
     const info = await start();
     setFakeScenario(t, { name: "success", versionDelayMs: 30_000 });
