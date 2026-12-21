@@ -144,6 +144,11 @@ describe("verifyNode", () => {
       "src/consumers/feedRefreshed.ts": ["export default wrap(refresh);"],
       "src/consumers/mailQueued.ts": ["export default {", "  run(msg) {},", "};"],
       "src/consumers/quotaReset.ts": ["export default null;"],
+      "src/consumers/seatHeld.ts": ["const hold: Handler = async (msg) => {", "  await seats.hold(msg);", "};", "export default hold;"],
+      "src/consumers/seatFreed.ts": ["let free = function (msg) {", "  seats.free(msg);", "};", "module.exports = free;"],
+      "src/consumers/cacheWarmed.ts": ["const cfg = (load());", "export default cfg;"],
+      "src/consumers/cacheCleared.ts": ["const run = (", "  msg,", ") => clear(msg);", "export default run;"],
+      "src/consumers/fileUploaded.ts": ["const settings = { retries: 3 };", "export default fileUploaded;", "const fileUploaded = settings;"],
       "src/consumers/ReviewPosted.ts": ["export default async function (msg) {", "  await reviews.publish(msg);", "}"],
       "src/consumers/orderShipped.d.ts": ["export default interface OrderShipped {", "  id: string;", "}"],
       "src/consumers/giftWrapped.ts": ["export default class Wrapper {", "  run() {}", "}"],
@@ -170,6 +175,20 @@ describe("verifyNode", () => {
       expect(await action("levelReached", "src/consumers/levelReached.ts", 4)).toEqual(ok(4));
       expect(await action("refundIssued", "src/consumers/refundIssued.ts", 1, 3)).toEqual(ok(1));
       expect(await action("ticketClosed", "src/consumers/ticketClosed.ts", 1, 5)).toEqual(ok(3));
+      // A name other than the action's, bound to a function in the same file.
+      expect(await action("seatHeld", "src/consumers/seatHeld.ts", 4)).toEqual(ok(4));
+      expect(await action("seatFreed", "src/consumers/seatFreed.ts", 4)).toEqual(ok(4));
+    });
+
+    it("a name bound to anything but a function written on its line is not_in_registration", async () => {
+      expect(await action("cacheWarmed", "src/consumers/cacheWarmed.ts", 2)).toEqual(no("not_in_registration", 2));
+      // Parameters over several lines are not followed: it misses, which is the safe side.
+      expect(await action("cacheCleared", "src/consumers/cacheCleared.ts", 4)).toEqual(no("not_in_registration", 4));
+    });
+
+    it("R116 (2-4) still confirms a statement that holds the action name, whatever it exports", async () => {
+      // A known limit (domain-model §5.7): the 2-4 rule finds the name in the statement and does not read the value.
+      expect(await action("fileUploaded", "src/consumers/fileUploaded.ts", 2)).toEqual(ok(2));
     });
 
     it("a value that is no function is not_in_registration", async () => {

@@ -159,12 +159,25 @@ function opensArrow(text: string, open: number): boolean {
   return false;
 }
 
-/** Whether a line of the file declares `name` as a function: `function name(` or `const name = <function>`. */
+/** Whether `value` starts a function: `function`, `<param> =>`, or a parameter list that closes into `=>`. */
+function isFunctionValue(value: string): boolean {
+  if (FUNCTION_VALUE.test(value)) return true;
+  return PAREN_VALUE.test(value) && opensArrow(value, value.indexOf("("));
+}
+
+/**
+ * Whether a line of the file declares `name` as a function: `function name(`, or `const name = ` followed on the same
+ * line by a function. A parameter list over several lines is not followed: that misses, the safe side.
+ */
 function declaresFunction(lines: string[], name: string): boolean {
   const n = name.replace(/\$/g, "\\$");
   const declared = new RegExp(`(?:^|[^\\w$.])function\\s*\\*?\\s*${n}\\s*[(<]`);
-  const bound = new RegExp(`(?:^|[^\\w$.])(?:const|let|var)\\s+${n}\\s*(?::[^=]*)?=\\s*(?:async\\b\\s*)?(?:function\\b|\\(|[A-Za-z_$][\\w$]*\\s*=>)`);
-  return lines.some((l) => declared.test(l) || bound.test(l));
+  const bound = new RegExp(`(?:^|[^\\w$.])(?:const|let|var)\\s+${n}\\s*(?::[^=]*)?=\\s*`);
+  return lines.some((l) => {
+    if (declared.test(l)) return true;
+    const m = bound.exec(l);
+    return m !== null && isFunctionValue(l.slice(m.index + m[0].length));
+  });
 }
 
 /**
@@ -179,8 +192,8 @@ function matchesActionFile(action: string, filePath: string, statement: string, 
   const head = EXPORT_HEAD.exec(statement);
   if (head === null) return false;
   const value = statement.slice(head[0].length);
-  if (FUNCTION_VALUE.test(value)) return true;
-  if (PAREN_VALUE.test(value)) return opensArrow(value, value.indexOf("("));
+  if (isFunctionValue(value)) return true;
+  if (PAREN_VALUE.test(value)) return false;
   const bare = BARE_NAME.exec(value.split("\n")[0]!);
   return bare !== null && declaresFunction(lines, bare[1]!);
 }
