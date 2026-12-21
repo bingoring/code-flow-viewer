@@ -15,7 +15,7 @@
 | 2-4 | Verifier and Map | MERGED | | | | [2-4](02-construction/2-4-verifier-and-map.md) · [PR #20](https://github.com/bingoring/code-flow-viewer/pull/20) |
 | 2-5 | Flow Screen | MERGED | | | | [2-5](02-construction/2-5-flow-screen.md) · [PR #21](https://github.com/bingoring/code-flow-viewer/pull/21) |
 | 2-6 | Session List and Settings | MERGED | | | | [2-6](02-construction/2-6-session-list.md) · [PR #23](https://github.com/bingoring/code-flow-viewer/pull/23) |
-| 2-7 | First Real Trial | IN_PROGRESS | | 구현: 시험 실행 1 결과 보고(확인 비율 7/10, 5분), 판정과 다음 실행 결정 대기 | 오너 할 일 · 오너 판정 | [PR #24](https://github.com/bingoring/code-flow-viewer/pull/24) |
+| 2-7 | First Real Trial | IN_PROGRESS | | 구현: 시험 실행 2 진행 중(호출 41회), 끝나면 결과 대조와 판정할 실행 확인 | 오너 할 일 | [PR #24](https://github.com/bingoring/code-flow-viewer/pull/24) |
 | R-1 | Independent Code Review 🔍 | PENDING | | | | |
 | 3-1 | Deployment | PENDING | | | | |
 | 3-2 | Monitoring | PENDING | | | | |
