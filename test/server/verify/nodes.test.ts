@@ -106,6 +106,69 @@ describe("verifyNode", () => {
     expect(await run(claim("svc", "cron", "cron:nightlyClean", "src/events.ts", 4, 5))).toEqual(ok(4));
   });
 
+  it("R113 (2-7): a route registered with a closing $ is confirmed", async () => {
+    const dir = s.realDir("nodes-dollar-");
+    mkdirSync(join(dir, "src"));
+    const lines = [
+      "const carts = Router();",
+      'carts.post("/carts/:cartId/checkout$", requireLogin, async (req, res) => {',
+      "  await checkout(req.params.cartId);",
+      "});",
+      'carts.get("/carts$", requireLogin, async (req, res) => {',
+      "  res.json(await listCarts(req.user));",
+      "});",
+    ];
+    writeFileSync(join(dir, "src", "carts.ts"), `${lines.join("\n")}\n`);
+    reader = new CodeReader(new Map([["svc", dir]]));
+    expect(await run(claim("svc", "endpoint", "POST /carts/:cartId/checkout", "src/carts.ts", 2, 4))).toEqual(ok(2));
+    expect(await run(claim("svc", "endpoint", "GET /carts", "src/carts.ts", 5, 7))).toEqual(ok(5));
+    expect(await run(claim("svc", "endpoint", "GET /cart", "src/carts.ts", 5, 7))).toEqual(no("not_in_registration", 5));
+  });
+
+  describe("R116 (2-7): a queue action registered by its file name", () => {
+    const files: Record<string, string[]> = {
+      "src/consumers/refundRequested.ts": ["import type { Refund } from '../types';", "", "export default async function ({ orderId }: Refund) {", "  await refunds.start(orderId);", "}"],
+      "src/consumers/stockReserved.ts": ["export default function stockReserved(msg) {", "  return reserve(msg);", "}"],
+      "src/consumers/cartAbandoned.ts": ["export default async (msg) => {", "  await remind(msg.cartId);", "};"],
+      "src/consumers/couponIssued.js": ["module.exports = async function (msg) {", "  await coupons.issue(msg);", "};"],
+      "src/consumers/pointsEarned.ts": ["async function earn(msg) {", "  await points.add(msg);", "}", "", "export default earn;"],
+      "src/consumers/ReviewPosted.ts": ["export default async function (msg) {", "  await reviews.publish(msg);", "}"],
+      "src/consumers/orderShipped.d.ts": ["export default interface OrderShipped {", "  id: string;", "}"],
+      "src/consumers/giftWrapped.ts": ["export default class Wrapper {", "  run() {}", "}"],
+      "src/consumers/bundle.ts": ["const table = new Map();", "for (const name of readdirSync(here)) {", "  table.set(basename(name, '.ts'), require(join(here, name)).default);", "}"],
+    };
+    beforeEach(() => {
+      const dir = s.realDir("nodes-file-action-");
+      for (const [f, lines] of Object.entries(files)) {
+        mkdirSync(join(dir, f, ".."), { recursive: true });
+        writeFileSync(join(dir, f), `${lines.join("\n")}\n`);
+      }
+      reader = new CodeReader(new Map([["w", dir]]));
+    });
+    const action = (name: string, path: string, lineStart: number, lineEnd = lineStart) => run(claim("w", "queue_action", `action:${name}`, path, lineStart, lineEnd));
+
+    it("the default export of the file named like the action is its start point", async () => {
+      expect(await action("refundRequested", "src/consumers/refundRequested.ts", 3, 5)).toEqual(ok(3));
+      expect(await action("stockReserved", "src/consumers/stockReserved.ts", 1, 3)).toEqual(ok(1));
+      expect(await action("cartAbandoned", "src/consumers/cartAbandoned.ts", 1, 3)).toEqual(ok(1));
+      expect(await action("couponIssued", "src/consumers/couponIssued.js", 1, 3)).toEqual(ok(1));
+      expect(await action("pointsEarned", "src/consumers/pointsEarned.ts", 5)).toEqual(ok(5));
+    });
+
+    it("another first line, another file name, a type, a class or the loading file is not_in_registration", async () => {
+      // The range starts inside the handler, not at the export.
+      expect(await action("refundRequested", "src/consumers/refundRequested.ts", 4, 5)).toEqual(no("not_in_registration", 4));
+      // The file name must equal the action name, case included.
+      expect(await action("reviewPosted", "src/consumers/ReviewPosted.ts", 1, 3)).toEqual(no("not_in_registration", 1));
+      expect(await action("stockReleased", "src/consumers/stockReserved.ts", 1, 3)).toEqual(no("not_in_registration", 1));
+      // Only the last extension is dropped, and a type or a class is no handler.
+      expect(await action("orderShipped", "src/consumers/orderShipped.d.ts", 1, 3)).toEqual(no("not_in_registration", 1));
+      expect(await action("giftWrapped", "src/consumers/giftWrapped.ts", 1, 3)).toEqual(no("not_in_registration", 1));
+      // The loop that loads the folder does not name the action.
+      expect(await action("refundRequested", "src/consumers/bundle.ts", 2, 4)).toEqual(no("not_in_registration", 2));
+    });
+  });
+
   it("R116: non-start nodes have registrationEnd null", async () => {
     expect(await run(claim("api", "function", "src/middleware/auth.ts#requireUser", "src/middleware/auth.ts", 4, 10))).toEqual(ok(null));
     expect(await run(claim("api", "function", "src/middleware/auth.ts#requireUser", "src/middleware/auth.ts", 5, 10))).toEqual(no("symbol_missing"));

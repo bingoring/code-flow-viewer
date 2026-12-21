@@ -217,6 +217,19 @@ describe("R113: containsNeedle", () => {
     expect(containsNeedle("'/pay-later' '/pay'", n)).toBe(true);
   });
 
+  it("R113 (2-7): a $ right before a quote or the end of the text closes a path piece", () => {
+    const pay = { text: "/pay", kind: "path" as const };
+    for (const text of ["router.post('/:id/pay$', h)", 'router.post("/:id/pay$", h)', "router.post(`/:id/pay$`, h)", "/pay$"]) {
+      expect([text, containsNeedle(text, pay)]).toEqual([text, true]);
+    }
+    // A template slot, another character after the $, or a longer piece still does not match.
+    for (const text of ["fetch(`/pay${suffix}`)", "router.post('/pay$x', h)", "router.post('/pay$$', h)", "router.post('/payment$', h)"]) {
+      expect([text, containsNeedle(text, pay)]).toEqual([text, false]);
+    }
+    // Names keep their boundary: a $ is still part of an identifier.
+    expect(containsNeedle("pay$", { text: "pay", kind: "name" })).toBe(false);
+  });
+
   it("R113: a path piece does not match when a slash and another piece follow", () => {
     const pay = { text: "/pay", kind: "path" as const };
     for (const after of ["cancel", ":step", "{step}", "[step]", "${step}", "*", "-x", "(.*)", "/cancel"]) {

@@ -137,6 +137,26 @@ function matchesEndpointFile(endpoint: Endpoint, filePath: string, statement: st
   return sameRoute(file.name === "index" ? file.dirs : [...file.dirs, file.name], endpoint.path);
 }
 
+/**
+ * R116 (2-7): what a first line that default-exports a function or a name starts with: `export default` or
+ * `module.exports =` / `exports.default =`, then `function`, `async function`, `(`, `async (`, `<name> =>`, or a bare
+ * `<name>` that ends the line. A type, a class or a new object is no handler.
+ */
+const DEFAULT_EXPORT = /^\s*(?:export\s+default\s+|(?:module\.exports|exports\.default)\s*=\s*)(?:(?:async\s+)?function\b|(?:async\s*)?\(|(?:async\s+)?[A-Za-z_$][\w$]*\s*=>|([A-Za-z_$][\w$]*)\s*;?\s*$)/;
+const NOT_A_HANDLER = new Set(["class", "interface", "enum", "abstract", "type", "new", "async", "function"]);
+
+/**
+ * R116 (2-7): a queue action that a loader registers by file name. The file name without its last extension is the
+ * action name, case included, and the first line of the range default-exports a function or a name.
+ */
+function matchesActionFile(action: string, filePath: string, firstLine: string): boolean {
+  const file = stripDot(filePath).split("/").pop() ?? "";
+  const dot = file.lastIndexOf(".");
+  if ((dot > 0 ? file.slice(0, dot) : file) !== action) return false;
+  const m = DEFAULT_EXPORT.exec(firstLine);
+  return m !== null && (m[1] === undefined || !NOT_A_HANDLER.has(m[1]));
+}
+
 /** R116: the location verdict of one node plus the end of its registration statement. */
 export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, pathIssues: Set<string>): Promise<NodeVerdict> {
   const node = step.node;
@@ -195,7 +215,8 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
       const statement = searched.slice(lineStart - 1, registrationEnd).join("\n");
       const registered =
         allIn(statement, registrationStrings(p, "receive")) ||
-        (p.kind === "endpoint" && (matchesCallPath(p, statement) || matchesEndpointFile(p, path, statement, range)));
+        (p.kind === "endpoint" && (matchesCallPath(p, statement) || matchesEndpointFile(p, path, statement, range))) ||
+        (p.kind === "queue_action" && matchesActionFile(p.action, path, range[0]!));
       return registered ? { verdict: OK, registrationEnd } : fail("not_in_registration", registrationEnd);
     }
   }

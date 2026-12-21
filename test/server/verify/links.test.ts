@@ -649,6 +649,28 @@ describe("verifyLink", () => {
     });
   });
 
+  describe("a queue action registered by its file name (2-7)", () => {
+    it("R118: it leads the calls in its body, takes the boundary from its sender and registers a handler it exports by name", async () => {
+      useRepos({
+        w: {
+          "src/consumers/refundRequested.ts": ["export default async function ({ orderId }) {", "  const order = await orders.load(orderId);", "  await refundPayment(order);", "}"],
+          "src/consumers/pointsEarned.ts": ["async function earn(msg) {", "  await points.add(msg);", "}", "", "export default earn;"],
+          "src/refund.ts": ["export async function refundPayment(order) {", "  return gateway.refund(order.id);", "}"],
+        },
+        a: { "src/orders.ts": ["export async function cancelOrder(id) {", "  await queue.publish({ type: 'refundRequested', orderId: id });", "}"] },
+      });
+      const refund = await node("w", "queue_action", "action:refundRequested", "src/consumers/refundRequested.ts", 1, 4);
+      const pay = await node("w", "function", "src/refund.ts#refundPayment", "src/refund.ts", 1, 3);
+      expect(await judge(link("call", [at("w", "src/consumers/refundRequested.ts", 3)]), refund, pay)).toEqual(ok(at("w", "src/consumers/refundRequested.ts", 3)));
+      const send = await node("a", "send", "send:action:refundRequested@src/orders.ts#cancelOrder", "src/orders.ts", 2);
+      const key = { type: "action" as const, value: "refundRequested" };
+      expect(await judge(link("boundary", [at("a", "src/orders.ts", 2)], key), send, refund)).toEqual(ok(at("a", "src/orders.ts", 2)));
+      const points = await node("w", "queue_action", "action:pointsEarned", "src/consumers/pointsEarned.ts", 5);
+      const earn = await node("w", "function", "src/consumers/pointsEarned.ts#earn", "src/consumers/pointsEarned.ts", 1, 3);
+      expect(await judge(link("register"), points, earn)).toEqual(ok(null));
+    });
+  });
+
   describe("handler registration", () => {
     it("R118: the handler name in the registration statement confirms it, and evidence is ignored", async () => {
       expect(await judge(link("register"), await payAction(), await payHandler())).toEqual(ok(null));
