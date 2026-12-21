@@ -1,7 +1,7 @@
 ---
 build-spec: 2-7-first-real-trial
 stage: 02-construction/2-7-first-real-trial
-status: READY
+status: IMPLEMENTED
 depth: minimal
 updated: 2026-12-21
 ---
@@ -24,8 +24,9 @@ updated: 2026-12-21
 
 | 단위 | 책임 | 의존 | 신규/기존 |
 |---|---|---|---|
-| `src/shared/locator.ts` `endsPiece` | R113 확장: 경로 조각 바로 뒤의 `$`가 따옴표나 글 끝 앞이면 조각의 끝으로 본다 | 없음 | 기존 |
-| `src/server/verify/nodes.ts` `matchesActionFile`와 `verifyNode`의 큐 액션 갈래 | R116 확장: 파일 이름으로 등록하는 큐 액션을 확인한다 | `findRegistrationEnd`(R115) | 함수는 신규, 갈래는 기존 |
+| `src/server/verify/nodes.ts` `verifyNode`의 시작점 갈래 | R116 확장: 엔드포인트 등록 문장에서 닫는 따옴표 앞의 `$`를 지우고 찾는다 | 없음 | 기존 |
+| `src/server/verify/nodes.ts` `matchesActionFile`, `opensArrow`, `declaresFunction` | R116 확장: 파일 이름으로 등록하는 큐 액션을 확인한다 | `findRegistrationEnd`(R115) | 신규 |
+| `src/server/verify/nodes.ts` `closesStatement` | R115 확장: 이름 하나를 기본으로 내보내는 줄은 닫힌 문장이다 | 없음 | 기존 |
 | `src/server/analysis/prompts.ts` `buildFlowPrompt`, `ANALYZER_VERSION` | 흐름 호출 지시 5개 추가, 분석기 버전을 `2.7.0-v1`로 올림 | 없음 | 기존 |
 | 문서 | domain-model §5.5·§5.7, 2-4 business-rules의 확장 표시 | 위 규칙 | 기존 |
 
@@ -34,18 +35,18 @@ updated: 2026-12-21
 | 아티팩트 | 상태 | 링크 / N/A 사유 |
 |---|---|---|
 | domain-entities | N/A | 새 엔티티, 칸, 저장 형식이 없다 |
-| business-rules | 이 파일 §R | 규칙 두 개(R113, R116 확장)와 프롬프트 지시를 아래에 접어 넣었다 |
+| business-rules | 이 파일 §R | 규칙 확장(R115, R116)과 프롬프트 지시를 아래에 접어 넣었다 |
 | business-logic-model | N/A | 판정 순서와 실행 흐름이 바뀌지 않는다. R116의 ⑥ 안에 대체 확인이 하나 늘 뿐이다 |
 | frontend-components | N/A | 화면을 바꾸지 않는다 |
 
 ## §R. 규칙
 
-### R113 확장: 경로 조각 뒤의 `$`
+### R116 확장(엔드포인트): 라우트 끝의 `$`
 
-- **지금:** 경로 조각(`/pay`)은 뒤 글자가 `[A-Za-z0-9_$-]`가 아닐 때만 맞는다. 그래서 `"/orders/:id/pay$"`처럼 정규식 끝 표시를 붙여 등록한 라우트는 `/pay` 조각을 찾지 못한다.
-- **바뀐 규칙:** 경로 조각 바로 뒤가 `$`이고 그다음 글자가 따옴표(`"`, `'`, `` ` ``)이거나 글의 끝이면 조각이 끝난 것으로 본다.
-  - 받는 쪽(등록 문장)과 보내는 쪽(송신 줄) 모두 같은 함수를 쓰므로 둘 다 적용된다.
-  - `$` 뒤에 `{`가 오면(`` `/pay${suffix}` ``) 템플릿 자리이므로 지금처럼 맞지 않는다. `$` 뒤에 다른 글자가 오는 경우(`"/pay$x"`)도 맞지 않는다.
+- **지금:** 경로 조각(`/pay`)은 뒤 글자가 `[A-Za-z0-9_$-]`가 아닐 때만 맞는다(R113). 그래서 `"/orders/:id/pay$"`처럼 정규식 끝 표시를 붙여 등록한 라우트는 `/pay` 조각을 찾지 못한다.
+- **바뀐 규칙:** 엔드포인트 노드의 등록 문장(R115)을 판정할 때만, 닫는 따옴표(`"`, `'`, `` ` ``) 바로 앞의 `$`를 지우고 찾는다. 등록 문자열 찾기, 라우터 뿌리 규칙, 파일 기반 엔드포인트 규칙이 모두 이 글을 쓴다.
+  - 바늘 찾기(R113)는 바꾸지 않는다. 그래서 송신 줄(보내기 노드, 경계 연결의 보내는 쪽), 호출 연결의 근거 줄, 화면 라우트에는 적용되지 않는다. `$`를 붙여 요청을 보내는 코드는 없고, 정규식 문자열(`path.match("/pay$")`)이 송신으로 통과하는 것을 막는다(독립 리뷰 3번).
+  - `$` 뒤에 `{`나 다른 글자가 오면(`` `/pay${suffix}` ``, `"/pay$x"`) 지우지 않는다.
 - **이유 코드:** 바뀌지 않는다.
 
 ### R116 확장: 파일 이름으로 등록하는 큐 액션
@@ -53,12 +54,13 @@ updated: 2026-12-21
 - **지금:** 큐 액션 시작점은 등록 문장(R115)에 액션 이름이 있어야 확인된다. 폴더의 파일을 모두 불러와 파일 이름을 액션 이름으로 쓰는 워커는 등록 문장에 이름이 없어서, 분석기가 시작점을 만들지 않거나 만들어도 `not_in_registration`이 된다.
 - **바뀐 규칙:** 등록 문장에서 액션 이름을 찾지 못하면, 아래 둘을 모두 만족할 때 확인됨이다.
   1. 노드 파일의 이름에서 마지막 확장자를 뗀 것이 액션 이름과 대소문자까지 같다. `refundRequested.ts`는 `action:refundRequested`와 맞고, `RefundRequested.ts`, `refundRequested.d.ts`, `refund-requested.ts`, `index.ts`는 맞지 않는다. 폴더 이름은 보지 않는다.
-  2. 관찰 범위의 첫 줄(모듈 가져오기 줄을 비운 글, R113)이 함수나 이름을 기본으로 내보내는 문장이다. 다음 꼴 가운데 하나로 시작한다.
-     - `export default function`, `export default async function`
-     - `export default (`, `export default async (`, `export default <이름> =>`, `export default async <이름> =>`
-     - `export default <이름>;` 또는 `export default <이름>`만 있는 줄. `<이름>`이 `class`, `interface`, `enum`, `abstract`, `type`, `new`면 맞지 않는다.
-     - `module.exports =`, `exports.default =` 뒤에 위 셋 가운데 하나의 오른쪽 모양(`function`, `async function`, `(`, `async (`, `<이름> =>`, `<이름>`만)
+  2. 등록 문장(R115, 모듈 가져오기 줄을 비운 글)이 함수를 기본으로 내보낸다. 문장은 `export default`, `module.exports =`, `exports.default =` 가운데 하나로 시작하고, 그 뒤가 다음 가운데 하나다.
+     - `function`, `async function`, `<매개변수> =>`, `async <매개변수> =>`
+     - `(`나 `async (`로 여는 매개변수 목록이 등록 문장 안에서 닫히고, 그 뒤에(반환 타입을 건너뛰고) `=>`가 온다. `export default ({ max: 3 })`, `export default (cfg);`는 맞지 않는다(독립 리뷰 2번).
+     - 이름 하나만 있는 줄(`export default earn;`)이고, 같은 파일의 한 줄이 그 이름을 함수로 선언한다(`function earn(`, `const earn = async (`, `const earn: Handler = msg =>`). 다른 파일에서 가져온 이름, 객체나 값을 담은 이름(`export default config;`), `null` 같은 값은 맞지 않는다(독립 리뷰 2번).
+     - 호출 결과(`export default wrap(handler);`), 객체(`export default {`), 클래스, 타입은 맞지 않는다.
 - **`registrationEnd`:** 다른 시작점과 같이 R115로 정한다(`export default async function (msg) {` 줄이면 그 줄). 그래서 호출 연결의 「출발 범위」는 그 다음 줄부터이고, 이름 없는 핸들러 안의 호출을 이 시작점에서 바로 잇는다.
+- **R115 확장:** 이름 하나를 기본으로 내보내는 줄(`export default earn;`, `module.exports = earn;`)은 그 줄에서 닫힌 문장이다. 관찰 범위가 그 뒤로 이어져도 등록 문장은 그 줄뿐이고 출발 범위는 비어 있다. 그 뒤 줄의 다른 함수 이름이 핸들러로 인정되거나, 그 뒤 줄이 호출 근거가 되는 것을 막는다(독립 리뷰 1번).
 - **실패:** 둘 가운데 하나라도 어기면 지금처럼 `not_in_registration`(`registrationEnd`는 R115 값)이다.
 - **다른 종류:** 소켓 이벤트와 예약 작업은 이번 범위가 아니다. 같은 모양이 나오면 후속 후보로 적는다.
 - **연결 판정은 바뀌지 않는다:** 핸들러 등록 연결은 등록 문장 글에서 핸들러 이름을 찾으므로 `export default handle;` 꼴이면 같은 파일의 `handle` 함수와 이어진다. 경계 연결은 R118 ③⑦대로 연결 고리와 도착 위치자가 같고 도착이 확인됨이면 받는 쪽이 인정된다. 진입의 메시지 근거(R119)는 진입 단계가 그 액션의 큐 시작점이면 인정하므로 바뀌지 않는다(이미 `test/server/verify/entries.test.ts`의 R119 메시지 사례가 다룬다).
@@ -80,9 +82,9 @@ updated: 2026-12-21
 
 ### 문서
 
-- domain-model §5.5: 「엔드포인트를 경로 없이 등록하는 방식도 확인한다」 다음에 파일 이름 등록 큐 액션 항목을, 찾을 문자열 표 아래 설명에 경로 끝 `$` 규칙을 더한다.
+- domain-model §5.5: 「엔드포인트를 경로 없이 등록하는 방식도 확인한다」 목록에 라우트 끝 `$` 항목을, 그 다음에 파일 이름 등록 큐 액션 단락을 더한다.
 - domain-model §5.7 「틀렸는데 확인됨」: 액션 이름과 같은 이름의 다른 파일(예: 보내는 쪽 레포에 같은 이름의 파일)이 함수나 이름을 기본으로 내보내면 확인됨이 될 수 있다. 경로 끝 `$`는 받는 쪽에서 원래 같은 경로를 뜻하므로 위험으로 적지 않는다.
-- 2-4 business-rules: §1.2, §1.3 표 아래에 「2-7 계약 확장」 한 줄과 이 파일 링크를 단다.
+- 2-4 business-rules: §1.3 표 아래에 「2-7 계약 확장」 한 줄과 이 파일 링크를 단다.
 
 ## §3. 미해결 질문
 
@@ -90,24 +92,24 @@ updated: 2026-12-21
 
 ## §4. 구현 체크리스트
 
-- [ ] 회귀 테스트를 먼저 쓰고 실패를 확인한다
-  - [ ] `test/shared/locator.test.ts`: 경로 조각 뒤 `$`와 따옴표·글 끝은 맞고, `${`와 `$x`는 맞지 않는다
-  - [ ] `test/server/verify/nodes.test.ts`: `$`로 끝나는 라우트 등록이 확인됨이다. 파일 이름 등록 큐 액션의 맞는 꼴 다섯(이름 없는 함수, 이름 있는 함수, 화살표, `module.exports =`, `export default <이름>;`)과 맞지 않는 꼴(다른 줄에서 시작, 대소문자만 다른 파일, `.d.ts`, `interface`, `class`, 불러오는 쪽 파일)
-  - [ ] `test/server/verify/links.test.ts`: 파일 이름 등록 큐 액션에서 본문 안의 함수로 가는 호출 연결, 송신에서 그 큐 액션으로 가는 경계 연결, `export default <이름>;`에서 같은 파일 핸들러로 가는 등록 연결이 확인됨이다
-  - [ ] `test/server/analysis/inputs.test.ts`: 분석기 버전 `2.7.0-v1`, 프롬프트의 새 지시 다섯(핵심 문구)
-- [ ] `endsPiece` 수정(R113)
-- [ ] `matchesActionFile`과 큐 액션 갈래 수정(R116)
-- [ ] 프롬프트 지시와 분석기 버전
-- [ ] domain-model §5.5·§5.7, 2-4 business-rules 확장 표시
-- [ ] `sh scripts/check` 통과
-- [ ] 비공개 폴더의 목표 흐름 손 검증을 고친 코드로 다시 돌려 7단계와 6연결이 모두 확인됨인지 본다(결과는 채팅으로만 보고)
-- [ ] 리뷰어 서브에이전트(공개 diff와 이 문서만 넘김)
+- [x] 회귀 테스트를 먼저 쓰고 실패를 확인한다
+  - [x] `test/shared/locator.test.ts`: 바늘 찾기에서 `$`는 조각의 끝이 아니다(규칙은 엔드포인트 등록 문장에만 있다)
+  - [x] `test/server/verify/nodes.test.ts`: `$`로 끝나는 라우트 등록은 확인됨이고 `$`로 보내는 줄은 아니다. 파일 이름 등록 큐 액션의 맞는 꼴(이름 없는 함수, 이름 있는 함수, 화살표, 구조 분해와 반환 타입이 있는 화살표, 여러 줄 매개변수, `module.exports =`, 같은 파일에 선언한 이름)과 맞지 않는 꼴(다른 줄에서 시작, 대소문자만 다른 파일, `.d.ts`, `interface`, `class`, 불러오는 쪽 파일, 객체를 담은 이름, 가져온 이름, `null`, 괄호로 감싼 객체, 호출 결과, 객체 리터럴)
+  - [x] `test/server/verify/links.test.ts`: 파일 이름 등록 큐 액션에서 본문 안의 함수로 가는 호출 연결, 송신에서 그 큐 액션으로 가는 경계 연결, `export default <이름>;`에서 같은 파일 핸들러로 가는 등록 연결이 확인됨이다. 범위가 그 줄 뒤로 이어져도 뒤 줄의 함수는 핸들러가 아니고 뒤 줄은 호출 근거가 아니다
+  - [x] `test/server/analysis/inputs.test.ts`: 분석기 버전 `2.7.0-v1`, 프롬프트의 새 지시 다섯(핵심 문구)
+- [x] 엔드포인트 등록 문장의 `$` 처리(R116). 처음에는 `endsPiece`(R113)에 넣었다가 독립 리뷰 3번으로 옮겼다
+- [x] `matchesActionFile`과 큐 액션 갈래(R116), `closesStatement`(R115)
+- [x] 프롬프트 지시와 분석기 버전
+- [x] domain-model §5.5·§5.7, 2-4 business-rules 확장 표시
+- [x] `sh scripts/check` 통과
+- [x] 비공개 폴더의 목표 흐름 손 검증을 고친 코드로 다시 돌려, 필터를 더한 8단계와 7연결이 모두 확인됨인지 본다(결과는 채팅으로만 보고)
+- [x] 리뷰어 서브에이전트(공개 diff와 이 문서만 넘김)
 
 ## §5. 검증 계획
 
-- [ ] `sh scripts/check` = 통과(타입 검사, 린트, 테스트, 빌드)
+- [x] `sh scripts/check` = 통과(타입 검사, 테스트, 빌드, 플러그인 검사)
 - [ ] PR 브랜치에 base merge 커밋 없음: `git log --merges origin/main..HEAD`가 비어 있다
-- [ ] 단위 테스트: 위 §4의 네 파일
+- [x] 단위 테스트: 위 §4의 네 파일
 - [ ] 수동: 비공개 목표 흐름 손 검증(분석기 호출 없음). 그다음 오너 승인을 받아 같은 후보 세션을 다시 분석하고, §8에 일반화한 수치로 적는다
 
 ## §6. NFR · 성능
@@ -118,4 +120,5 @@ N/A(minimal). 흐름 호출의 도구 호출이 늘지만 시간 제한(10분)�
 
 | SoT | 실제 구현 | 사유 |
 |---|---|---|
-|  |  |  |
+| DECISIONS·「수정 범위 추가」: 경로 조각 뒤의 `$`가 따옴표나 글 끝 앞이면 조각의 끝으로 본다(R113) | 엔드포인트 노드의 등록 문장에서만 닫는 따옴표 앞의 `$`를 지운다(R116). 송신 줄, 근거 줄, 화면 라우트에는 적용하지 않고, 글 끝 앞의 `$`도 인정하지 않는다 | 독립 리뷰 3번. 받는 쪽만 좁혀 틀린 「확인됨」이 생길 길을 줄였다. 목표 흐름 손 검증 결과는 같다 |
+| 「수정 범위 추가」: 첫 줄이 함수나 이름을 기본으로 내보내는 문장 | 이름 하나만 내보내면 같은 파일에 그 이름의 함수 선언이 있어야 하고, 괄호로 시작하면 `=>`가 따라야 한다 | 독립 리뷰 1·2번. 함수가 아닌 값의 기본 내보내기가 통과하지 않게 좁혔다 |
