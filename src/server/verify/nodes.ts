@@ -24,6 +24,11 @@ export interface NodeVerdict {
 
 const MAX_REGISTRATION_LINES = 5;
 
+/** The start of a default export: `export default`, `module.exports =` or `exports.default =`. */
+const EXPORT_HEAD = /^\s*(?:export\s+default\s+|(?:module\.exports|exports\.default)\s*=\s*)/;
+/** R115 (2-7): a line that default-exports a bare name (`export default handle;`) is a whole statement. */
+const EXPORT_NAME_LINE = new RegExp(`${EXPORT_HEAD.source}[A-Za-z_$][\\w$]*\\s*;?$`);
+
 /**
  * R115, R118: whether the registration statement that begins at lineStart closes on `line` (1-based): the line ends in
  * `);`, or the next line starts with the same `<variable>.` (`this.<variable>.` inside a class), which makes it the next
@@ -31,7 +36,7 @@ const MAX_REGISTRATION_LINES = 5;
  */
 export function closesStatement(lines: string[], lineStart: number, line: number): boolean {
   const tail = lines[line - 1]!.trimEnd();
-  if (tail.endsWith(");")) return true;
+  if (tail.endsWith(");") || EXPORT_NAME_LINE.test(tail)) return true;
   if (tail.endsWith("{")) return false;
   const receiver = receiverOf(lines[lineStart - 1]!);
   return receiver !== null && (lines[line] ?? "").trimStart().startsWith(`${receiver}.`);
@@ -137,25 +142,51 @@ function matchesEndpointFile(endpoint: Endpoint, filePath: string, statement: st
   return sameRoute(file.name === "index" ? file.dirs : [...file.dirs, file.name], endpoint.path);
 }
 
-/**
- * R116 (2-7): what a first line that default-exports a function or a name starts with: `export default` or
- * `module.exports =` / `exports.default =`, then `function`, `async function`, `(`, `async (`, `<name> =>`, or a bare
- * `<name>` that ends the line. A type, a class or a new object is no handler.
- */
-const DEFAULT_EXPORT = /^\s*(?:export\s+default\s+|(?:module\.exports|exports\.default)\s*=\s*)(?:(?:async\s+)?function\b|(?:async\s*)?\(|(?:async\s+)?[A-Za-z_$][\w$]*\s*=>|([A-Za-z_$][\w$]*)\s*;?\s*$)/;
-const NOT_A_HANDLER = new Set(["class", "interface", "enum", "abstract", "type", "new", "async", "function"]);
+/** R116 (2-7): what may follow an export head and makes it a function: `function`, `async function` or `<param> =>`. */
+const FUNCTION_VALUE = /^(?:async\s+)?(?:function\b|[A-Za-z_$][\w$]*\s*=>)/;
+/** `(` or `async (`: a function only when the parameter list it opens is followed by `=>`. */
+const PAREN_VALUE = /^(?:async\s*)?\(/;
+const AFTER_PARAMS = /^\s*(?::[^=;{}]*)?=>/;
+const BARE_NAME = /^([A-Za-z_$][\w$]*)\s*;?\s*$/;
+
+/** Whether the `(` at `open` closes into a parameter list followed by `=>` (an optional return type between). */
+function opensArrow(text: string, open: number): boolean {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === "(") depth++;
+    else if (text[i] === ")" && --depth === 0) return AFTER_PARAMS.test(text.slice(i + 1));
+  }
+  return false;
+}
+
+/** Whether a line of the file declares `name` as a function: `function name(` or `const name = <function>`. */
+function declaresFunction(lines: string[], name: string): boolean {
+  const n = name.replace(/\$/g, "\\$");
+  const declared = new RegExp(`(?:^|[^\\w$.])function\\s*\\*?\\s*${n}\\s*[(<]`);
+  const bound = new RegExp(`(?:^|[^\\w$.])(?:const|let|var)\\s+${n}\\s*(?::[^=]*)?=\\s*(?:async\\b\\s*)?(?:function\\b|\\(|[A-Za-z_$][\\w$]*\\s*=>)`);
+  return lines.some((l) => declared.test(l) || bound.test(l));
+}
 
 /**
  * R116 (2-7): a queue action that a loader registers by file name. The file name without its last extension is the
- * action name, case included, and the first line of the range default-exports a function or a name.
+ * action name, case included, and the statement default-exports a function: a function or arrow written there, or a
+ * bare name that the same file declares as a function. `statement` and `lines` are the masked text (R113).
  */
-function matchesActionFile(action: string, filePath: string, firstLine: string): boolean {
+function matchesActionFile(action: string, filePath: string, statement: string, lines: string[]): boolean {
   const file = stripDot(filePath).split("/").pop() ?? "";
   const dot = file.lastIndexOf(".");
   if ((dot > 0 ? file.slice(0, dot) : file) !== action) return false;
-  const m = DEFAULT_EXPORT.exec(firstLine);
-  return m !== null && (m[1] === undefined || !NOT_A_HANDLER.has(m[1]));
+  const head = EXPORT_HEAD.exec(statement);
+  if (head === null) return false;
+  const value = statement.slice(head[0].length);
+  if (FUNCTION_VALUE.test(value)) return true;
+  if (PAREN_VALUE.test(value)) return opensArrow(value, value.indexOf("("));
+  const bare = BARE_NAME.exec(value.split("\n")[0]!);
+  return bare !== null && declaresFunction(lines, bare[1]!);
 }
+
+/** R116 (2-7): a `$` right before a closing quote ends a route string as a regular-expression mark (`"/pay$"`). */
+const ROUTE_END_MARK = /\$(?=["'`])/g;
 
 /** R116: the location verdict of one node plus the end of its registration statement. */
 export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, pathIssues: Set<string>): Promise<NodeVerdict> {
@@ -212,11 +243,13 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
     case "queue_action":
     case "cron": {
       const registrationEnd = findRegistrationEnd(lines, lineStart, lineEnd);
-      const statement = searched.slice(lineStart - 1, registrationEnd).join("\n");
+      const written = searched.slice(lineStart - 1, registrationEnd).join("\n");
+      // An endpoint's own statement may end its route with a regular-expression mark; nothing else drops it.
+      const statement = p.kind === "endpoint" ? written.replace(ROUTE_END_MARK, "") : written;
       const registered =
         allIn(statement, registrationStrings(p, "receive")) ||
         (p.kind === "endpoint" && (matchesCallPath(p, statement) || matchesEndpointFile(p, path, statement, range))) ||
-        (p.kind === "queue_action" && matchesActionFile(p.action, path, range[0]!));
+        (p.kind === "queue_action" && matchesActionFile(p.action, path, statement, searched));
       return registered ? { verdict: OK, registrationEnd } : fail("not_in_registration", registrationEnd);
     }
   }

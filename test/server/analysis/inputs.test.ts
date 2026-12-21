@@ -184,6 +184,7 @@ describe("analysis inputs", () => {
     expect(line("Follow one sender per start point")).toContain("test code and in type definitions");
     expect(line("filters (middleware, guards)")).toContain("`filter` node with a `register` link");
     expect(line("lineStart is")).toContain("for a component screen, the line with the component name");
+    expect(line("lineStart is")).toContain("a file-name registration, below, counts as registering code");
     expect(line("as a client requests it")).toContain("a `$` at the end");
   });
 });

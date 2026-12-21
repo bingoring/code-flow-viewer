@@ -239,16 +239,9 @@ const IDENT = /[A-Za-z0-9_$]/;
 /** What may stand after the `/` that ends a path; anything else is another piece of it. */
 const AFTER_PATH = /[\s"'`?#),;<>}\]|&]/;
 
-/** R113 (2-7): what may stand after a `$` that ends a route string as a regular-expression end mark (`"/pay$"`). */
-const AFTER_END_MARK = /["'`]/;
-
 /** R113: whether the path piece that ends at `end` is a whole piece there. */
 function endsPiece(text: string, end: number, n: Needle): boolean {
   const next = text.charAt(end);
-  if (next === "$") {
-    const after = text.charAt(end + 1);
-    return after === "" || AFTER_END_MARK.test(after);
-  }
   if (next !== "/") return next === "" || !(IDENT.test(next) || next === "-");
   const after = text.charAt(end + 1);
   return n.beforeParam === true || after === "" || AFTER_PATH.test(after);

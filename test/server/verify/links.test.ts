@@ -654,8 +654,9 @@ describe("verifyLink", () => {
       useRepos({
         w: {
           "src/consumers/refundRequested.ts": ["export default async function ({ orderId }) {", "  const order = await orders.load(orderId);", "  await refundPayment(order);", "}"],
-          "src/consumers/pointsEarned.ts": ["async function earn(msg) {", "  await points.add(msg);", "}", "", "export default earn;"],
+          "src/consumers/pointsEarned.ts": ["async function earn(msg) {", "  await points.add(msg);", "}", "", "export default earn;", "", "function audit(msg) {", "  logEvent(msg);", "}"],
           "src/refund.ts": ["export async function refundPayment(order) {", "  return gateway.refund(order.id);", "}"],
+          "src/log.ts": ["export function logEvent(msg) {", "  console.log(msg);", "}"],
         },
         a: { "src/orders.ts": ["export async function cancelOrder(id) {", "  await queue.publish({ type: 'refundRequested', orderId: id });", "}"] },
       });
@@ -668,6 +669,13 @@ describe("verifyLink", () => {
       const points = await node("w", "queue_action", "action:pointsEarned", "src/consumers/pointsEarned.ts", 5);
       const earn = await node("w", "function", "src/consumers/pointsEarned.ts#earn", "src/consumers/pointsEarned.ts", 1, 3);
       expect(await judge(link("register"), points, earn)).toEqual(ok(null));
+      // The export line closes the statement: the lines after it are neither handlers nor the start point's body.
+      const wide = await node("w", "queue_action", "action:pointsEarned", "src/consumers/pointsEarned.ts", 5, 9);
+      const audit = await node("w", "function", "src/consumers/pointsEarned.ts#audit", "src/consumers/pointsEarned.ts", 7, 9);
+      expect(await judge(link("register"), wide, audit)).toEqual(no("not_in_registration", null));
+      expect(await judge(link("register"), wide, earn)).toEqual(ok(null));
+      const log = await node("w", "function", "src/log.ts#logEvent", "src/log.ts", 1, 3);
+      expect(await judge(link("call", [at("w", "src/consumers/pointsEarned.ts", 8)]), wide, log)).toEqual(no("evidence_outside_from", 8));
     });
   });
 
