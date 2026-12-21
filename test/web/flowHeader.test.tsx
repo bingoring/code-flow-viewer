@@ -132,7 +132,8 @@ describe("R132: superseded flow", () => {
     for (const latestFlows of [null, []]) {
       const html = draw(superseded, { latestFlows });
       expect(textOf(html)).toContain(SENTENCE);
-      expect(html).not.toMatch(/<a |<ul/);
+      // R174: the one link a header always has, the way back to the session list, is no list of flows.
+      expect(html.replace('<a class="crumb" href="#/">세션 목록</a>', "")).not.toMatch(/<a |<ul/);
     }
   });
 

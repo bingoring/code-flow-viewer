@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import { basename, join } from "node:path";
 import type { ScanResult } from "../../shared/api";
-import { runGit } from "../git/git";
+import { GIT_TIMEOUT_MS, runGit } from "../git/git";
 import { isInsideOrEqual, realPathOrSelf } from "../paths";
 import { repoKeyAt } from "./repoKey";
 
@@ -9,6 +9,19 @@ export type RepoCopyInfo = { path: string; kind: "checkout" | "worktree"; branch
 export type { ScanResult };
 
 export type ScanOptions = { maxDepth?: number; maxDirs?: number; ownerDefaults?: Map<string, string> };
+export interface ScanOutcome {
+  result: ScanResult;
+  timedOut: boolean; // R226: the time budget ran out; result.truncated is then true
+}
+
+/** R226: the time one scan may take. */
+export const SCAN_BUDGET_MS = 60_000;
+
+function abortError(): Error {
+  const e = new Error("The scan was aborted");
+  e.name = "AbortError";
+  return e;
+}
 
 const DEFAULT_MAX_DEPTH = 4;
 const DEFAULT_MAX_DIRS = 20000;
@@ -81,9 +94,11 @@ export function parseWorktreeList(stdout: string): string[] {
   return out;
 }
 
+type GitCall = (cwd: string, args: string[]) => ReturnType<typeof runGit>;
+
 /** R53: --git-dir and --git-common-dir as real paths; null when git fails. */
-async function gitDirsAt(path: string, env: NodeJS.ProcessEnv): Promise<{ gitDir: string; common: string } | null> {
-  const dirs = await runGit(path, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"], { env });
+async function gitDirsAt(path: string, git: GitCall): Promise<{ gitDir: string; common: string } | null> {
+  const dirs = await git(path, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]);
   if (!dirs.ok) return null;
   const [gitDir, common] = dirs.stdout.split("\n");
   if (!gitDir || !common) return null;
@@ -91,15 +106,38 @@ async function gitDirsAt(path: string, env: NodeJS.ProcessEnv): Promise<{ gitDir
 }
 
 /** R53: checkout when --git-dir equals --git-common-dir, else worktree; branch from symbolic-ref (null when detached). */
-async function copyInfoAt(path: string, dirs: { gitDir: string; common: string }, env: NodeJS.ProcessEnv): Promise<RepoCopyInfo> {
-  const br = await runGit(path, ["symbolic-ref", "--quiet", "--short", "HEAD"], { env });
+async function copyInfoAt(path: string, dirs: { gitDir: string; common: string }, git: GitCall): Promise<RepoCopyInfo> {
+  const br = await git(path, ["symbolic-ref", "--quiet", "--short", "HEAD"]);
   const branch = br.ok ? br.stdout.replace(/\n$/, "") || null : null;
   return { path, kind: dirs.gitDir === dirs.common ? "checkout" : "worktree", branch };
 }
 
 /** R52~R55: finds the repos below a workspace root and groups their copies by repo key. Calls git one repo at a time. */
-export async function scanWorkspace(root: string, env: NodeJS.ProcessEnv, opts: ScanOptions = {}): Promise<ScanResult> {
-  const { dirs, truncated } = await findCandidates(
+export async function scanWorkspace(
+  root: string,
+  env: NodeJS.ProcessEnv,
+  opts: ScanOptions & { signal?: AbortSignal; budgetMs?: number; now?: () => number } = {},
+): Promise<ScanOutcome> {
+  const now = opts.now ?? Date.now;
+  const startedAt = now();
+  const budgetMs = opts.budgetMs ?? SCAN_BUDGET_MS;
+  const remaining = (): number => budgetMs - (now() - startedAt);
+  const throwIfAborted = (): void => {
+    if (opts.signal?.aborted) throw abortError();
+  };
+  const callTimeoutMs = (): number => Math.max(1, Math.min(GIT_TIMEOUT_MS, remaining()));
+  // R226: set when a git call failed because the budget ran out.
+  let budgetHit = false;
+  // R225, R226: every git call is bounded by the shorter of 10 s and the time left; an abort throws.
+  const git: GitCall = async (cwd, args) => {
+    throwIfAborted();
+    const r = await runGit(cwd, args, { env, signal: opts.signal, timeoutMs: callTimeoutMs() });
+    if (!r.ok && r.reason === "aborted") throw abortError();
+    if (!r.ok && remaining() <= 1) budgetHit = true;
+    return r;
+  };
+  throwIfAborted();
+  const { dirs, truncated: walkTruncated } = await findCandidates(
     root,
     opts.maxDepth ?? DEFAULT_MAX_DEPTH,
     opts.maxDirs ?? DEFAULT_MAX_DIRS,
@@ -109,10 +147,16 @@ export async function scanWorkspace(root: string, env: NodeJS.ProcessEnv, opts: 
   const byKey = new Map<string, Map<string, RepoCopyInfo>>();
   const seen = new Set<string>();
 
+  let timedOut = false;
   for (const dir of dirs) {
+    throwIfAborted();
+    if (remaining() <= 0) {
+      timedOut = true;
+      break;
+    }
     const real = await realPathOrSelf(dir);
     if (seen.has(real)) continue;
-    const top = await runGit(dir, ["rev-parse", "--show-toplevel"], { env });
+    const top = await git(dir, ["rev-parse", "--show-toplevel"]);
     if (!top.ok) {
       skipped.push({ path: dir, reason: "git_failed" });
       continue;
@@ -121,12 +165,14 @@ export async function scanWorkspace(root: string, env: NodeJS.ProcessEnv, opts: 
       skipped.push({ path: dir, reason: "not_toplevel" });
       continue;
     }
-    const k = await repoKeyAt(real, env);
+    const k = await repoKeyAt(real, env, { signal: opts.signal, timeoutMs: GIT_TIMEOUT_MS, remainingMs: remaining });
     if (!k.ok) {
+      if (k.reason === "aborted") throw abortError();
+      if (remaining() <= 1) budgetHit = true;
       skipped.push({ path: dir, reason: k.reason });
       continue;
     }
-    const own = await gitDirsAt(real, env);
+    const own = await gitDirsAt(real, git);
     if (!own) {
       skipped.push({ path: dir, reason: "git_failed" });
       continue;
@@ -134,9 +180,9 @@ export async function scanWorkspace(root: string, env: NodeJS.ProcessEnv, opts: 
     seen.add(real);
     const copies = byKey.get(k.key) ?? new Map<string, RepoCopyInfo>();
     byKey.set(k.key, copies);
-    copies.set(real, await copyInfoAt(real, own, env));
+    copies.set(real, await copyInfoAt(real, own, git));
 
-    const list = await runGit(real, ["worktree", "list", "--porcelain"], { env });
+    const list = await git(real, ["worktree", "list", "--porcelain"]);
     if (!list.ok) {
       skipped.push({ path: dir, reason: "git_failed" });
       continue;
@@ -150,9 +196,9 @@ export async function scanWorkspace(root: string, env: NodeJS.ProcessEnv, opts: 
       }
       if (seen.has(wtReal)) continue;
       // A repo made with --separate-git-dir lists its git dir as the main worktree; that folder has no top level, so it is not a copy.
-      const wtTop = await runGit(wtReal, ["rev-parse", "--show-toplevel"], { env });
+      const wtTop = await git(wtReal, ["rev-parse", "--show-toplevel"]);
       if (!wtTop.ok || (await realPathOrSelf(wtTop.stdout.replace(/\n$/, ""))) !== wtReal) continue;
-      const wtDirs = await gitDirsAt(wtReal, env);
+      const wtDirs = await gitDirsAt(wtReal, git);
       if (!wtDirs) {
         skipped.push({ path: wt, reason: "git_failed" });
         continue;
@@ -161,10 +207,11 @@ export async function scanWorkspace(root: string, env: NodeJS.ProcessEnv, opts: 
       // is not marked seen, so the walk can still take it as its own candidate.
       if (wtDirs.common !== own.common) continue;
       seen.add(wtReal);
-      copies.set(wtReal, await copyInfoAt(wtReal, wtDirs, env));
+      copies.set(wtReal, await copyInfoAt(wtReal, wtDirs, git));
     }
   }
 
+  timedOut ||= budgetHit;
   const repos: ScanResult["repos"] = [];
   for (const [key, map] of byKey) {
     const copies = [...map.values()].sort(
@@ -181,5 +228,5 @@ export async function scanWorkspace(root: string, env: NodeJS.ProcessEnv, opts: 
     });
   }
   repos.sort((a, b) => (a.displayName < b.displayName ? -1 : a.displayName > b.displayName ? 1 : a.key < b.key ? -1 : 1));
-  return { repos, skipped, truncated };
+  return { result: { repos, skipped, truncated: walkTruncated || timedOut }, timedOut };
 }

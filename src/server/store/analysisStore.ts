@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { AnalysisRunStatus, AnalysisRunSummary, CodeBasis, CodeState, FailureCode, RepoCodeState, SessionRead } from "../../shared/api";
+import type { AnalysisRunDetail, AnalysisRunStatus, AnalysisRunSummary, CodeBasis, CodeState, FailureCode, RepoCodeState, SessionRead } from "../../shared/api";
 
 /** Server-side analysis run record (domain-entities §2.4). Includes sessionFile, which never leaves the server (2-2 R64). */
 export interface AnalysisRunRow {
@@ -28,6 +28,10 @@ export interface AnalysisRunRow {
   output: unknown;
   /** R124: true only for runs whose verification result was stored (2-4); runs completed by 2-3 stay false. */
   verified: boolean;
+  /** R227: flows saved for this run (SQL COUNT). */
+  flowCount: number;
+  /** R222: the status before failed/cancelled; null for other runs and for rows stored before migration 6. */
+  stoppedPhase: StoppedPhase | null;
   startedAt: string;
   finishedAt: string | null;
   durationMs: number | null;
@@ -57,6 +61,8 @@ type Raw = {
   session_snapshot_json: string | null;
   output_json: string | null;
   verified: number;
+  flow_count: number;
+  stopped_phase: string | null;
   started_at: string;
   finished_at: string | null;
   duration_ms: number | null;
@@ -86,10 +92,17 @@ const toRow = (r: Raw): AnalysisRunRow => ({
   sessionSnapshot: r.session_snapshot_json === null ? null : (JSON.parse(r.session_snapshot_json) as SessionRead),
   output: r.output_json === null ? null : (JSON.parse(r.output_json) as unknown),
   verified: r.verified === 1,
+  flowCount: r.flow_count,
+  stoppedPhase: r.stopped_phase as StoppedPhase | null,
   startedAt: r.started_at,
   finishedAt: r.finished_at,
   durationMs: r.duration_ms,
 });
+
+const FLOW_COUNT = "(SELECT COUNT(*) FROM flows f WHERE f.run_id = analysis_runs.id) AS flow_count";
+const ROW_COLUMNS = `analysis_runs.*, ${FLOW_COUNT}`;
+
+type StoppedPhase = NonNullable<AnalysisRunDetail["stoppedPhase"]>;
 
 const UNFINISHED = "status NOT IN ('completed', 'failed', 'cancelled')";
 const RESTART_DETAIL = "서버가 다시 시작되어 분석이 중단되었습니다.";
@@ -191,19 +204,19 @@ export function failAnalysisRun(
   r: { failureCode: FailureCode; failureDetail: string | null; finishedAt: string; durationMs: number },
 ): void {
   db.prepare(
-    `UPDATE analysis_runs SET status = 'failed', failure_code = ?, failure_detail = ?, output_json = NULL, pgids_json = '[]', finished_at = ?, duration_ms = ? WHERE id = ?`,
+    `UPDATE analysis_runs SET stopped_phase = status, status = 'failed', failure_code = ?, failure_detail = ?, output_json = NULL, pgids_json = '[]', finished_at = ?, duration_ms = ? WHERE id = ?`,
   ).run(r.failureCode, r.failureDetail, r.finishedAt, Math.trunc(r.durationMs), id);
 }
 
 /** R100: a cancelled run never keeps output. */
 export function cancelAnalysisRun(db: DatabaseSync, id: string, r: { finishedAt: string; durationMs: number }): void {
   db.prepare(
-    `UPDATE analysis_runs SET status = 'cancelled', failure_code = 'cancelled', output_json = NULL, pgids_json = '[]', finished_at = ?, duration_ms = ? WHERE id = ?`,
+    `UPDATE analysis_runs SET stopped_phase = status, status = 'cancelled', failure_code = 'cancelled', output_json = NULL, pgids_json = '[]', finished_at = ?, duration_ms = ? WHERE id = ?`,
   ).run(r.finishedAt, Math.trunc(r.durationMs), id);
 }
 
 export function getAnalysisRun(db: DatabaseSync, id: string): AnalysisRunRow | null {
-  const r = db.prepare("SELECT * FROM analysis_runs WHERE id = ?").get(id) as Raw | undefined;
+  const r = db.prepare(`SELECT ${ROW_COLUMNS} FROM analysis_runs WHERE id = ?`).get(id) as Raw | undefined;
   return r ? toRow(r) : null;
 }
 
@@ -216,18 +229,18 @@ export function loadRunCopies(db: DatabaseSync, runId: string): { workspaceId: n
 
 /** Newest first. Rows carry the full snapshot and output; callers map to summaries. */
 export function listAnalysisRuns(db: DatabaseSync, workspaceId: number): AnalysisRunRow[] {
-  return (db.prepare("SELECT * FROM analysis_runs WHERE workspace_id = ? ORDER BY started_at DESC, id DESC").all(workspaceId) as Raw[]).map(toRow);
+  return (db.prepare(`SELECT ${ROW_COLUMNS} FROM analysis_runs WHERE workspace_id = ? ORDER BY started_at DESC, id DESC`).all(workspaceId) as Raw[]).map(toRow);
 }
 
 const SUMMARY_COLUMNS =
   "id, workspace_id, session_id, status, code_basis, warnings_json, analyzer_version, model, batch_size, concurrency, " +
-  "total_calls, completed_calls, tool_calls, failure_code, failure_detail, verified, started_at, finished_at, duration_ms";
+  "total_calls, completed_calls, tool_calls, failure_code, failure_detail, verified, started_at, finished_at, duration_ms, " + FLOW_COUNT;
 
 /** R104: the list route's rows; never reads the large snapshot and output columns. */
 export function listAnalysisRunSummaries(db: DatabaseSync, workspaceId: number): AnalysisRunSummary[] {
   const rows = db
     .prepare(`SELECT ${SUMMARY_COLUMNS} FROM analysis_runs WHERE workspace_id = ? ORDER BY started_at DESC, id DESC`)
-    .all(workspaceId) as Omit<Raw, "session_file" | "code_state_json" | "claude_path" | "claude_version" | "pgids_json" | "session_snapshot_json" | "output_json">[];
+    .all(workspaceId) as Omit<Raw, "session_file" | "code_state_json" | "claude_path" | "claude_version" | "pgids_json" | "session_snapshot_json" | "output_json" | "stopped_phase">[];
   return rows.map((r) => ({
     id: r.id,
     workspaceId: r.workspace_id,
@@ -245,6 +258,7 @@ export function listAnalysisRunSummaries(db: DatabaseSync, workspaceId: number):
     failureCode: r.failure_code as FailureCode | null,
     failureDetail: r.failure_detail,
     verified: r.verified === 1,
+    flowCount: r.flow_count,
     startedAt: r.started_at,
     finishedAt: r.finished_at,
     durationMs: r.duration_ms,
@@ -252,7 +266,7 @@ export function listAnalysisRunSummaries(db: DatabaseSync, workspaceId: number):
 }
 
 export function listUnfinishedRuns(db: DatabaseSync): AnalysisRunRow[] {
-  return (db.prepare(`SELECT * FROM analysis_runs WHERE ${UNFINISHED} ORDER BY started_at`).all() as Raw[]).map(toRow);
+  return (db.prepare(`SELECT ${ROW_COLUMNS} FROM analysis_runs WHERE ${UNFINISHED} ORDER BY started_at`).all() as Raw[]).map(toRow);
 }
 
 /** R102 / W4: marks every unfinished run failed with server_restart in one transaction and returns the pgids they held. */
@@ -261,7 +275,7 @@ export function markUnfinishedRunsRestarted(db: DatabaseSync, now: string): { id
   try {
     const rows = db.prepare(`SELECT id, pgids_json FROM analysis_runs WHERE ${UNFINISHED}`).all() as { id: string; pgids_json: string }[];
     const upd = db.prepare(
-      `UPDATE analysis_runs SET status = 'failed', failure_code = 'server_restart', failure_detail = ?, pgids_json = '[]', finished_at = ?, duration_ms = NULL WHERE id = ?`,
+      `UPDATE analysis_runs SET stopped_phase = status, status = 'failed', failure_code = 'server_restart', failure_detail = ?, pgids_json = '[]', finished_at = ?, duration_ms = NULL WHERE id = ?`,
     );
     for (const r of rows) upd.run(RESTART_DETAIL, now, r.id);
     db.exec("COMMIT");

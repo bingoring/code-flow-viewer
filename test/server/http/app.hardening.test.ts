@@ -16,7 +16,7 @@ function makeDeps(): AppDeps {
   return {
     key: KEY, port: () => port, tokens: new OpenTokens(), sessions: new WebSessions(),
     health: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", pid: 1, port, startedAt: "s", busy: false }),
-    status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 1, sessionStartEvents: 0, probeRunning: false, lastProbe: null }),
+    status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 1, sessionStartEvents: 0, probeRunning: false, lastProbe: null, activeRun: null }),
     assets: new Map([["/index.html", { body: Buffer.from("<p>x</p>"), contentType: "text/html; charset=utf-8" }]]),
     probe: { run: vi.fn(async () => { throw new ProbeBusyError(); }) }, onStopRequested: vi.fn(), log: (l) => logs.push(l),
   };

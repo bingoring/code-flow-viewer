@@ -42,6 +42,8 @@ export function FlowHeader({ flow, run, model, codeStatus, latestFlows, showOthe
   return (
     <header className="flow-header">
       <div className="flow-heading">
+        {/* R174: the way back, above the title (as on the progress screen). */}
+        <a className="crumb" href="#/">세션 목록</a>
         <h1 className="flow-title" ref={headingRef} tabIndex={-1}>{flow.title}</h1>
         {flow.debug && <p className="flow-symptom"><ErrorTag>{flow.debug.symptom.errorType}</ErrorTag> {flow.debug.symptom.message}</p>}
       </div>

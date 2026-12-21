@@ -89,7 +89,7 @@ function setup() {
   const deps: AppDeps = {
     key: KEY, port: () => PORT, tokens: new OpenTokens(), sessions: new WebSessions(),
     health: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", pid: 1, port: PORT, startedAt: "s", busy: false }),
-    status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 4, sessionStartEvents: 0, probeRunning: false, lastProbe: null }),
+    status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 4, sessionStartEvents: 0, probeRunning: false, lastProbe: null, activeRun: null }),
     assets: new Map(), probe: { run: async () => { throw new Error("unused"); } }, onStopRequested: () => {}, log: (l) => logs.push(l),
     flows: { db, log: (l) => void (logs.push(l), routeLogs.push(l)), env: testHome.env },
   };

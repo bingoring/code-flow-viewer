@@ -1,50 +1,88 @@
+/* The shared base of every screen. Ported from docs/waypoint/02-construction/2-6-session-list/mockup (tokens.css and
+   app.css), the approved design of 2-6 (design.md §3, R234): the values are those of the design.
+   The flow screen draws its own buttons, icons and marks (flow/flow.css) and was laid out on the margins of the browser.
+   The rules here that would change it are fenced from it with :where(:not(.flow-screen *)), which adds no weight, so
+   every other rule keeps the order and the weight it has in the design. */
+
+/* Colors: mockup/tokens.css, made by mockup/palette.mjs from OKLCH, which checks every pair for contrast. */
 :root {
-  color-scheme: light dark;
-  --bg: #fafaf9;
+  --bg: #f9fafb;
   --surface: #ffffff;
-  --lane: #f2f1ef;
-  --fg: #1c1917;
-  --muted: #57534e;
-  --line: #d6d3d1;
-  --edge: #78716c;
-  --accent: #1d4ed8;
-  --accent-soft: #e7edfd;
+  --lane: #eff1f4;
+  --control: #e7eaed;
+  --control-hover: #dce0e5;
+  --line: #dbdee2;
+  --edge: #7b8187;
+  --muted: #585e66;
+  --fg: #161b21;
+  --accent: #225693;
+  --accent-soft: #e8f1fc;
   --accent-fg: #ffffff;
-  --problem: #b91c1c;
-  --problem-soft: #fdecec;
-  --unsure: #8a4b00;
-  --unsure-soft: #fdf0d9;
-  --add: #e3f4e6;
-  --add-fg: #14532d;
-  --del: #fdecec;
-  --del-fg: #7f1d1d;
-  --space: 16px;
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-  font-size: 1rem;
-  line-height: 1.6;
+  --problem: #ae2e2a;
+  --problem-soft: #fdedeb;
+  --unsure: #905c16;
+  --unsure-soft: #fff2dc;
+  --ok: #296a3b;
+  --add: #e0f7e4;
+  --add-fg: #194f29;
+  --del: #ffebe8;
+  --del-fg: #7f211d;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1c1917;
-    --surface: #292524;
-    --lane: #23201e;
-    --fg: #f5f5f4;
-    --muted: #b5afa9;
-    --line: #44403c;
-    --edge: #a8a29e;
-    --accent: #93c5fd;
-    --accent-soft: #1e2f4d;
-    --accent-fg: #1c1917;
-    --problem: #fca5a5;
-    --problem-soft: #45201f;
-    --unsure: #fbbf6b;
-    --unsure-soft: #40300f;
-    --add: #16331f;
-    --add-fg: #bbf7d0;
-    --del: #45201f;
-    --del-fg: #fecaca;
+    --bg: #181a1c;
+    --surface: #1e2124;
+    --lane: #232529;
+    --control: #2d3135;
+    --control-hover: #373b40;
+    --line: #33373c;
+    --edge: #81878d;
+    --muted: #afb5bc;
+    --fg: #ebedf0;
+    --accent: #88b9ec;
+    --accent-soft: #1e2f44;
+    --accent-fg: #13161b;
+    --problem: #f08f87;
+    --problem-soft: #41211e;
+    --unsure: #e8b86b;
+    --unsure-soft: #3b2a12;
+    --ok: #8ed09c;
+    --add: #1a3520;
+    --add-fg: #afe4b9;
+    --del: #442321;
+    --del-fg: #fac6c1;
   }
+}
+
+:root {
+  color-scheme: light dark;
+  --font-sans: system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* type scale: role = size / line-height / weight */
+  --text-xs: 0.8125rem; /* 13px: times, counts, hints */
+  --text-sm: 0.875rem; /* 14px: meta, controls, secondary */
+  --text-md: 1rem; /* 16px: body, row titles */
+  --text-lg: 1.125rem; /* 18px: status sentence, section titles */
+  --text-xl: 1.5rem; /* 24px: page title */
+  /* spacing: 4px base */
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+  --s7: 48px;
+  --s8: 64px;
+  --space: 16px; /* kept for the flow screen */
+  --radius-sm: 6px; /* controls */
+  --radius-md: 8px; /* panels */
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 * {
@@ -59,81 +97,24 @@ body {
   color: var(--fg);
 }
 
-.page {
-  max-width: 40rem;
-  margin-inline: auto;
-  padding: calc(var(--space) * 2) var(--space);
-}
-
+/* The margins of the browser go, but not on the flow screen and the pages of 2-1 (.page), which were laid out on them. */
 h1 {
   margin: 0;
-  font-size: 1.5rem;
-  line-height: 1.3;
-  text-wrap: balance;
 }
 
-h2 {
-  margin: 0 0 var(--space);
-  font-size: 1.125rem;
-  line-height: 1.4;
-}
-
-.subtitle {
-  margin: 4px 0 calc(var(--space) * 2);
-  color: var(--muted);
-}
-
-.facts {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 4px var(--space);
-  margin: 0 0 calc(var(--space) * 2);
-}
-
-.facts dt {
-  color: var(--muted);
-}
-
-.facts dd {
+:where(h2, h3, h4, p, dl, dd):where(:not(.flow-screen *, .page *)) {
   margin: 0;
-  min-width: 0;
-  font-variant-numeric: tabular-nums;
-}
-
-.path {
-  overflow-wrap: anywhere;
-}
-
-.recent {
-  margin-top: calc(var(--space) * 2);
-  padding-top: calc(var(--space) * 2);
-  border-top: 1px solid var(--line);
-}
-
-.recent p {
-  margin: 0 0 var(--space);
-}
-
-.recent-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.recent-list li {
-  display: flex;
-  flex-direction: column;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--line);
-}
-
-.recent-meta {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
 }
 
 a {
   color: var(--accent);
+  text-decoration-thickness: from-font;
+  text-underline-offset: 0.2em;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 a:focus-visible,
@@ -142,52 +123,418 @@ h1:focus-visible {
   outline-offset: 2px;
 }
 
-.probe {
-  padding-top: calc(var(--space) * 2);
-  border-top: 1px solid var(--line);
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 
-button {
-  min-height: 44px;
-  padding: 0 calc(var(--space) * 1.5);
+.mono {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* a name the user must retype moves to the next line whole */
+.keep {
+  display: inline-block;
+  max-width: 100%;
+}
+
+/* The icons of the flow screen are 14px (flow.css). */
+.icon:where(:not(.flow-screen *)) {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+/* ---- top bar ---- */
+/* WCAG 2.4.11: what gets the focus or is linked to scrolls below the sticky header, and --s2 of room. AppHeader measures
+   the header (its band takes one line or three); until it has, the bar (52px), a band of one small button (32px between
+   two --s2 paddings) and their two 1px borders. */
+html:has(.app-header) {
+  scroll-padding-block-start: calc(var(--header-block-size, 102px) + var(--s2));
+}
+
+.app-header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: normal;
+}
+
+.app-bar {
+  display: flex;
+  align-items: stretch;
+  gap: var(--s6);
+  height: 52px;
+  padding-inline: var(--s6);
+}
+
+.app-name {
+  display: flex;
+  align-items: center;
+  color: var(--fg);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.app-nav ul {
+  display: flex;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  gap: var(--s1);
+}
+
+.app-nav a {
+  display: flex;
+  align-items: center;
+  height: 100%;
+  padding-inline: var(--s3);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  text-decoration: none;
+  box-shadow: inset 0 -2px 0 transparent;
+  transition: color 150ms var(--ease), box-shadow 150ms var(--ease);
+  white-space: nowrap;
+}
+
+.app-nav a[aria-current="page"] {
+  color: var(--fg);
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+@media (hover: hover) {
+  .app-nav a:hover {
+    color: var(--fg);
+  }
+}
+
+.live {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+
+.live::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.live:is([data-state="connecting"], [data-state="checking"])::before {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--edge);
+}
+
+.live[data-state="stopped"]::before {
+  background: var(--edge);
+}
+
+/* No session is a connection that cannot come back, as no server is (R184). */
+.live:is([data-state="offline"], [data-state="no_session"])::before {
+  background: var(--problem);
+}
+
+/* Off (a hidden tab, or before the connection starts) says nothing, so it has no dot either (R183). */
+.live[data-state="off"]::before {
+  content: none;
+}
+
+.live-band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  padding: var(--s2) var(--s6);
+  border-block-start: 1px solid var(--line);
+  background: var(--lane);
+  font-size: var(--text-sm);
+}
+
+.live-band:is([data-state="offline"], [data-state="no_session"]) {
+  background: var(--problem-soft);
+}
+
+/* ---- controls ---- */
+/* The flow screen draws its own buttons (flow.css). Of the base they keep what they had before 2-6. */
+:where(.flow-screen) button {
   border: 0;
   border-radius: 8px;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:where(:not(.flow-screen *)),
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s2);
+  min-height: 36px;
+  padding: 0 var(--s4);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   background: var(--accent);
   color: var(--accent-fg);
   font: inherit;
+  font-size: var(--text-sm);
   font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  text-decoration: none;
   cursor: pointer;
-  transition: opacity 150ms ease;
+  transition: background-color 150ms var(--ease);
 }
 
-button:hover:not(:disabled) {
-  opacity: 0.9;
+button.secondary,
+.button.secondary {
+  background: var(--control);
+  color: var(--fg);
 }
 
-button:focus-visible {
-  outline: 2px solid var(--fg);
-  outline-offset: 2px;
+button.danger {
+  background: var(--problem);
+  color: var(--surface);
 }
 
+button.small,
+.button.small {
+  min-height: 32px;
+  padding: 0 var(--s3);
+}
+
+button.secondary[aria-expanded="true"] {
+  background: var(--control-hover);
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+
+/* frontend-components §5: an expanded primary button (the progress screen's 「다시 분석」) looks pressed too: its hover fill. */
+button:where(:not(.flow-screen *)):not(.secondary, .danger)[aria-expanded="true"] {
+  background: color-mix(in oklab, var(--accent), var(--fg) 14%);
+}
+
+/* R229: a button that carries a workspace name. A folder name has no end, so the words wrap and break inside the name. */
+:is(button, .button).long-label {
+  padding-block: var(--s1);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
+button.danger-trigger {
+  color: var(--problem);
+}
+
+/* on tinted panels the control fill nearly vanishes, so secondary buttons sit on the surface with a hairline */
+:is(.confirm, .run-band, .live-band) :is(button, .button).secondary {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+/* A button that cannot be pressed now keeps its color under the pointer (R228). */
+@media (hover: hover) {
+  button:where(:not(.flow-screen *)):not(:disabled, [aria-disabled="true"]):hover,
+  .button:not(:disabled, [aria-disabled="true"]):hover {
+    background: color-mix(in oklab, var(--accent), var(--fg) 14%);
+  }
+
+  button.secondary:not(:disabled, [aria-disabled="true"]):hover,
+  .button.secondary:not(:disabled, [aria-disabled="true"]):hover {
+    background: var(--control-hover);
+  }
+
+  :is(.confirm, .run-band, .live-band) :is(button, .button).secondary:not(:disabled, [aria-disabled="true"]):hover {
+    background: var(--control);
+  }
+
+  button.danger:not(:disabled, [aria-disabled="true"]):hover {
+    background: color-mix(in oklab, var(--problem), var(--fg) 14%);
+  }
+}
+
+/* R230: a link drawn as a button is pressed like a button. */
+@media (prefers-reduced-motion: no-preference) {
+  :is(button:where(:not(.flow-screen *)), .button) {
+    transition: background-color 150ms var(--ease), scale 150ms ease-out;
+  }
+
+  :is(button:where(:not(.flow-screen *)), .button):not(:disabled, [aria-disabled="true"]):active {
+    scale: 0.96;
+  }
+}
+
+/* From 2-1 (the flow screen too): a disabled button takes no focus, so fading it as a whole fades no focus ring. */
 button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 
-.probe-result {
-  margin-top: var(--space);
+/* R228: a button that keeps the focus but cannot be pressed now, and keeps its words, fades its fill and its words toward
+   the surface. Not by opacity, which would fade its focus ring too. Every faded label keeps 3:1 or more, light and dark
+   (appCss.test.ts measures them). */
+:is(button:where(:not(.flow-screen *)), .button)[aria-disabled="true"]:not([data-busy="true"]) {
+  background: color-mix(in oklab, var(--accent), var(--surface) 35%);
+  cursor: not-allowed;
 }
 
-.probe-result p {
+:is(button, .button).secondary[aria-disabled="true"]:not([data-busy="true"]) {
+  background: color-mix(in oklab, var(--control), var(--surface) 50%);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: color-mix(in oklab, var(--fg), var(--surface) 45%);
+}
+
+:is(.confirm, .run-band, .live-band) :is(button, .button).secondary[aria-disabled="true"]:not([data-busy="true"]) {
+  background: var(--surface);
+}
+
+button.danger[aria-disabled="true"]:not([data-busy="true"]) {
+  background: color-mix(in oklab, var(--problem), var(--surface) 35%);
+}
+
+button.secondary.danger-trigger[aria-disabled="true"]:not([data-busy="true"]) {
+  color: color-mix(in oklab, var(--problem), var(--surface) 25%);
+}
+
+/* R228: a button whose words say it is busy (「…하는 중입니다」) keeps its colors, for those words are all that shows the
+   wait; it changes nothing under the pointer and is not pressed, and the pointer says it waits. */
+:is(button:where(:not(.flow-screen *)), .button)[aria-disabled="true"][data-busy="true"] {
+  cursor: progress;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+}
+
+label,
+.label {
+  display: block;
+  margin-block-end: var(--s1);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+
+input,
+select {
+  min-height: 36px;
+  padding: 0 var(--s3);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+input[aria-invalid="true"],
+select[aria-invalid="true"] {
+  border-color: var(--problem);
+  box-shadow: inset 0 0 0 1px var(--problem);
+}
+
+.field-error {
+  display: flex;
+  gap: var(--s2);
+  align-items: flex-start;
+  margin-block-start: var(--s2);
+  color: var(--problem);
+  font-size: var(--text-xs);
+}
+
+.field-error .icon {
+  margin-block-start: 1px;
+  padding: 2px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+
+/* ---- status marks (R233): one vocabulary for sessions and steps ---- */
+/* The marks of the flow screen are its own (flow.css), whose .mark also sets a start margin of auto: taken back here. */
+.mark:where(:not(.flow-screen *)) {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-inline-start: 0;
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--muted);
+  box-shadow: inset 0 0 0 1.5px var(--edge), 0 0 0 4px var(--bg);
+}
+
+.mark:where(:not(.flow-screen *)) .icon {
+  width: 12px;
+  height: 12px;
+}
+
+.mark-done {
+  background: var(--accent);
+  color: var(--accent-fg);
+  box-shadow: 0 0 0 4px var(--bg);
+}
+
+.mark-fail {
+  background: var(--problem);
+  color: var(--surface);
+  box-shadow: 0 0 0 4px var(--bg);
+}
+
+.mark-run {
+  background: linear-gradient(90deg, var(--accent) 50%, var(--bg) 50%);
+  box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 4px var(--bg);
+}
+
+.mark-legacy {
+  box-shadow: 0 0 0 4px var(--bg);
+  border: 1.5px dashed var(--edge);
+}
+
+/* ---- the pages of 2-1 (.page): the error pages keep it (an unknown address, a screen that could not be drawn) ---- */
+.page {
+  max-width: 40rem;
+  margin-inline: auto;
+  padding: calc(var(--space) * 2) var(--space);
+}
+
+:where(.page, .flow-screen) h2 {
   margin: 0 0 var(--space);
+  font-size: 1.125rem;
+  line-height: 1.4;
 }
 
 .problem {
   color: var(--problem);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  button {
-    transition: none;
-  }
 }

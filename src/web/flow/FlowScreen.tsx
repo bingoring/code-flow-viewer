@@ -84,7 +84,7 @@ export function FlowScreenView({ state, extras, onRetry, onRetryPart, mainRef, h
       {state.kind === "not_found" && (
         <>
           <p role="alert">흐름을 찾을 수 없습니다.</p>
-          <p><a href="#/">첫 화면</a></p>
+          <p><a href="#/">세션 목록</a></p>
         </>
       )}
       {state.kind === "error" && (

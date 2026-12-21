@@ -169,6 +169,8 @@ stage: 2-3-analysis-run
 | 3 | 「정해야 할 것」 3의 기본값(묶음 100, 동시 2, 64000, 10분/5분, 모델은 CLI 기본값): 판정 18대로 확정 |
 | 4 | 넘긴 항목(흐름 출력 경로 검증은 2-4, 서브모듈 worktree 정리와 prune 뒤 바깥 사본 연결은 2-6): 그대로 넘긴다 |
 
+> 2-6 계약 확장: `model` 없는 시작은 저장된 설정값을 쓰고, `expectedCalls`, `flowCount`, `stoppedPhase`, 예상만 읽는 경로를 더했으며, 지워진 바깥 사본을 `repo_key`로 잇는다(판정 14의 「prune 뒤에는 잇지 못함」을 고침)([2-6](2-6-session-list.md), [Build Spec §7 편차 3](2-6-session-list/index.md)).
+
 ## 진행 기록
 
 - 2026-12-14 스테이지 시작, 스테이지 문서와 초안 PR #19 (2406d2e) / 다음: 계획 중 실험 및 Build Spec

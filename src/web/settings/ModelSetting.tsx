@@ -1,0 +1,206 @@
+// R219: the model the analyses use. A preset (or the account's default) is saved as soon as it is chosen; 「직접 입력」
+// opens an input whose name is checked when saved. A save shows what it sent until the setting is read again (R185).
+import { useEffect, useLayoutEffect, useRef, useState, type Ref } from "react";
+import type { SettingsResponse, UpdateSettingsRequest } from "../../shared/api";
+import { requestJson } from "../api";
+import { Icon } from "../flow/icons";
+import { useKeepFocus } from "../focusKeeper";
+import type { SettingsScope } from "../reload";
+import {
+  CUSTOM_MODEL_LABEL,
+  MODEL_CHOICES,
+  MODEL_FAILED_TEXT,
+  MODEL_HINT,
+  MODEL_LABEL,
+  MODEL_LOADING_TEXT,
+  MODEL_RETRY_TEXT,
+  modelInputError,
+  modelLocalAfterRead,
+  modelSavedText,
+  modelSaveErrorText,
+  modelViewOf,
+  presetOf,
+  SAVE_MODEL_BUTTON,
+  type ModelLocal,
+} from "./analyzer";
+import { scopeOf, type Part } from "./data";
+import { useMounted } from "./useMounted";
+import { WarnBand } from "./WarnBand";
+
+/** What the section holds of its own: ModelLocal, whether its save is on its way, the last refusal and the last save done. */
+export interface ModelSettingLocal extends ModelLocal {
+  sending: boolean;
+  error: string | null;
+  saved: string | null;
+}
+
+export const NO_MODEL_LOCAL: ModelSettingLocal = { draft: null, pending: null, sending: false, error: null, saved: null };
+
+const MODEL_ONLY = scopeOf({ model: true });
+
+export interface ModelSettingProps {
+  model: Part<SettingsResponse>;
+  on: { request(scope: SettingsScope): void; retry(): void; noSession(): void };
+}
+
+export function ModelSetting({ model, on }: ModelSettingProps) {
+  const [local, setLocal] = useState<ModelSettingLocal>(NO_MODEL_LOCAL);
+  const mounted = useMounted();
+  const seq = useRef(0);
+  const customInput = useRef<HTMLInputElement>(null);
+  // A refusal of a typed name gives the focus to its input once it is drawn with the error.
+  const focusInput = useRef(false);
+
+  // R185, R219: the saved model read again is the one to show (not after a read that failed, nor at a retry).
+  const seen = useRef(model);
+  useEffect(() => {
+    const before = seen.current;
+    seen.current = model;
+    setLocal((l) => modelLocalAfterRead(l, before, model));
+  }, [model]);
+
+  useLayoutEffect(() => {
+    if (!focusInput.current || local.error === null) return;
+    focusInput.current = false;
+    customInput.current?.focus();
+  }, [local]);
+  // R228: a select's input that goes (a preset chosen, a typed preset read back) gives the focus to the heading.
+  useKeepFocus();
+
+  /** `typed`: the name comes from 「직접 입력」, whose input stays while it is saved. */
+  const save = (next: string | null, typed: boolean) => {
+    const mine = ++seq.current;
+    setLocal((l) => ({ ...l, pending: { model: next, typed }, sending: true, error: null, saved: null }));
+    const body: UpdateSettingsRequest = { model: next };
+    void requestJson<SettingsResponse>("/api/settings", { method: "POST", body }).then((res) => {
+      if (!res.ok && res.status === 401) return on.noSession();
+      on.request(MODEL_ONLY);
+      if (!mounted.current || mine !== seq.current) return;
+      if (res.ok) setLocal({ draft: null, pending: { model: next, typed }, sending: false, error: null, saved: modelSavedText(next) });
+      else {
+        // R219: the select goes back to the saved model; a typed name stays in its input, which takes the focus.
+        focusInput.current = typed;
+        setLocal((l) => ({ ...l, pending: null, sending: false, draft: l.draft ?? (typed ? next : null), error: modelSaveErrorText(res), saved: null }));
+      }
+    });
+  };
+
+  const onSelect = (value: string) => {
+    const preset = presetOf(value);
+    if (preset === null) {
+      // 「직접 입력」: an input to type the name in, empty unless a name is stored.
+      const view = modelViewOf(model.value?.model ?? null, local);
+      setLocal((l) => ({ ...l, draft: view.custom ?? "", error: null }));
+      return;
+    }
+    setLocal((l) => ({ ...l, draft: null }));
+    save(preset.model, false);
+  };
+
+  const onSave = () => {
+    if (local.sending) return;
+    const text = modelViewOf(model.value?.model ?? null, local).custom ?? "";
+    const invalid = modelInputError(text);
+    if (invalid !== null) {
+      focusInput.current = true;
+      setLocal((l) => ({ ...l, draft: text, error: invalid, saved: null }));
+      return;
+    }
+    save(text.trim(), true);
+  };
+
+  return (
+    <ModelSettingView
+      model={model}
+      local={local}
+      customRef={customInput}
+      onSelect={onSelect}
+      onDraft={(text) => setLocal((l) => ({ ...l, draft: text }))}
+      onSave={onSave}
+      onRetry={on.retry}
+    />
+  );
+}
+
+export interface ModelSettingViewProps {
+  model: Part<SettingsResponse>;
+  local: ModelSettingLocal;
+  customRef?: Ref<HTMLInputElement>;
+  onSelect(value: string): void;
+  onDraft(text: string): void;
+  onSave(): void;
+  onRetry(): void;
+}
+
+export function ModelSettingView({ model, local, customRef, onSelect, onDraft, onSave, onRetry }: ModelSettingViewProps) {
+  if (model.value === null && model.failed) return <WarnBand text={MODEL_FAILED_TEXT} retryText={MODEL_RETRY_TEXT} onRetry={onRetry} />;
+  const view = model.value !== null ? modelViewOf(model.value.model, local) : null;
+  const custom = view?.custom ?? null;
+  // A refusal is said under the input when there is one, under the select otherwise.
+  const selectError = custom === null ? local.error : null;
+  const inputError = custom !== null ? local.error : null;
+  return (
+    <div className="model">
+      {model.failed && <WarnBand text={MODEL_FAILED_TEXT} retryText={MODEL_RETRY_TEXT} onRetry={onRetry} />}
+      <label htmlFor="model">{MODEL_LABEL}</label>
+      {view === null ? (
+        <select id="model" aria-describedby="model-hint" aria-busy="true" value="" onChange={() => {}}>
+          <option value="">{MODEL_LOADING_TEXT}</option>
+        </select>
+      ) : (
+        <select
+          id="model"
+          aria-describedby={selectError !== null ? "model-hint model-err" : "model-hint"}
+          aria-invalid={selectError !== null ? "true" : undefined}
+          value={view.select}
+          onChange={(e) => onSelect(e.target.value)}
+        >
+          {MODEL_CHOICES.map((c) => (
+            <option key={c.value} value={c.value}>
+              {c.label}
+            </option>
+          ))}
+        </select>
+      )}
+      <p className="hint" id="model-hint">
+        {MODEL_HINT}
+      </p>
+      {selectError !== null && (
+        <p className="field-error" id="model-err">
+          <Icon name="error" />
+          {selectError}
+        </p>
+      )}
+      {custom !== null && (
+        <div className="model-custom">
+          <label htmlFor="model-custom">{CUSTOM_MODEL_LABEL}</label>
+          <div className="register-row">
+            <div className="register-field">
+              <input
+                id="model-custom"
+                ref={customRef}
+                type="text"
+                value={custom}
+                aria-invalid={inputError !== null ? "true" : undefined}
+                aria-describedby={inputError !== null ? "model-custom-err" : undefined}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(e) => onDraft(e.target.value)}
+              />
+              {inputError !== null && (
+                <p className="field-error" id="model-custom-err">
+                  <Icon name="error" />
+                  {inputError}
+                </p>
+              )}
+            </div>
+            <button className="secondary" type="button" onClick={onSave}>
+              {SAVE_MODEL_BUTTON}
+            </button>
+          </div>
+        </div>
+      )}
+      <div role="status">{local.saved !== null && <p className="ws-note is-done">{local.saved}</p>}</div>
+    </div>
+  );
+}
