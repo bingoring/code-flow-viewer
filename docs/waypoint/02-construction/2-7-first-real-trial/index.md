@@ -57,7 +57,8 @@ updated: 2026-12-21
   2. 등록 문장(R115, 모듈 가져오기 줄을 비운 글)이 함수를 기본으로 내보낸다. 문장은 `export default`, `module.exports =`, `exports.default =` 가운데 하나로 시작하고, 그 뒤가 다음 가운데 하나다.
      - `function`, `async function`, `<매개변수> =>`, `async <매개변수> =>`
      - `(`나 `async (`로 여는 매개변수 목록이 등록 문장 안에서 닫히고, 그 뒤에(반환 타입을 건너뛰고) `=>`가 온다. `export default ({ max: 3 })`, `export default (cfg);`는 맞지 않는다(독립 리뷰 2번).
-     - 이름 하나만 있는 줄(`export default earn;`)이고, 같은 파일의 한 줄이 그 이름을 함수로 선언한다(`function earn(`, `const earn = async (`, `const earn: Handler = msg =>`). 다른 파일에서 가져온 이름, 객체나 값을 담은 이름(`export default config;`), `null` 같은 값은 맞지 않는다(독립 리뷰 2번).
+     - 이름 하나만 있는 줄(`export default earn;`)이고, 같은 파일의 한 줄이 그 이름을 함수로 선언한다. 선언은 `function earn(`이거나, `const`·`let`·`var` 선언의 `=` 뒤가 같은 줄에서 위 두 꼴의 함수인 것이다(`const earn: Handler = async (msg) => {`). 다른 파일에서 가져온 이름, 객체나 값을 담은 이름(`export default config;`, `const cfg = (load());`), `null` 같은 값은 맞지 않는다(독립 리뷰 2번). 매개변수 목록이 여러 줄에 걸친 선언은 따라가지 않아 놓친다(안전한 쪽).
+     - 한계: 기본 내보내기 문장에 액션 이름이 그대로 있으면(파일과 내보낸 이름이 모두 `fileUploaded`) 2-4의 R116 등록 문자열 규칙이 먼저 통과시키므로, 그 이름이 무엇을 담는지는 보지 않는다. 2-4의 동작이라 이번에 바꾸지 않고 domain-model §5.7에 적는다.
      - 호출 결과(`export default wrap(handler);`), 객체(`export default {`), 클래스, 타입은 맞지 않는다.
 - **`registrationEnd`:** 다른 시작점과 같이 R115로 정한다(`export default async function (msg) {` 줄이면 그 줄). 그래서 호출 연결의 「출발 범위」는 그 다음 줄부터이고, 이름 없는 핸들러 안의 호출을 이 시작점에서 바로 잇는다.
 - **R115 확장:** 이름 하나를 기본으로 내보내는 줄(`export default earn;`, `module.exports = earn;`)은 그 줄에서 닫힌 문장이다. 관찰 범위가 그 뒤로 이어져도 등록 문장은 그 줄뿐이고 출발 범위는 비어 있다. 그 뒤 줄의 다른 함수 이름이 핸들러로 인정되거나, 그 뒤 줄이 호출 근거가 되는 것을 막는다(독립 리뷰 1번).
