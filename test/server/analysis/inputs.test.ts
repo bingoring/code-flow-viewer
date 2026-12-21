@@ -108,7 +108,7 @@ describe("analysis inputs", () => {
   });
 
   it("R94/R97: prompts restrict the analyzer to reading, name the input files, and keep out-of-copy files out of batch targets", () => {
-    expect(ANALYZER_VERSION).toBe("2.4.0-v1");
+    expect(ANALYZER_VERSION).toBe("2.7.0-v1");
     const p = buildFlowPrompt("/run/x", "/work");
     for (const w of ["Read", "Grep", "Glob", "StructuredOutput", "repos.json", "activities-summary.jsonl", "/run/x"]) expect(p).toContain(w);
     const b = buildBatchPrompt("/run/x", 2, 7);
@@ -169,5 +169,21 @@ describe("analysis inputs", () => {
     expect(line("A boundary link must have linkKey")).toContain("the same value as in the locator of the start point it reaches");
     expect(line("letter for letter")).toContain("db:orderItems");
     expect(line("letter for letter")).toContain("action:PaymentRequested");
+  });
+
+  it("2-7: the flow prompt teaches file-name actions, shared queue entries, tracing back across repos, component first lines and plain paths", () => {
+    const p = buildFlowPrompt("/run/x", "/work");
+    const line = (part: string): string => p.split("\n").find((l) => l.includes(part)) ?? `no line with: ${part}`;
+    const file = line("uses the file name as the action name");
+    for (const part of ["default export of the file named like the action", "`export default`", "`module.exports =`", "action:<file name without extension>", "`call` links"]) expect(file).toContain(part);
+    const shared = line("one shared place");
+    for (const part of ["make no node for that shared place", "starts at the queue_action", "the basis message with symptom.messageAction"]) expect(shared).toContain(part);
+    const back = line("Trace each flow back");
+    for (const part of ["repos the session never opened", "Grep the repo copies in repos.json", "`contain` link", "`boundary` link", "a screen, a cron job, or an endpoint that no readable repo calls"]) expect(back).toContain(part);
+    expect(line("Follow one sender per start point")).toContain("at most three times");
+    expect(line("Follow one sender per start point")).toContain("test code and in type definitions");
+    expect(line("filters (middleware, guards)")).toContain("`filter` node with a `register` link");
+    expect(line("lineStart is")).toContain("for a component screen, the line with the component name");
+    expect(line("as a client requests it")).toContain("a `$` at the end");
   });
 });
