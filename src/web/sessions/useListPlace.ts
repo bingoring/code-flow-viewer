@@ -43,6 +43,8 @@ export function focusOnReturn(root: Pick<Document, "getElementById">, pressed: P
   const row = pressed && root.getElementById(pressed.row)?.closest(ROW);
   if (!row) return at === null ? null : root.getElementById(at);
   const same = [...row.querySelectorAll<HTMLElement>("a[href]")].find((a) => a.getAttribute("href") === pressed.href);
+  // The flows of older analyses are folded when the list is drawn anew, and what is folded away takes no focus.
+  same?.closest("details")?.setAttribute("open", "");
   return same ?? row.querySelector<HTMLElement>(FLOWS_BUTTON) ?? row.querySelector<HTMLElement>(TITLE);
 }
 

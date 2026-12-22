@@ -232,11 +232,11 @@ describe("R237: what else is kept", () => {
 });
 
 describe("R240: which link was pressed, and what takes the focus on the way back", () => {
-  const link = (href: string) => ({ getAttribute: (name: string) => (name === "href" ? href : null), href });
+  const link = (href: string, fold: object | null = null) => ({ getAttribute: (name: string) => (name === "href" ? href : null), href, closest: () => fold });
   const row = (o: { links?: string[]; button?: boolean } = {}) => {
     const title = { name: "title" };
     const button = o.button ? { name: "button" } : null;
-    const el = { querySelectorAll: () => (o.links ?? []).map(link), querySelector: (s: string) => (s === "h3" ? title : button) };
+    const el = { querySelectorAll: () => (o.links ?? []).map((href) => link(href)), querySelector: (s: string) => (s === "h3" ? title : button) };
     return { el, title, button };
   };
   const rootOf = (rows: Record<string, ReturnType<typeof row>>) => ({ getElementById: (id: string) => (rows[id] ? { ...rows[id].title, closest: () => rows[id]!.el } : null) }) as unknown as Document;
@@ -260,6 +260,15 @@ describe("R240: which link was pressed, and what takes the focus on the way back
     expect(flows.found).toBe(flows.r.button);
     const bare = has({});
     expect(bare.found).toBe(bare.r.title);
+  });
+
+  it("R240: the fold around the link that was pressed is opened, and no other", () => {
+    const opened: string[] = [];
+    const foldOf = (name: string) => ({ setAttribute: (attribute: string) => opened.push(`${name} ${attribute}`) });
+    const el = { querySelectorAll: () => [link("#/flows/1", foldOf("first")), link("#/flows/3", foldOf("second"))], querySelector: () => null };
+    const root = { getElementById: () => ({ closest: () => el }) } as unknown as Document;
+    expect(focusOnReturn(root, { row: "r", href: "#/flows/3" }, null)).toMatchObject({ href: "#/flows/3" });
+    expect(opened).toEqual(["second open"]);
   });
 
   it("R240: without the row that was pressed the title of the row the list stands at, and nothing at the top", () => {
