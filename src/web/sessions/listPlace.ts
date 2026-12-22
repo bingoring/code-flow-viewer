@@ -58,6 +58,8 @@ export interface ListView {
   edge(): number;
   y(): number;
   scrollTo(y: number): void;
+  /** Whether the browser may scroll by itself to keep in place what is seen (scroll anchoring). */
+  anchoring(on: boolean): void;
 }
 
 export class ListPlaceKeeper {
@@ -68,6 +70,12 @@ export class ListPlaceKeeper {
     private readonly view: ListView,
     private readonly memory: ListMemory,
   ) {}
+
+  /** Two of them must not keep the place at once: the browser would go by another row, and its scroll would pass for the user's. */
+  private hold(held: { place: ListPlace; y: number } | null): void {
+    if ((held === null) !== (this.held === null)) this.view.anchoring(held === null);
+    this.held = held;
+  }
 
   /** Not on the way out: the page may be scrolled for the next screen by then. False without a row. */
   private note(): boolean {
@@ -82,7 +90,7 @@ export class ListPlaceKeeper {
 
   scrolled(): void {
     if (this.atHeld()) return;
-    this.held = null;
+    this.hold(null);
     if (this.note()) this.memory.pressed = null;
   }
 
@@ -96,22 +104,23 @@ export class ListPlaceKeeper {
   restore(): Pick<ListPlace, "row"> | null {
     const { place } = this.memory;
     if (place === null) return null;
-    this.held = { place, y: 0 };
+    this.hold({ place, y: 0 });
     this.resized();
     const { view } = this;
     const same = [...view.rows()].some(({ row }) => row === place.row);
     return same ? place : (placeAt(view.rows(), view.edge(), view.y()) ?? { row: null });
   }
 
-  /** The list became higher or lower, as when a flow list is read late. */
-  resized(): void {
-    if (this.held === null) return;
+  /** The list became higher or lower, as when a flow list is read late. False once the list is the user's. */
+  resized(): boolean {
+    if (this.held === null) return false;
     this.view.scrollTo(scrollFor(this.held.place, this.view.rows(), this.view.y()));
     this.held.y = this.view.y();
+    return true;
   }
 
-  /** The user does something: the list is theirs again. */
+  /** The user does something, or the list goes: it is not held any more. */
   release(): void {
-    this.held = null;
+    this.hold(null);
   }
 }

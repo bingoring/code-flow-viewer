@@ -68,6 +68,7 @@ function fakePage(o: { rows?: string[]; heights?: Record<string, number>; window
     rows: o.rows ?? ["a", "b", "c", "d", "e", "f"],
     heights: o.heights ?? ({} as Record<string, number>),
     y: 0,
+    anchoring: true,
     get end() {
       return Math.max(0, 200 + this.rows.reduce((sum, r) => sum + (this.heights[r] ?? 100), 0) - (o.window ?? 300));
     },
@@ -77,6 +78,7 @@ function fakePage(o: { rows?: string[]; heights?: Record<string, number>; window
     edge: () => EDGE,
     y: () => page.y,
     scrollTo: (y) => void (page.y = Math.max(0, Math.min(page.end, y))),
+    anchoring: (on) => void (page.anchoring = on),
   };
   return { page, view };
 }
@@ -144,7 +146,7 @@ describe("R237, R239: the keeper of the place", () => {
     keeper.scrolled(); // the event of our own scroll
     expect(memory.place).toEqual({ row: "b", top: -20, y: 320 });
     page.heights = { b: 500 };
-    keeper.resized();
+    expect(keeper.resized()).toBe(true);
     expect(page.y).toBe(320);
   });
 
@@ -166,10 +168,27 @@ describe("R237, R239: the keeper of the place", () => {
     page.y = 420;
     keeper.scrolled();
     page.heights = { a: 180 };
-    keeper.resized();
+    expect(keeper.resized()).toBe(false); // R240: nor does the focus go on to a link that is read late
     expect(page.y).toBe(420);
     expect(memory.place).toEqual({ row: "c", top: -20, y: 420 });
     expect(memory.pressed).toBeNull(); // R240: the row that was pressed may be far away by now
+  });
+
+  it("R239: the browser does not keep the place too: it is held by the one or by the other", () => {
+    const { page, view } = fakePage();
+    const keeper = new ListPlaceKeeper(view, left());
+    expect(page.anchoring).toBe(true);
+    keeper.restore();
+    expect(page.anchoring).toBe(false);
+    keeper.resized();
+    keeper.scrolled(); // the event of our own scroll
+    expect(page.anchoring).toBe(false);
+    page.y = 420;
+    keeper.scrolled();
+    expect(page.anchoring).toBe(true);
+    keeper.restore();
+    keeper.release(); // also what the list does when it goes: the next screen is as it was
+    expect(page.anchoring).toBe(true);
   });
 
   it("R239: a press or a key lets go too, before anything has moved", () => {
