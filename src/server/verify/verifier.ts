@@ -1,5 +1,5 @@
 import { setImmediate as nextTurn } from "node:timers/promises";
-import type { RepoCodeState, SessionRead } from "../../shared/api";
+import type { LineText, RepoCodeState, SessionRead, Trigger } from "../../shared/api";
 import { nodeKey, normalizeLocator } from "../../shared/locator";
 import type { MergedAnalysisOutput } from "../analysis/merge";
 import { verifyActivities } from "./activities";
@@ -28,6 +28,8 @@ function ensureLive(signal: AbortSignal): void {
   if (signal.aborted) throw new Error("verification aborted");
 }
 
+type ClaimedTrigger = SanitizedFlow["entries"][number]["trigger"];
+
 export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
   const { output, session, repos, signal } = args;
   ensureLive(signal);
@@ -47,6 +49,13 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
   const otherPositions = new Map<string, Set<string>>();
   const firstAt = new Map<string, string>(); // node key to "flows[i].steps[j]" of its first step
   const keyOfStep = new Map<string, string>(); // "flowIndex\0stepRef" to node key
+  let notesOut = 0;
+  /** R270: the notes on lines of the place that is stored for the node, which is the first one. */
+  const notesAt = (place: { path: string; lineStart: number; lineEnd: number }, path: string, notes: LineText[] = []): LineText[] => {
+    const inside = notes.filter((t) => path === place.path && t.line >= place.lineStart && t.line <= place.lineEnd);
+    notesOut += notes.length - inside.length;
+    return inside;
+  };
   for (const [fi, flow] of flows.entries()) {
     for (const step of flow.steps) {
       if (step.node === undefined) continue;
@@ -62,6 +71,10 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
           set.add(position({ path, lineStart: n.lineStart, lineEnd: n.lineEnd }));
           otherPositions.set(key, set);
         }
+        // R269: the first text there is, wherever the step comes again.
+        first.role ??= n.role ?? null;
+        const notes = notesAt(first, path, n.notes);
+        if (first.notes.length === 0) first.notes = notes;
         continue;
       }
       ensureLive(signal);
@@ -77,6 +90,8 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
         lineEnd: n.lineEnd,
         inputs: n.inputs,
         outputs: n.outputs,
+        role: n.role ?? null,
+        notes: notesAt({ path, lineStart: n.lineStart, lineEnd: n.lineEnd }, path, n.notes),
         verdict,
         registrationEnd,
       });
@@ -87,6 +102,7 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
   for (const [key, set] of otherPositions) {
     warnings.push(`같은 단계가 다른 위치 ${set.size}곳에도 나와 ${firstAt.get(key)}의 위치를 썼습니다.`);
   }
+  if (notesOut > 0) warnings.push(`단계의 줄 범위 밖에 있는 줄 설명 ${notesOut}개를 뺐습니다.`);
 
   // W2 step 2: one verdict per (from key, to key, kind), from the first link; every flow link points at that entry.
   const links: VerifiedLink[] = [];
@@ -106,9 +122,9 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
         const { verdict, evidence, claimedLine } = await verifyLink(l, nodes.get(fromKey)!, to, reader, pathIssues);
         idx = links.length;
         linkIndex.set(id, idx);
-        links.push({ fromKey, toKey, kind: l.kind, evidence, claimedLine, claimed: claimedEvidence(l, to, pathIssues), linkKey: l.linkKey ?? null, verdict });
+        links.push({ fromKey, toKey, kind: l.kind, evidence, claimedLine, claimed: claimedEvidence(l, to, pathIssues), linkKey: l.linkKey ?? null, why: l.why ?? null, verdict });
         await nextTurn();
-      }
+      } else links[idx]!.why ??= l.why ?? null; // R269
       mine.push({ fromRef: l.from, toRef: l.to, linkIdx: idx });
     }
     flowLinks.push(mine);
@@ -138,11 +154,26 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
     repos: repos.map((r) => ({ repoKey: r.repoKey, copyPath: r.copyPath, baseCopyPath: r.baseCopyPath })),
   });
 
+  /** R274, R275: reading the file of its line also stores the state of that file. */
+  let triggerLinesOut = 0;
+  const triggerOf = async (claimed: ClaimedTrigger): Promise<Trigger | null> => {
+    if (claimed === undefined) return null;
+    const { kind, name, line } = claimed;
+    if (line === undefined) return { kind, name, line: null };
+    const file = await reader.read(line.repo, line.path);
+    const inFile = file.ok && line.line <= file.lines.length;
+    if (!inFile) triggerLinesOut++;
+    return { kind, name, line: inFile ? { repoKey: line.repo, path: line.path, line: line.line } : null };
+  };
+
   // W2 steps 4 and 5: entries and cause lines, per flow.
   const outFlows: VerifiedFlow[] = [];
   for (const [fi, flow] of storedFlows.entries()) {
     ensureLive(signal);
-    const entries = verifyEntries({ flow, flowIndex: fi, activities, rejectedEntries });
+    const entries: VerifiedFlow["entries"] = [];
+    for (const [i, entry] of verifyEntries({ flow, flowIndex: fi, activities, rejectedEntries }).entries()) {
+      entries.push({ ...entry, trigger: await triggerOf(flow.entries[i]!.trigger) });
+    }
     ensureLive(signal);
     const debug = await verifyCauses({ flow, session, repos, reader, pathIssues });
     outFlows.push({
@@ -161,6 +192,8 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
       debug,
     });
   }
+
+  if (triggerLinesOut > 0) warnings.push(`외부 트리거의 코드 줄 ${triggerLinesOut}개를 뺐습니다.`);
 
   // W2 step 6: after every verdict, so every file that was read is in.
   return { nodes: [...nodes.values()], links, flows: outFlows, activities, fileStates: reader.fileStates(), warnings };

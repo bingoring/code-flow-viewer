@@ -112,7 +112,7 @@ describe("verifyLink", () => {
     lineStart,
     lineEnd,
     inputs: [],
-    outputs: [],
+    outputs: [], role: null, notes: [],
     ...(await verifyNode({ node: { repo: repoKey, kind, locator, path, lineStart, lineEnd } }, reader, new Set())),
   });
   /** For checks that an honest confirmed node can never reach: the same node with its verdict forced to confirmed. */
@@ -1056,7 +1056,7 @@ describe("verifyLink", () => {
     const START: NodeKind[] = ["endpoint", "socket_event", "queue_action", "cron", "screen"];
     /** Only the kind matters for step 1, so these nodes are not judged. */
     const ofKind = (kind: NodeKind): VerifiedNode => ({
-      key: kind, repoKey: "api", kind, locator: "?", name: kind, path: "src/x.ts", lineStart: 1, lineEnd: 1, inputs: [], outputs: [], verdict: { confirmed: false, reason: "locator_invalid" }, registrationEnd: null,
+      key: kind, repoKey: "api", kind, locator: "?", name: kind, path: "src/x.ts", lineStart: 1, lineEnd: 1, inputs: [], outputs: [], role: null, notes: [], verdict: { confirmed: false, reason: "locator_invalid" }, registrationEnd: null,
     });
     const reasonOf = async (kind: LinkKind, from: NodeKind, to: NodeKind): Promise<string> => {
       const r = await judge(link(kind), ofKind(from), ofKind(to));
@@ -1121,7 +1121,7 @@ describe("verifyLink", () => {
 describe("claimedEvidence", () => {
   const ofKind = (kind: NodeKind): VerifiedNode => ({
     key: `k:${kind}`, repoKey: "api", kind, locator: "src/a.ts#a", name: "a", path: "src/a.ts", lineStart: 1, lineEnd: 2,
-    inputs: [], outputs: [], verdict: { confirmed: false, reason: "symbol_missing" }, registrationEnd: null,
+    inputs: [], outputs: [], role: null, notes: [], verdict: { confirmed: false, reason: "symbol_missing" }, registrationEnd: null,
   });
   const at = (path: string, line: number) => ({ repo: "api", path, line });
   const none = new Set<string>();

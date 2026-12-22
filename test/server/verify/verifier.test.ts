@@ -469,7 +469,7 @@ describe("verifyRun on plausible output that breaks the prompt's rules", () => {
     expect([verdicts.scope, verdicts.confirmedSteps, verdicts.countedSteps]).toEqual(["all", 5, 8]);
 
     // The entry moved from the endpoint to the first step, without the basis that was written on the endpoint.
-    expect(graph.entries.map((e) => ({ ...e, stepId: refOf.get(e.stepId) }))).toEqual([{ stepId: "screen", role: "other", basis: "none", basisActivitySeq: null, basisVerdict: null }]);
+    expect(graph.entries.map((e) => ({ ...e, stepId: refOf.get(e.stepId) }))).toEqual([{ stepId: "screen", role: "other", basis: "none", basisActivitySeq: null, basisVerdict: null, trigger: null }]);
     expect(out.warnings).toEqual([
       "하위 단계로 들어오는 연결 1개를 지웠습니다.",
       "진입 경로 1개를 지웠습니다.",
@@ -509,5 +509,69 @@ describe("verifyRun on plausible output that breaks the prompt's rules", () => {
       [null, { confirmed: false, reason: "string_missing" }],
     ]);
     expect([verdicts.confirmedSteps, verdicts.countedSteps]).toEqual([3, 4]);
+  });
+});
+
+describe("the analyzer's own words (2-9)", () => {
+  const told = (st: Step, over: object): Step => ({ ...st, node: { ...st.node!, ...over } });
+  const OUT = "단계의 줄 범위 밖에 있는 줄 설명";
+
+  it("R269: a node that comes again fills in the texts its first step left out, each on its own", async () => {
+    const { repos } = copy();
+    const out = await run(
+      [
+        flow({ steps: [step("s1", "alpha", 1), told(step("s2", "beta", 2), { role: "own" })] }),
+        flow({ steps: [told(step("s3", "alpha", 1), { role: "first" }), told(step("s4", "beta", 2), { role: "later", notes: [{ line: 2, text: "note" }] })] }),
+        flow({ steps: [told(step("s5", "alpha", 1), { role: "second", notes: [{ line: 1, text: "n" }] })] }),
+      ],
+      repos,
+    );
+    expect(out.nodes.map((n) => [n.name, n.role, n.notes])).toEqual([["alpha", "first", [{ line: 1, text: "n" }]], ["beta", "own", [{ line: 2, text: "note" }]]]);
+  });
+
+  it("R270: a note outside the stored place of its node is dropped and counted, also when its own step names another place", async () => {
+    const { repos } = copy();
+    const out = await run(
+      [
+        flow({
+          steps: [
+            told(step("s1", "alpha", 1), { notes: [{ line: 2, text: "below" }] }),
+            told(step("s2", "alpha", 2, 3), { notes: [{ line: 3, text: "of the other place" }, { line: 1, text: "fits" }] }),
+            told(step("s3", "gamma", 3), {}),
+          ],
+        }),
+      ],
+      repos,
+    );
+    expect(out.nodes.map((n) => n.notes)).toEqual([[{ line: 1, text: "fits" }], []]);
+    expect(out.warnings.filter((w) => w.includes(OUT))).toEqual([`${OUT} 2개를 뺐습니다.`]);
+  });
+
+  it("R270: a note on a line of another file is not one of the stored place, even with a number that fits", async () => {
+    const { repos } = copy();
+    const other = told(step("s2", "alpha", 1), { path: "src/b.ts", notes: [{ line: 1, text: "in b" }] });
+    const out = await run([flow({ steps: [step("s1", "alpha", 1), other] })], repos);
+    expect(out.nodes[0]!.notes).toEqual([]);
+    expect(out.warnings.some((w) => w.includes(OUT))).toBe(true);
+  });
+
+  it("R269: a link that comes again in another flow fills in the reason the first one left out", async () => {
+    const { repos } = copy();
+    const pair = (a: string, b: string, why?: string): Flow =>
+      flow({ steps: [step(a, "alpha", 1), step(b, "beta", 2)], links: [{ from: a, to: b, kind: "call", evidence: [{ repo: "app", path: "src/a.ts", line: 1 }], ...(why ? { why } : {}) }] });
+    const out = await run([pair("a1", "b1"), pair("a2", "b2", "first"), pair("a3", "b3", "second")], repos);
+    expect(out.links.map((l) => [l.why, l.verdict.confirmed])).toEqual([["first", true]]);
+  });
+
+  it("R274, R275: the line of a trigger is kept when the file has it, and its file gets a state; otherwise the trigger stays alone", async () => {
+    const { repos } = copy();
+    const at = (path: string, line: number) => ({ kind: "schedule" as const, name: "nightly", line: { repo: "app", path, line } });
+    const triggers = [at("src/b.ts", 1), at("src/b.ts", 2), at("src/none.ts", 1), { kind: "event" as const, name: "webhook" }, undefined];
+    const steps = triggers.map((_, i) => step(`s${i}`, ["alpha", "beta", "gamma", "x", "y"][i]!, 1));
+    const out = await run([flow({ steps, entries: triggers.map((trigger, i) => ({ step: `s${i}`, basis: "none", ...(trigger ? { trigger } : {}) })) })], repos);
+    const bare = { kind: "schedule", name: "nightly", line: null };
+    expect(out.flows[0]!.entries.map((e) => e.trigger)).toEqual([{ ...bare, line: { repoKey: "app", path: "src/b.ts", line: 1 } }, bare, bare, { kind: "event", name: "webhook", line: null }, null]);
+    expect(out.warnings).toContain("외부 트리거의 코드 줄 2개를 뺐습니다.");
+    expect(out.fileStates.find((f) => f.path === "src/b.ts")).toMatchObject({ state: "ok" });
   });
 });

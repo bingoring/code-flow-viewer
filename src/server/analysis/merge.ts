@@ -113,6 +113,11 @@ export function validateFlowOutput(flows: Flows, allowedRepos: AllowedRepo[]): V
       const e = needNode(en.step, "entry.step");
       if (e) return fail(e);
     }
+    // R274: the line of a trigger is no reason to reject the result. One in an unknown repo is dropped later (sanitizeFlows).
+    const entries = flow.entries.map((en) => {
+      const line = en.trigger?.line;
+      return line ? { ...en, trigger: { ...en.trigger!, line: { ...line, repo: normalizeRepo(line.repo, allowedRepos) ?? line.repo } } } : en;
+    });
     if (flow.steps.length > 0 && flow.entries.length === 0) return fail(`${at}: entries must not be empty when steps exist`);
 
     let debug = flow.debug;
@@ -139,7 +144,7 @@ export function validateFlowOutput(flows: Flows, allowedRepos: AllowedRepo[]): V
     const cycle = findCycle(flow.links.map((l) => [l.from, l.to] as const));
     if (cycle) return fail(`${at}: link cycle through ${cycle}`);
 
-    out.push({ ...flow, steps, links, ...(debug ? { debug } : {}) });
+    out.push({ ...flow, steps, links, entries, ...(debug ? { debug } : {}) });
   }
   return { ok: true, value: out };
 }

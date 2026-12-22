@@ -14,7 +14,7 @@ function node(id: number, confirmed = true, extra: Partial<FlowGraphStep> = {}):
     node: {
       key: `k${id}`, repoKey: "r", kind: "function", locator: `f${id}`, name: `f${id}`,
       path: `src/f${id}.ts`, lineStart: 1, lineEnd: 2, registrationEnd: null,
-      inputs: [], outputs: [], verdict: confirmed ? ok : bad("symbol_missing"),
+      inputs: [], outputs: [], role: null, notes: [], verdict: confirmed ? ok : bad("symbol_missing"),
     },
     group: null, child: null, isError: false, sessionSeen: false, ...extra,
   };
@@ -27,12 +27,12 @@ function kid(id: number, groupStepId: number, confirmed = true): FlowGraphStep {
 }
 function link(from: number, to: number, confirmed = true, kind: FlowGraphLink["kind"] = "call"): FlowGraphLink {
   return {
-    fromStepId: from, toStepId: to, kind, evidence: null, claimed: null, linkKey: null,
+    fromStepId: from, toStepId: to, kind, evidence: null, claimed: null, linkKey: null, why: null,
     verdict: confirmed ? ok : bad("not_in_registration"),
   };
 }
 const entry = (stepId: number, role: "main" | "other") => ({
-  stepId, role, basis: "session" as never, basisActivitySeq: null, basisVerdict: null,
+  stepId, role, basis: "session" as never, basisActivitySeq: null, basisVerdict: null, trigger: null,
 });
 
 describe("R127: computeStepVerdicts", () => {

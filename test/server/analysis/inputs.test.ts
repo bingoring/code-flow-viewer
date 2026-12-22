@@ -108,7 +108,7 @@ describe("analysis inputs", () => {
   });
 
   it("R94/R97: prompts restrict the analyzer to reading, name the input files, and keep out-of-copy files out of batch targets", () => {
-    expect(ANALYZER_VERSION).toBe("2.7.0-v2");
+    expect(ANALYZER_VERSION).toBe("2.9.0-v1");
     const p = buildFlowPrompt("/run/x", "/work");
     for (const w of ["Read", "Grep", "Glob", "StructuredOutput", "repos.json", "activities-summary.jsonl", "/run/x"]) expect(p).toContain(w);
     const b = buildBatchPrompt("/run/x", 2, 7);
@@ -116,6 +116,25 @@ describe("analysis inputs", () => {
     expect(b).toContain("flows-summary.json");
     expect(b).toContain("7");
     expect(b).toContain("Do not put files outside the repo copies in repos.json into targets.");
+  });
+
+  it("R271: the flow prompt asks for the four texts as the exception to its rule against judgment, with their limits and when to leave them out", () => {
+    const p = buildFlowPrompt("/run/x", "/work");
+    for (const part of [
+      "role and notes of a node, why of a link, trigger of an entry",
+      "the exception to the rule against judgment",
+      "never copy code or names from it",
+      "Leave a field out when you have nothing to add",
+      "in the language the user instructions use",
+      "날짜가 없으면 어제 것을 정산한다",
+      "at most two lines of the node",
+      "write its texts only the first time",
+      "found nothing that calls, sends or schedules the entry step",
+      "Without a hint leave trigger out",
+      "Never add a step or a link for a caller you did not find in code",
+    ]) expect(p).toContain(part);
+    const batch = buildBatchPrompt("/run/x", 1, 1);
+    for (const field of ["trigger", "why of a link", "role and notes"]) expect(batch).not.toContain(field);
   });
 
   it("R106: the flow prompt teaches locators, evidence counts, test exclusion, server actions and named handlers", () => {

@@ -513,3 +513,54 @@ describe("sanitizeFlows R110", () => {
     expect(r.flows).toEqual([f]);
   });
 });
+
+describe("sanitizeFlows, the analyzer's own words (2-9)", () => {
+  const trigger = (over: object = {}) => ({ kind: "schedule" as const, name: "nightly", ...over });
+  const entryOf = (step: string, over: object = {}) => ({ step, basis: "none" as const, ...over });
+  const call = (from: string, to: string, why?: string) => ({ from, to, kind: "call" as const, evidence: [], ...(why === undefined ? {} : { why }) });
+
+  it("R269: of duplicate links the one that stays has the first text there is", async () => {
+    const { root } = env();
+    const steps = [node("a"), node("b"), node("c")];
+    const links = [call("a", "b"), call("a", "b", "first"), call("a", "b", "second"), call("a", "c", "own"), call("a", "c", "other")];
+    const r = await sanitizeFlows([flow({ steps, links, entries: [entryOf("a")] })], [], ctxOf(root));
+    expect(r.flows[0]!.links.map((l) => [l.to, l.why])).toEqual([["b", "first"], ["c", "own"]]);
+  });
+
+  it("R273: a trigger stays on an entry that nothing leads to; the others are dropped and counted", async () => {
+    const { root } = env();
+    const steps = [node("a"), node("b"), node("job", { kind: "cron", locator: "cron:job" }), node("page", { kind: "screen", locator: "screen:/x" }), node("n")];
+    const entries = ["a", "b", "job", "page"].map((step) => entryOf(step, { trigger: trigger() }));
+    const r = await sanitizeFlows([flow({ steps, links: [call("a", "b")], entries: [...entries, entryOf("n", { trigger: trigger({ name: "" }) })] })], [], ctxOf(root));
+    expect(r.flows[0]!.entries).toEqual([entryOf("a", { trigger: trigger() }), entryOf("job"), entryOf("page"), entryOf("n")]);
+    expect(r.warnings).toContain("외부 트리거 4개를 뺐습니다.");
+  });
+
+  it("R273: the second entry on a step gives its trigger to the first one when that has none", async () => {
+    const { root } = env();
+    const steps = [node("a"), node("b")];
+    const second = trigger({ name: "second" });
+    const r = await sanitizeFlows([flow({ steps, entries: [entryOf("a"), entryOf("a", { trigger: second }), entryOf("b", { trigger: trigger() }), entryOf("b", { trigger: second })] })], [], ctxOf(root));
+    expect(r.flows[0]!.entries).toEqual([entryOf("a", { trigger: second }), entryOf("b", { trigger: trigger() })]);
+    expect(r.warnings).toContain("외부 트리거 1개를 뺐습니다.");
+  });
+
+  it("R273: entries that the server makes have no trigger, and without one there is no warning", async () => {
+    const { root } = env();
+    const r = await sanitizeFlows([flow({ steps: [node("a"), node("b")], links: [call("a", "b")], entries: [entryOf("b")] })], [], ctxOf(root));
+    expect(r.flows[0]!.entries).toEqual([entryOf("a")]);
+    expect(r.warnings.join()).not.toContain("트리거");
+  });
+
+  it("R274: a line outside the copies or in an unknown repo is dropped alone, counted, and is no path issue of a step", async () => {
+    const { root, outside } = env();
+    const line = (path: string, repo = "app") => ({ repo, path, line: 1 });
+    const steps = ["a", "b", "c", "d"].map((ref) => node(ref));
+    const lines = [line("./src/a.ts"), line("../x.ts"), line(join(outside, "secret.ts")), line("src/a.ts", "nope")];
+    const entries = steps.map((st, i) => entryOf(st.ref, { trigger: trigger({ line: lines[i] }) }));
+    const r = await sanitizeFlows([flow({ steps, entries })], [], ctxOf(root));
+    expect(r.flows[0]!.entries.map((e) => e.trigger)).toEqual([trigger({ line: line("src/a.ts") }), trigger(), trigger(), trigger()]);
+    expect(r.warnings).toContain("외부 트리거의 코드 줄 3개를 뺐습니다.");
+    expect([...r.pathIssues]).toEqual([]);
+  });
+});

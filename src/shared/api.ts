@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ActivityKind, EntryBasis, FlowCallOutput, LinkKey, LinkKind, NodeKind } from "./analyzerSchema";
+import type { ActivityKind, EntryBasis, FlowCallOutput, LinkKey, LinkKind, NodeKind, TriggerKind } from "./analyzerSchema";
 import type { StepVerdicts } from "./flowVerdicts";
 import type { Verdict } from "./verdicts";
 
@@ -334,6 +334,20 @@ export interface FlowListResponse {
   flows: FlowListItem[];
 }
 
+/** A line of a file, with something said of it. */
+export interface LineText {
+  line: number;
+  text: string;
+}
+
+/** What starts a flow from outside the readable code, as the analyzer wrote it: no step, and without a verdict (2-9 R276). */
+export interface Trigger {
+  kind: TriggerKind;
+  name: string;
+  /** The line the analyzer concluded it from. */
+  line: { repoKey: string; path: string; line: number } | null;
+}
+
 export interface FlowGraphNode {
   key: string;
   repoKey: string;
@@ -346,6 +360,10 @@ export interface FlowGraphNode {
   registrationEnd: number | null;
   inputs: string[];
   outputs: string[];
+  /** What the step does, in the analyzer's words. null also for a run from before migration 7. */
+  role: string | null;
+  /** On lines of the node, at most two, in the analyzer's words. */
+  notes: LineText[];
   verdict: Verdict;
 }
 
@@ -367,6 +385,8 @@ export interface FlowGraphLink {
   /** Where the analyzer said the evidence is, whatever the verdict. null: no evidence given, a kind that uses none, a path outside the copies, or a run from before migration 5. */
   claimed: { repoKey: string; path: string; line: number } | null;
   linkKey: LinkKey | null;
+  /** What the step it leads to is called for, in the analyzer's words. */
+  why: string | null;
   verdict: Verdict;
 }
 
@@ -376,6 +396,7 @@ export interface FlowGraphEntry {
   basis: EntryBasis;
   basisActivitySeq: number | null;
   basisVerdict: "accepted" | "rejected" | null;
+  trigger: Trigger | null;
 }
 
 export interface FlowGraph {

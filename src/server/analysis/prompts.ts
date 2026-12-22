@@ -1,6 +1,6 @@
 // R94: analyzer prompts. The analyzer only reads (Read, Grep, Glob) and answers through StructuredOutput.
 
-export const ANALYZER_VERSION = "2.7.0-v2";
+export const ANALYZER_VERSION = "2.9.0-v1";
 
 const COMMON_RULES = [
   "You are a read-only code analyzer. Your only tools are Read, Grep and Glob, plus StructuredOutput for the final answer.",
@@ -62,9 +62,17 @@ export function buildFlowPrompt(runDir: string, workspaceRoot: string): string {
     "- Add the filters (middleware, guards) that run before the handler of every endpoint in the flow, each as a `filter` node with a `register` link from the endpoint: those its registration line names, those its router takes with `.use(` above that line, and those the app or a parent router takes with `.use(` above the line that mounts the endpoint's router, or in that line. Open the file that creates the app and follow the mounts down to the endpoint's file to find the last kind; for them the evidence line is the `.use(` line in that file.",
     "  - Take only filters whose code is in a readable repo. Leave out middleware of a library (body parsers, sessions, request loggers), error handlers, and everything registered below the line that mounts the router.",
     "  - When an endpoint has two or more filters, put them all in one `group` step whose ownerRef is the endpoint step, as child steps in the order they run.",
+    "- Four optional fields hold your own words, for a reader who does not know this code: role and notes of a node, why of a link, trigger of an entry. They are the exception to the rule against judgment: here you explain what you understood. They are shown as unchecked, so write only what the code you read supports.",
+    "  - Say why or what for, never what the code already says, and never copy code or names from it. Leave a field out when you have nothing to add. About 30 characters each, 40 at most, in the language the user instructions use.",
+    "  - Good: settles yesterday's orders when no date is given (날짜가 없으면 어제 것을 정산한다). Bad: declares the variable date (date 변수를 선언한다).",
+    "  - role: what the step does for this flow. why: what the `from` step calls the `to` step for.",
+    "  - notes: at most two lines of the node that a reader would stop at, each { line, text } with a line between lineStart and lineEnd.",
+    "  - When the same node or link comes again, also in another flow, write its texts only the first time.",
     "- entries: at least one when the flow has steps; each points at a node step. basis is error_request, message, stack, session_activity or none; set basisActivitySeq when the entry comes from a session activity.",
     "  - Point entries only at steps without an incoming link. When a screen or a send leads to the endpoint that failed, the first step is the entry and has the basis.",
     "  - Use a basis only when it holds for the steps of that entry. error_request: symptom.requestPath fits its endpoint. message: symptom.messageAction is a queue action it sends or starts from. stack: a file of symptom.stackFiles is the file of one of its steps. session_activity: the call basisActivitySeq is about one of its steps. otherwise none.",
+    "  - trigger: when you Grepped every readable repo copy and found nothing that calls, sends or schedules the entry step, but a line you read hints at what starts it (a comment, a name, a default value), write { kind, name, line }. kind is schedule, event, external_call or unknown; name says what starts it, for example runs every night (매일 새벽 예약 실행); line is the line with the hint. Without a hint leave trigger out. An entry that is a screen or a cron step has none.",
+    "  - Never add a step or a link for a caller you did not find in code: that is what trigger is for.",
     "- debug (only when the session was fixing a failure): symptom, errorStep (a node step), causes with the step, the cause line (use beforeLine, the pre-edit line number, for a line that was fixed) and activitySeqs. symptom.requestPath is the path alone, for example /orders/42/pay.",
   ].join("\n");
 }

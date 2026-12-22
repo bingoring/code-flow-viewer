@@ -1,7 +1,7 @@
 // Hand-built flow graphs for the screen's pure functions (2-5). One factory per part, so that a new field of the API
 // types is added in one place.
 import type { LinkKind, NodeKind } from "../../src/shared/analyzerSchema";
-import type { CauseLine, FlowGraph, FlowGraphEntry, FlowGraphLink, FlowGraphStep } from "../../src/shared/api";
+import type { CauseLine, FlowGraph, FlowGraphEntry, FlowGraphLink, FlowGraphStep, LineText, Trigger } from "../../src/shared/api";
 import type { ReasonCode, Verdict } from "../../src/shared/verdicts";
 
 type Cause = NonNullable<FlowGraph["debug"]>["causes"][number];
@@ -21,6 +21,8 @@ export interface StepOptions {
   seen?: boolean;
   inputs?: string[];
   outputs?: string[];
+  role?: string;
+  notes?: LineText[];
 }
 
 /** A node step. Without options it is a confirmed function `f<id>` at `src/f<id>.ts:1-5`. */
@@ -33,7 +35,7 @@ export function step(id: number, repoKey = "r", o: StepOptions = {}): FlowGraphS
     ref: `s${id}`,
     node: {
       key: `k${id}`, repoKey, kind: o.kind ?? "function", locator: `${path}#${name}`, name, path, lineStart, lineEnd,
-      registrationEnd: null, inputs: o.inputs ?? [], outputs: o.outputs ?? [], verdict: verdict(o.reason),
+      registrationEnd: null, inputs: o.inputs ?? [], outputs: o.outputs ?? [], role: o.role ?? null, notes: o.notes ?? [], verdict: verdict(o.reason),
     },
     group: null,
     child: null,
@@ -52,13 +54,13 @@ export function child(id: number, groupStepId: number, order: number, repoKey = 
   return { ...step(id, repoKey, o), child: { groupStepId, order } };
 }
 
-/** A link: confirmed without a reason. `claimed` is the place the analyzer gave as evidence. */
-export function link(fromStepId: number, toStepId: number, reason?: ReasonCode | null, kind: LinkKind = "call", claimed: FlowGraphLink["claimed"] = null): FlowGraphLink {
-  return { fromStepId, toStepId, kind, evidence: null, claimed, linkKey: null, verdict: verdict(reason) };
+/** A link: confirmed without a reason. `claimed` is the place the analyzer gave as evidence, `why` its words on the call. */
+export function link(fromStepId: number, toStepId: number, reason?: ReasonCode | null, kind: LinkKind = "call", claimed: FlowGraphLink["claimed"] = null, why: string | null = null): FlowGraphLink {
+  return { fromStepId, toStepId, kind, evidence: null, claimed, linkKey: null, why, verdict: verdict(reason) };
 }
 
-export function entry(stepId: number, role: FlowGraphEntry["role"]): FlowGraphEntry {
-  return { stepId, role, basis: "none", basisActivitySeq: null, basisVerdict: null };
+export function entry(stepId: number, role: FlowGraphEntry["role"], trigger: Trigger | null = null): FlowGraphEntry {
+  return { stepId, role, basis: "none", basisActivitySeq: null, basisVerdict: null, trigger };
 }
 
 /** A session activity mapped to the flow: to a step (a match unless told otherwise) or to no step. */

@@ -27,6 +27,9 @@ const LinkKeySchema = z.object({
 export type LinkKey = z.infer<typeof LinkKeySchema>;
 const EntryBasisSchema = z.enum(["error_request", "message", "stack", "session_activity", "none"]);
 export type EntryBasis = z.infer<typeof EntryBasisSchema>;
+/** What starts a flow from outside the readable code (2-9 R273). */
+export const TRIGGER_KINDS = ["schedule", "event", "external_call", "unknown"] as const;
+export type TriggerKind = (typeof TRIGGER_KINDS)[number];
 const ActivityKindSchema = z.enum(["read", "run", "edit", "search", "external"]);
 export type ActivityKind = z.infer<typeof ActivityKindSchema>;
 
@@ -38,6 +41,8 @@ export interface TruncatedField {
 export const NAME_MAX = 40;
 export const MESSAGE_MAX = 80;
 export const STACK_FILES_MAX = 10;
+/** Notes on the lines of one node (2-9 R268). */
+export const NOTES_MAX = 2;
 
 const posInt = z.number().int().min(1);
 const nonNegInt = z.number().int().min(0);
@@ -53,6 +58,11 @@ const NodeSchema = z
     lineEnd: posInt,
     inputs: z.array(z.string().describe("At most 40 characters.")),
     outputs: z.array(z.string().describe("At most 40 characters.")),
+    role: z.string().describe("What the step does for the flow. At most 40 characters.").optional(),
+    notes: z
+      .array(z.object({ line: posInt, text: z.string().describe("At most 40 characters.") }))
+      .describe("At most 2 lines of the node that need an explanation.")
+      .optional(),
   })
   .refine((n) => n.lineEnd >= n.lineStart, { message: "lineEnd must be >= lineStart" });
 
@@ -91,12 +101,21 @@ const LinkSchema = z.object({
   kind: LinkKindSchema,
   evidence: z.array(EvidenceSchema),
   linkKey: LinkKeySchema.optional(),
+  why: z.string().describe("What the step it leads to is called for. At most 40 characters.").optional(),
 });
 
 const EntrySchema = z.object({
   step: z.string(),
   basis: EntryBasisSchema,
   basisActivitySeq: posInt.optional(),
+  trigger: z
+    .object({
+      kind: z.enum(TRIGGER_KINDS),
+      name: z.string().describe("At most 40 characters."),
+      line: EvidenceSchema.optional(),
+    })
+    .describe("What starts the flow from outside the readable code.")
+    .optional(),
 });
 
 const SymptomSchema = z.object({
@@ -191,6 +210,27 @@ function cutString(value: string, max: number, path: string, out: TruncatedField
   return cps.slice(0, max).join("");
 }
 
+/**
+ * R268: a text in the analyzer's own words, on one line. A blank one is no text. One that is too long ends in "…", because
+ * a sentence that stops anywhere would read as if it were whole; a name (cutString) does not.
+ */
+function cutText(value: string | undefined, path: string, out: TruncatedField[]): string | undefined {
+  const text = (value ?? "").replace(/\s+/g, " ").trim();
+  const cps = Array.from(text);
+  if (cps.length <= NAME_MAX) return text || undefined;
+  out.push({ path, originalLength: cps.length });
+  return `${cps.slice(0, NAME_MAX - 1).join("").trimEnd()}…`;
+}
+
+type ParsedNode = z.infer<typeof NodeSchema>;
+
+function cutNotes(notes: ParsedNode["notes"], path: string, out: TruncatedField[]): ParsedNode["notes"] {
+  const written = (notes ?? []).map((n, i) => ({ ...n, path: `${path}[${i}].text` })).filter((n) => n.text.trim() !== "");
+  if (written.length === 0) return undefined;
+  if (written.length > NOTES_MAX) out.push({ path, originalLength: written.length });
+  return written.slice(0, NOTES_MAX).map(({ line, text, path: at }) => ({ line, text: cutText(text, at, out)! }));
+}
+
 function cutStrings(values: string[], path: string, out: TruncatedField[]): string[] {
   return values.map((v, i) => cutString(v, NAME_MAX, `${path}[${i}]`, out));
 }
@@ -208,6 +248,8 @@ function truncateFlows(flows: FlowCallOutput["flows"], out: TruncatedField[]): F
           name: cutString(step.node.name, NAME_MAX, `${sp}.node.name`, out),
           inputs: cutStrings(step.node.inputs, `${sp}.node.inputs`, out),
           outputs: cutStrings(step.node.outputs, `${sp}.node.outputs`, out),
+          role: cutText(step.node.role, `${sp}.node.role`, out),
+          notes: cutNotes(step.node.notes, `${sp}.node.notes`, out),
         };
       }
       if (step.group) {
@@ -215,6 +257,9 @@ function truncateFlows(flows: FlowCallOutput["flows"], out: TruncatedField[]): F
       }
       return s;
     });
+    next.links = flow.links.map((l, li) => ({ ...l, why: cutText(l.why, `${fp}.links[${li}].why`, out) }));
+    // A trigger that is left without a name goes in sanitizeFlows, which counts it (R273).
+    next.entries = flow.entries.map((e, ei) => (e.trigger ? { ...e, trigger: { ...e.trigger, name: cutText(e.trigger.name, `${fp}.entries[${ei}].trigger.name`, out) ?? "" } } : e));
     if (flow.debug) {
       const dp = `${fp}.debug`;
       const sym = flow.debug.symptom;

@@ -123,6 +123,8 @@ export async function sanitizeFlows(flows: Flows, activities: Activities, ctx: S
     childLinks: 0,
     entriesRemoved: 0,
     entriesAdded: 0,
+    triggers: 0,
+    triggerLines: 0,
     unreached: 0,
   };
 
@@ -205,16 +207,24 @@ export async function sanitizeFlows(flows: Flows, activities: Activities, ctx: S
       rejectedObjs.add(rest);
       return rest;
     });
+    // R273: a trigger without a name says nothing.
+    for (const e of entries) {
+      if (e.trigger?.name !== "") continue;
+      delete e.trigger;
+      counts.triggers++;
+    }
 
-    // R110 (1): duplicate links.
-    const seenLinks = new Set<string>();
+    // R110 (1): duplicate links. The one that stays takes the first text of them (R269).
+    const seenLinks = new Map<string, (typeof links)[number]>();
     links = links.filter((l) => {
       const key = `${l.from}\0${l.to}\0${l.kind}`;
-      if (seenLinks.has(key)) {
+      const first = seenLinks.get(key);
+      if (first !== undefined) {
+        first.why ??= l.why;
         counts.dupLinks++;
         return false;
       }
-      seenLinks.add(key);
+      seenLinks.set(key, l);
       return true;
     });
 
@@ -239,14 +249,36 @@ export async function sanitizeFlows(flows: Flows, activities: Activities, ctx: S
 
     // R110 (4): entries.
     const incoming = new Set(links.map((l) => l.to));
-    const seenEntry = new Set<string>();
+    const seenEntry = new Map<string, (typeof entries)[number]>();
     const before = entries.length;
     entries = entries.filter((e) => {
-      if (incoming.has(e.step) || seenEntry.has(e.step)) return false;
-      seenEntry.add(e.step);
-      return true;
+      const first = seenEntry.get(e.step);
+      if (first === undefined && !incoming.has(e.step)) {
+        seenEntry.set(e.step, e);
+        return true;
+      }
+      // R273: a second entry on a step gives its trigger to the first one; a step that others lead to has none.
+      if (first !== undefined && first.trigger === undefined) first.trigger = e.trigger;
+      else if (e.trigger !== undefined) counts.triggers++;
+      return false;
     });
     counts.entriesRemoved += before - entries.length;
+    // R273, R274: what a screen or a cron job starts has its start in the code, and a line has to be in a copy.
+    const kindOf = new Map(steps.map((st) => [st.ref, st.node?.kind]));
+    for (const e of entries) {
+      if (e.trigger === undefined) continue;
+      const kind = kindOf.get(e.step);
+      if (kind === "cron" || kind === "screen") {
+        delete e.trigger;
+        counts.triggers++;
+        continue;
+      }
+      const { line, ...trigger } = e.trigger;
+      if (line === undefined) continue;
+      const checked = await checkPath(line.repo, line.path, false);
+      if (!checked.ok) counts.triggerLines++;
+      e.trigger = checked.ok ? { ...trigger, line: { ...line, path: checked.path } } : trigger;
+    }
     if (entries.length === 0) {
       for (const st of steps) {
         if (st.node !== undefined && st.child === undefined && !incoming.has(st.ref)) {
@@ -292,6 +324,8 @@ export async function sanitizeFlows(flows: Flows, activities: Activities, ctx: S
   add(counts.childLinks, "하위 단계로 들어오는 연결 #개를 지웠습니다.");
   add(counts.entriesRemoved, "진입 경로 #개를 지웠습니다.");
   add(counts.entriesAdded, "진입 경로 #개를 만들었습니다.");
+  add(counts.triggers, "외부 트리거 #개를 뺐습니다.");
+  add(counts.triggerLines, "외부 트리거의 코드 줄 #개를 뺐습니다.");
   add(counts.unreached, "어느 진입 경로에서도 도달하지 않는 단계가 #개 있습니다.");
 
   return { flows: outFlows, activities: outActivities, pathIssues, rejectedEntries, warnings };

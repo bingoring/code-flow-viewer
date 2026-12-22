@@ -374,12 +374,12 @@ const OK = { confirmed: true } as const;
 const SNAPSHOT = { summary: { sessionId: "x" }, instructions: [], activities: [], fileEdits: [], info: {} } as unknown as SessionRead;
 const vnode = (key: string, repoKey: string): VerifiedNode => ({
   key, repoKey, kind: "function", locator: `src/${key}.ts#${key}`, name: key, path: `src/${key}.ts`,
-  lineStart: 1, lineEnd: 9, inputs: [], outputs: [], verdict: OK, registrationEnd: null,
+  lineStart: 1, lineEnd: 9, inputs: [], outputs: [], role: null, notes: [], verdict: OK, registrationEnd: null,
 });
 /** A verified run with one flow that puts rows in every map, flow, debug, activity and file table. */
 const richRun = (repoKey: string): VerifiedRun => ({
   nodes: [vnode("a", repoKey), vnode("b", repoKey)],
-  links: [{ fromKey: "a", toKey: "b", kind: "call", evidence: { repoKey, path: "src/a.ts", line: 2 }, claimedLine: 2, claimed: { repoKey, path: "src/a.ts", line: 2 }, linkKey: null, verdict: OK }],
+  links: [{ fromKey: "a", toKey: "b", kind: "call", evidence: { repoKey, path: "src/a.ts", line: 2 }, claimedLine: 2, claimed: { repoKey, path: "src/a.ts", line: 2 }, linkKey: null, why: null, verdict: OK }],
   flows: [
     {
       index: 0,
@@ -390,7 +390,7 @@ const richRun = (repoKey: string): VerifiedRun => ({
         { ref: "s2", nodeKey: "b", group: null, child: null, isError: true },
       ],
       links: [{ fromRef: "s1", toRef: "s2", linkIdx: 0 }],
-      entries: [{ stepRef: "s1", role: "main", basis: "none", basisActivitySeq: null, basisVerdict: null }],
+      entries: [{ stepRef: "s1", role: "main", basis: "none", basisActivitySeq: null, basisVerdict: null, trigger: null }],
       debug: {
         symptom: { source: "web", errorType: "TypeError", message: "boom", stackFiles: [{ repo: "api", path: "src/b.ts" }] },
         errorStepRef: "s2",

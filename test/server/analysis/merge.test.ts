@@ -87,6 +87,18 @@ describe("validateFlowOutput", () => {
     expect(f.debug!.causes[0]!.line.repo).toBe("shop");
   });
 
+  it("R274: the line of a trigger gets the repoKey, and an unknown repo in it does not fail the result", () => {
+    const withLine = (repo: string) => flow({ entries: [{ step: "a", basis: "none", trigger: { kind: "schedule", name: "nightly", line: { repo, path: "a.ts", line: 1 } } }] });
+    const repoOf = (f: Flow) => {
+      const r = check([f]);
+      return r.ok && r.value[0]!.entries[0]!.trigger?.line?.repo;
+    };
+    expect(repoOf(withLine("/copies/shop/"))).toBe("shop");
+    expect(repoOf(withLine("nope"))).toBe("nope");
+    const bare = { kind: "event", name: "webhook" } as const;
+    expect(check([flow({ entries: [{ step: "a", basis: "none", trigger: bare }] })])).toMatchObject({ ok: true, value: [{ entries: [{ trigger: bare }] }] });
+  });
+
   it("R96: normalizes a temp worktree's baseCopyPath to the repoKey (flow and batch outputs)", () => {
     const wtRepos = [{ repoKey: "shop", copyPath: "/data/worktrees/run-0", baseCopyPath: "/copies/shop" }];
     const r = validateFlowOutput([flow({ steps: [node("a", "/copies/shop/"), node("b", "/data/worktrees/run-0")] })], wtRepos);

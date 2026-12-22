@@ -39,7 +39,7 @@ function put(root: string, rel: string, text: string): void {
 }
 
 const node = (path: string, extra: Partial<VerifiedNode> = {}): VerifiedNode => ({
-  key: path, repoKey: "shop", kind: "function", locator: `${path}#f`, name: path, path, lineStart: 1, lineEnd: 2, inputs: [], outputs: [], verdict: OK, registrationEnd: null, ...extra,
+  key: path, repoKey: "shop", kind: "function", locator: `${path}#f`, name: path, path, lineStart: 1, lineEnd: 2, inputs: [], outputs: [], role: null, notes: [], verdict: OK, registrationEnd: null, ...extra,
 });
 
 function runOf(nodes: VerifiedNode[], extra: Partial<VerifiedRun> = {}): VerifiedRun {
@@ -121,7 +121,7 @@ describe("flow reading routes", () => {
     const x = setup();
     const nodes = [node("src/a.ts"), node("src/b.ts", { verdict: { confirmed: false, reason: "symbol_missing" } })];
     const two = runOf(nodes);
-    two.flows[0]!.entries = [0, 1].map((j) => ({ stepRef: `s${j}`, role: "other" as const, basis: "none" as const, basisActivitySeq: null, basisVerdict: null }));
+    two.flows[0]!.entries = [0, 1].map((j) => ({ stepRef: `s${j}`, role: "other" as const, basis: "none" as const, basisActivitySeq: null, basisVerdict: null, trigger: null }));
     two.flows.push({ ...two.flows[0]!, index: 1, title: "두번째" });
     x.addRun(NO_SUCH, { verifiedRun: two });
     const r = await x.get(`/api/analyses/${NO_SUCH}/flows`);
@@ -169,8 +169,8 @@ describe("flow reading routes", () => {
     const run: VerifiedRun = {
       nodes: [node("src/route.ts", { kind: "endpoint", registrationEnd: 2 }), node("src/svc.ts"), node("src/boom.ts")],
       links: [
-        { fromKey: "src/route.ts", toKey: "src/svc.ts", kind: "call", evidence: { repoKey: "shop", path: "src/route.ts", line: 2 }, claimedLine: 2, claimed: { repoKey: "shop", path: "src/route.ts", line: 2 }, linkKey: null, verdict: OK },
-        { fromKey: "src/svc.ts", toKey: "src/boom.ts", kind: "call", evidence: null, claimedLine: null, claimed: null, linkKey: null, verdict: { confirmed: false, reason: "no_evidence" } },
+        { fromKey: "src/route.ts", toKey: "src/svc.ts", kind: "call", evidence: { repoKey: "shop", path: "src/route.ts", line: 2 }, claimedLine: 2, claimed: { repoKey: "shop", path: "src/route.ts", line: 2 }, linkKey: null, why: null, verdict: OK },
+        { fromKey: "src/svc.ts", toKey: "src/boom.ts", kind: "call", evidence: null, claimedLine: null, claimed: null, linkKey: null, why: null, verdict: { confirmed: false, reason: "no_evidence" } },
       ],
       flows: [{
         index: 0, title: "흐름 A", sessionTaskIndex: 1,
@@ -181,7 +181,7 @@ describe("flow reading routes", () => {
           { ref: "s3", nodeKey: "src/boom.ts", group: null, child: null, isError: true },
         ],
         links: [{ fromRef: "s1", toRef: "s2", linkIdx: 0 }, { fromRef: "s2", toRef: "s3", linkIdx: 1 }],
-        entries: [{ stepRef: "s1", role: "main", basis: "error_request", basisActivitySeq: null, basisVerdict: "accepted" }],
+        entries: [{ stepRef: "s1", role: "main", basis: "error_request", basisActivitySeq: null, basisVerdict: "accepted", trigger: null }],
         debug: {
           symptom: { source: "web", errorType: "TypeError", message: "boom", stackFiles: [{ repo: "shop", path: "src/boom.ts" }] },
           errorStepRef: "s3",
