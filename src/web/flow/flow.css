@@ -460,6 +460,24 @@
   --edge-style: dashed;
 }
 
+/* What starts the flow from outside the code: a pill, because it is no step (2-9 R282). */
+.card.is-outside,
+.flow-canvas .is-outside > .card-button {
+  border-radius: 100px;
+}
+
+.card.is-outside {
+  --edge-style: dotted;
+}
+
+.card.is-outside::before {
+  background: var(--bg);
+}
+
+.flow-canvas .is-outside > .card-button {
+  padding-inline: 22px;
+}
+
 .card.is-error::before {
   border-width: 2px;
   border-color: var(--problem);
@@ -553,7 +571,7 @@
   font-weight: 600;
 }
 
-.is-group .card-name {
+:is(.is-group, .is-outside) .card-name {
   font-family: inherit;
 }
 
@@ -677,6 +695,12 @@
 
 .wire.is-unsure .wire-tip {
   fill: var(--unsure);
+}
+
+/* Round dots: neither confirmed nor not (2-9 R282). */
+.wire.is-outside .wire-line {
+  stroke-dasharray: 1.5 5;
+  stroke-linecap: round;
 }
 
 .wire.is-selected .wire-line {
@@ -1302,6 +1326,11 @@
   font-size: 0.8125rem;
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+/* A name that is not from the code. */
+.panel-name.is-outside {
+  font-family: inherit;
 }
 
 button.panel-row > :is(.panel-name, .link-name) {

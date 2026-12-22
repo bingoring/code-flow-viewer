@@ -17,7 +17,7 @@ export interface Scene {
 
 const MOVE_MS = 150;
 
-/** R163: the box of what is selected, in flow coordinates: a card, the line of a child step or the mark of a link. Null when it is not on the canvas. */
+/** R163: the box of what is selected, in flow coordinates: a card, the line of a child step, the mark of a link or the card of a trigger. Null when it is not on the canvas. */
 export function selectionBox(selection: Selection, { model, layout, openGroups }: Scene): Rect | null {
   if (selection.kind === "activity") return null;
   if (selection.kind === "wire") {
@@ -26,6 +26,7 @@ export function selectionBox(selection: Selection, { model, layout, openGroups }
     const [x, y] = markPoint(layout, route);
     return { x: x - MARK_SIZE / 2, y: y - MARK_SIZE / 2, width: MARK_SIZE, height: MARK_SIZE };
   }
+  if (selection.kind === "trigger") return layout.boxes.get(model.triggers.find((t) => t.stepId === selection.stepId)!.id) ?? null;
   const cardId = model.cardOf.get(selection.stepId);
   const box = cardId === undefined ? undefined : layout.boxes.get(cardId);
   if (cardId === undefined || !box) return null;
@@ -33,10 +34,11 @@ export function selectionBox(selection: Selection, { model, layout, openGroups }
   return childBox(box, model.cards.find((c) => c.id === cardId)!.children.findIndex((c) => c.id === selection.stepId));
 }
 
-/** What a focusable element of the canvas stands for, from its data-key: `card:<id>`, `child:<id>` or `wire:<id>`. */
+/** What a focusable element of the canvas stands for, from its data-key: `card:<id>`, `child:<id>`, `trigger:<step id>` or `wire:<id>`. */
 export function focusTarget(key: string): Selection {
   const id = key.slice(key.indexOf(":") + 1);
-  return key.startsWith("wire:") ? { kind: "wire", wireId: id } : { kind: "step", stepId: Number(id) };
+  if (key.startsWith("wire:")) return { kind: "wire", wireId: id };
+  return { kind: key.startsWith("trigger:") ? "trigger" : "step", stepId: Number(id) };
 }
 
 /** R163: what there is to see first: the error step, or the first card without one, with the card it is in. */

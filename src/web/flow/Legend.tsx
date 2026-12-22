@@ -17,6 +17,7 @@ const ROWS: { mark: ReactNode; text: string }[] = [
   { mark: <Frame seen error />, text: "에러가 난 단계" },
   { mark: <Mark mark="confirmed" />, text: "코드에서 확인된 단계" },
   { mark: <Mark mark="unconfirmed" />, text: "확인 안 된 단계" },
+  { mark: <span className="legend-frame"><span className="card is-outside" /></span>, text: "외부 트리거: 코드 밖에서 시작해 확인할 수 없음" },
   { mark: <Line confirmed />, text: "확인된 연결" },
   { mark: <Line />, text: "확인 안 된 연결. 누르면 이유가 나옵니다" },
   { mark: <Line confirmed tone="in" />, text: "고른 단계로 들어오는 연결. 더 앞의 연결은 덜 굵음" },

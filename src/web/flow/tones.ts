@@ -1,7 +1,8 @@
 // Which lines of the diagram stand out for what is selected, and how (2-9 R262, R263). Pure.
 import type { FlowGraph } from "../../shared/api";
 import type { Selection } from "./FlowScreen";
-import type { FlowModel } from "./model";
+import { wireIdOf } from "./layout";
+import { triggerWire, type FlowModel, type FlowTrigger } from "./model";
 
 export interface Tone {
   /** Whether the line leads to what is selected or away from it. */
@@ -16,28 +17,40 @@ const NONE: LineTones = new Map();
 
 /** By the id of the line. The first tone a line gets is its own, so the order here is the one of R262. */
 export function tonesOf(flow: FlowGraph, model: FlowModel, selection: Selection | null): LineTones {
-  if (selection?.kind !== "step") return NONE;
+  if (selection?.kind !== "step" && selection?.kind !== "trigger") return NONE;
   const tones = new Map<string, Tone>();
   const put = (wireIds: string[], tone: Tone): void => {
     for (const id of wireIds) if (!tones.has(id)) tones.set(id, tone);
   };
   const along = (links: number[], tone: Tone): void => links.forEach((i) => put(model.linkWires[i]!, tone));
 
+  const fromOutside = (starts: (t: FlowTrigger) => boolean): string[] => model.triggers.filter(starts).map((t) => wireIdOf(triggerWire(t)));
   const { stepId } = selection;
+  if (selection.kind === "trigger") {
+    put(fromOutside((t) => t.stepId === stepId), { side: "out", near: true });
+    along(pathFrom(flow, stepId, "out").links, { side: "out", near: false });
+    return tones;
+  }
   const group = flow.steps.find((s) => s.id === stepId)!.group;
   if (group === null) {
+    const before = pathFrom(flow, stepId, "in");
     along(linksOf(flow, stepId, "in"), { side: "in", near: true });
+    put(fromOutside((t) => t.stepId === stepId), { side: "in", near: true });
     along(linksOf(flow, stepId, "out"), { side: "out", near: true });
-    along(pathFrom(flow, stepId, "in"), { side: "in", near: false });
-    along(pathFrom(flow, stepId, "out"), { side: "out", near: false });
+    along(before.links, { side: "in", near: false });
+    put(fromOutside((t) => before.steps.has(t.stepId)), { side: "in", near: false });
+    along(pathFrom(flow, stepId, "out").links, { side: "out", near: false });
     return tones;
   }
   // No link leads to a group itself: it stands between its owner and what follows the owner.
+  const before = pathFrom(flow, group.ownerStepId, "in");
   put(model.wires.filter((w) => w.to === stepId).map((w) => w.id), { side: "in", near: true });
+  put(fromOutside((t) => t.cardId === stepId), { side: "in", near: true });
   put(model.wires.filter((w) => w.from === stepId).map((w) => w.id), { side: "out", near: true });
   put(wiresToGroup(flow, model, stepId, group.ownerStepId), { side: "in", near: false });
-  along(pathFrom(flow, group.ownerStepId, "in"), { side: "in", near: false });
-  along(pathFrom(flow, group.ownerStepId, "out"), { side: "out", near: false });
+  along(before.links, { side: "in", near: false });
+  put(fromOutside((t) => before.steps.has(t.stepId)), { side: "in", near: false });
+  along(pathFrom(flow, group.ownerStepId, "out").links, { side: "out", near: false });
   return tones;
 }
 
@@ -46,18 +59,18 @@ function linksOf({ links }: FlowGraph, stepId: number, side: Tone["side"]): numb
   return links.flatMap((l, i) => ((side === "in" ? l.toStepId : l.fromStepId) === stepId ? [i] : []));
 }
 
-/** The indexes of all links that lead to a step, or that it leads to, the nearest first. */
-function pathFrom(flow: FlowGraph, stepId: number, side: Tone["side"]): number[] {
+/** The indexes of all links that lead to a step, or that it leads to, the nearest first, and the steps on the way with the step itself. */
+function pathFrom(flow: FlowGraph, stepId: number, side: Tone["side"]): { steps: Set<number>; links: number[] } {
   const steps = new Set([stepId]);
-  const path: number[] = [];
+  const links: number[] = [];
   // A Set loop also visits what is added on the way.
   for (const id of steps) {
     for (const i of linksOf(flow, id, side)) {
-      path.push(i);
+      links.push(i);
       steps.add(side === "in" ? flow.links[i]!.fromStepId : flow.links[i]!.toStepId);
     }
   }
-  return path;
+  return { steps, links };
 }
 
 /** The lines from an owner through its groups in front of this one, up to this one. */

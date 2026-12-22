@@ -7,6 +7,7 @@ import { Section, SessionProblem, VerdictLine, verdictOf, type PanelProps } from
 import { activitiesOf, stepsBefore, stepsInside } from "./panelRows";
 import { cardLabel, ErrorTag, kindOf, Mark, MARK_LABELS, Stale } from "./StepCard";
 import { Dot, timeLabels } from "./Timeline";
+import { OUTSIDE_LABEL } from "./TriggerCard";
 
 /** The steps of a group. Their buttons are named as in the diagram. */
 export function ChildSteps({ card, repoName, onSelect }: Pick<PanelProps, "repoName" | "onSelect"> & { card: FlowCard }) {
@@ -55,13 +56,21 @@ export function StepsAfter({ steps, lane, shown, repoName, onSelect }: Pick<Pane
   );
 }
 
-/** R157, R253: the steps in front, each with a way there and one to the panel of the link. A link without a line has no panel, so its reason stands here. */
+/** R157, R253: the steps in front, each with a way there and one to the panel of the link. A link without a line has no panel, so its reason stands here. What starts the step from outside the code comes first (2-9 R285). */
 export function StepsBefore({ flow, model, onSelect, stepId }: Pick<PanelProps, "flow" | "model" | "onSelect"> & { stepId: number }) {
   const rows = stepsBefore(flow, model, stepId);
-  if (rows.length === 0) return null;
+  const outside = model.triggers.find((t) => t.stepId === stepId);
+  if (rows.length === 0 && !outside) return null;
   return (
     <Section title="앞 단계">
       <ul className="panel-list">
+        {outside && (
+          <li>
+            <button type="button" className="panel-row" onClick={() => onSelect({ kind: "trigger", stepId })}>
+              <span className="panel-name is-outside">{outside.trigger.name}</span><HiddenComma /><span className="panel-note">{OUTSIDE_LABEL}</span>
+            </button>
+          </li>
+        )}
         {rows.map(({ card: { id, name }, kind, verdict: v, target }, i) => {
           const verdict = verdictOf(v);
           if (target === null) {

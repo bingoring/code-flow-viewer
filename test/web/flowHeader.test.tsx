@@ -256,6 +256,13 @@ describe("R155: legend", () => {
     expect(at("고른 단계로 들어오는")).toBe(at("확인 안 된 연결") + 1);
   });
 
+  it("R282: the pill of a trigger, after the steps and before the lines", () => {
+    const at = (text: string): number => rows.findIndex((r) => r.includes(text));
+    expect(row("외부 트리거: 코드 밖에서 시작해 확인할 수 없음")).toContain('class="card is-outside"');
+    expect(at("외부 트리거")).toBe(at("확인 안 된 단계") + 1);
+    expect(at("확인된 연결")).toBe(at("외부 트리거") + 1);
+  });
+
   it("R151: the chip of changed code and its symbol in an opened group", () => {
     const changed = row("분석 뒤에 파일이 바뀜");
     expect(changed).toContain(markup(<Stale stale="changed" />));

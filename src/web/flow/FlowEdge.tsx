@@ -8,8 +8,8 @@ import { MARK_SIZE, type Point } from "./layout";
 import type { FlowModel, FlowWire } from "./model";
 import type { LineTones, Tone } from "./tones";
 
-/** The id of an edge is the id of its FlowWire. */
-export type WireEdge = Edge<{ points: Point[]; confirmed: boolean }, "wire">;
+/** The id of an edge is the id of its FlowWire. A line from outside the code has none (2-9 R282). */
+export type WireEdge = Edge<{ points: Point[]; confirmed: boolean; outside: boolean }, "wire">;
 
 const CORNER = 8;
 /** The line stops this far before the card; the arrow tip covers the rest. */
@@ -49,10 +49,10 @@ export const FlowEdge = memo(function FlowEdge({ id, data }: EdgeProps<WireEdge>
   return <Wire {...data!} selected={useContext(SelectedWire) === id} tone={useContext(Tones).get(id)} />;
 });
 
-/** R149: one line, solid or dashed, inside an `<svg>`. The legend draws its lines with it too (R155). */
-export function Wire({ points, confirmed, selected, tone }: { points: Point[]; confirmed: boolean; selected?: boolean; tone?: Tone }) {
+/** R149: one line, solid, dashed or, from outside the code, dotted, inside an `<svg>`. The legend draws its lines with it too (R155). */
+export function Wire({ points, confirmed, outside, selected, tone }: { points: Point[]; confirmed: boolean; outside?: boolean; selected?: boolean; tone?: Tone }) {
   const { line, tip } = wirePath(points);
-  const classes = ["wire", !confirmed && "is-unsure", selected && "is-selected", tone && `is-${tone.side}`, tone && !tone.near && "is-far"];
+  const classes = ["wire", outside ? "is-outside" : !confirmed && "is-unsure", selected && "is-selected", tone && `is-${tone.side}`, tone && !tone.near && "is-far"];
   return (
     <g className={classes.filter(Boolean).join(" ")}>
       <path className="wire-line" d={line} />

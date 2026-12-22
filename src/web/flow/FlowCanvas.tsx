@@ -9,10 +9,11 @@ import { FlowEdge, SelectedWire, Tones, WireMark, wireName, type WireEdge } from
 import { keepFocus } from "./focus";
 import type { Selection } from "./FlowScreen";
 import { Icon } from "./icons";
-import { markPoint, PORT_Y, wireIdOf, type FlowLayout } from "./layout";
-import type { FlowCard, FlowModel } from "./model";
+import { markPoint, OUTSIDE_LANE, PORT_Y, wireIdOf, type Box, type FlowLayout } from "./layout";
+import type { FlowCard, FlowModel, FlowTrigger } from "./model";
 import { StepCard, type StepCardProps } from "./StepCard";
 import { tonesOf } from "./tones";
+import { OUTSIDE_LABEL, TriggerCard } from "./TriggerCard";
 import { useCamera } from "./useCamera";
 
 export interface FlowCanvasProps {
@@ -35,28 +36,34 @@ export interface FlowCanvasProps {
 }
 
 type CardNode = Node<{ card: FlowCard }, "step">;
+type TriggerNode = Node<{ trigger: FlowTrigger }, "trigger">;
+
+/** What both kinds of nodes have: the place and size from the layout, and the two ports of the side links. */
+const nodeAt = (id: number, { x, y, width, height }: Box) => ({
+  id: String(id),
+  position: { x, y },
+  width,
+  height,
+  handles: [
+    { type: "target" as const, position: Position.Left, x: 0, y: PORT_Y },
+    { type: "source" as const, position: Position.Right, x: width, y: PORT_Y },
+  ],
+  domAttributes: { "aria-roledescription": undefined },
+});
 
 /**
- * The drawn cards in visit order, the order of Tab (R164). Size and handles are given: React Flow would otherwise measure
+ * The drawn cards in visit order, the order of Tab (R164), each trigger right in front of the step it starts (2-9 R283). Size and handles are given: React Flow would otherwise measure
  * each new node first and leave its lines out for that frame.
  */
-export function stepNodes(model: FlowModel, layout: FlowLayout): CardNode[] {
-  return model.cards.flatMap((card): CardNode[] => {
+export function stepNodes(model: FlowModel, layout: FlowLayout): (CardNode | TriggerNode)[] {
+  return model.cards.flatMap((card): (CardNode | TriggerNode)[] => {
     const box = layout.boxes.get(card.id);
     if (!box) return [];
-    return [{
-      id: String(card.id),
-      type: "step",
-      position: { x: box.x, y: box.y },
-      width: box.width,
-      height: box.height,
-      handles: [
-        { type: "target", position: Position.Left, x: 0, y: PORT_Y },
-        { type: "source", position: Position.Right, x: box.width, y: PORT_Y },
-      ],
-      domAttributes: { "aria-roledescription": undefined },
-      data: { card },
-    }];
+    const triggers = model.triggers.filter((t) => t.cardId === card.id && layout.boxes.has(t.id));
+    return [
+      ...triggers.map((trigger): TriggerNode => ({ ...nodeAt(trigger.id, layout.boxes.get(trigger.id)!), type: "trigger", data: { trigger } })),
+      { ...nodeAt(card.id, box), type: "step", data: { card } },
+    ];
   });
 }
 
@@ -64,18 +71,23 @@ export function stepNodes(model: FlowModel, layout: FlowLayout): CardNode[] {
 export function wireEdges(layout: FlowLayout): WireEdge[] {
   return layout.routes
     .toSorted((a, b) => Number(b.confirmed) - Number(a.confirmed))
-    .map(({ from, to, confirmed, points }) => ({
+    .map(({ from, to, confirmed, outside = false, points }) => ({
       id: wireIdOf({ from, to }),
       type: "wire",
       source: String(from),
       target: String(to),
       domAttributes: { "aria-hidden": true, "aria-label": undefined, "aria-roledescription": undefined },
-      data: { points, confirmed },
+      data: { points, confirmed, outside },
     }));
 }
 
 /** What the cards need beside their own content. A context and not node data, so that a selection builds no new nodes (R169). */
-type CardContext = Pick<FlowCanvasProps, "openGroups" | "repoName" | "onToggleGroup"> & Pick<StepCardProps, "selectedStepId" | "onSelect">;
+type CardContext = Pick<FlowCanvasProps, "openGroups" | "repoName" | "onToggleGroup"> &
+  Pick<StepCardProps, "selectedStepId" | "onSelect"> & {
+    /** The step whose trigger is selected. */
+    selectedTrigger: number | null;
+    onSelectTrigger: StepCardProps["onSelect"];
+  };
 const Cards = createContext<CardContext | null>(null);
 
 const StepNode = memo(function StepNode({ data: { card } }: NodeProps<CardNode>) {
@@ -91,7 +103,17 @@ const StepNode = memo(function StepNode({ data: { card } }: NodeProps<CardNode>)
   );
 });
 
-const nodeTypes = { step: StepNode };
+const TriggerNodeView = memo(function TriggerNodeView({ data: { trigger } }: NodeProps<TriggerNode>) {
+  const { selectedTrigger, onSelectTrigger } = useContext(Cards)!;
+  return (
+    <>
+      <TriggerCard trigger={trigger} selected={trigger.stepId === selectedTrigger} onSelect={onSelectTrigger} />
+      <Handle type="source" position={Position.Right} isConnectable={false} />
+    </>
+  );
+});
+
+const nodeTypes = { step: StepNode, trigger: TriggerNodeView };
 const edgeTypes = { wire: FlowEdge };
 
 /**
@@ -114,7 +136,7 @@ function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect
   const edges = useMemo(() => wireEdges(layout), [layout]);
   const marks = useMemo(() => {
     const wires = new Map(model.wires.map((w) => [w.id, w]));
-    return layout.routes.filter((r) => !r.confirmed).map((r) => {
+    return layout.routes.filter((r) => !r.confirmed && !r.outside).map((r) => {
       const wire = wires.get(wireIdOf(r))!;
       return { wire, at: markPoint(layout, r), name: wireName(flow, model, wire) };
     });
@@ -122,9 +144,14 @@ function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect
 
   const tones = useMemo(() => tonesOf(flow, model, selection), [flow, model, selection]);
   const selectedStepId = selection?.kind === "step" ? selection.stepId : null;
+  const selectedTrigger = selection?.kind === "trigger" ? selection.stepId : null;
   const selectedWireId = selection?.kind === "wire" ? selection.wireId : null;
   const selectStep = useCallback((stepId: number, key: string) => onSelect({ kind: "step", stepId }, key), [onSelect]);
-  const cards = useMemo(() => ({ openGroups, selectedStepId, repoName, onSelect: selectStep, onToggleGroup }), [openGroups, selectedStepId, repoName, selectStep, onToggleGroup]);
+  const selectTrigger = useCallback((stepId: number, key: string) => onSelect({ kind: "trigger", stepId }, key), [onSelect]);
+  const cards = useMemo(
+    () => ({ openGroups, selectedStepId, selectedTrigger, repoName, onSelect: selectStep, onSelectTrigger: selectTrigger, onToggleGroup }),
+    [openGroups, selectedStepId, selectedTrigger, repoName, selectStep, selectTrigger, onToggleGroup],
+  );
 
   // The cards are buttons, so every key belongs to them. `disableKeyboardA11y` also keeps the nodes from pointing at the
   // library's English instructions; the texts stay in the page, hidden and without a reference. The key codes are off
@@ -188,7 +215,7 @@ function Lanes({ lanes, repoName }: { lanes: FlowLayout["lanes"]; repoName: Flow
     <div className="lanes" aria-hidden="true">
       {lanes.map((l) => (
         <div key={l.key} className="lane" style={{ transform: `translateY(${l.y * zoom + y}px)`, height: l.height * zoom }}>
-          <span className="lane-name">{repoName(l.key)}</span>
+          <span className="lane-name">{l.key === OUTSIDE_LANE ? OUTSIDE_LABEL : repoName(l.key)}</span>
         </div>
       ))}
     </div>

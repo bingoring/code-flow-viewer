@@ -1,9 +1,9 @@
 // Turns a flow read from the API into cards, wires, lanes and timeline items (2-5 R139~R141, R148~R152). Pure.
 import type { ActivityKind, NodeKind } from "../../shared/analyzerSchema";
-import type { AnalysisRunDetail, CodeStatusResponse, FlowGraph, FlowGraphLink, FlowGraphStep, StepVerdicts } from "../../shared/api";
+import type { AnalysisRunDetail, CodeStatusResponse, FlowGraph, FlowGraphLink, FlowGraphStep, StepVerdicts, Trigger } from "../../shared/api";
 import { computeStepVerdicts } from "../../shared/flowVerdicts";
 import { REASON_LABELS } from "../../shared/verdicts";
-import { wireIdOf, type CardScope } from "./layout";
+import { CARD_H, cardHeight, layoutFlow, OUTSIDE_LANE, wireIdOf, type CardScope, type FlowLayout, type LayoutWire } from "./layout";
 
 export type StepMark = "confirmed" | "unconfirmed" | "detached";
 export type StaleMark = "changed" | "missing" | "repo_missing";
@@ -33,6 +33,15 @@ export interface FlowWire {
   confirmed: boolean;
 }
 
+/** What starts an entry from outside the code (2-9 R281). It is no step: no list, count or verdict of the steps has it. */
+export interface FlowTrigger {
+  id: number; // of its card in the diagram: no step has a negative id
+  stepId: number; // the entry it starts
+  cardId: number; // the card of that step
+  scope: CardScope; // that of the entry
+  trigger: Trigger;
+}
+
 export interface TimelineItem {
   number: number; // 1..N in this flow
   seq: number;
@@ -48,6 +57,7 @@ export interface FlowModel {
   wires: FlowWire[];
   /** For each link of the flow, in its order, the ids of the lines it runs along, from its start to its end (2-9 R261). */
   linkWires: string[][];
+  triggers: FlowTrigger[];
   timeline: TimelineItem[];
   otherEntries: number;
   detachedSteps: number; // steps with mark "detached", groups not counted
@@ -182,6 +192,9 @@ function showReachedCards(cards: FlowCard[], wires: FlowWire[]): void {
   }
 }
 
+/** The lines from the triggers to the entries they start. They are no links, so no FlowWire stands for them. */
+export const triggerWire = ({ id, cardId }: FlowTrigger): LayoutWire => ({ from: id, to: cardId, confirmed: false, outside: true });
+
 export function buildFlowModel(flow: FlowGraph, codeStatus: CodeStatusResponse | null): FlowModel {
   const index = indexSteps(flow);
   const { main, others } = calcScopes(flow);
@@ -256,6 +269,9 @@ export function buildFlowModel(flow: FlowGraph, codeStatus: CodeStatusResponse |
     cards,
     wires,
     linkWires,
+    triggers: flow.entries.flatMap(({ stepId, role, trigger }): FlowTrigger[] =>
+      trigger ? [{ id: -stepId, stepId, cardId: cardOf.get(stepId)!, scope: role === "other" && hasMainEntry(flow) ? "other" : "main", trigger }] : [],
+    ),
     timeline,
     otherEntries: others.length,
     detachedSteps: steps.filter((c) => c.mark === "detached").length,
@@ -266,13 +282,23 @@ export function buildFlowModel(flow: FlowGraph, codeStatus: CodeStatusResponse |
 
 /**
  * R139: the cards on the screen, in visit order, and the wires between them. The cards of the main path always show, and
- * a flow without one has no others; the two toggles add the rest.
+ * a flow without one has no others; the two toggles add the rest. A trigger shows with the path it starts (2-9 R281).
  */
-export function visibleFlow(model: FlowModel, show: { showOther: boolean; showDetached: boolean }): Pick<FlowModel, "cards" | "wires"> {
+export function visibleFlow(model: FlowModel, show: { showOther: boolean; showDetached: boolean }): Pick<FlowModel, "cards" | "wires" | "triggers"> {
   const shown: Record<CardScope, boolean> = { main: true, other: show.showOther, detached: show.showDetached };
   const cards = model.cards.filter((c) => shown[c.scope]);
   const ids = new Set(cards.map((c) => c.id));
-  return { cards, wires: model.wires.filter((w) => ids.has(w.from) && ids.has(w.to)) };
+  return { cards, wires: model.wires.filter((w) => ids.has(w.from) && ids.has(w.to)), triggers: model.triggers.filter((t) => shown[t.scope]) };
+}
+
+/** The places of what is on the screen. The triggers lie in a lane of their own above the repos, which is there only with them (2-9 R281). */
+export function layoutOf(model: FlowModel, { openGroups, ...show }: { openGroups: ReadonlySet<number>; showOther: boolean; showDetached: boolean }): FlowLayout {
+  const { cards, wires, triggers } = visibleFlow(model, show);
+  const boxes = [
+    ...triggers.map((t) => ({ id: t.id, lane: OUTSIDE_LANE, scope: t.scope, height: CARD_H })),
+    ...cards.map((c) => ({ id: c.id, lane: c.lane, scope: c.scope, height: cardHeight(c.children.length, openGroups.has(c.id)) })),
+  ];
+  return layoutFlow([OUTSIDE_LANE, ...model.lanes], boxes, [...triggers.map(triggerWire), ...wires]);
 }
 
 /**
@@ -350,11 +376,12 @@ export interface RepoFile {
 
 export const isSameFile = (a: RepoFile, b: RepoFile): boolean => a.repoKey === b.repoKey && a.path === b.path;
 
-/** R158: whether the server hands out the code of a file for this flow (R136): files of steps, of evidence and of causes in the code. */
+/** R158: whether the server hands out the code of a file for this flow (R136): files of steps, of evidence, of triggers and of causes in the code. */
 export function isFlowFile(flow: FlowGraph, file: RepoFile): boolean {
   const files: (RepoFile | null)[] = [
     ...flow.steps.map((s) => s.node),
     ...flow.links.map((l) => l.evidence),
+    ...flow.entries.map((e) => e.trigger?.line ?? null),
     ...(flow.debug?.causes ?? []).map((c) => (c.line.kind === "state" ? c.line : null)),
   ];
   return files.some((f) => f !== null && isSameFile(f, file));
