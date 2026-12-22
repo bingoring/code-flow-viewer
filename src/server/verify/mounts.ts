@@ -258,7 +258,6 @@ function readModules(code: string[], { imports, importLines }: Pick<RouterFile, 
 class SearchLimit extends Error {}
 
 class MountSearch {
-  private readonly files = new Map<string, RouterFile | null>();
   private readonly modules = new Map<string, RouterFile | null | undefined>();
   private readonly answers = new Map<string, boolean>();
   /** The files whose modules lead to the endpoint's file, with that file. */
@@ -267,11 +266,14 @@ class MountSearch {
   constructor(
     private readonly reader: CodeReader,
     private readonly goal: MountGoal,
+    /** The files that were read, shared by the searches of a run. */
+    private readonly files: Map<string, RouterFile | null>,
   ) {}
 
   /** The parsed file; null when it is missing, undefined when it is there and cannot be read. */
   async file(path: string): Promise<RouterFile | null | undefined> {
-    const known = this.files.get(path);
+    const key = `${this.goal.repoKey}\0${path}`;
+    const known = this.files.get(key);
     if (known !== undefined) return known;
     const read = await this.reader.peek(this.goal.repoKey, path);
     if (!read.ok && read.reason !== "file_missing") return undefined;
@@ -281,7 +283,7 @@ class MountSearch {
       const imports = readImports(code);
       file = { path, lines: read.lines, code, ...imports, modules: readModules(code, imports), uses: readUses(code, unsure), variables: readVariables(read.lines) };
     }
-    this.files.set(path, file);
+    this.files.set(key, file);
     return file;
   }
 
@@ -396,33 +398,39 @@ class MountSearch {
     return reaching;
   }
 
-  /** Whether the file names a module that reaches the endpoint's file, or a name imported from one, on no other line than `mountLines` and its imports. */
-  async onlyMountedAt(file: RouterFile, mountLines: Set<number>): Promise<boolean> {
-    const reaching = await (this.reaching ??= this.findReaching(file));
-    const reachesGoal = async (spec: string): Promise<boolean> => {
-      const other = await this.module(file.path, spec);
-      return other === undefined || (other !== null && reaching.has(other.path));
-    };
-    const names = new Set<string>();
-    for (const [name, refs] of file.imports) for (const ref of refs) if (await reachesGoal(ref.spec)) names.add(name);
-    for (const [i, line] of file.code.entries()) {
-      if (mountLines.has(i + 1) || file.importLines.has(i + 1)) continue;
-      for (const [name] of line.matchAll(IDENTIFIER)) if (names.has(name)) return false;
-      for (const spec of modulesIn(line)) if (await reachesGoal(spec)) return false;
+  /** Whether a text of the start file names a module that reaches the endpoint's file, or a name imported from one. */
+  async mayReach(start: RouterFile, text: string): Promise<boolean> {
+    const reaching = await (this.reaching ??= this.findReaching(start));
+    const imported = [...text.matchAll(IDENTIFIER)].flatMap(([name]) => start.imports.get(name) ?? []);
+    for (const spec of [...imported.map((ref) => ref.spec), ...modulesIn(text)]) {
+      const file = await this.module(start.path, spec);
+      if (file === undefined || (file !== null && reaching.has(file.path))) return true;
+    }
+    return false;
+  }
+
+  /** Whether no other line than `mountLines` and the imports may lead a request to the endpoint's file. */
+  async onlyMountedAt(start: RouterFile, mountLines: Set<number>): Promise<boolean> {
+    for (const [i, line] of start.code.entries()) {
+      if (!mountLines.has(i + 1) && !start.importLines.has(i + 1) && (await this.mayReach(start, line))) return false;
     }
     return true;
   }
 }
 
-/** One search for the filters of an endpoint in a file: their links ask the same questions. */
-const searches = new WeakMap<CodeReader, Map<string, MountSearch>>();
+/** What the filters of a run share: the files, and one search for each endpoint and file with filters. */
+interface RunSearches {
+  files: Map<string, RouterFile | null>;
+  searches: Map<string, MountSearch>;
+}
+const runs = new WeakMap<CodeReader, RunSearches>();
 
 function searchFor(reader: CodeReader, goal: MountGoal, path: string): MountSearch {
-  const known = searches.get(reader) ?? new Map<string, MountSearch>();
-  searches.set(reader, known);
+  const run: RunSearches = runs.get(reader) ?? { files: new Map(), searches: new Map() };
+  runs.set(reader, run);
   const key = [goal.repoKey, goal.path, goal.line, goal.router, path].join("\0");
-  const search = known.get(key) ?? new MountSearch(reader, goal);
-  known.set(key, search);
+  const search = run.searches.get(key) ?? new MountSearch(reader, goal, run.files);
+  run.searches.set(key, search);
   return search;
 }
 
@@ -464,8 +472,9 @@ export async function mountedFilters(reader: CodeReader, goal: MountGoal, path: 
     for (const use of claimed) {
       const own = mounts.find((m) => m.use === use);
       if (own !== undefined) {
-        const filters = use.args.slice(0, own.arg).filter((a) => !isString(a));
-        if (mounts.length === 1 && filters.length > 0) found.set(use.line, filters.map(filterName).join("\n"));
+        const before = use.args.slice(0, own.arg);
+        const filters = before.filter((a) => !isString(a));
+        if (mounts.length === 1 && filters.length > 0 && !(await search.mayReach(file, before.join("\n")))) found.set(use.line, filters.map(filterName).join("\n"));
         continue;
       }
       const depth = indentOf(file.lines[use.line - 1]!);

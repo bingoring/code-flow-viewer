@@ -90,6 +90,8 @@ describe("a filter above the mount of the endpoint's router (R118, 2-7)", () => 
     ["two mounts below the filter", { [APP]: app("app.use(requireUser);", "app.use('/orders', ordersRouter);", "app.use('/v1/orders', ordersRouter);") }],
     ["the router named in comments", { [APP]: app("// ordersRouter needs a user", "/** ordersRouter:", " * ordersRouter */", "app.use(requireUser); // before ordersRouter", "app.use('/orders', ordersRouter);") }],
     ["a comment that opens and closes in the middle of lines", { [APP]: app("app.set('x', /* a */ 1); /* b */", "docs({ files: ['./src/**/*.md'] });", "app.use(requireUser);", "app.use('/orders', ordersRouter);") }],
+    ["a string with an escaped quote and the start of a comment", { [APP]: app("log('it\\'s /* open');", "app.use(requireUser);", "app.use('/orders', ordersRouter);") }],
+    ["another router in front of a filter in the mount", { [APP]: ["import users from './routes/users';", ...app("app.use('/orders', users, requireUser, ordersRouter);")], "src/routes/users.ts": ["const router = Router();", "export default router;"] }],
     ["a comment that ends above the filter", { [APP]: app("app.set('x', 1); /* off:", "app.use(legacy);", "*/", "app.use(requireUser);", "app.use('/orders', ordersRouter);") }],
     ["the name of the router as a piece of a path", { [APP]: ["import routes from './routes/orders';", "app.use(requireUser);", "app.use(routes);", "docs({ files: ['./routes/**/*.ts'] });"] }],
     ["a member of a module as the filter", { [APP]: ["import * as auth from './auth';", "import orders from './routes/orders';", "app.use(auth.requireUser);", "app.use(orders);"] }],
@@ -165,6 +167,10 @@ describe("what is not a filter of the endpoint (R118, 2-7)", () => {
     ["a filter in a comment that opens after another one", { [APP]: app("/* a */ /* off for now:", "app.use(requireUser);", "*/", "app.use('/orders', ordersRouter);") }],
     ["a filter in the second of two comments that open after code", { [APP]: app("app.set('x', 1); /* a", "*/ app.set('y', 1); /* off for now:", "app.use(requireUser);", "*/", "app.use('/orders', ordersRouter);") }],
     ["an earlier mount behind a comment with slashes in it", { [APP]: app("init(); /* see // */ app.use('/legacy', ordersRouter);", "app.use(requireUser);", "app.use('/orders', ordersRouter);") }],
+    ["a filter in the second comment of a line, which stays open", { [APP]: app("init(); /* a */ go(); /* off for now:", "app.use(requireUser);", "*/", "app.use('/orders', ordersRouter);") }],
+    ["an earlier use of the router behind an address in a text over several lines", { [APP]: app("const page = `", "  http://shop.test/${link(ordersRouter)}", "`;", "app.use(requireUser);", "app.use('/orders', ordersRouter);") }],
+    ["a filter in the mount behind a module that reaches the router", { [APP]: ["import open from './open';", ...app("app.use('/orders', open, requireUser, ordersRouter);")], "src/open.ts": ["import orders from './routes/orders';", "const router = Router();", "router.use(orders);", "export default wrap(router);"] }],
+    ["a filter in the mount behind a call of the router", { [APP]: app("app.use('/orders', (req, res, next) => ordersRouter(req, res, next), requireUser, ordersRouter);") }],
     ["a mount in a comment that opens after code", { [APP]: app("app.use(requireUser);", "app.set('x', 1); /* off for now:", "app.use('/orders', ordersRouter);", "*/") }],
     ["a mount in a comment over several lines", { [APP]: app("app.use(requireUser);", "/* off:", "app.use('/orders', ordersRouter);", "*/") }],
     ["a mount after a sign at the start of a line", { [APP]: app("const n = 2", "* mount(ordersRouter);", "app.use(requireUser);", "app.use('/orders', ordersRouter);") }],
@@ -352,6 +358,14 @@ describe("what is not a filter of the endpoint (R118, 2-7)", () => {
     expect(await filters("open", 6, APP)).toEqual([]);
     expect(await filters("router", 2, "src/server.ts")).toEqual([]);
     expect(await filters("router", 2, APP)).toEqual(["requireUser"]);
+  });
+
+  it("each file is read once for all endpoints of a run", async () => {
+    const files: Files = { [ORDERS]: ordersFile(), "src/routes/users.ts": ordersFile(), [APP]: ["import orders from './routes/orders';", "import users from './routes/users';", "import { audit } from './audit';", "app.use(requireUser);", "app.use(orders);", "app.use(users);"], "src/audit.ts": ["export const audit = 1;"] };
+    const opened: string[] = [];
+    const reader = { peek: async (_repo: string, path: string) => (files[path] ? (opened.push(path), { ok: true, lines: files[path] }) : { ok: false, reason: "file_missing" }) } as unknown as CodeReader;
+    for (const path of [ORDERS, "src/routes/users.ts"]) expect((await mountedFilters(reader, { repoKey: "api", path, line: 3, router: "router" }, APP, [4])).size).toBe(1);
+    expect(opened.sort()).toEqual(Object.keys(files).sort());
   });
 
   it("a file that cannot be read may reach the router, wherever it is named", async () => {
