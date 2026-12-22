@@ -44,7 +44,7 @@ DetailPanel
 | 강조한 선 | R264의 굵기와 색. 화살촉도 같은 색 |
 | 엣지 층 | `.react-flow__edges { isolation: isolate }`, 먼 선 `z-index: 1`, 가까운 선 `z-index: 2`. 리액트 플로가 `svg`에 인라인으로 적은 값을 덮으므로 `!important`를 쓴다 |
 | 트리거 카드 | `border-radius: 100px`, `1.5px dotted var(--edge)`, 바탕 `var(--bg)`, 안쪽 여백 22px. 이름은 코드가 아니므로 본문 글꼴 |
-| 트리거의 선 | `stroke-dasharray: 1.5 5`, `stroke-linecap: round` |
+| 트리거의 선 | `stroke-dasharray: 1.5 5`, `stroke-linecap: round`. 강조할 때는 `1.5 7.5` |
 | 역할 | 본문 글씨, `text-wrap: pretty`. 이유가 바로 뒤에 오면 12px 가깝게 |
 | 목록 칸의 「왜」 | 다음 줄에 `--muted`, 0.8125rem |
 | 고대비 모드 | 굵기와 점선으로 구별되므로 더할 것이 없다. 고른 트리거의 테두리는 카드와 같은 `outline`이다 |

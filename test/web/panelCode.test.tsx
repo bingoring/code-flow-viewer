@@ -67,9 +67,9 @@ describe("R249, R252: the next steps of a step", () => {
       links: flow.links.map((l) => ({ ...l, why: "결제를 요청하려고" })),
     };
     const code = section(drawPanel(told, selection), "코드");
-    expect(marked(code)).toEqual([["can-press is-next", "12 line 12 다음 단계 f2 결제를 요청하려고 설명 금액을 다시 계산한다"]]);
+    expect(marked(code)).toEqual([["can-press is-next", "12 line 12 다음 단계 f2 , 결제를 요청하려고 설명 금액을 다시 계산한다"]]);
     expect(textOf(code)).toContain("14 line 14 다음 단계 f3 확인 안 됨: 근거 줄에 문자열 없음 설명 보낸다 15 line 15");
-    expect(marked(inDiff(told))).toEqual([["is-add can-press is-next", "12 + new 다음 단계 f2 결제를 요청하려고 설명 금액을 다시 계산한다"]]);
+    expect(marked(inDiff(told))).toEqual([["is-add can-press is-next", "12 + new 다음 단계 f2 , 결제를 요청하려고 설명 금액을 다시 계산한다"]]);
     expect(inDiff({ ...told, codeBasis: "current_fallback" })).not.toContain("설명");
   });
 

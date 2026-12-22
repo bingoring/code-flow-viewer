@@ -1,5 +1,6 @@
 // What stands below a line of code (2-8 R249, R250): what goes wrong here, what shows the link, where the flow goes on, and what the line does.
 import { REASON_LABELS } from "../../shared/verdicts";
+import { HiddenComma } from "../MetaRow";
 import { Icon } from "./icons";
 import { isNext, type CodeMark, type NextMark } from "./lineMarks";
 import { Mark } from "./StepCard";
@@ -27,7 +28,7 @@ function Next({ mark: { card, verdict, why }, onNext }: { mark: NextMark; onNext
         <Icon name={verdict.confirmed ? "next" : "question"} />
         <button type="button" className="go" onClick={() => onNext(card.id)}><span className="visually-hidden">다음 단계 </span>{card.name}</button>
         {!verdict.confirmed && <> <span>확인 안 됨: {REASON_LABELS[verdict.reason]}</span></>}
-        {why !== null && <> <span>{why}</span></>}
+        {why !== null && <><HiddenComma /> <span>{why}</span></>}
       </span>
     </span>
   );

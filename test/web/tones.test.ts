@@ -78,6 +78,16 @@ describe("R263: other selections", () => {
     expect(marked(shopGraph(), stepOf(7))).toEqual(["1>2 in far", "2>3 in far", "3>4 in"]);
   });
 
+  it("R263: it has that line also when no link registers it, and so has the path of the steps behind it", () => {
+    const flow = flowGraph({
+      steps: [step(1), step(2), group(3, 2), child(4, 3, 0), group(5, 2), child(6, 5, 0), step(7), step(8)],
+      links: [link(1, 2), link(2, 4, null, "register"), link(6, 7), link(7, 8)],
+      entries: [entry(1, "main")],
+    });
+    expect(marked(flow, stepOf(6))).toEqual(["1>2 in far", "2>3 in", "3>5 in", "5>7 out", "7>8 out far"]);
+    expect(marked(flow, stepOf(8))).toEqual(["1>2 in far", "2>3 in far", "3>5 in far", "5>7 in far", "7>8 in"]);
+  });
+
   it("R263: a group has the lines at its card, the path to its owner and the one behind it", () => {
     expect(marked(shopGraph(), stepOf(4))).toEqual(["10>11 out far", "11>12 out far", "12>13 out far", "1>2 in far", "2>3 in far", "3>4 in", "4>8 out", "8>9 out far", "9>10 out far"]);
   });

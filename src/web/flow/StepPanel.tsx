@@ -119,11 +119,11 @@ function NodeSections(props: PanelProps & { step: FlowGraphStep; node: FlowGraph
         )}
       </div>
       <div className="panel-more">
-        <StepsAfter {...props} steps={next} lane={node.repoKey} shown={code?.range ?? null} />
+        <StepsAfter {...props} steps={next} lane={node.repoKey} />
         <StepsBefore {...props} stepId={step.id} />
         <Values node={node} />
         <SeenBy {...props} stepId={step.id} />
-        <Unchecked node={node} next={next} />
+        <Unchecked node={node} next={next} hasLines={code !== null} />
       </div>
     </>
   );
@@ -160,9 +160,9 @@ function Values({ node: { kind, inputs, outputs } }: { node: FlowGraphNode }) {
   );
 }
 
-/** R280: said once, at the end of the panel, of everything in it that nobody checked. */
-function Unchecked({ node: { role, notes, inputs, outputs }, next }: { node: FlowGraphNode; next: NextStep[] }) {
-  const hasTexts = role !== null || notes.length > 0 || next.some((n) => n.why !== null);
+/** R280: said once, at the end of the panel, of everything in it that nobody checked. `hasLines`: there is code that the notes can stand in. */
+function Unchecked({ node: { role, notes, inputs, outputs }, next, hasLines }: { node: FlowGraphNode; next: NextStep[]; hasLines: boolean }) {
+  const hasTexts = role !== null || (hasLines && notes.length > 0) || next.some((n) => n.why !== null);
   const hasValues = inputs.length > 0 || outputs.length > 0;
   if (!hasTexts && !hasValues) return null;
   const what = !hasTexts ? "입력과 출력은 분석기가 적은 값이며" : hasValues ? "역할과 줄 아래 설명, 입력과 출력은 분석기가 적은 글이며" : "역할과 줄 아래 설명은 분석기가 적은 글이며";

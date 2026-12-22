@@ -98,6 +98,16 @@ describe("R264, R265: the lines of a selected step", () => {
     }
   });
 
+  it("R264: the dots of a line from outside the code stay apart when it is thick", () => {
+    const gap = (selector: string, width: number): number => {
+      const [on, off] = rule(selector).find((r) => r.startsWith("stroke-dasharray"))!.split(": ")[1]!.split(" ").map(Number);
+      // A round end adds half the width on each side of a dash.
+      return (off! - width) / (on! + width);
+    };
+    expect(gap(".wire.is-outside .wire-line", 1.75)).toBeCloseTo(1);
+    for (const width of [2.5, 3.5]) expect(gap(".wire.is-outside:is(.is-in, .is-out) .wire-line", width)).toBeGreaterThan(0.75);
+  });
+
   it("R265: they lie over the other lines, near ones on top, and the lines have a layer of their own under the cards", () => {
     expect(rule(".flow-canvas .react-flow__edges")).toEqual(["isolation: isolate"]);
     expect(rule(".flow-canvas .react-flow__edges svg:has(:is(.is-in, .is-out))")).toEqual(["z-index: 1 !important"]);

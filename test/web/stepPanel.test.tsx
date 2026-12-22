@@ -118,14 +118,15 @@ describe("R157: step panel", () => {
       expect(draw(flow, 3)).toContain('<p class="panel-role">inside</p>');
     });
 
-    it("R278: why the next step is called stands in the list when the code above does not have its line", () => {
+    it("R278: why the next step is called stands in the list, wherever its line is: the panel cannot tell whether the code above shows it", () => {
       const why = "결제를 요청하려고";
       const list = (l: Partial<FlowGraphLink>, o: StepOptions = {}) => buttons(section(draw(told(o, { why, ...l }), 1), "다음 단계"));
       expect(list({})).toEqual([`next , ${why}`]);
       expect(list({ evidence: at(12, "src/other.ts") })).toEqual([`next , ${why}`]);
       expect(list({ evidence: at(40) })).toEqual([`next , 40번 줄 , ${why}`]);
       expect(list({ evidence: at(12) }, { reason: "path_outside_copy" })).toEqual([`next , 12번 줄 , ${why}`]);
-      for (const line of [10, 20]) expect(list({ evidence: at(line) })).toEqual([`next , ${line}번 줄`]);
+      // In the lines of the step, where the code can be folded, not read or no longer the analyzed one.
+      for (const line of [10, 20]) expect(list({ evidence: at(line) })).toEqual([`next , ${line}번 줄 , ${why}`]);
       expect(list({ verdict: { confirmed: false, reason: "string_missing" } })).toEqual(["next , 확인 안 됨"]);
     });
 
@@ -147,6 +148,8 @@ describe("R157: step panel", () => {
         expect(text.split("대조하지")).toHaveLength(2);
       }
       expect(of({})).not.toContain("대조하지");
+      // Without a place for the code there are no lines, so nothing below them either.
+      expect(of({ reason: "path_outside_copy", notes: [{ line: 12, text: "n" }] })).not.toContain("대조하지");
       expect(of({}, { why: "w", verdict: { confirmed: false, reason: "string_missing" } })).not.toContain("대조하지");
     });
 

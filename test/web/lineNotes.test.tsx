@@ -54,7 +54,7 @@ describe("R249: what is said of a line, below it", () => {
 describe("R278, R279: what the analyzer says of a line", () => {
   it("R278: why a step is called stands behind its name, outside the button", () => {
     const html = draw([next(8, undefined, 7, "결제를 요청하려고")]);
-    expect(textOf(html)).toBe("7 pay(); 다음 단계 OrderService.pay 결제를 요청하려고");
+    expect(textOf(html)).toBe("7 pay(); 다음 단계 OrderService.pay , 결제를 요청하려고");
     expect(buttons(html)).toEqual(["다음 단계 OrderService.pay"]);
   });
 

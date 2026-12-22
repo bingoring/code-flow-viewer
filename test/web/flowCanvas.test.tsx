@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
+import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { stepNodes, wireEdges } from "../../src/web/flow/FlowCanvas";
-import { Wire, wirePath } from "../../src/web/flow/FlowEdge";
+import { FlowEdge, Tones, Wire, wirePath } from "../../src/web/flow/FlowEdge";
 import { CARD_W, cardHeight, layoutFlow, PORT_Y, type FlowLayout } from "../../src/web/flow/layout";
 import { buildFlowModel, visibleFlow, type FlowModel } from "../../src/web/flow/model";
 import type { Tone } from "../../src/web/flow/tones";
@@ -67,6 +68,14 @@ describe("R147: edges", () => {
     expect(classOf(true, { side: "in", near: true })).toBe("wire is-in");
     expect(classOf(true, { side: "out", near: false })).toBe("wire is-out is-far");
     expect(classOf(false, { side: "in", near: true })).toBe("wire is-unsure is-in");
+  });
+
+  it("R265: an edge takes how it stands out from the context, by its id, and not from its own data", () => {
+    const [edge] = wireEdges(layoutOf(buildFlowModel(flowGraph({ steps: [step(1), step(2)], links: [link(1, 2)], entries: [entry(1, "main")] }), null)));
+    const draw = (id: string): string =>
+      renderToStaticMarkup(<Tones value={new Map([[id, { side: "out", near: true }]])}><FlowEdge {...(edge as unknown as ComponentProps<typeof FlowEdge>)} /></Tones>);
+    expect(draw("1>2")).toContain('class="wire is-out"');
+    expect(draw("1>3")).toContain('class="wire"');
   });
 
   it("R147: corners closer than two radii share the room between them", () => {

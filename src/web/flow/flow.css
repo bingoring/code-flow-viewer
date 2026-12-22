@@ -719,6 +719,11 @@
   stroke-width: 2.5;
 }
 
+/* A round end grows with the width, so the dots of a thick line need more room to stay apart. */
+.wire.is-outside:is(.is-in, .is-out) .wire-line {
+  stroke-dasharray: 1.5 7.5;
+}
+
 .wire.is-in:not(.is-unsure) .wire-line {
   stroke: var(--fg);
 }

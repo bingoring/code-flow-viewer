@@ -1,6 +1,5 @@
 // The lists of a step's panel (2-5 R157): the steps of a group, the steps in front and what the session did here.
 import { HiddenComma } from "../MetaRow";
-import type { CodeSource } from "./CodeBlock";
 import type { FlowCard } from "./model";
 import type { NextStep } from "./nextSteps";
 import { Section, SessionProblem, VerdictLine, verdictOf, type PanelProps } from "./PanelParts";
@@ -33,9 +32,9 @@ export function ChildSteps({ card, repoName, onSelect }: Pick<PanelProps, "repoN
 
 /**
  * R253: where the flow goes on, each with a way there. `lane` is the repo of this step: a name of another one is told.
- * `shown`: the lines of the code above, which tells why a step is called below its line. Without one there it stands here (R278).
+ * Why a step is called stands here too, not only below its line (R278): the code above may be folded, not there or cut short.
  */
-export function StepsAfter({ steps, lane, shown, repoName, onSelect }: Pick<PanelProps, "repoName" | "onSelect"> & { steps: NextStep[]; lane: string; shown: CodeSource["range"] | null }) {
+export function StepsAfter({ steps, lane, repoName, onSelect }: Pick<PanelProps, "repoName" | "onSelect"> & { steps: NextStep[]; lane: string }) {
   if (steps.length === 0) return null;
   return (
     <Section title="다음 단계">
@@ -47,7 +46,7 @@ export function StepsAfter({ steps, lane, shown, repoName, onSelect }: Pick<Pane
               {card.lane !== lane && <><HiddenComma /><span className="panel-note">{repoName(card.lane)}</span></>}
               {line !== null && <><HiddenComma /><span className="panel-note">{line}번 줄</span></>}
               {!verdict.confirmed && <><HiddenComma /><Mark mark="unconfirmed" /></>}
-              {why !== null && !(shown && line !== null && line >= shown.from && line <= shown.to) && <><HiddenComma /><span className="row-role">{why}</span></>}
+              {why !== null && <><HiddenComma /><span className="row-role">{why}</span></>}
             </button>
           </li>
         ))}
