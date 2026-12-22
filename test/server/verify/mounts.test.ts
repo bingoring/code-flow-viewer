@@ -4,6 +4,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { CodeReader } from "../../../src/server/verify/codeReader";
 import { verifyLink } from "../../../src/server/verify/links";
 import { verifyNode } from "../../../src/server/verify/nodes";
+import { mountedFilters } from "../../../src/server/verify/mounts";
 import type { VerifiedNode } from "../../../src/server/verify/types";
 import type { NodeKind } from "../../../src/shared/analyzerSchema";
 import { nodeKey } from "../../../src/shared/locator";
@@ -85,10 +86,11 @@ describe("a filter above the mount of the endpoint's router (R118, 2-7)", () => 
     ["an import list with comments", { [APP]: ["import {", "  // the shop", "  orders, // all of them", "} from './routes/orders';", "app.use(requireUser);", "app.use(orders);"], [ORDERS]: ordersFile("export { router as orders };") }],
     ["a type of the route file", { [APP]: ["import type { Order } from './routes/orders';", "import orders, { type Item } from './routes/orders';", "const last: Order | Item | null = null;", "app.use(requireUser);", "app.use(orders);"] }],
     ["an import back from a file that mounts something", { [APP]: ["import orders from './routes/orders';", "import { listen } from './socket';", "app.use(requireUser);", "app.use(orders);", "listen(app);"], "src/socket.ts": ["import { app } from './app';", "io.use(allow);", "export const listen = () => io.attach(app);"] }],
-    ["a module that only calls into the route file", { [APP]: ["import orders from './routes/orders';", "import { audit } from './audit';", "app.use(requireUser);", "app.use(orders);", "audit(app);"], "src/audit.ts": ["import { count } from './routes/orders';", "export function audit(app): void {", "  log(app, count());", "}", "export function trace({", "  app,", "}: Options): void {", "  log(app, count());", "}", "export const later = () => {", "  log(count());", "};"] }],
     ["two names of one module", { [APP]: ["import orders from './routes/orders';", "import { requireUser, audit } from './auth';", "app.use(requireUser);", "app.use(orders);", "audit(app);"] }],
     ["two mounts below the filter", { [APP]: app("app.use(requireUser);", "app.use('/orders', ordersRouter);", "app.use('/v1/orders', ordersRouter);") }],
     ["the router named in comments", { [APP]: app("// ordersRouter needs a user", "/** ordersRouter:", " * ordersRouter */", "app.use(requireUser); // before ordersRouter", "app.use('/orders', ordersRouter);") }],
+    ["a comment that opens and closes in the middle of lines", { [APP]: app("app.set('x', /* a */ 1); /* b */", "docs({ files: ['./src/**/*.md'] });", "app.use(requireUser);", "app.use('/orders', ordersRouter);") }],
+    ["a comment that ends above the filter", { [APP]: app("app.set('x', 1); /* off:", "app.use(legacy);", "*/", "app.use(requireUser);", "app.use('/orders', ordersRouter);") }],
     ["the name of the router as a piece of a path", { [APP]: ["import routes from './routes/orders';", "app.use(requireUser);", "app.use(routes);", "docs({ files: ['./routes/**/*.ts'] });"] }],
     ["a member of a module as the filter", { [APP]: ["import * as auth from './auth';", "import orders from './routes/orders';", "app.use(auth.requireUser);", "app.use(orders);"] }],
     ["a filter made by a call", { [APP]: app("app.use(requireUser({ optional: false }));", "app.use('/orders', ordersRouter);") }],
@@ -140,7 +142,30 @@ describe("what is not a filter of the endpoint (R118, 2-7)", () => {
     ["a filter for a pattern", { [APP]: app("app.use(/admin/, requireUser);", "app.use('/orders', ordersRouter);") }],
     ["no mount at all", { [APP]: app("app.use(requireUser);") }],
     ["a filter in a comment over several lines", { [APP]: app("/*", "app.use(requireUser);", "*/", "app.use('/orders', ordersRouter);") }],
-    ["an earlier call that passes the app on to a module that mounts the router", { [APP]: ["import { mountLegacy } from './legacy';", ...app("mountLegacy(app);", "app.use(requireUser);", "app.use('/orders', ordersRouter);")], "src/legacy.ts": ["import { mountOlder } from './older';", "export function mountLegacy(app) {", "  mountOlder(app);", "}"], "src/older.ts": ["import orders from './routes/orders';", "export function mountOlder(server) {", "  server.get('/older', orders);", "}"] }],
+    // `legacy.ts` hands the app to `older.ts`, which mounts the router, or passes a request on itself.
+    ...[
+      ["  mountOlder(app);"],
+      ["  mountOlder(this.app);"],
+      ["  mountOlder(", "    server,", "  );"],
+      ["  mountOlder({ app });"],
+      ["  mountOlder(loadConfig(), app as Express);"],
+      ["  new Older().register(app);"],
+      ["  versions.forEach((version) => {", "    older[version](app);", "  });"],
+      ["  server.get('*', (req, res, next) => orders(req, res, next));"],
+      ["  server.get('*', (req, res, next) => orders.handle(req, res, next));"],
+      ["  server.get('/legacy/:id', makeOrders());"],
+    ].map((body): [string, Files] => [`an earlier call of a function with ${body.join(" ")}`, {
+      [APP]: ["import { mountLegacy } from './legacy';", ...app("mountLegacy(app);", "app.use(requireUser);", "app.use('/orders', ordersRouter);")],
+      "src/legacy.ts": [body.some((l) => /\borders\b/.test(l)) ? "import orders from './routes/orders';" : "import { Older, makeOrders, mountOlder, older } from './older';", "export function mountLegacy(server) {", ...body, "}"],
+      "src/older.ts": ["import orders from './routes/orders';", "export function mountOlder(server) {", "  server.get('/older/:id', orders);", "}", "export const makeOrders = () => orders;"],
+    }]),
+    ["an earlier import of a file that mounts the router when it is loaded", { [APP]: app("require('./legacy');", "app.use(requireUser);", "app.use('/orders', ordersRouter);"), "src/legacy.ts": ["import { mountOlder } from './older';", "function main() {", "  mountOlder(server);", "}", "main();"], "src/older.ts": ["import orders from './routes/orders';", "export const mountOlder = (server) => server.get('/older/:id', orders);"] }],
+    ["a module that takes a constant from the route file", { [APP]: ["import { audit } from './audit';", ...app("app.use(requireUser);", "app.use('/orders', ordersRouter);", "audit(app);")], "src/audit.ts": ["import { LIMIT } from './routes/orders';", "export const audit = (app) => log(app, LIMIT);"] }],
+    ["a filter in a comment that opens after code", { [APP]: app("app.set('x', 1); /* off for now:", "app.use(requireUser);", "*/", "app.use('/orders', ordersRouter);") }],
+    ["a filter in a comment that opens after another one", { [APP]: app("/* a */ /* off for now:", "app.use(requireUser);", "*/", "app.use('/orders', ordersRouter);") }],
+    ["a filter in the second of two comments that open after code", { [APP]: app("app.set('x', 1); /* a", "*/ app.set('y', 1); /* off for now:", "app.use(requireUser);", "*/", "app.use('/orders', ordersRouter);") }],
+    ["an earlier mount behind a comment with slashes in it", { [APP]: app("init(); /* see // */ app.use('/legacy', ordersRouter);", "app.use(requireUser);", "app.use('/orders', ordersRouter);") }],
+    ["a mount in a comment that opens after code", { [APP]: app("app.use(requireUser);", "app.set('x', 1); /* off for now:", "app.use('/orders', ordersRouter);", "*/") }],
     ["a mount in a comment over several lines", { [APP]: app("app.use(requireUser);", "/* off:", "app.use('/orders', ordersRouter);", "*/") }],
     ["a mount after a sign at the start of a line", { [APP]: app("const n = 2", "* mount(ordersRouter);", "app.use(requireUser);", "app.use('/orders', ordersRouter);") }],
     ["a mount that is a comment", { [APP]: app("app.use(requireUser);", "// app.use('/orders', ordersRouter);") }],
@@ -295,18 +320,46 @@ describe("what is not a filter of the endpoint (R118, 2-7)", () => {
     expect(await result(files)).toBe("registration_misplaced");
   });
 
-  it("a router far away is found, one behind too many files is not", async () => {
+  it("a router far away is found, a search through too many files confirms nothing", async () => {
     const chain: Files = { [APP]: ["import r1 from './r1';", "app.use(requireUser);", "app.use(r1);"] };
     for (let i = 1; i <= 8; i++) {
       chain[`src/r${i}.ts`] = [`import next from '${i === 8 ? "./routes/orders" : `./r${i + 1}`}';`, "const router = Router();", "router.use(next);", "export default router;"];
     }
     expect(await result(chain)).toBe("confirmed");
 
-    const many: Files = { [APP]: ["import all from './all';", "app.use(requireUser);", "app.use(all);"] };
-    const names = Array.from({ length: 320 }, (_, i) => `r${i}`);
-    many["src/all.ts"] = [...names.map((n) => `import ${n} from './many/${n}';`), "const router = Router();", ...names.map((n) => `router.use(${n});`), "export default router;"];
-    for (const n of names) many[`src/many/${n}.ts`] = ["const router = Router();", ...(n === "r319" ? ["router.use(require('../routes/orders'));"] : []), "export default router;"];
-    expect(await result(many)).toBe("registration_misplaced");
+    // Files without a disk: each names the next one, for ever or up to `last`.
+    const chainReader = (last: number): CodeReader => {
+      const files: Files = { [APP]: ["import orders from './routes/orders';", "import start from './m0';", "app.use(requireUser);", "app.use(orders);"], [ORDERS]: ordersFile() };
+      const text = (path: string): string[] | undefined => files[path] ?? (/^src\/m\d+\.ts$/.test(path) ? [Number(path.slice(5, -3)) < last ? `import './m${Number(path.slice(5, -3)) + 1}';` : ""] : undefined);
+      return { peek: async (_repo: string, path: string) => ({ ok: true, lines: text(path)! }) } as unknown as CodeReader;
+    };
+    const goal = { repoKey: "api", path: ORDERS, line: 3, router: "router" };
+    expect([...(await mountedFilters(chainReader(4000), goal, APP, [3]))]).toEqual([[3, "requireUser"]]);
+    expect([...(await mountedFilters(chainReader(Infinity), goal, APP, [3]))]).toEqual([]);
+  });
+
+  it("answers for one endpoint and one file are not taken for another", async () => {
+    const two = ["const router = Router();", ...route("router"), "const open = Router();", ...route("open"), "export { router, open };"];
+    const files: Files = {
+      [ORDERS]: two,
+      [APP]: ["import { router } from './routes/orders';", "app.use(requireUser);", "app.use(router);"],
+      "src/server.ts": ["import { start } from './app';", "import { router } from './routes/orders';", "app.use(requireUser);", "app.use(router);", "start();"],
+    };
+    const reader = { peek: async (_repo: string, path: string) => (files[path] ? { ok: true, lines: files[path] } : { ok: false, reason: "file_missing" }) } as unknown as CodeReader;
+    const filters = async (router: string, line: number, path: string) => [...(await mountedFilters(reader, { repoKey: "api", path: ORDERS, line, router }, path, [2, 3])).values()];
+    // The app file is where the first search starts, so it is no way to the router there. It is one for the file that names it.
+    expect(await filters("router", 2, APP)).toEqual(["requireUser"]);
+    expect(await filters("open", 6, APP)).toEqual([]);
+    expect(await filters("router", 2, "src/server.ts")).toEqual([]);
+    expect(await filters("router", 2, APP)).toEqual(["requireUser"]);
+  });
+
+  it("a file that cannot be read may reach the router, wherever it is named", async () => {
+    const files: Files = { [ORDERS]: ordersFile(), [APP]: ["import { a } from './a';", "import router from './routes/orders';", "a(app);", "app.use(requireUser);", "app.use(router);"], "src/a.ts": ["import { b } from './b';", "export const a = b;"] };
+    const reader = (reason: string) => ({ peek: async (_repo: string, path: string) => (files[path] ? { ok: true, lines: files[path] } : { ok: false, reason: path === "src/b.ts" ? reason : "file_missing" }) }) as unknown as CodeReader;
+    const goal = { repoKey: "api", path: ORDERS, line: 3, router: "router" };
+    expect([...(await mountedFilters(reader("file_missing"), goal, APP, [4]))]).toEqual([[4, "requireUser"]]);
+    expect([...(await mountedFilters(reader("file_unreadable"), goal, APP, [4]))]).toEqual([]);
   });
 
   it("evidence in another repo, in a missing file, or for a start point that is no endpoint", async () => {
