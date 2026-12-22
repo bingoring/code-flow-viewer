@@ -13,8 +13,13 @@
   z-index: 2 !important;
 }
 
-.wire:is(.is-in, .is-out):not(.is-far) .wire-line {
-  stroke-width: 3;
+.wire:is(.is-in, .is-out) .wire-line {
+  stroke-width: 3.5;
+}
+
+/* What is farther away differs from the other lines by its width too, not by color alone. */
+.wire.is-far .wire-line {
+  stroke-width: 2.5;
 }
 
 .wire.is-in:not(.is-unsure) .wire-line { stroke: var(--fg); }

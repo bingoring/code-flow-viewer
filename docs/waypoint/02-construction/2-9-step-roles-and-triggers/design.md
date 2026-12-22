@@ -10,7 +10,7 @@
 |---|---|
 | [1a-lines-next.png](mockup/1a-lines-next.png) | 선 강조 안 A: 고른 단계에 바로 이어진 연결만 |
 | [1b-lines-whole.png](mockup/1b-lines-whole.png) | 선 강조 안 B: 앞뒤 전체 경로를 같은 굵기로 |
-| [1c-lines-both.png](mockup/1c-lines-both.png) | 선 강조 안 C(추천): 바로 이어진 연결은 굵게, 그 너머의 경로는 색만 |
+| [1c-lines-both.png](mockup/1c-lines-both.png) | 선 강조 안 C(추천): 바로 이어진 연결은 굵게(3.5px), 그 너머의 경로는 덜 굵게(2.5px) |
 | [2-lines-dark.png](mockup/2-lines-dark.png) | 안 C의 어두운 테마. 엔드포인트를 고르면 필터 묶음을 지나 다음 함수까지 이어진다 |
 | [3-lines-child-step.png](mockup/3-lines-child-step.png) | 묶음 안의 하위 단계를 고른 경우. 확인 안 된 연결은 점선과 「?」를 그대로 둔다 |
 | [4-why-without-line.png](mockup/4-why-without-line.png) | 연결의 줄이 이 파일에 없을 때 「왜 부르는지」는 「다음 단계」 목록에 적는다 |
@@ -32,6 +32,7 @@ node docs/waypoint/02-construction/2-9-step-roles-and-triggers/mockup/build.mjs 
 ## 2. 디자인 결정
 
 - **들어오는 연결은 글자색, 나가는 연결은 파란색이다.** 파란색은 코드에서 「다음 단계를 부르는 줄」에 이미 쓰는 색이라, 코드의 파란 줄과 흐름도의 파란 선이 같은 뜻이 된다.
+- **먼 경로는 색과 굵기로 구별한다.** 파란 선과 회색 선의 밝기 대비는 1.89(밝은 테마)와 1.76(어두운 테마)뿐이라 색만으로는 구별되지 않을 수 있다. 그래서 보통 선 1.75px, 먼 경로 2.5px, 바로 이어진 연결 3.5px로 나눈다.
 - **확인 안 된 연결은 강조해도 주황 점선이다.** 굵기만 달라진다. 강조 때문에 확인된 연결처럼 보이면 안 된다.
 - **강조한 선은 다른 선 위에, 카드와 「?」 아래에 그린다.** 같은 카드로 들어가는 선들은 꺾이는 자리를 함께 쓰므로(R147), 순서를 정하지 않으면 회색 선이 강조한 선을 가린다.
 - **트리거의 선은 아래 레인의 이름을 비켜 내려온다.** 지금의 자리(카드 왼쪽에서 36px)로 그으면 첫 레인 이름의 글자를 지나간다.
@@ -45,9 +46,9 @@ better-accessibility, better-layout, better-writing, better-typography, better-c
 |---|---|---|---|---|
 | HIGH | `mockup/polish.css` | 강조한 점선이 「?」 버튼 위를 지나가 글자를 가림 | 선들을 자기들끼리만 쌓이게 하고(`isolation: isolate`) 카드와 「?」 아래에 둠 | 누를 수 있는 표시가 가려짐(better-layout) |
 | HIGH | 트리거의 버튼 이름 | 「확인됨, 세션이 본 단계」로 읽힘 | 제품에서 「코드 밖, 확인할 수 없음」으로 읽히게 함(목업에는 남아 있음) | 화면과 다른 사실을 들려줌(better-accessibility) |
+| HIGH | 안 C의 먼 경로 | 보통 선과 굵기가 같고 색만 다름 | 2.5px로 굵게 함 | 뜻을 색만으로 전함(better-accessibility, WCAG 1.4.1) |
 | MEDIUM | 트리거의 선 | 레인 이름 글자를 가로지름 | 오른쪽으로 옮겨 비켜 내려옴 | 글자와 선이 겹침(better-layout) |
 | MEDIUM | 범례 | 「들어오는 길」 | 「들어오는 연결」 | 같은 범례의 「확인된 연결」과 용어를 맞춤(better-writing) |
-| LOW | 안 C의 먼 경로 | 색만 다름 | 그대로 둠 | 앞뒤는 화살표 방향과 카드에 닿는 자리로도 알 수 있다. 화면 낭독기는 패널의 「앞 단계」와 「다음 단계」로 바로 이어진 것을 읽는다 |
 
 **대비(레인 바탕 기준, 선은 3:1, 글은 4.5:1 이상이어야 함):**
 
@@ -57,6 +58,8 @@ better-accessibility, better-layout, better-writing, better-typography, better-c
 | 나가는 선 `--accent` | 6.58 | 7.45 |
 | 확인 안 된 선 `--unsure` | 4.98 | 8.41 |
 | 강조하지 않은 선 `--edge` | 3.48 | 4.23 |
+| 나가는 선과 강조하지 않은 선 사이(기준 없음, 굵기로도 구별) | 1.89 | 1.76 |
+| 들어오는 선과 강조하지 않은 선 사이(기준 없음, 굵기로도 구별) | 4.40 | 3.10 |
 | 파란 줄 위의 설명 글(`--muted`, `--accent-soft`) | 5.74 | 6.57 |
 
 **AI 티 점검:** 새 카드 묶음, 「A · B · C」 줄, 기본 색, 장식 아이콘이 없다. 트리거만 모양이 다른 것(알약)은 단계가 아니라는 뜻이 있어서다.
