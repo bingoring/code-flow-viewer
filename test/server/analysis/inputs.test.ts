@@ -126,13 +126,16 @@ describe("analysis inputs", () => {
       "never copy code or names from it",
       "Leave a field out when you have nothing to add",
       "in the language the user instructions use",
-      "날짜가 없으면 어제 것을 정산한다",
+      "이미 가져온 파일은 건너뛴다",
       "at most two lines of the node",
       "write its texts only the first time",
       "found nothing that calls, sends or schedules the entry step",
       "Without a hint leave trigger out",
+      "that it is public is no hint",
       "Never add a step or a link for a caller you did not find in code",
     ]) expect(p).toContain(part);
+    // Its examples are not about examples/shop: an analysis of that would only copy them.
+    for (const word of ["정산", "새벽", "settle", "night"]) expect(p).not.toContain(word);
     const batch = buildBatchPrompt("/run/x", 1, 1);
     for (const field of ["trigger", "why of a link", "role and notes"]) expect(batch).not.toContain(field);
   });

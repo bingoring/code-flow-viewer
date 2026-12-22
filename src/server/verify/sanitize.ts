@@ -29,6 +29,8 @@ export interface SanitizeResult {
   pathIssues: Set<string>;
   /** "flowIndex\0stepRef" of entries whose basisActivitySeq was removed (R109). */
   rejectedEntries: Set<string>;
+  /** How many lines of triggers were dropped (2-9 R274). The verifier drops more and warns about all of them at once. */
+  triggerLinesOut: number;
   warnings: string[];
 }
 
@@ -124,9 +126,9 @@ export async function sanitizeFlows(flows: Flows, activities: Activities, ctx: S
     entriesRemoved: 0,
     entriesAdded: 0,
     triggers: 0,
-    triggerLines: 0,
     unreached: 0,
   };
+  let triggerLinesOut = 0;
 
   const memo = new Map<string, Promise<boolean>>();
   /** Returns the path with "./" stripped; records an issue when it fails R108. */
@@ -276,7 +278,7 @@ export async function sanitizeFlows(flows: Flows, activities: Activities, ctx: S
       const { line, ...trigger } = e.trigger;
       if (line === undefined) continue;
       const checked = await checkPath(line.repo, line.path, false);
-      if (!checked.ok) counts.triggerLines++;
+      if (!checked.ok) triggerLinesOut++;
       e.trigger = checked.ok ? { ...trigger, line: { ...line, path: checked.path } } : trigger;
     }
     if (entries.length === 0) {
@@ -325,8 +327,7 @@ export async function sanitizeFlows(flows: Flows, activities: Activities, ctx: S
   add(counts.entriesRemoved, "진입 경로 #개를 지웠습니다.");
   add(counts.entriesAdded, "진입 경로 #개를 만들었습니다.");
   add(counts.triggers, "외부 트리거 #개를 뺐습니다.");
-  add(counts.triggerLines, "외부 트리거의 코드 줄 #개를 뺐습니다.");
   add(counts.unreached, "어느 진입 경로에서도 도달하지 않는 단계가 #개 있습니다.");
 
-  return { flows: outFlows, activities: outActivities, pathIssues, rejectedEntries, warnings };
+  return { flows: outFlows, activities: outActivities, pathIssues, rejectedEntries, triggerLinesOut, warnings };
 }

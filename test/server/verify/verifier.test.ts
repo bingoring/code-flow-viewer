@@ -566,12 +566,13 @@ describe("the analyzer's own words (2-9)", () => {
   it("R274, R275: the line of a trigger is kept when the file has it, and its file gets a state; otherwise the trigger stays alone", async () => {
     const { repos } = copy();
     const at = (path: string, line: number) => ({ kind: "schedule" as const, name: "nightly", line: { repo: "app", path, line } });
-    const triggers = [at("src/b.ts", 1), at("src/b.ts", 2), at("src/none.ts", 1), { kind: "event" as const, name: "webhook" }, undefined];
-    const steps = triggers.map((_, i) => step(`s${i}`, ["alpha", "beta", "gamma", "x", "y"][i]!, 1));
+    const triggers = [at("src/b.ts", 1), at("src/b.ts", 2), at("src/none.ts", 1), { kind: "event" as const, name: "webhook" }, undefined, at("../x.ts", 1)];
+    const steps = triggers.map((_, i) => step(`s${i}`, ["alpha", "beta", "gamma", "x", "y", "z"][i]!, 1));
     const out = await run([flow({ steps, entries: triggers.map((trigger, i) => ({ step: `s${i}`, basis: "none", ...(trigger ? { trigger } : {}) })) })], repos);
     const bare = { kind: "schedule", name: "nightly", line: null };
-    expect(out.flows[0]!.entries.map((e) => e.trigger)).toEqual([{ ...bare, line: { repoKey: "app", path: "src/b.ts", line: 1 } }, bare, bare, { kind: "event", name: "webhook", line: null }, null]);
-    expect(out.warnings).toContain("외부 트리거의 코드 줄 2개를 뺐습니다.");
+    expect(out.flows[0]!.entries.map((e) => e.trigger)).toEqual([{ ...bare, line: { repoKey: "app", path: "src/b.ts", line: 1 } }, bare, bare, { kind: "event", name: "webhook", line: null }, null, bare]);
+    // One warning for all of them: past the end, no such file, outside the copy.
+    expect(out.warnings.filter((w) => w.includes("외부 트리거"))).toEqual(["외부 트리거의 코드 줄 3개를 뺐습니다."]);
     expect(out.fileStates.find((f) => f.path === "src/b.ts")).toMatchObject({ state: "ok" });
   });
 });

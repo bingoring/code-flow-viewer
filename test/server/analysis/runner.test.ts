@@ -501,6 +501,18 @@ describe("AnalysisRunner verifying stage", () => {
     return writeSession(x, 2, { branch: "feature", write: text });
   }
 
+  it("2-9 R267: texts of the analyzer with a wrong shape do not fail the run; a warning counts them", async () => {
+    const x = await setup({ name: "analyzer" });
+    const sessionId = writeSession(x, 1);
+    const step = { ref: "s1", node: { ...node(x.shop.api, "onFeature"), role: 3, notes: null } };
+    resetFake(x, { name: "analyzer", flows: [{ title: "기능", sessionTaskIndex: 1, steps: [step], links: [], entries: [{ step: "s1", basis: "none", trigger: { kind: "cron" } }] }] });
+    const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!r.ok) throw new Error(r.error);
+    await settle(x.runner);
+    const row = x.runner.get(r.run.id)!;
+    expect([row.status, row.warnings.filter((w) => w.includes("분석기의 글"))]).toEqual(["completed", ["모양이 맞지 않는 분석기의 글 2개를 뺐습니다."]]);
+  });
+
   it("R124: goes analyzing -> verifying -> completed, judges the temp worktree code before it is removed, fills the map and sets verified", async () => {
     const seen: { status: string; worktrees: string[] }[] = [];
     const saveSpy = vi.fn(saveVerifiedRun);

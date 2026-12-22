@@ -443,6 +443,19 @@ describe("code snippet route", () => {
     expect(x.routeLogs).toEqual([]);
   });
 
+  it("2-9 R275: a file that only the line of a trigger names is one of the flow's files, for its code and for its state", async () => {
+    const x = setup();
+    const files = { "src/a.ts": "one\n", "src/jobs.ts": "// at night\n" };
+    for (const [path, text] of Object.entries(files)) put(x.own, path, text);
+    const run = runOf([node("src/a.ts")], { fileStates: Object.entries(files).map(([path, text]) => ({ repoKey: "shop", path, state: "ok", blobSha1: blob(text) })) });
+    run.flows[0]!.entries = [{ stepRef: "s0", role: "main", basis: "none", basisActivitySeq: null, basisVerdict: null, trigger: { kind: "schedule", name: "t", line: { repoKey: "shop", path: "src/jobs.ts", line: 1 } } }];
+    x.addRun("r1", { verifiedRun: run });
+    const r = await x.code("r1", "repo=shop&path=src/jobs.ts&from=1&to=1");
+    expect([r.statusCode, r.json().lines]).toEqual([200, ["// at night"]]);
+    writeFileSync(join(x.own, "src/jobs.ts"), "// at noon\n");
+    expect((await x.status("r1")).files.map((f) => [f.path, f.state])).toEqual([["src/a.ts", "same"], ["src/jobs.ts", "changed"]]);
+  });
+
   it("R136: a pair that is not exactly one of the flow's files is 404 file_not_in_flow, even when the copy has the file", async () => {
     const x = setup();
     x.withFiles("r1", { "src/a.ts": "one\n" });

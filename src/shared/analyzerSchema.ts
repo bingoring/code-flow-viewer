@@ -47,6 +47,8 @@ export const NOTES_MAX = 2;
 const posInt = z.number().int().min(1);
 const nonNegInt = z.number().int().min(0);
 
+const NoteSchema = z.object({ line: posInt, text: z.string().describe("At most 40 characters.") });
+
 const NodeSchema = z
   .object({
     repo: z.string(),
@@ -60,7 +62,7 @@ const NodeSchema = z
     outputs: z.array(z.string().describe("At most 40 characters.")),
     role: z.string().describe("What the step does for the flow. At most 40 characters.").optional(),
     notes: z
-      .array(z.object({ line: posInt, text: z.string().describe("At most 40 characters.") }))
+      .array(NoteSchema)
       .describe("At most 2 lines of the node that need an explanation.")
       .optional(),
   })
@@ -210,14 +212,18 @@ function cutString(value: string, max: number, path: string, out: TruncatedField
   return cps.slice(0, max).join("");
 }
 
+/** Nothing to see: whitespace, and marks such as a zero width space. */
+const isBlank = (text: string): boolean => text.replace(/\p{Cf}/gu, "").trim() === "";
+
 /**
  * R268: a text in the analyzer's own words, on one line. A blank one is no text. One that is too long ends in "…", because
  * a sentence that stops anywhere would read as if it were whole; a name (cutString) does not.
  */
 function cutText(value: string | undefined, path: string, out: TruncatedField[]): string | undefined {
-  const text = (value ?? "").replace(/\s+/g, " ").trim();
+  if (value === undefined || isBlank(value)) return undefined;
+  const text = value.replace(/\s+/g, " ").trim();
   const cps = Array.from(text);
-  if (cps.length <= NAME_MAX) return text || undefined;
+  if (cps.length <= NAME_MAX) return text;
   out.push({ path, originalLength: cps.length });
   return `${cps.slice(0, NAME_MAX - 1).join("").trimEnd()}…`;
 }
@@ -225,7 +231,7 @@ function cutText(value: string | undefined, path: string, out: TruncatedField[])
 type ParsedNode = z.infer<typeof NodeSchema>;
 
 function cutNotes(notes: ParsedNode["notes"], path: string, out: TruncatedField[]): ParsedNode["notes"] {
-  const written = (notes ?? []).map((n, i) => ({ ...n, path: `${path}[${i}].text` })).filter((n) => n.text.trim() !== "");
+  const written = (notes ?? []).map((n, i) => ({ ...n, path: `${path}[${i}].text` })).filter((n) => !isBlank(n.text));
   if (written.length === 0) return undefined;
   if (written.length > NOTES_MAX) out.push({ path, originalLength: written.length });
   return written.slice(0, NOTES_MAX).map(({ line, text, path: at }) => ({ line, text: cutText(text, at, out)! }));
@@ -286,8 +292,8 @@ function truncateFlows(flows: FlowCallOutput["flows"], out: TruncatedField[]): F
   });
 }
 
-export type ParseResult<T> =
-  | { ok: true; data: T; truncatedFields: TruncatedField[] }
+export type ParseResult<T, More = unknown> =
+  | ({ ok: true; data: T; truncatedFields: TruncatedField[] } & More)
   | { ok: false; error: string };
 
 function describeIssues(error: z.ZodError): string {
@@ -297,11 +303,51 @@ function describeIssues(error: z.ZodError): string {
     .join("; ");
 }
 
-export function parseFlowCallOutput(raw: unknown): ParseResult<FlowCallOutput> {
-  const parsed = FlowCallOutputSchema.safeParse(raw);
+/** The part of an issue's path that ends at a field in the analyzer's own words, or at the line of a trigger. */
+function ownWordsAt(path: readonly PropertyKey[]): PropertyKey[] | null {
+  const [, , list, , field, inner] = path;
+  if (list === "steps" && field === "node" && (inner === "role" || inner === "notes")) return path.slice(0, 6);
+  if (list === "links" && field === "why") return path.slice(0, 5);
+  if (list === "entries" && field === "trigger") return path.slice(0, inner === "line" ? 6 : 5);
+  return null;
+}
+
+/**
+ * R267: the answer without the fields in the analyzer's own words that have a wrong shape, and how many those were. No
+ * verdict rests on them, so they must not cost the whole analysis. null says that there is no text, so it does not count.
+ */
+function leaveOutBadWords(raw: unknown, error: z.ZodError): { rest: unknown; leftOut: number } {
+  const rest = structuredClone(raw);
+  const places = new Map(error.issues.flatMap(({ path }) => {
+    const at = ownWordsAt(path);
+    return at ? [[at.join("."), at] as const] : [];
+  }));
+  let leftOut = 0;
+  // A trigger comes before its line, which is gone with it.
+  for (const at of [...places.values()].sort((a, b) => a.length - b.length)) {
+    const field = at.at(-1)!;
+    const owner = at.slice(0, -1).reduce<unknown>((value, key) => (value as Record<PropertyKey, unknown> | undefined)?.[key], rest) as Record<PropertyKey, unknown> | undefined;
+    if (owner === undefined) continue;
+    const value = owner[field];
+    const notes = field === "notes" && Array.isArray(value) ? value.filter((n) => NoteSchema.safeParse(n).success) : undefined;
+    if (value !== null) leftOut += notes ? (value as unknown[]).length - notes.length : 1;
+    owner[field] = notes;
+  }
+  return { rest, leftOut };
+}
+
+/** `leftOut`: how many texts had a wrong shape (R267). */
+export function parseFlowCallOutput(raw: unknown): ParseResult<FlowCallOutput, { leftOut: number }> {
+  let parsed = FlowCallOutputSchema.safeParse(raw);
+  let leftOut = 0;
+  if (!parsed.success) {
+    const without = leaveOutBadWords(raw, parsed.error);
+    leftOut = without.leftOut;
+    parsed = FlowCallOutputSchema.safeParse(without.rest);
+  }
   if (!parsed.success) return { ok: false, error: describeIssues(parsed.error) };
   const truncatedFields: TruncatedField[] = [];
-  return { ok: true, data: { flows: truncateFlows(parsed.data.flows, truncatedFields) }, truncatedFields };
+  return { ok: true, data: { flows: truncateFlows(parsed.data.flows, truncatedFields) }, truncatedFields, leftOut };
 }
 
 export function parseActivityBatchOutput(raw: unknown): ParseResult<ActivityBatchOutput> {

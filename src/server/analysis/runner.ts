@@ -688,6 +688,7 @@ export class AnalysisRunner {
       throw e;
     }
     if (signal.aborted) return CANCELLED;
+    if (flowParsed.leftOut > 0) verified.warnings.push(`모양이 맞지 않는 분석기의 글 ${flowParsed.leftOut}개를 뺐습니다.`); // R267
     return { kind: "completed", sessionSnapshot, output, verified };
   }
 }

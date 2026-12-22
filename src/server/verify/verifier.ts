@@ -155,7 +155,7 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
   });
 
   /** R274, R275: reading the file of its line also stores the state of that file. */
-  let triggerLinesOut = 0;
+  let { triggerLinesOut } = sanitized;
   const triggerOf = async (claimed: ClaimedTrigger): Promise<Trigger | null> => {
     if (claimed === undefined) return null;
     const { kind, name, line } = claimed;

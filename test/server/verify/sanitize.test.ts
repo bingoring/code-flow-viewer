@@ -560,7 +560,7 @@ describe("sanitizeFlows, the analyzer's own words (2-9)", () => {
     const entries = steps.map((st, i) => entryOf(st.ref, { trigger: trigger({ line: lines[i] }) }));
     const r = await sanitizeFlows([flow({ steps, entries })], [], ctxOf(root));
     expect(r.flows[0]!.entries.map((e) => e.trigger)).toEqual([trigger({ line: line("src/a.ts") }), trigger(), trigger(), trigger()]);
-    expect(r.warnings).toContain("외부 트리거의 코드 줄 3개를 뺐습니다.");
+    expect(r.triggerLinesOut).toBe(3); // the verifier warns, with the ones it drops itself
     expect([...r.pathIssues]).toEqual([]);
   });
 });

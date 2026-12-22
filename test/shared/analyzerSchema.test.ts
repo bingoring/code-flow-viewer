@@ -169,9 +169,49 @@ describe("the analyzer's own words (2-9)", () => {
     }
   });
 
+  it("R267: a field of theirs with a wrong shape is left out alone and counted; null is no text and does not count", () => {
+    const left = (over: Record<string, unknown>) => {
+      const r = parseFlowCallOutput({ flows: [flow(over)] });
+      if (!r.ok) throw new Error(r.error);
+      const f = r.data.flows[0]!;
+      return [f.steps[0]!.node!.role, f.steps[0]!.node!.notes, f.links[0]?.why, f.entries[0]!.trigger, r.leftOut];
+    };
+    const steps = (over: Record<string, unknown>) => ({ steps: [{ ref: "s1", node: node({ role: "kept", ...over }) }] });
+    const good = { line: 1, text: "good" };
+    expect(left(steps({ role: 3 }))).toEqual([undefined, undefined, undefined, undefined, 1]);
+    expect(left(steps({ role: null, notes: null }))).toEqual([undefined, undefined, undefined, undefined, 0]);
+    expect(left(steps({ notes: "text" }))).toEqual(["kept", undefined, undefined, undefined, 1]);
+    // Of the notes, only the wrong ones go.
+    expect(left(steps({ notes: [{ line: 0, text: "a" }, good, { line: 1 }, null] }))).toEqual(["kept", [good], undefined, undefined, 3]);
+
+    const two = [{ ref: "s1", node: node() }, { ref: "s2", node: node() }];
+    expect(left({ steps: two, links: [{ from: "s1", to: "s2", kind: "call", evidence: [], why: ["x"] }] })).toEqual([undefined, undefined, undefined, undefined, 1]);
+
+    const entry = (trigger: unknown) => ({ entries: [{ step: "s1", basis: "none", trigger }] });
+    const line = { repo: "shop", path: "a.ts", line: 1 };
+    const bare = { kind: "schedule", name: "t" };
+    for (const trigger of [{ kind: "cron", name: "t", line }, { kind: "schedule", line }, { kind: "cron", line: 3 }, "t"]) expect([trigger, ...left(entry(trigger))]).toEqual([trigger, undefined, undefined, undefined, undefined, 1]);
+    expect(left(entry(null))).toEqual([undefined, undefined, undefined, undefined, 0]);
+    // A wrong line leaves the trigger.
+    for (const bad of [{ ...line, line: 0 }, "a.ts:1"]) expect(left(entry({ ...bare, line: bad }))).toEqual([undefined, undefined, undefined, bare, 1]);
+    expect(left(entry({ ...bare, line: null }))).toEqual([undefined, undefined, undefined, bare, 0]);
+  });
+
+  it("R267: any other wrong field still fails the answer, also next to a wrong one of theirs, and the given answer stays as it is", () => {
+    const raw = { flows: [flow({ steps: [{ ref: "s1", node: node({ role: 3, lineStart: 0 }) }] })] };
+    const before = structuredClone(raw);
+    const r = parseFlowCallOutput(raw);
+    expect(r).toMatchObject({ ok: false, error: expect.stringContaining("lineStart") });
+    expect(r).not.toMatchObject({ error: expect.stringContaining("role") });
+    expect(raw).toEqual(before);
+  });
+
   it("R268: a text is one line, and a blank one is none", () => {
     expect(withNode({ role: "  settles\n  the day\t" }).node.role).toBe("settles the day");
-    expect(withNode({ role: " \n " }).node.role).toBeUndefined();
+    // Characters that nobody sees are blank too, but inside a text they stay: an emoji can be made with them.
+    for (const blank of [" \n ", "\u200b", " \ufeff\u200d "]) expect(withNode({ role: blank, notes: [{ line: 1, text: blank }] }).node).not.toMatchObject({ role: expect.anything() });
+    expect(withNode({ notes: [{ line: 1, text: "\u200b" }] }).node.notes).toBeUndefined();
+    expect(withNode({ role: "👩\u200d💻" }).node.role).toBe("👩\u200d💻");
     expect(withNode({ notes: [{ line: 1, text: " " }] }).node.notes).toBeUndefined();
   });
 
