@@ -240,13 +240,14 @@ describe("R258: a whole file", () => {
     expect(lost).not.toContain("<button");
   });
 
-  it("R260: a whole file marks the numbers of the step's lines too, by its class", () => {
-    expect(whole({ status: "read", side: "after", parts })).toContain('<figure class="code is-whole"');
-    expect(block({ read: { status: "read", side: "after", parts: [snippet()] } })).toContain('<figure class="code"');
+  it("R260: the lines around the step are muted, and those of the step stand out by their numbers", () => {
+    const classes = codeLines(whole({ status: "read", side: "after", parts })).map(([c]) => c);
+    expect(classes.flatMap((c, i) => (c === "is-context" ? [] : [980 + i]))).toEqual([1000, 1001, 1002, 1003]);
+    expect(classes.slice(20, 24)).toEqual(["is-own", "is-own", "is-own", "is-own"]);
   });
 
-  it("R260: the lines around the step are muted", () => {
-    const own = codeLines(whole({ status: "read", side: "after", parts })).flatMap(([classes], i) => (classes === "is-context" ? [] : [980 + i]));
-    expect(own).toEqual([1000, 1001, 1002, 1003]);
+  it("R260: in the file as it is now no line is told apart, whose numbers may be those of others", () => {
+    const now = parts.map((p) => ({ ...p, content: "current" as const }));
+    expect(new Set(codeLines(whole({ status: "read", side: "after", parts: now })).map(([c]) => c))).toEqual(new Set([""]));
   });
 });

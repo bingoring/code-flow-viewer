@@ -1431,7 +1431,7 @@ button.panel-row > :is(.panel-name, .link-name) {
 }
 
 /* In a whole file these are the lines of the step; the color of the others alone would tell it too faintly (R260). */
-.is-whole .code-line:not(.is-context) > .line-number {
+.code-line.is-own > .line-number {
   color: var(--fg);
   font-weight: 600;
 }

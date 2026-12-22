@@ -9,13 +9,22 @@ interface Press {
   currentTarget: Pick<Element, "isConnected">;
 }
 
+/** What the user does next, wherever it is, takes the place of a press that still waits. */
+const NEXT = ["pointerdown", "keydown"] as const;
 let waiting: ReturnType<typeof setTimeout> | undefined;
 
-/** Goes on when no second press comes, no text is selected and the line is still there. */
-export function pressLine({ detail, currentTarget: line }: Press, go: () => void): void {
+function forget(): void {
   clearTimeout(waiting);
+  for (const type of NEXT) document.removeEventListener(type, forget, true);
+}
+
+/** Goes on when nothing else is pressed meanwhile, no text is selected and the line is still there. */
+export function pressLine({ detail, currentTarget: line }: Press, go: () => void): void {
+  forget();
   if (detail > 1) return;
   waiting = setTimeout(() => {
+    forget();
     if (line.isConnected && getSelection()?.isCollapsed !== false) go();
   }, SECOND_PRESS);
+  for (const type of NEXT) document.addEventListener(type, forget, true);
 }

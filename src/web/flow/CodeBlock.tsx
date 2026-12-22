@@ -38,6 +38,8 @@ export interface CodeViewProps {
   onNext?: OnNext;
   /** The lines the block is about. Those around them are muted. */
   range: Range;
+  /** The whole file is shown, not only what the block is about. */
+  whole?: boolean;
   /** The last line of the block, also when it comes with a later answer: all numbers are as wide as this one. */
   last: number;
   /** What happened to the file since the analysis; null while that is not known. */
@@ -45,7 +47,7 @@ export interface CodeViewProps {
 }
 
 /** Lines that were read, or why there are none. */
-export function CodeView({ snippet, before, marks, onNext, range, last, fileState }: CodeViewProps) {
+export function CodeView({ snippet, before, marks, onNext, range, whole, last, fileState }: CodeViewProps) {
   if (snippet.content === "unavailable") return <p className="code-note">{UNAVAILABLE_LABELS[snippet.reason]}</p>;
   const { path, content, from, totalLines, lines } = snippet;
   const warning = warningOf(snippet, fileState);
@@ -53,7 +55,11 @@ export function CodeView({ snippet, before, marks, onNext, range, last, fileStat
   // In the file as it is now the numbers of the analysis may be those of other lines.
   const isAnalyzed = content === "analyzed";
   const said = isAnalyzed ? marks : [];
-  const classOf = (line: number): string | undefined => (isAnalyzed && (line < range.from || line > range.to) ? "is-context" : undefined);
+  const classOf = (line: number): string | undefined => {
+    if (!isAnalyzed) return undefined;
+    if (line < range.from || line > range.to) return "is-context";
+    return whole ? "is-own" : undefined;
+  };
   return (
     <>
       {warning && !(before && warningOf(before, fileState) === warning) && <p className="code-warning">{warning}</p>}
@@ -83,8 +89,6 @@ const MORE_LABELS: Record<Side, string> = { before: "앞 줄 더 보기", after:
 export interface CodeBlockViewProps extends Omit<CodeViewProps, "snippet" | "before" | "last"> {
   /** Where the code is: the path, with the repo in front where it needs one. */
   place: string;
-  /** The whole file is shown, not only what the block is about. */
-  whole?: boolean;
   /** The lines that are shown in all. */
   span: Range;
   read: SnippetRead;
@@ -144,7 +148,7 @@ export function CodeBlockView({ place, whole, span, read, onRead, blockRef, ...v
     );
   };
   return (
-    <figure className={whole ? "code is-whole" : "code"} ref={block} tabIndex={-1}>
+    <figure className="code" ref={block} tabIndex={-1}>
       <figcaption>
         {whole ? <><span className="code-name">{place}</span><HiddenComma /> <span>이 단계는 {lines}번 줄</span></> : <span className="code-name">{place}:{lines}</span>}
       </figcaption>
@@ -152,7 +156,7 @@ export function CodeBlockView({ place, whole, span, read, onRead, blockRef, ...v
       {stateOf("before")}
       {parts.map((snippet, i) => (
         // By its first line: a part that comes in front must not take the place of the one that was there.
-        <CodeView key={snippet.content === "unavailable" ? `none ${i > 0}` : snippet.from} snippet={snippet} before={parts[i - 1]} last={lastLine(span, parts)} {...view} />
+        <CodeView key={snippet.content === "unavailable" ? `none ${i > 0}` : snippet.from} snippet={snippet} before={parts[i - 1]} whole={whole} last={lastLine(span, parts)} {...view} />
       ))}
       {stateOf("after")}
       {moreOf("after")}

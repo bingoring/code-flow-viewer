@@ -78,7 +78,10 @@ describe("R250: how a line that leads on looks", () => {
 });
 
 describe("R251: a press on a line that leads on", () => {
-  beforeEach(() => vi.useFakeTimers());
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal("document", new EventTarget());
+  });
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
@@ -123,6 +126,25 @@ describe("R251: a press on a line that leads on", () => {
     }
     vi.runAllTimers();
     expect(pressed).toEqual([]);
+  });
+
+  it("R251: whatever is pressed next takes its place: a key, another place, the next line", () => {
+    selected(true);
+    for (const type of ["keydown", "pointerdown"]) {
+      const { pressed, press } = pressable();
+      press();
+      document.dispatchEvent(new Event(type));
+      vi.runAllTimers();
+      expect(pressed).toEqual([]);
+      press(); // only the one that waited is forgotten
+      vi.runAllTimers();
+      expect(pressed).toEqual([8]);
+    }
+    const [first, second] = [pressable(), pressable()];
+    first.press();
+    second.press();
+    vi.runAllTimers();
+    expect([first.pressed, second.pressed]).toEqual([[], [8]]);
   });
 
   it("R251: not while text is selected, which a drag over the line does", () => {

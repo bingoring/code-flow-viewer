@@ -195,6 +195,10 @@ describe("R255: before and after side by side", () => {
 });
 
 describe("R246: leaveLines and leaveHunk", () => {
+  it("R246: the block of a diff can take the focus, in both shapes", () => {
+    for (const wide of [false, true]) expect(draw([hunk(1, " a")], { wide })).toMatch(/^<figure class="code" tabindex="-1">/i);
+  });
+
   afterEach(() => vi.unstubAllGlobals());
   /** A block of code; `inside` is what it holds of a page whose focus is on `focused`. */
   function page(focused: object, inside: object[]) {
