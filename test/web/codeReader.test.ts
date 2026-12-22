@@ -28,6 +28,12 @@ describe("R161: reading in parts", () => {
     expect(withAnswer([], { kind: "not_found" }, side)).toEqual({ status: "not_in_flow", side, parts: [] });
   });
 
+  it("R258: lines in front that cannot be read any more have failed: they can be asked for again, and the others stay", () => {
+    const parts = [part(401, 400)];
+    expect(withAnswer(parts, { kind: "ok", value: gone }, "before")).toEqual({ status: "failed", side: "before", parts });
+    expect(withAnswer(parts, { kind: "ok", value: gone }, "after")).toEqual({ status: "read", side: "after", parts: [...parts, gone] });
+  });
+
   it("R258: an answer goes to its side of what is there, and says which side it was about", () => {
     const parts = [part(401, 400)];
     expect(withAnswer(parts, { kind: "ok", value: part(1, 400) }, "before")).toEqual({ status: "read", side: "before", parts: [part(1, 400), part(401, 400)] });

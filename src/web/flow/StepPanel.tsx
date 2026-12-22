@@ -3,6 +3,7 @@ import { useState, type ReactNode } from "react";
 import type { FlowGraph, FlowGraphNode, FlowGraphStep } from "../../shared/api";
 import { STALE_LABELS } from "../../shared/labels";
 import { REASON_LABELS, type ReasonCode } from "../../shared/verdicts";
+import { MetaRow } from "../MetaRow";
 import { CodeBlock, type CodeSource } from "./CodeBlock";
 import { editsForStep, type FlowCause } from "./edits";
 import { Icon } from "./icons";
@@ -131,11 +132,7 @@ function ErrorBox({ debug, model, onSelect }: { debug: NonNullable<FlowGraph["de
     <section className="error-box">
       <h3>에러</h3>
       <p><strong>{symptom.errorType}</strong> {symptom.message}</p>
-      <p className="error-facts">
-        {symptom.count !== undefined && <span>{symptom.count}회</span>}
-        <span>{symptom.source}</span>
-        {symptom.requestPath !== undefined && <span>{symptom.requestPath}</span>}
-      </p>
+      <MetaRow className="error-facts" items={[symptom.count !== undefined && `${symptom.count}회`, symptom.source, symptom.requestPath]} />
       {causesElsewhere(debug, model).map(({ cause, card, target }, i) => (
         <button key={i} type="button" className="panel-row" onClick={() => onSelect(target)}>
           <span>원인: {cause.name} → <CardName card={card} /></span>

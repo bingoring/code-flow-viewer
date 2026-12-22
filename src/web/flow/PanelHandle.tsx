@@ -55,7 +55,8 @@ export function PanelHandle({ onHold }: { onHold: (held: boolean) => void }) {
   };
   const onPointerMove = (e: PointerEvent): void => {
     const now = drag.current;
-    if (now && now.move(e.clientX) !== shown) set(now.width);
+    const was = now?.width;
+    if (now && now.move(e.clientX) !== was) set(now.width);
   };
   const onPointerUp = (): void => {
     if (drag.current) set(drag.current.release());

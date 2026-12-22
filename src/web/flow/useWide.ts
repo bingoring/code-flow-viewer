@@ -1,5 +1,6 @@
-// Whether an element is wide enough for a shape that needs more room (2-8 R255).
+// Whether the code column is wide enough for before and after side by side (2-8 R255).
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { leaveHunk } from "./keepPlace";
 
 /** False until the element was measured, which is before it is seen. */
 export function useWide(from: number): [ref: RefObject<HTMLDivElement | null>, wide: boolean] {
@@ -7,7 +8,12 @@ export function useWide(from: number): [ref: RefObject<HTMLDivElement | null>, w
   const [wide, setWide] = useState(false);
   useLayoutEffect(() => {
     const element = ref.current!;
-    const measure = (): void => setWide(element.clientWidth >= from);
+    let was = false;
+    const measure = (): void => {
+      const now = element.clientWidth >= from;
+      if (now !== was) leaveHunk();
+      setWide((was = now));
+    };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);

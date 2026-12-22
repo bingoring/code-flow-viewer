@@ -86,6 +86,16 @@ describe("R153: toggles", () => {
   });
 });
 
+describe("R244: the header above a panel seen large", () => {
+  it("R244: what acts on the covered diagram is not there: the numbers are text, and there is no legend", () => {
+    const html = draw(shopGraph(), { covered: true });
+    expect(textOf(html)).toContain("다른 진입 경로 1개");
+    expect(toggles(html)).toEqual([]);
+    expect(html).not.toContain("표시 설명");
+    expect(draw(shopGraph())).toContain("표시 설명");
+  });
+});
+
 describe("R153: warnings and the band", () => {
   const WARNINGS = ["시작점에서 이어지지 않는 단계가 1개 있습니다.", "<b>a.ts</b>"];
   const BAND = "세션의 수정이 이 코드에 없습니다. 지금 코드로 분석했습니다.";

@@ -118,6 +118,9 @@ function useSelect(dispatch: (action: ScreenAction) => void, state: ScreenState,
       if (before.full !== state.full && !panelTitle.current?.closest(".panel")!.contains(document.activeElement)) panelTitle.current?.focus();
       return;
     }
+    // R245: below the diagram it is the box of the panel that scrolls, and it stays (R247).
+    const box = panelTitle.current?.closest(".panel");
+    if (box) box.scrollTop = 0;
     const hidden = hidesSelected(before, state);
     const move = focusMove({ before: before.selection, now: state.selection, opener: opener.current, focused: document.activeElement, hidden }, flow, model);
     if (move?.to === "panelTitle") panelTitle.current?.focus();
@@ -151,9 +154,12 @@ function LoadedFlow({ load: { graph: { flow } }, extras, onRetryPart, headingRef
   const { select, close, panelTitle } = useSelect(dispatch, state, flow, model, headingRef);
   const toggleGroup = useCallback((groupId: number) => dispatch({ kind: "toggleGroup", groupId }), []);
   const showScope = useCallback((scope: ToggledScope, show: boolean) => dispatch({ kind: "showScope", scope, show }), []);
-  const setFull = useCallback((on: boolean) => dispatch({ kind: "full", full: on }), []);
   const [dragged, setDragged] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
+  const setFull = useCallback((on: boolean) => {
+    dispatch({ kind: "full", full: on });
+    setLegendOpen(false);
+  }, []);
 
   // R164: the one place that listens for Esc.
   useEffect(() => {
@@ -191,6 +197,7 @@ function LoadedFlow({ load: { graph: { flow } }, extras, onRetryPart, headingRef
         onRetry={onRetryPart}
         legendOpen={legendOpen}
         onLegendOpen={setLegendOpen}
+        covered={full}
         headingRef={headingRef}
       />
       {flow.steps.length === 0 ? (

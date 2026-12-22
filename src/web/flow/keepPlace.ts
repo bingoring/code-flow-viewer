@@ -25,6 +25,18 @@ export function openLines(block: HTMLElement, open: () => void): void {
   keepPlace(block, open);
 }
 
+/** R246: the lines of a block are about to be drawn anew. The focus goes from them to the block, which stays. */
+export function leaveLines(block: HTMLElement): void {
+  const focused = document.activeElement;
+  if (focused !== block && block.contains(focused)) block.focus({ preventScroll: true });
+}
+
+/** The same for the diff that has the focus: its lines get another shape (R255). */
+export function leaveHunk(): void {
+  const block = document.activeElement?.closest(".hunk")?.closest<HTMLElement>(".code");
+  if (block) leaveLines(block);
+}
+
 /** How many lines stand above one that was scrolled to. */
 const LINES_ABOVE = 3;
 

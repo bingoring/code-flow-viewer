@@ -50,25 +50,28 @@ export function StepsAfter({ steps, lane, repoName, onSelect }: Pick<PanelProps,
   );
 }
 
-/** R157: the links into the step, each with a way to its panel. One without a line has no panel, so its reason stands here. */
+/** R157, R253: the steps in front, each with a way there and one to the panel of the link. A link without a line has no panel, so its reason stands here. */
 export function StepsBefore({ flow, model, onSelect, stepId }: Pick<PanelProps, "flow" | "model" | "onSelect"> & { stepId: number }) {
   const rows = stepsBefore(flow, model, stepId);
   if (rows.length === 0) return null;
   return (
     <Section title="앞 단계">
       <ul className="panel-list">
-        {rows.map(({ card: { name }, kind, verdict: v, target }, i) => {
+        {rows.map(({ card: { id, name }, kind, verdict: v, target }, i) => {
           const verdict = verdictOf(v);
-          const what = <><span className="panel-name">{name}</span><span className="panel-note">{kind}</span></>;
+          if (target === null) {
+            return (
+              <li key={i}>
+                <div className="panel-row is-text"><span className="panel-name">{name}</span><span className="panel-note">{kind}</span><VerdictLine {...verdict} /></div>
+              </li>
+            );
+          }
           return (
-            <li key={i}>
-              {target === null ? (
-                <div className="panel-row is-text">{what}<VerdictLine {...verdict} /></div>
-              ) : (
-                <button type="button" className="panel-row" aria-label={`${name}, ${kind}, ${MARK_LABELS[verdict.mark]}`} onClick={() => onSelect(target)}>
-                  {what}<Mark mark={verdict.mark} />
-                </button>
-              )}
+            <li key={i} className="panel-pair">
+              <button type="button" className="panel-row" onClick={() => onSelect({ kind: "step", stepId: id })}><span className="panel-name">{name}</span></button>
+              <button type="button" className="panel-row" aria-label={`${kind} 연결, ${MARK_LABELS[verdict.mark]}, ${name}에서`} onClick={() => onSelect(target)}>
+                <span className="link-name">{kind} 연결</span><Mark mark={verdict.mark} />
+              </button>
             </li>
           );
         })}

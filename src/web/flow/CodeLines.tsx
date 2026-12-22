@@ -1,7 +1,8 @@
 // The lines of a code block and of a diff (2-5 R160, R161; 2-8 R249~R251). Code comes from repos and sessions: it is only ever text.
-import type { CSSProperties, ReactNode, Ref } from "react";
+import type { CSSProperties, MouseEvent, ReactNode, Ref } from "react";
 import { indentOf, pressLeadsTo, toneOf, type CodeMark } from "./lineMarks";
 import { LineNotes, type OnNext } from "./LineNotes";
+import { pressLine } from "./linePress";
 
 /** One block of lines. `last` is the highest number in it or in what belongs to it. It scrolls sideways inside, also by keyboard (R164). */
 export function CodeLines({ name, last, linesRef, children }: { name: string; last: number; linesRef?: Ref<HTMLPreElement>; children: ReactNode }) {
@@ -44,7 +45,7 @@ export function CodeLine({ className, numbers, sign, signWord, text, marks = [],
   const tone = toneOf(marks);
   // R251: for the pointer alone. The button below the line is the way for the keyboard and for a screen reader.
   const target = pressLeadsTo(marks);
-  const press = target === null ? undefined : () => void (getSelection()?.isCollapsed !== false && onNext(target));
+  const press = target === null ? undefined : (e: MouseEvent) => pressLine(e, () => onNext(target));
   // The notes begin where the code does: behind the numbers, the sign and what the line is indented by.
   const style = marks.length === 0 ? undefined : ({ "--columns": numbers.length, "--sign": sign === undefined ? 0 : 2, "--indent": indentOf(text) } as CSSProperties);
   return (

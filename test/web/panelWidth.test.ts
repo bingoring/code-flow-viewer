@@ -72,7 +72,7 @@ describe("R242: a drag of the handle", () => {
     expect(drag.release()).toBe(384);
   });
 
-  it("R242: broken off by the browser it keeps the width it had, also when it was only pressed", () => {
+  it("R242: before the release the width is the one under the pointer, which a drag that is broken off leaves as it is", () => {
     const drag = new PanelDrag(1056, 384, room);
     expect(drag.width).toBe(384);
     drag.move(956);

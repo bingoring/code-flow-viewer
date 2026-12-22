@@ -91,7 +91,7 @@ export function DiffView({ place, stepEdit: { edit, causeLines, main, rest, chan
   const draw = (hunks: Hunk[]) => hunks.map((hunk, i) => <HunkLines key={i} place={place} hunk={hunk} causeLines={causeLines} marks={marks} onNext={onNext} wide={wide} first={i === 0} />);
   const leftOut = outOfViewText(causesLeftOut(edit.hunks ?? [], causeLines), BEFORE);
   return (
-    <figure className="code">
+    <figure className="code" tabIndex={-1}>
       <figcaption><span className="code-name">{place}</span></figcaption>
       {draw(main)}
       {rest.length > 0 && (

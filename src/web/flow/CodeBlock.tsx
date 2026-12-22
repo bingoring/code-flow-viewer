@@ -9,7 +9,7 @@ import { outOfViewText } from "./causeLines";
 import { CodeLine, CodeLines, MoreLines } from "./CodeLines";
 import { hasMore, lastLine, linesToCome, nextRange, NOTHING_READ, openCode, rangeBefore, type CodeReader, type Range, type Side, type SnippetRead } from "./codeReader";
 import type { ReadSnippet } from "./data";
-import { keepPlace, showLine } from "./keepPlace";
+import { keepPlace, leaveLines, showLine } from "./keepPlace";
 import { marksOn, type CodeMark } from "./lineMarks";
 import type { OnNext } from "./LineNotes";
 import type { RepoFile } from "./model";
@@ -144,7 +144,7 @@ export function CodeBlockView({ place, whole, span, read, onRead, blockRef, ...v
     );
   };
   return (
-    <figure className="code" ref={block} tabIndex={-1}>
+    <figure className={whole ? "code is-whole" : "code"} ref={block} tabIndex={-1}>
       <figcaption>
         {whole ? <><span className="code-name">{place}</span><HiddenComma /> <span>이 단계는 {lines}번 줄</span></> : <span className="code-name">{place}:{lines}</span>}
       </figcaption>
@@ -182,6 +182,7 @@ export function CodeBlock({ file: { repoKey, path }, around, whole = false, read
   const last = whole ? Infinity : to + around;
 
   useEffect(() => {
+    leaveLines(block.current!);
     let wasShown = !whole;
     const opened = openCode(readSnippet, { repoKey, path }, { span: { from: first, to: last }, range: { from, to } }, (next) => {
       const [part] = next.parts;

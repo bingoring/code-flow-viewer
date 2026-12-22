@@ -48,6 +48,7 @@ type FrameProps = { title: ReactNode; facts: ReactNode[]; children: ReactNode } 
  * and the rest. The head is not in the box that scrolls, so nothing with the focus can get behind it.
  */
 export function PanelFrame({ title, facts, children, onClose, full, onFull, titleRef }: FrameProps) {
+  const size = full ? "작게 보기" : "크게 보기";
   return (
     <>
       <header className="panel-head">
@@ -56,11 +57,11 @@ export function PanelFrame({ title, facts, children, onClose, full, onFull, titl
           <MetaRow className="fact-row" items={facts} />
         </div>
         <div className="panel-tools">
-          <button type="button" className="tool" onClick={() => onFull(!full)}>
+          <button type="button" className="tool" title={size} onClick={() => onFull(!full)}>
             <Icon name={full ? "collapse" : "expand"} />
-            <span className="tool-text">{full ? "작게 보기" : "크게 보기"}</span>
+            <span className="tool-text">{size}</span>
           </button>
-          <button type="button" className="tool is-icon" aria-label="세부 닫기" onClick={onClose}><Icon name="close" /></button>
+          <button type="button" className="tool is-icon" aria-label="세부 닫기" title="세부 닫기" onClick={onClose}><Icon name="close" /></button>
         </div>
       </header>
       <div className="panel-body">{children}</div>

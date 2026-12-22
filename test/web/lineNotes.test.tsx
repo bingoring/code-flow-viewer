@@ -1,8 +1,9 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ReasonCode } from "../../src/shared/verdicts";
 import { CodeLine } from "../../src/web/flow/CodeLines";
+import { SECOND_PRESS } from "../../src/web/flow/linePress";
 import { indentOf, marksOn, pressLeadsTo, toneOf, type CodeMark } from "../../src/web/flow/lineMarks";
 import { buildFlowModel, findCard } from "../../src/web/flow/model";
 import { shopGraph } from "../helpers/flowGraph";
@@ -77,7 +78,11 @@ describe("R250: how a line that leads on looks", () => {
 });
 
 describe("R251: a press on a line that leads on", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   it("R251: only when it leads to one step, and that is confirmed", () => {
     expect(pressLeadsTo([next(8)])).toBe(8);
@@ -88,19 +93,53 @@ describe("R251: a press on a line that leads on", () => {
     expect(pressLeadsTo([cause()])).toBeNull();
   });
 
-  it("R251: not while text is selected, which a drag over the line does", () => {
+  /** Presses a line with one next step: `detail` counts the presses as the browser does. */
+  function pressable() {
     const pressed: number[] = [];
-    const press = (isCollapsed: boolean): void => {
-      vi.stubGlobal("getSelection", () => ({ isCollapsed }));
-      const line = CodeLine({ numbers: [7], text: "pay();", marks: [next(8)], onNext: (id) => pressed.push(id) }) as ReactElement<{ children: [ReactElement<{ className: string; onClick(): void }>] }>;
-      const [code] = line.props.children;
-      expect(code.props.className).toContain("can-press");
-      code.props.onClick();
-    };
-    press(false);
+    const line = CodeLine({ numbers: [7], text: "pay();", marks: [next(8)], onNext: (id) => pressed.push(id) }) as ReactElement<{ children: [ReactElement<{ className: string; onClick(e: object): void }>] }>;
+    const [code] = line.props.children;
+    expect(code.props.className).toContain("can-press");
+    const currentTarget = { isConnected: true };
+    return { pressed, currentTarget, press: (detail = 1) => code.props.onClick({ detail, currentTarget }) };
+  }
+  const selected = (isCollapsed: boolean) => vi.stubGlobal("getSelection", () => ({ isCollapsed }));
+
+  it("R251: it leads on when no second press comes", () => {
+    selected(true);
+    const { pressed, press } = pressable();
+    press();
+    vi.advanceTimersByTime(SECOND_PRESS - 1);
     expect(pressed).toEqual([]);
-    press(true);
+    vi.advanceTimersByTime(1);
     expect(pressed).toEqual([8]);
+  });
+
+  it("R251: two or three presses select text and lead nowhere", () => {
+    selected(true);
+    const { pressed, press } = pressable();
+    for (const detail of [1, 2, 3]) {
+      press(detail);
+      vi.advanceTimersByTime(SECOND_PRESS / 2);
+    }
+    vi.runAllTimers();
+    expect(pressed).toEqual([]);
+  });
+
+  it("R251: not while text is selected, which a drag over the line does", () => {
+    selected(false);
+    const { pressed, press } = pressable();
+    press();
+    vi.runAllTimers();
+    expect(pressed).toEqual([]);
+  });
+
+  it("R251: not when the panel has gone meanwhile", () => {
+    selected(true);
+    const { pressed, press, currentTarget } = pressable();
+    press();
+    currentTarget.isConnected = false;
+    vi.runAllTimers();
+    expect(pressed).toEqual([]);
   });
 
   it("R251: a line that leads nowhere is no place to press", () => {

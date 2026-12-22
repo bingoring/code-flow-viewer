@@ -53,10 +53,10 @@ describe("R157: step panel", () => {
     expect(html).toMatch(/<button[^>]*aria-label="세부 닫기"/);
   });
 
-  it("R157: the error has its type, message, count, source and request path", () => {
+  it("R157, R235: the error has its type, message, count, source and request path, parted for a screen reader too", () => {
     const flow = errorFlow();
     flow.debug!.symptom.requestPath = "/orders/42/pay";
-    expect(textOf(section(draw(flow, 2), "에러"))).toBe("에러 ParseError gateway status was not recognized 12회 errtrack /orders/42/pay");
+    expect(textOf(section(draw(flow, 2), "에러"))).toBe("에러 ParseError gateway status was not recognized 12회 , errtrack , /orders/42/pay");
     delete flow.debug!.symptom.count;
     delete flow.debug!.symptom.requestPath;
     expect(textOf(section(draw(flow, 2), "에러"))).toBe("에러 ParseError gateway status was not recognized errtrack");
@@ -118,15 +118,15 @@ describe("R157: step panel", () => {
     expect(headings(draw(flow, 4))).not.toContain("다음 단계");
   });
 
-  it("R157: a step in front is a button with its name, the kind of the link and the verdict", () => {
-    expect(buttons(section(draw(shopGraph(), 7), "앞 단계"))).toEqual(["POST /orders/:id/pay 등록 확인 안 됨"]);
-    expect(section(draw(shopGraph(), 13), "앞 단계")).toContain('aria-label="PaymentGateway.charge, 호출, 확인됨"');
+  it("R157, R253: a step in front is a button to it, and beside it one to the link, with its kind and the verdict", () => {
+    expect(buttons(section(draw(shopGraph(), 7), "앞 단계"))).toEqual(["POST /orders/:id/pay", "등록 연결 확인 안 됨"]);
+    expect(section(draw(shopGraph(), 13), "앞 단계")).toContain('aria-label="호출 연결, 확인됨, PaymentGateway.charge에서"');
   });
 
   it("R157: a step in front that is outside the calculation says 「다른 진입 경로」 in place of the kind and comes last", () => {
     const flow = shopGraph();
     const html = section(draw({ ...flow, links: flow.links.toReversed() }, 10), "앞 단계");
-    expect(buttons(html)).toEqual(["paymentRequested 서비스 경계", "paymentRequested 다른 진입 경로"]);
+    expect(buttons(html)).toEqual(["paymentRequested", "서비스 경계 연결", "paymentRequested", "다른 진입 경로 연결"]);
   });
 
   it("R140: a link of a step to itself is in the list, with its reason, but opens nothing: it has no line", () => {

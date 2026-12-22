@@ -1229,14 +1229,31 @@
   min-height: 32px;
 }
 
+/* A step in front and the link from it: two places to go to, so each is as wide as what it says (R253). */
+.panel-pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin-inline: -8px;
+}
+
+.flow-screen .panel-list > .panel-pair > button.panel-row {
+  width: auto;
+  margin-inline: 0;
+}
+
 .panel-name {
   font-size: 0.8125rem;
   font-weight: 600;
   overflow-wrap: anywhere;
 }
 
-button.panel-row > .panel-name {
+button.panel-row > :is(.panel-name, .link-name) {
   color: var(--accent);
+}
+
+.link-name {
+  font-size: 0.8125rem;
 }
 
 .panel-row > time {
@@ -1413,6 +1430,12 @@ button.panel-row > .panel-name {
   user-select: none;
 }
 
+/* In a whole file these are the lines of the step; the color of the others alone would tell it too faintly (R260). */
+.is-whole .code-line:not(.is-context) > .line-number {
+  color: var(--fg);
+  font-weight: 600;
+}
+
 .line-sign {
   flex: none;
   width: 2ch;
@@ -1449,7 +1472,7 @@ button.panel-row > .panel-name {
 /* As wide as the numbers, the sign and the indent of the line above, in its font. */
 .line-note::before {
   content: "";
-  width: calc((var(--columns) * var(--digits) + var(--sign) + var(--indent)) * 1ch + var(--columns) * 16px);
+  width: min(calc((var(--columns) * var(--digits) + var(--sign) + var(--indent)) * 1ch + var(--columns) * 16px), 40cqi); /* in a narrow panel the words need the room */
 }
 
 .line-note > span {

@@ -240,6 +240,11 @@ describe("R258: a whole file", () => {
     expect(lost).not.toContain("<button");
   });
 
+  it("R260: a whole file marks the numbers of the step's lines too, by its class", () => {
+    expect(whole({ status: "read", side: "after", parts })).toContain('<figure class="code is-whole"');
+    expect(block({ read: { status: "read", side: "after", parts: [snippet()] } })).toContain('<figure class="code"');
+  });
+
   it("R260: the lines around the step are muted", () => {
     const own = codeLines(whole({ status: "read", side: "after", parts })).flatMap(([classes], i) => (classes === "is-context" ? [] : [980 + i]));
     expect(own).toEqual([1000, 1001, 1002, 1003]);

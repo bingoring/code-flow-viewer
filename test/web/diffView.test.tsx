@@ -1,9 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { FlowEdit, Hunk } from "../../src/shared/api";
 import { DiffView } from "../../src/web/flow/DiffView";
 import type { StepEdit } from "../../src/web/flow/edits";
-import { openLines, showLine } from "../../src/web/flow/keepPlace";
+import { leaveHunk, leaveLines, openLines, showLine } from "../../src/web/flow/keepPlace";
 import type { CodeMark } from "../../src/web/flow/lineMarks";
 import { buildFlowModel, findCard } from "../../src/web/flow/model";
 import { shopGraph } from "../helpers/flowGraph";
@@ -191,6 +191,39 @@ describe("R255: before and after side by side", () => {
       expect(notes(wide(main, o))).toEqual(notes(draw(main, o)));
       expect(notes(wide(main, o))).not.toEqual([]);
     }
+  });
+});
+
+describe("R246: leaveLines and leaveHunk", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  /** A block of code; `inside` is what it holds of a page whose focus is on `focused`. */
+  function page(focused: object, inside: object[]) {
+    const block = { focus: vi.fn(), contains: (el: object) => el === block || inside.includes(el) };
+    vi.stubGlobal("document", { activeElement: focused });
+    return block as unknown as HTMLElement & { focus: ReturnType<typeof vi.fn> };
+  }
+
+  it("R246: the focus goes from the lines of a block to the block, which does not scroll", () => {
+    const line = {};
+    const block = page(line, [line]);
+    leaveLines(block);
+    expect(block.focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
+  });
+
+  it("R246: a focus elsewhere stays there", () => {
+    const block = page({}, []);
+    leaveLines(block);
+    expect(block.focus).not.toHaveBeenCalled();
+  });
+
+  it("R255: of a diff only what is in its lines gives the focus up", () => {
+    const line = { closest: (selector: string) => (selector === ".hunk" ? { closest: () => block } : null) };
+    const block = page(line, [line]);
+    leaveHunk();
+    expect(block.focus).toHaveBeenCalledOnce();
+    const summary = page({ closest: () => null }, []);
+    leaveHunk();
+    expect(summary.focus).not.toHaveBeenCalled();
   });
 });
 
