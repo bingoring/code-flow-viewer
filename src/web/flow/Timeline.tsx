@@ -4,6 +4,7 @@ import type { FlowActivityDetail, FlowGraph, SessionViewResponse } from "../../s
 import { ACTIVITY_KIND_LABELS } from "../../shared/labels";
 import { NO_TIME } from "../../shared/noTime";
 import type { JsonOutcome } from "../api";
+import { HiddenComma } from "../MetaRow";
 import type { Selection } from "./FlowScreen";
 import { Icon } from "./icons";
 import type { TimelineItem } from "./model";
@@ -19,6 +20,8 @@ export interface TimelineProps {
   selection: Selection | null;
   /** With the data-key of the item that was pressed (R164). */
   onSelect: (selection: Selection, openerKey: string) => void;
+  /** Whether the panel lies on it (R244). */
+  covered?: boolean;
 }
 
 export const TIMELINE_TITLE_ID = "timeline-title";
@@ -58,7 +61,7 @@ function showFocused({ target }: FocusEvent<HTMLElement>): void {
   if (target.matches(":focus-visible")) target.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-export function Timeline({ flow, items, sessionView, onRetrySessionView, selection, onSelect }: TimelineProps) {
+export function Timeline({ flow, items, sessionView, onRetrySessionView, selection, onSelect, covered = false }: TimelineProps) {
   const title = useRef<HTMLHeadingElement>(null);
   const view = sessionView?.kind === "ok" ? sessionView.value : null;
   const failed = sessionView !== null && view === null;
@@ -83,7 +86,7 @@ export function Timeline({ flow, items, sessionView, onRetrySessionView, selecti
   };
 
   return (
-    <section className="timeline" aria-labelledby={TIMELINE_TITLE_ID}>
+    <section className="timeline" inert={covered} aria-labelledby={TIMELINE_TITLE_ID}>
       <div className="timeline-head">
         <h2 className="timeline-title" id={TIMELINE_TITLE_ID} ref={title} tabIndex={-1}>세션이 한 일</h2>
         {view !== null && view.otherActivities > 0 && <p>이 흐름과 이어지지 않은 작업 {view.otherActivities}개</p>}
@@ -100,7 +103,7 @@ export function Timeline({ flow, items, sessionView, onRetrySessionView, selecti
                 <span className="dot is-error"><Icon name="error" /></span>
                 <span className="activity-name">{debug.symptom.errorType}</span>
                 <span className="activity-meta">
-                  {debug.symptom.count !== undefined && <span>{debug.symptom.count}회 ·</span>}
+                  {debug.symptom.count !== undefined && <><span>{debug.symptom.count}회</span><HiddenComma /></>}
                   <span className="may-cut">{debug.symptom.source}</span>
                 </span>
               </button>
@@ -122,9 +125,9 @@ export function Timeline({ flow, items, sessionView, onRetrySessionView, selecti
                   <Dot number={item.number} guess={item.match === "guess"} />
                   <span className="activity-name">{item.summary}</span>
                   <span className="activity-meta">
-                    <span><Icon name={item.kind} />{ACTIVITY_KIND_LABELS[item.kind]}{detail?.result === "error" && " 실패"} ·</span>
-                    {time && <span><time dateTime={detail!.at}>{time}</time> ·</span>}
-                    {item.match === "guess" && <span>추정 ·</span>}
+                    <span><Icon name={item.kind} />{ACTIVITY_KIND_LABELS[item.kind]}{detail?.result === "error" && " 실패"}</span><HiddenComma />
+                    {time && <><span><time dateTime={detail!.at}>{time}</time></span><HiddenComma /></>}
+                    {item.match === "guess" && <><span>추정</span><HiddenComma /></>}
                     {item.stepId === null ? <span>단계 없음</span> : <span className="may-cut">{nameOf(item.stepId)}</span>}
                   </span>
                 </button>

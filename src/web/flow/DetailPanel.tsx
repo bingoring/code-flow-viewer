@@ -2,6 +2,7 @@
 import type { RefObject } from "react";
 import { ActivityPanel } from "./ActivityPanel";
 import type { Selection } from "./FlowScreen";
+import { PanelHandle } from "./PanelHandle";
 import { PANEL_TITLE_ID, type PanelProps } from "./PanelParts";
 import { StepPanel } from "./StepPanel";
 import { WirePanel } from "./WirePanel";
@@ -9,14 +10,24 @@ import { WirePanel } from "./WirePanel";
 export interface DetailPanelProps extends PanelProps {
   selection: Selection;
   titleRef: RefObject<HTMLHeadingElement | null>;
+  /** The handle is dragged, or let go (R243). */
+  onHold: (held: boolean) => void;
 }
 
-/** Something else selected is a new panel: it starts at the top, and what was opened or still being read in the old one is gone. */
-export function DetailPanel(props: DetailPanelProps) {
-  return <Panel key={JSON.stringify(props.selection)} {...props} />;
+/**
+ * Something else selected is a new panel: it starts at the top, and what was opened or still being read in the old one is
+ * gone. The box around it stays, and with it the handle (R247).
+ */
+export function DetailPanel({ onHold, ...props }: DetailPanelProps) {
+  return (
+    <aside className="panel" aria-labelledby={PANEL_TITLE_ID}>
+      {!props.full && <PanelHandle onHold={onHold} />}
+      <Panel key={JSON.stringify(props.selection)} {...props} />
+    </aside>
+  );
 }
 
-function Panel({ selection, onRetrySessionView, ...rest }: DetailPanelProps) {
+function Panel({ selection, onRetrySessionView, ...rest }: Omit<DetailPanelProps, "onHold">) {
   const props: PanelProps = {
     ...rest,
     onRetrySessionView: () => {
@@ -26,10 +37,10 @@ function Panel({ selection, onRetrySessionView, ...rest }: DetailPanelProps) {
     },
   };
   return (
-    <aside className="panel" aria-labelledby={PANEL_TITLE_ID}>
+    <>
       {selection.kind === "step" && <StepPanel {...props} stepId={selection.stepId} />}
       {selection.kind === "wire" && <WirePanel {...props} wireId={selection.wireId} />}
       {selection.kind === "activity" && <ActivityPanel {...props} seq={selection.seq} />}
-    </aside>
+    </>
   );
 }

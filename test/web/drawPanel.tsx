@@ -21,11 +21,17 @@ export function panelProps(flow: FlowGraph, selection: Selection, o: Partial<Det
     onSelect: () => {},
     onClose: () => {},
     titleRef: { current: null },
+    full: false,
+    onFull: () => {},
+    onHold: () => {},
     ...o,
   };
 }
 
 export const drawPanel = (...args: Parameters<typeof panelProps>): string => renderToStaticMarkup(<DetailPanel {...panelProps(...args)} />);
+
+/** The same without the button to the full and back, whose word would be in every text. It is tested with the box of the panel. */
+export const drawContent = (...args: Parameters<typeof panelProps>): string => drawPanel(...args).replace(/<button type="button" class="tool" [^>]*>.*?<\/button>/, "");
 
 /** The texts of the headings of one level, top to bottom. */
 export const headings = (html: string, level = 3): string[] => [...html.matchAll(new RegExp(`<h${level}[^>]*>(.*?)</h${level}>`, "g"))].map((m) => textOf(m[1]!));

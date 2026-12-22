@@ -9,9 +9,12 @@ const SHAPES = {
   /** "Not equal": the file is no longer the analyzed one. */
   changed: <path d="M3.5 6h9M3.5 10h9M10.5 3l-5 10" />,
   chevron: <path d="m6 4 4 4-4 4" />,
+  next: <path d="M3 8h9.5M9 4.5 12.5 8 9 11.5" />,
   plus: <path d="M8 3.5v9M3.5 8h9" />,
   minus: <path d="M3.5 8h9" />,
   close: <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" />,
+  expand: <path d="M9.5 3H13v3.5M13 3 9 7M6.5 13H3V9.5M3 13l4-4" />,
+  collapse: <path d="M13 6.5H9.5V3M9.5 6.5 13.5 2.5M3 9.5h3.5V13M6.5 9.5l-4 4" />,
   fit: <path d="M3 6V3h3M10 3h3v3M13 10v3h-3M6 13H3v-3" />,
   warning: <><path d="M8 2.5 14 13H2z" /><path d="M8 6.5v3M8 11.3v.1" /></>,
   // The kinds of activities, by their names.

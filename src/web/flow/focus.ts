@@ -14,10 +14,14 @@ const isFocusLost = (focused: Focused | null): boolean => focused === null || fo
 /** Whether nothing of its own has the focus: what had it is gone, or the user pressed on something that cannot take it. */
 export const isFocusFree = (focused: Focused | null): boolean => isFocusLost(focused) || focused?.tagName === "MAIN";
 
-/** What a key press closes: one thing at a time, the legend first. What a held Esc repeats closes nothing more. */
-export function closedBy({ key, repeat }: Pick<KeyboardEvent, "key" | "repeat">, legendOpen: boolean): "legend" | "panel" | null {
+/**
+ * What a key press closes: one thing at a time, the legend first. A panel that is opened to the full goes back to its place
+ * before it closes (R246). What a held Esc repeats closes nothing more.
+ */
+export function closedBy({ key, repeat }: Pick<KeyboardEvent, "key" | "repeat">, legendOpen: boolean, full: boolean): "legend" | "full" | "panel" | null {
   if (key !== "Escape" || repeat) return null;
-  return legendOpen ? "legend" : "panel";
+  if (legendOpen) return "legend";
+  return full ? "full" : "panel";
 }
 
 export type FocusMove =

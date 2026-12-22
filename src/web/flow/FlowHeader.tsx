@@ -26,12 +26,14 @@ export interface FlowHeaderProps {
   onRetry: (part: FlowPart) => void;
   legendOpen: boolean;
   onLegendOpen: (open: boolean) => void;
+  /** R244: the diagram is below the panel, and with it what the toggles and the legend are about. */
+  covered?: boolean;
   headingRef?: RefObject<HTMLHeadingElement | null>;
 }
 
 const isFailed = (outcome: JsonOutcome<unknown> | null): boolean => outcome !== null && outcome.kind !== "ok";
 
-export function FlowHeader({ flow, run, model, codeStatus, latestFlows, showOther, showDetached, onShow, onRetry, legendOpen, onLegendOpen, headingRef }: FlowHeaderProps) {
+export function FlowHeader({ flow, run, model, codeStatus, latestFlows, showOther, showDetached, onShow, onRetry, legendOpen, onLegendOpen, covered = false, headingRef }: FlowHeaderProps) {
   const texts = run?.kind === "ok" ? run.value.analysis.warnings : [];
   const warnings = texts.length > 0 && <Warnings texts={texts} />;
   const retry = (part: FlowPart) => (): void => {
@@ -49,11 +51,11 @@ export function FlowHeader({ flow, run, model, codeStatus, latestFlows, showOthe
       </div>
       <div className="flow-facts">
         <span className="flow-ratio"><strong>{model.ratio.confirmed}/{model.ratio.counted}</strong> 단계 확인됨</span>
-        <ScopeToggle scope="other" label="다른 진입 경로" count={model.otherEntries} show={showOther} model={model} onShow={onShow} />
-        <ScopeToggle scope="detached" label="떨어진 단계" count={model.detachedSteps} show={showDetached} model={model} onShow={onShow} />
+        <ScopeToggle scope="other" label="다른 진입 경로" count={model.otherEntries} show={showOther} model={model} onShow={onShow} covered={covered} />
+        <ScopeToggle scope="detached" label="떨어진 단계" count={model.detachedSteps} show={showDetached} model={model} onShow={onShow} covered={covered} />
         <PartNote text={isFailed(run) ? "실행 정보를 불러오지 못함" : null} failed={isFailed(run)} what="실행 정보" onRetry={retry("run")} />
         <PartNote text={codeNote(codeStatus)} failed={isFailed(codeStatus)} what="코드가 바뀌었는지 확인" onRetry={retry("codeStatus")} />
-        <Legend open={legendOpen} onOpen={onLegendOpen} />
+        {!covered && <Legend open={legendOpen} onOpen={onLegendOpen} />}
       </div>
       {flow.status === "superseded" && <Superseded latestFlows={latestFlows ?? []} />}
       {flow.codeBasis === "current_fallback" ? (
@@ -83,11 +85,11 @@ function codeNote(codeStatus: FlowHeaderProps["codeStatus"]): string | null {
   return codeStatus.value.comparedWithDefault ? "기본 사본과 비교함" : null;
 }
 
-/** R153: shows the cards of a scope. Text when no card waits for it: all of them are on the screen already. */
-function ScopeToggle({ scope, label, count, show, model, onShow }: { scope: ToggledScope; label: string; count: number; show: boolean } & Pick<FlowHeaderProps, "model" | "onShow">) {
+/** R153: shows the cards of a scope. Text when no card waits for it, as all of them are on the screen already, and when no card can be seen. */
+function ScopeToggle({ scope, label, count, show, model, onShow, covered }: { scope: ToggledScope; label: string; count: number; show: boolean; covered: boolean } & Pick<FlowHeaderProps, "model" | "onShow">) {
   if (count === 0) return null;
   const text = `${label} ${count}개`;
-  if (!model.cards.some((c) => c.scope === scope)) return <span className="flow-note">{text}</span>;
+  if (covered || !model.cards.some((c) => c.scope === scope)) return <span className="flow-note">{text}</span>;
   return <button type="button" className="flow-button" aria-pressed={show} onClick={() => onShow(scope, !show)}>{text}</button>;
 }
 

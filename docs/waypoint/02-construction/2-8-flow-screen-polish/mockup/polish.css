@@ -1,0 +1,477 @@
+/* 2-8 mockup: what changes on top of src/web/flow/flow.css. Only tokens of app.css. */
+
+.under {
+  display: contents;
+}
+
+/* Panel: the box keeps the handle, the body scrolls. */
+.flow-grid > .panel {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  padding: 0;
+  overflow: visible;
+}
+
+@container (width >= 960px) {
+  .flow-grid:has(> .panel) {
+    grid-template-columns: minmax(0, 1fr) var(--panel);
+  }
+}
+
+/* Opened to the full: it lies on the diagram and the timeline, which keep their size below it. */
+.flow-grid.is-full {
+  height: 100dvh;
+}
+
+.flow-grid.is-full > .panel {
+  z-index: 2;
+  grid-area: 2 / 1 / span 2 / -1;
+  max-height: none;
+  border: 0;
+}
+
+.is-full .flow-canvas {
+  grid-area: 2 / 1;
+}
+
+.is-full .timeline {
+  grid-area: 3 / 1;
+}
+
+.panel-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 24px;
+  padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  container: panel / inline-size;
+}
+
+.panel-code,
+.panel-more {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 24px;
+  min-width: 0;
+}
+
+.panel-more {
+  gap: 20px;
+}
+
+.is-full .panel-body {
+  padding: 24px 32px;
+}
+
+@media (width >= 960px) {
+  .is-full .panel-body {
+    grid-template-columns: minmax(0, 1fr) 17rem;
+    column-gap: 40px;
+  }
+
+  .is-full .panel-body > :is(.panel-head, .panel-role) {
+    grid-column: 1 / -1;
+  }
+}
+
+.panel .panel-role {
+  margin-block-start: -12px;
+  max-width: 40em;
+  font-size: 1rem;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.panel .panel-title {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.is-full .panel-title {
+  font-size: 1.125rem;
+}
+
+.panel-facts-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  margin-block-start: 4px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.panel .panel-facts-row {
+  margin-block-start: 4px;
+}
+
+.fact {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fact.is-unsure {
+  color: var(--unsure);
+}
+
+/* Tools of the panel */
+
+.panel-tools {
+  display: flex;
+  flex: none;
+  align-items: start;
+  gap: 4px;
+}
+
+.flow-screen .tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding-inline: 10px;
+  border-radius: 6px;
+  background: var(--control);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.flow-screen .tool.is-icon {
+  justify-content: center;
+  width: 32px;
+  padding: 0;
+}
+
+/* Beside a long name the word goes, not the name. It stays the name of the button. */
+@container panel (width < 30rem) {
+  .flow-screen .tool {
+    justify-content: center;
+    width: 32px;
+    padding: 0;
+  }
+
+  .tool-text {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+}
+
+@media (hover: hover) {
+  .flow-screen .tool:hover {
+    background: var(--control-hover);
+  }
+}
+
+/* The handle */
+
+.panel-handle {
+  display: none;
+}
+
+@container (width >= 960px) {
+  .panel-handle {
+    position: absolute;
+    z-index: 1;
+    inset-block: 0;
+    inset-inline-start: -12px;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+
+  .panel-handle::before {
+    content: "";
+    width: 5px;
+    height: 40px;
+    border: 1px solid var(--surface);
+    border-radius: 3px;
+    background: var(--edge);
+  }
+
+  .panel-handle::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset-block: 0;
+    width: 3px;
+    background: transparent;
+  }
+
+  .panel-handle:is(.is-active, :focus-visible)::before,
+  .panel-handle:is(.is-active, :focus-visible)::after {
+    background: var(--accent);
+  }
+
+  @media (hover: hover) {
+    .panel-handle:hover::before,
+    .panel-handle:hover::after {
+      background: var(--accent);
+    }
+  }
+
+  .panel-handle:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -1px;
+  }
+}
+
+/* Code */
+
+.panel .code > figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.code-lines {
+  container-type: inline-size;
+}
+
+.line-group {
+  --ground: var(--surface);
+  display: block;
+  background: var(--ground);
+}
+
+.line-group.is-next {
+  --ground: var(--accent-soft);
+}
+
+.line-group.is-cause {
+  --ground: var(--problem-soft);
+}
+
+.line-group > .code-line:not(.is-add, .is-del) {
+  background: transparent;
+}
+
+@media (hover: hover) {
+  .can-press {
+    cursor: pointer;
+  }
+
+  .can-press:hover .line-text {
+    text-decoration: underline;
+    text-decoration-color: var(--accent);
+    text-underline-offset: 3px;
+  }
+}
+
+/* A note between the lines, like one in a proof: what goes wrong here, where it goes on, what the line is for. */
+.line-note {
+  position: sticky;
+  inset-inline-start: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  max-width: 100cqi;
+  color: var(--muted);
+}
+
+/* As wide as the numbers and the indent of the line above, in its font. */
+.line-note::before {
+  content: "";
+  width: calc((var(--digits) + var(--indent)) * 1ch + 16px);
+}
+
+.is-diff > .line-note::before {
+  width: calc((2 * var(--digits) + 2 + var(--indent)) * 1ch + 32px);
+}
+
+.split-side > .line-note::before {
+  width: calc((var(--digits) + 2 + var(--indent)) * 1ch + 16px);
+}
+
+.note-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  min-height: 24px;
+  padding: 0 10px 4px 0;
+  font-family: var(--font-sans);
+  line-height: 1.5;
+  white-space: normal;
+  word-break: keep-all;
+}
+
+.is-next > .note-body > .icon {
+  color: var(--accent);
+}
+
+.line-note.is-unsure,
+.is-unsure > .note-body > .icon {
+  color: var(--unsure);
+}
+
+.line-note.is-cause {
+  color: var(--fg);
+}
+
+.is-cause > .note-body > :is(.icon, strong) {
+  color: var(--problem);
+}
+
+.flow-screen .go {
+  min-height: 24px;
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-weight: 600;
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.flow-screen .is-unsure .go {
+  color: inherit;
+  text-decoration-style: dashed;
+}
+
+/* Before and after side by side. Long lines wrap: both sides of a row stay as high as each other. */
+
+.split-head,
+.split-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.split-head {
+  border-block-end: 1px solid var(--line);
+}
+
+.panel .split-head h4 {
+  padding: 6px 10px;
+}
+
+.split-side {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-width: 0;
+}
+
+.split-side + .split-side,
+.split-head h4 + h4 {
+  border-inline-start: 1px solid var(--line);
+}
+
+.split-rows {
+  padding-block: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+}
+
+.split-rows .line-text {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.split-side:has(.is-none) {
+  background: var(--lane);
+}
+
+.is-none {
+  background: transparent;
+}
+
+.whole > summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  padding-block: 4px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.whole > summary .icon {
+  rotate: 90deg;
+}
+
+.whole[open] > summary .icon {
+  rotate: -90deg;
+}
+
+.whole > .code {
+  margin-block-start: 8px;
+}
+
+/* Steps around this one: rows without boxes. */
+
+.step-rows {
+  display: grid;
+}
+
+.flow-screen .step-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+  width: calc(100% + 16px);
+  min-height: 32px;
+  margin-inline: -8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  text-align: start;
+}
+
+.step-row .panel-name {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+@media (hover: hover) {
+  .flow-screen .step-row:hover {
+    background: var(--lane);
+  }
+}
+
+.panel-name.is-words {
+  font-family: inherit;
+}
+
+/* Request 6: the start outside the code. A pill without the frame of a step: neither seen by the session nor filled in, and with no verdict. */
+
+.card:has([data-key="card:100"]) {
+  border-radius: 100px;
+}
+
+.card:has([data-key="card:100"])::before {
+  border: 1.5px dotted var(--edge);
+  background: var(--bg);
+}
+
+.card:has([data-key="card:100"]) :is(.mark, .card-foot) {
+  display: none;
+}
+
+.card:has([data-key="card:100"]) .card-button {
+  padding-inline: 22px;
+  border-radius: 100px;
+}
+
+[data-key="card:100"] .card-name {
+  font-family: inherit;
+}
+
+.react-flow__edge[data-id^="100"] .wire-line {
+  stroke-dasharray: 1.5 5;
+  stroke-linecap: round;
+}
+
+@media (width < 40rem) {
+  .is-full .panel-body {
+    padding: 16px;
+  }
+}

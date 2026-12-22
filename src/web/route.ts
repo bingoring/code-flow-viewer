@@ -29,10 +29,10 @@ export function routeKey(route: Route): string {
 
 export const APP_TITLE = "code-flow-viewer";
 
-/** R173: the title of the document. The flow screen names it after its flow once it is read (2-5), the progress screen after its session. */
-export function documentTitleOf(route: Route, sessionTitle?: string): string {
+/** R173, R235: the title of the document. The flow screen names it after its flow once it is read, the progress screen after its session. */
+export function documentTitleOf(route: Route, title?: string): string {
   if (route.page === "sessions") return `세션 - ${APP_TITLE}`;
   if (route.page === "settings") return `설정 - ${APP_TITLE}`;
-  if (route.page === "analysis") return sessionTitle ? `분석: ${sessionTitle} - ${APP_TITLE}` : `분석 - ${APP_TITLE}`;
-  return APP_TITLE;
+  if (route.page === "analysis") return title ? `분석: ${title} - ${APP_TITLE}` : `분석 - ${APP_TITLE}`;
+  return route.page === "flow" && title ? `${title} - ${APP_TITLE}` : APP_TITLE;
 }

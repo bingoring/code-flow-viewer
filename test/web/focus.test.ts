@@ -20,16 +20,21 @@ describe("R164: what a key closes", () => {
   const press = (key: string, repeat = false) => ({ key, repeat });
 
   it("R164: Esc closes the legend first, and the panel when the legend is closed", () => {
-    expect(closedBy(press("Escape"), true)).toBe("legend");
-    expect(closedBy(press("Escape"), false)).toBe("panel");
+    expect(closedBy(press("Escape"), true, false)).toBe("legend");
+    expect(closedBy(press("Escape"), false, false)).toBe("panel");
+  });
+
+  it("R246: a panel opened to the full goes back to its place before it closes, and the legend over it goes first", () => {
+    expect(closedBy(press("Escape"), true, true)).toBe("legend");
+    expect(closedBy(press("Escape"), false, true)).toBe("full");
   });
 
   it("R164: a held Esc closes one thing, so what it repeats closes nothing", () => {
-    for (const legendOpen of [true, false]) expect(closedBy(press("Escape", true), legendOpen)).toBeNull();
+    for (const legendOpen of [true, false]) for (const full of [true, false]) expect(closedBy(press("Escape", true), legendOpen, full)).toBeNull();
   });
 
   it("R164: no other key closes anything", () => {
-    for (const key of ["Enter", " ", "Tab", "Esc"]) expect(closedBy(press(key), true)).toBeNull();
+    for (const key of ["Enter", " ", "Tab", "Esc"]) expect(closedBy(press(key), true, true)).toBeNull();
   });
 });
 

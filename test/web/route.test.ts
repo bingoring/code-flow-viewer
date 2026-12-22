@@ -63,6 +63,7 @@ describe("R173: the address of each screen", () => {
       [{ page: "settings" }, undefined, "설정 - code-flow-viewer"],
       // The flow screen names the document after its flow once it is read (2-5).
       [{ page: "flow", flowId: 3 }, undefined, "code-flow-viewer"],
+      [{ page: "flow", flowId: 3 }, "주문 결제", "주문 결제 - code-flow-viewer"], // R235
       [{ page: "unknown" }, undefined, "code-flow-viewer"],
     ];
     for (const [route, title, expected] of table) expect([route, title, documentTitleOf(route, title)]).toEqual([route, title, expected]);

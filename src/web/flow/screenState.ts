@@ -10,6 +10,8 @@ export interface ScreenState {
   openGroups: ReadonlySet<number>;
   showOther: boolean;
   showDetached: boolean;
+  /** R244: whether the panel lies on the diagram and the timeline. Only while something is selected. */
+  full: boolean;
 }
 
 /** The scopes of cards that are only on the screen while their toggle is on (R139). */
@@ -18,7 +20,8 @@ export type ToggledScope = Exclude<CardScope, "main">;
 export type ScreenAction =
   | { kind: "select"; selection: Selection | null }
   | { kind: "toggleGroup"; groupId: number }
-  | { kind: "showScope"; scope: ToggledScope; show: boolean };
+  | { kind: "showScope"; scope: ToggledScope; show: boolean }
+  | { kind: "full"; full: boolean };
 
 /** R139, domain-entities §2.4: the error and its causes are on the screen from the start, the error step also inside its group. */
 export function initialScreen({ debug }: FlowGraph, model: FlowModel): ScreenState {
@@ -30,6 +33,7 @@ export function initialScreen({ debug }: FlowGraph, model: FlowModel): ScreenSta
     openGroups: new Set(group === null ? [] : [group]),
     showOther: scopes.includes("other"),
     showDetached: scopes.includes("detached"),
+    full: false,
   };
 }
 
@@ -45,8 +49,10 @@ export function screenReducer(state: ScreenState, action: ScreenAction, model: F
     case "showScope": {
       const { scope, show } = action;
       const hides = !show && state.selection !== null && scopesOf(state.selection, model).includes(scope);
-      return { ...state, [scope === "other" ? "showOther" : "showDetached"]: show, selection: hides ? null : state.selection };
+      return { ...state, [scope === "other" ? "showOther" : "showDetached"]: show, selection: hides ? null : state.selection, full: state.full && !hides };
     }
+    case "full":
+      return { ...state, full: action.full && state.selection !== null };
   }
 }
 
@@ -58,7 +64,7 @@ export function hidesSelected(before: ScreenState, now: ScreenState): boolean {
 
 /** R156: what is selected comes on the screen: its group opens and the toggle of its path goes on. */
 function select(state: ScreenState, selection: Selection | null, model: FlowModel): ScreenState {
-  if (selection === null) return state.selection === null ? state : { ...state, selection };
+  if (selection === null) return state.selection === null ? state : { ...state, selection, full: false };
   const scopes = scopesOf(selection, model);
   const group = selection.kind === "step" ? groupOf(selection.stepId, model) : null;
   return {
@@ -67,6 +73,7 @@ function select(state: ScreenState, selection: Selection | null, model: FlowMode
     openGroups: group === null || state.openGroups.has(group) ? state.openGroups : new Set([...state.openGroups, group]),
     showOther: state.showOther || scopes.includes("other"),
     showDetached: state.showDetached || scopes.includes("detached"),
+    full: state.full,
   };
 }
 

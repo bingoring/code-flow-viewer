@@ -23,7 +23,7 @@ describe("R139, R156: the screen a flow opens with", () => {
   const error = { error: true };
 
   it("R139: nothing is selected, opened or added when the error and its cause are on the main path", () => {
-    expect(start).toEqual({ selection: null, openGroups: new Set(), showOther: false, showDetached: false });
+    expect(start).toEqual({ selection: null, openGroups: new Set(), showOther: false, showDetached: false, full: false });
     expect(initial(flowGraph({ steps: [step(1), step(2)], entries: [entry(1, "main")] }))).toEqual(start);
   });
 
@@ -157,5 +157,29 @@ describe("R153, R156: the two toggles", () => {
     }
     expect(after({ ...both, selection: stepOf(15) }, show("detached", false)).selection).toEqual(stepOf(15));
     for (const stepId of [13, 15]) expect(after(start, select(stepOf(stepId)), show("other", true)).selection).toEqual(stepOf(stepId));
+  });
+});
+
+describe("R244: the panel opened to the full", () => {
+  const full: ScreenAction = { kind: "full", full: true };
+
+  it("R244: only a panel can be, and it goes back to its place", () => {
+    expect(after(start, full).full).toBe(false);
+    const open = after(start, select(stepOf(13)), full);
+    expect(open).toMatchObject({ selection: stepOf(13), full: true });
+    expect(after(open, { kind: "full", full: false })).toMatchObject({ selection: stepOf(13), full: false });
+  });
+
+  it("R244: it stays when something else is selected, also when a group or a toggle changes", () => {
+    const open = after(start, select(stepOf(13)), full);
+    for (const actions of [[select(stepOf(8))], [select(wireOf("3>4"))], [select(activityOf(1))], [{ kind: "toggleGroup", groupId: 4 }], [{ kind: "showScope", scope: "other", show: true }]] as ScreenAction[][]) expect(after(open, ...actions).full).toBe(true);
+  });
+
+  it("R244: it goes with the panel: a panel that opens later stands in its place", () => {
+    const open = after(start, select(stepOf(15)), full);
+    for (const close of [select(null), { kind: "showScope", scope: "other", show: false } as const]) {
+      expect(after(open, close)).toMatchObject({ selection: null, full: false });
+      expect(after(open, close, select(stepOf(13))).full).toBe(false);
+    }
   });
 });

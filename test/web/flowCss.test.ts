@@ -14,16 +14,42 @@ function rule(selector: string, within?: string): string[] {
 }
 
 describe("R166: where the panel is and how large", () => {
-  const WIDE = "@container (width >= 960px)";
+  const WIDE = "@container screen (width >= 960px)";
 
   it("R166: the width is measured on the screen itself, and the grid that depends on it is inside", () => {
-    expect(rule(".flow-screen")).toContain("container-type: inline-size");
-    expect(css.match(/@container.*/g)).toEqual([`${WIDE} {`]);
+    expect(rule(".flow-screen")).toContain("container: screen / inline-size");
+    // Named: the panel is a container too, and what is inside would ask the nearest one.
+    expect(css.match(/@container.*/g)).toEqual([`${WIDE} {`, "@container panel (width < 30rem) {"]);
   });
 
-  it("R166: from 960px on the panel is a column of 24rem at the right, without the limit of a panel below", () => {
-    expect(rule(".flow-grid:has(> .panel)", WIDE)).toContain("grid-template-columns: minmax(0, 1fr) 24rem");
+  it("R166, R241: from 960px on the panel is a column at the right, of 24rem or as wide as it was made, without the limit of a panel below", () => {
+    expect(rule(".flow-grid:has(> .panel)", WIDE)).toContain("grid-template-columns: minmax(0, 1fr) clamp(20rem, var(--panel, 24rem), 100% - 20rem)");
     expect(rule(".flow-grid > .panel", WIDE)).toEqual(expect.arrayContaining(["grid-area: 2 / 2 / span 2", "max-height: none"]));
+  });
+
+  it("R242, R247: the handle is there from 960px on alone, 24px wide", () => {
+    expect(rule(".panel-handle")).toEqual(["display: none"]);
+    // The two are equally specific, so the later one counts.
+    expect(css.indexOf("\n.panel-handle {")).toBeLessThan(css.indexOf(WIDE));
+    expect(rule(".panel-handle", WIDE)).toEqual(expect.arrayContaining(["width: 24px", "touch-action: none"]));
+  });
+
+  it("R244: opened to the full the panel lies on the diagram and the timeline, which keep their places below it", () => {
+    expect(rule(".flow-grid.is-full")).toEqual(["height: 100dvh"]);
+    expect(rule(".flow-grid.is-full > .panel")).toEqual(expect.arrayContaining(["grid-area: 2 / 1 / span 2 / -1", "max-height: none"]));
+    expect(rule(".is-full > :is(.flow-canvas, .flow-empty)")).toEqual(["grid-area: 2 / 1"]);
+    expect(rule(".is-full > .timeline")).toEqual(["grid-area: 3 / 1"]);
+  });
+
+  it("R254: opened to the full, from 960px on, the code of a step has the wide column and the rest one of 17rem", () => {
+    expect(rule(".is-full .panel-body:has(> .panel-code)", WIDE)).toContain("grid-template-columns: minmax(0, 1fr) 17rem");
+    expect(rule(".is-full .panel-body > .panel-reasons", WIDE)).toEqual(["grid-column: 1 / -1"]);
+  });
+
+  it("R245: the head stays while the rest scrolls, but not in a low panel below the diagram", () => {
+    expect(rule(".panel-body")).not.toContain("overflow-y: auto");
+    expect(rule(".flow-grid > .panel > .panel-body", WIDE)).toContain("overflow-y: auto");
+    expect(rule(".flow-grid.is-full > .panel > .panel-body")).toContain("overflow-y: auto");
   });
 
   it("R166: below the diagram it takes at most 44% of the height of the window", () => {
@@ -40,6 +66,24 @@ describe("R166: where the panel is and how large", () => {
   });
 });
 
+describe("R255: before and after side by side", () => {
+  it("R255: both sides are as wide as each other, and long lines wrap", () => {
+    expect(rule(".split")).toEqual(expect.arrayContaining(["width: 100%", "table-layout: fixed"]));
+    expect(rule(".split .line-text")).toEqual(expect.arrayContaining(["min-width: 0", "white-space: pre-wrap"]));
+  });
+
+  it("R255: a scroll bar that comes and goes does not change the width the shape is chosen by", () => {
+    for (const box of [".panel", ".panel-body"]) expect(rule(box)).toContain("scrollbar-gutter: stable");
+  });
+});
+
+describe("R258: lines that come in front", () => {
+  it("R258: while they are read, the status is as high as the button that stood there", () => {
+    const height = (selector: string) => rule(selector).find((d) => d.startsWith("min-height:"));
+    expect(height(".code-note.for-button")).toBe(height(".flow-screen .flow-button"));
+  });
+});
+
 describe("R167: what is selected or marked is told by more than its color (WCAG 1.4.1)", () => {
   it("R167: a selected child line has a thicker border and its text stays where it was, a selected guess in the timeline has a ring", () => {
     expect(rule(".flow-canvas .child")).toEqual(expect.arrayContaining(["padding: 0 6px", "border: 1.5px solid var(--edge)"]));
@@ -51,6 +95,7 @@ describe("R167: what is selected or marked is told by more than its color (WCAG 
     const FORCED = "@media (forced-colors: active)";
     expect(rule('.flow-screen .flow-button[aria-pressed="true"]', FORCED)).toContain("border-width: 3px");
     expect(rule('.activity[aria-pressed="true"] .dot', FORCED)).toContain("outline: 2px solid");
-    expect(rule(".code-line:is(.is-cause, .is-evidence)", FORCED)).toContain("outline: 2px solid");
+    expect(rule(".line-group:is(.is-cause, .is-evidence)", FORCED)).toContain("outline: 2px solid");
+    expect(rule(".line-group.is-next", FORCED)).toContain("outline: 1px dashed");
   });
 });

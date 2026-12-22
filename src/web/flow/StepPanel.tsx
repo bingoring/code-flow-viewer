@@ -1,21 +1,27 @@
-// A step of the flow in full, the most important part first (2-5 R157); a group has its verdict, its steps and its own activities.
+// A step of the flow in full, the most important part first (2-8 R254); a group has its verdict, its steps and its own activities.
+import { useState, type ReactNode } from "react";
 import type { FlowGraph, FlowGraphNode, FlowGraphStep } from "../../shared/api";
 import { STALE_LABELS } from "../../shared/labels";
 import { REASON_LABELS, type ReasonCode } from "../../shared/verdicts";
-import { CodeBlock, type CodeMark, type CodeSource } from "./CodeBlock";
+import { MetaRow } from "../MetaRow";
+import { CodeBlock, type CodeSource } from "./CodeBlock";
 import { editsForStep, type FlowCause } from "./edits";
+import { Icon } from "./icons";
+import type { CodeMark } from "./lineMarks";
 import { findCard, isSameFile, stepReasons, type FlowCard } from "./model";
-import { CardName, Chips, PanelHead, Section, stateNow, VerdictLine, type PanelProps } from "./PanelParts";
+import { nextMarks, stepsAfter, type NextStep } from "./nextSteps";
+import { CardName, Chips, PanelFrame, Reasons, Section, stateNow, VerdictFact, type PanelProps } from "./PanelParts";
 import { causesElsewhere } from "./panelRows";
 import { kindOf, Mark, seenText } from "./StepCard";
 import { StepEdits } from "./StepEdits";
-import { ChildSteps, SeenBy, StepsBefore } from "./StepLists";
+import { ChildSteps, SeenBy, StepsAfter, StepsBefore } from "./StepLists";
+import { useWide } from "./useWide";
 
 /** R161: without a place in the repo there is no code to ask for. */
 const NO_CODE: readonly ReasonCode[] = ["path_outside_copy", "locator_invalid", "repo_missing"];
 
-/** The code block of a step; null when there is no place to ask for. R160: the causes that point at a line of the file are marked. */
-export function stepCode(node: FlowGraphNode, causes: FlowCause[], codeStatus: PanelProps["codeStatus"]): CodeSource | null {
+/** The code block of a step; null when there is no place to ask for. The causes that point at a line of the file are told there, and where it goes on (R160, R249). */
+export function stepCode(node: FlowGraphNode, causes: FlowCause[], next: NextStep[], codeStatus: PanelProps["codeStatus"]): CodeSource | null {
   const { verdict, repoKey, path, lineStart, lineEnd } = node;
   if (!verdict.confirmed && NO_CODE.includes(verdict.reason)) return null;
   return {
@@ -23,34 +29,32 @@ export function stepCode(node: FlowGraphNode, causes: FlowCause[], codeStatus: P
     place: path,
     range: { from: lineStart, to: lineEnd },
     around: 1,
-    marks: causes.flatMap(({ line }): CodeMark[] => (line.kind === "state" && isSameFile(line, node) ? [{ line: line.line, label: "원인" }] : [])),
-    tone: "cause",
+    marks: [
+      ...causes.flatMap(({ name, line, verdict }): CodeMark[] => (line.kind === "state" && isSameFile(line, node) ? [{ kind: "cause", line: line.line, name, confirmed: verdict.confirmed }] : [])),
+      ...nextMarks(next),
+    ],
     fileState: stateNow(codeStatus, node),
   };
 }
 
 export function StepPanel({ stepId, ...props }: PanelProps & { stepId: number }) {
-  const { flow, model, repoName, codeStatus, onClose, titleRef } = props;
+  const { flow, model, repoName, codeStatus } = props;
   const step = flow.steps.find((s) => s.id === stepId)!;
   const card = findCard(model, stepId)!;
   const nodes = flow.steps.flatMap((s) => (s.node && (s.id === stepId || s.child?.groupStepId === stepId) ? [s.node] : []));
   const state = codeText(card, nodes, codeStatus);
   return (
-    <>
-      <PanelHead overline={`${repoName(card.lane)} · ${kindOf(card)}`} title={<CardName card={card} />} onClose={onClose} titleRef={titleRef} />
-      <div>
-        <VerdictLine mark={card.mark} reasons={stepReasons(flow, model, stepId)} />
-        <p className="panel-note">{seenText(card)}{state && ` · ${state}`}</p>
-      </div>
+    <PanelFrame {...props} title={<CardName card={card} />} facts={[`${repoName(card.lane)}의 ${kindOf(card)}`, <VerdictFact mark={card.mark} />, seenText(card), state]}>
+      <Reasons reasons={stepReasons(flow, model, stepId)} />
       {step.node ? (
         <NodeSections {...props} step={step} node={step.node} />
       ) : (
         <>
-          <ChildSteps {...props} card={card} />
-          <SeenBy {...props} stepId={stepId} />
+          <div className="panel-code"><ChildSteps {...props} card={card} /></div>
+          <div className="panel-more"><SeenBy {...props} stepId={stepId} /></div>
         </>
       )}
-    </>
+    </PanelFrame>
   );
 }
 
@@ -60,25 +64,64 @@ function codeText(card: FlowCard, nodes: FlowGraphNode[], codeStatus: PanelProps
   return nodes.some((n) => stateNow(codeStatus, n) === "unknown") ? "코드가 바뀌었는지 확인하지 못함" : null;
 }
 
+/** R255: the code column is this wide or wider when before and after stand side by side. */
+const SPLIT_FROM = 720;
+
+/** R257: the code of a step that is folded below what was edited in it. It is not read before it is opened. */
+function FoldedCode({ label, startsOpen, children }: { label: string; startsOpen: boolean; children: ReactNode }) {
+  const [isOpen, setOpen] = useState(startsOpen);
+  return (
+    <details className="code-fold" open={isOpen} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>{label}<Icon name="chevron" /></summary>
+      {isOpen && children}
+    </details>
+  );
+}
+
 function NodeSections(props: PanelProps & { step: FlowGraphStep; node: FlowGraphNode }) {
-  const { flow, model, repoName, codeStatus, sessionView, onRetrySessionView, readSnippet, onSelect, step, node } = props;
+  const [column, wide] = useWide(SPLIT_FROM);
+  const { flow, model, repoName, codeStatus, sessionView, onRetrySessionView, readSnippet, onSelect, full, step, node } = props;
   const view = sessionView?.kind === "ok" ? sessionView.value : null;
   const failed = sessionView !== null && view === null;
   const causes = flow.debug?.causes.filter((c) => c.stepId === step.id) ?? [];
   // A guessed activity is no sign that its edit belongs here.
   const matchedSeqs = flow.activities.filter((a) => a.stepId === step.id && a.verdict === "match").map((a) => a.seq);
   const edits = view ? editsForStep({ step, causes, view, matchedSeqs, codeBasis: flow.codeBasis }) : [];
-  const code = stepCode(node, causes, codeStatus);
+  const next = stepsAfter(flow, model, step.id);
+  const onNext = (stepId: number): void => onSelect({ kind: "step", stepId });
+  const code = stepCode(node, causes, next, codeStatus);
+  const block = code && <CodeBlock {...code} whole={full} readSnippet={readSnippet} onNext={onNext} />;
+  const showsEdit = edits.some(({ edit, main }) => main.length > 0 && isSameFile(edit, node));
   return (
     <>
-      {flow.debug?.errorStepId === step.id && <ErrorBox debug={flow.debug} model={model} onSelect={onSelect} />}
-      <StepEdits model={model} repoName={repoName} onRetrySessionView={onRetrySessionView} node={node} causes={causes} edits={edits} view={view} failed={failed} />
-      <Values node={node} />
-      <Section title="코드">
-        {code ? <CodeBlock {...code} readSnippet={readSnippet} /> : !node.verdict.confirmed && <p>{REASON_LABELS[node.verdict.reason]}</p>}
-      </Section>
-      <StepsBefore {...props} stepId={step.id} />
-      <SeenBy {...props} stepId={step.id} />
+      <div className="panel-code" ref={column}>
+        {flow.debug?.errorStepId === step.id && <ErrorBox debug={flow.debug} model={model} onSelect={onSelect} />}
+        <StepEdits
+          model={model}
+          repoName={repoName}
+          onRetrySessionView={onRetrySessionView}
+          node={node}
+          causes={causes}
+          edits={edits}
+          next={next}
+          onNext={onNext}
+          codeBasis={flow.codeBasis}
+          wide={wide}
+          view={view}
+          failed={failed}
+        />
+        {block && showsEdit ? (
+          <FoldedCode label={full ? "파일 전체 보기" : "이 단계의 코드 보기"} startsOpen={code.marks.some((m) => m.kind === "cause")}>{block}</FoldedCode>
+        ) : (
+          <Section title="코드">{block ?? (!node.verdict.confirmed && <p>{REASON_LABELS[node.verdict.reason]}</p>)}</Section>
+        )}
+      </div>
+      <div className="panel-more">
+        <StepsAfter {...props} steps={next} lane={node.repoKey} />
+        <StepsBefore {...props} stepId={step.id} />
+        <Values node={node} />
+        <SeenBy {...props} stepId={step.id} />
+      </div>
     </>
   );
 }
@@ -89,11 +132,7 @@ function ErrorBox({ debug, model, onSelect }: { debug: NonNullable<FlowGraph["de
     <section className="error-box">
       <h3>에러</h3>
       <p><strong>{symptom.errorType}</strong> {symptom.message}</p>
-      <p className="error-facts">
-        {symptom.count !== undefined && <span>{symptom.count}회</span>}
-        <span>{symptom.source}</span>
-        {symptom.requestPath !== undefined && <span>{symptom.requestPath}</span>}
-      </p>
+      <MetaRow className="error-facts" items={[symptom.count !== undefined && `${symptom.count}회`, symptom.source, symptom.requestPath]} />
       {causesElsewhere(debug, model).map(({ cause, card, target }, i) => (
         <button key={i} type="button" className="panel-row" onClick={() => onSelect(target)}>
           <span>원인: {cause.name} → <CardName card={card} /></span>

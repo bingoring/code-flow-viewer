@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import type { FlowGraph } from "../../shared/api";
 import { getJson } from "../api";
 import { NO_SESSION_TEXT } from "../format";
+import { APP_TITLE, documentTitleOf } from "../route";
 import { NO_EXTRAS, openFlow, snippetReader, type FlowExtras, type FlowLoad, type FlowPart, type FlowReader } from "./data";
 import { DetailPanel } from "./DetailPanel";
 import { FlowCanvas } from "./FlowCanvas";
@@ -18,8 +19,6 @@ export type Selection =
   | { kind: "step"; stepId: number }
   | { kind: "wire"; wireId: string }
   | { kind: "activity"; seq: number };
-
-const BASE_TITLE = "code-flow-viewer";
 
 /** Reads one flow and what comes after it (R130). `retry` reads all of it again, `retryPart` one part alone. */
 function useFlow(flowId: number) {
@@ -50,12 +49,12 @@ export function FlowScreen({ flowId }: { flowId: number }) {
   const title = state.kind === "ok" ? state.graph.flow.title : null;
   useEffect(() => {
     if (title === null) return;
-    document.title = `${title} · ${BASE_TITLE}`;
+    document.title = documentTitleOf({ page: "flow", flowId }, title);
     heading.current?.focus();
     return () => {
-      document.title = BASE_TITLE;
+      document.title = APP_TITLE;
     };
-  }, [title]);
+  }, [flowId, title]);
 
   const onRetry = useCallback(() => {
     // The retry button disappears; keep keyboard focus on an element that stays.
@@ -91,6 +90,7 @@ export function FlowScreenView({ state, extras, onRetry, onRetryPart, mainRef, h
         <>
           <p role="alert" className="problem">흐름을 불러오지 못했습니다.</p>
           <button type="button" onClick={onRetry}>다시 시도</button>
+          <p><a href="#/">세션 목록</a></p>
         </>
       )}
       {state.kind === "ok" && <LoadedFlow load={state} extras={extras} onRetryPart={onRetryPart} headingRef={headingRef} />}
@@ -102,7 +102,7 @@ export function FlowScreenView({ state, extras, onRetry, onRetryPart, mainRef, h
 const keyed = (key: string): HTMLElement | null => document.querySelector(`[data-key="${key}"]`);
 
 /**
- * R156, R164: selects something and closes the panel, and moves the focus afterwards. `select` takes the data-key of the
+ * R156, R164, R246: selects something and closes the panel, and moves the focus afterwards. `select` takes the data-key of the
  * element that was pressed in the diagram or the timeline; a button of the panel has none.
  */
 function useSelect(dispatch: (action: ScreenAction) => void, state: ScreenState, flow: FlowGraph, model: FlowModel, flowTitle: FlowScreenViewProps["headingRef"]) {
@@ -113,7 +113,14 @@ function useSelect(dispatch: (action: ScreenAction) => void, state: ScreenState,
   useLayoutEffect(() => {
     const before = last.current;
     last.current = state;
-    if (before.selection === state.selection) return;
+    if (before.selection === state.selection) {
+      // R246: what had the focus may lie below the panel now.
+      if (before.full !== state.full && !panelTitle.current?.closest(".panel")!.contains(document.activeElement)) panelTitle.current?.focus();
+      return;
+    }
+    // R245: below the diagram it is the box of the panel that scrolls, and it stays (R247).
+    const box = panelTitle.current?.closest(".panel");
+    if (box) box.scrollTop = 0;
     const hidden = hidesSelected(before, state);
     const move = focusMove({ before: before.selection, now: state.selection, opener: opener.current, focused: document.activeElement, hidden }, flow, model);
     if (move?.to === "panelTitle") panelTitle.current?.focus();
@@ -130,8 +137,8 @@ function useSelect(dispatch: (action: ScreenAction) => void, state: ScreenState,
 }
 
 /** R164: no link, because another hash is another screen (R129). */
-export function SkipButton() {
-  return <button type="button" className="flow-button skip-button" onClick={() => skipToTimeline(document)}>세션이 한 일로 건너뛰기</button>;
+export function SkipButton({ covered = false }: { covered?: boolean }) {
+  return <button type="button" className="flow-button skip-button" inert={covered} onClick={() => skipToTimeline(document)}>세션이 한 일로 건너뛰기</button>;
 }
 
 /** A flow on the screen, with what is selected, opened and shown in it. */
@@ -143,22 +150,28 @@ function LoadedFlow({ load: { graph: { flow } }, extras, onRetryPart, headingRef
   const model = useMemo(() => buildFlowModel(flow, codeStatus), [flow, codeStatus]);
 
   const [state, dispatch] = useReducer((s: ScreenState, action: ScreenAction) => screenReducer(s, action, model), null, () => initialScreen(flow, model));
-  const { selection, openGroups, showOther, showDetached } = state;
+  const { selection, openGroups, showOther, showDetached, full } = state;
   const { select, close, panelTitle } = useSelect(dispatch, state, flow, model, headingRef);
   const toggleGroup = useCallback((groupId: number) => dispatch({ kind: "toggleGroup", groupId }), []);
   const showScope = useCallback((scope: ToggledScope, show: boolean) => dispatch({ kind: "showScope", scope, show }), []);
+  const [dragged, setDragged] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
+  const setFull = useCallback((on: boolean) => {
+    dispatch({ kind: "full", full: on });
+    setLegendOpen(false);
+  }, []);
 
   // R164: the one place that listens for Esc.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent): void => {
-      const closed = closedBy(e, legendOpen);
+      const closed = closedBy(e, legendOpen, full);
       if (closed === "legend") setLegendOpen(false);
+      if (closed === "full") setFull(false);
       if (closed === "panel") close();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [legendOpen, close]);
+  }, [legendOpen, full, setFull, close]);
 
   // R169: a selection must not lay the flow out again.
   const layout = useMemo(() => {
@@ -171,7 +184,7 @@ function LoadedFlow({ load: { graph: { flow } }, extras, onRetryPart, headingRef
   const retrySessionView = (): void => onRetryPart("sessionView");
 
   return (
-    <div className="flow-grid">
+    <div className={full ? "flow-grid is-full" : "flow-grid"}>
       <FlowHeader
         flow={flow}
         run={extras.run}
@@ -184,13 +197,14 @@ function LoadedFlow({ load: { graph: { flow } }, extras, onRetryPart, headingRef
         onRetry={onRetryPart}
         legendOpen={legendOpen}
         onLegendOpen={setLegendOpen}
+        covered={full}
         headingRef={headingRef}
       />
       {flow.steps.length === 0 ? (
         <p className="flow-empty">이 흐름에는 단계가 없습니다.</p>
       ) : (
         <>
-          <SkipButton />
+          <SkipButton covered={full} />
           <FlowCanvas
             flow={flow}
             model={model}
@@ -201,6 +215,8 @@ function LoadedFlow({ load: { graph: { flow } }, extras, onRetryPart, headingRef
             onSelect={select}
             onClose={close}
             onToggleGroup={toggleGroup}
+            covered={full}
+            held={dragged}
           />
         </>
       )}
@@ -216,6 +232,9 @@ function LoadedFlow({ load: { graph: { flow } }, extras, onRetryPart, headingRef
           readSnippet={readSnippet}
           onSelect={select}
           onClose={close}
+          full={full}
+          onFull={setFull}
+          onHold={setDragged}
           titleRef={panelTitle}
         />
       )}
@@ -226,6 +245,7 @@ function LoadedFlow({ load: { graph: { flow } }, extras, onRetryPart, headingRef
         onRetrySessionView={retrySessionView}
         selection={selection}
         onSelect={select}
+        covered={full}
       />
     </div>
   );

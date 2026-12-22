@@ -6,10 +6,10 @@ import { stepCode } from "../../src/web/flow/StepPanel";
 import { activity, cause, child, entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
 import { textOf } from "../helpers/html";
 import { change, detail, editLine, fileEdit, hunk, sessionView } from "../helpers/sessionView";
-import { buttons, codeNames, drawPanel, headings, section } from "./drawPanel";
+import { buttons, codeNames, drawContent, headings, section } from "./drawPanel";
 
 type Cause = NonNullable<FlowGraph["debug"]>["causes"][number];
-const draw = (flow: FlowGraph, stepId: number, o: Partial<DetailPanelProps> = {}) => drawPanel(flow, { kind: "step", stepId }, o);
+const draw = (flow: FlowGraph, stepId: number, o: Partial<DetailPanelProps> = {}) => drawContent(flow, { kind: "step", stepId }, o);
 const came = (o: Partial<SessionViewResponse> = {}): DetailPanelProps["sessionView"] => ({ kind: "ok", value: sessionView(o) });
 const FAILED = "세션 기록을 불러오지 못했습니다.";
 const RETRY = "다시 시도";
@@ -33,11 +33,11 @@ function errorFlow(causes: Cause[] = [], o: Partial<FlowGraph> = {}): FlowGraph 
 const named = (c: Cause, name: string, activitySeqs: number[] = []): Cause => ({ ...c, name, activitySeqs });
 
 describe("R157: step panel", () => {
-  it("R157: the repo, the kind and the name, and then the sections from the most important one", () => {
+  it("R235, R254: the name, the repo and the kind, the verdict and who put it there, and then the sections from the most important one", () => {
     const html = draw(errorFlow([named(cause(2, editLine(0, 12)), "비교 오류", [15])]), 2);
-    expect(textOf(html)).toMatch(/^repo-api · 함수 parse 확인됨 세션이 본 단계 에러 /);
+    expect(textOf(html)).toMatch(/^parse repo-api의 함수 , 확인됨 , 세션이 본 단계 에러 /);
     expect(headings(html, 2)).toEqual(["parse"]);
-    expect(headings(html)).toEqual(["에러", "원인과 수정", "입력", "출력", "코드", "앞 단계", "세션이 본 순서"]);
+    expect(headings(html)).toEqual(["에러", "원인과 수정", "코드", "다음 단계", "앞 단계", "입력", "출력", "세션이 본 순서"]);
   });
 
   it("R157: a section without content is not drawn", () => {
@@ -53,10 +53,10 @@ describe("R157: step panel", () => {
     expect(html).toMatch(/<button[^>]*aria-label="세부 닫기"/);
   });
 
-  it("R157: the error has its type, message, count, source and request path", () => {
+  it("R157, R235: the error has its type, message, count, source and request path, parted for a screen reader too", () => {
     const flow = errorFlow();
     flow.debug!.symptom.requestPath = "/orders/42/pay";
-    expect(textOf(section(draw(flow, 2), "에러"))).toBe("에러 ParseError gateway status was not recognized 12회 errtrack /orders/42/pay");
+    expect(textOf(section(draw(flow, 2), "에러"))).toBe("에러 ParseError gateway status was not recognized 12회 , errtrack , /orders/42/pay");
     delete flow.debug!.symptom.count;
     delete flow.debug!.symptom.requestPath;
     expect(textOf(section(draw(flow, 2), "에러"))).toBe("에러 ParseError gateway status was not recognized errtrack");
@@ -94,20 +94,39 @@ describe("R157: step panel", () => {
     expect(textOf(section(html, "출력"))).toBe(`출력 approved declined ${CHECK}`);
     expect(section(html, "입력")).toContain('<li class="code-name">body.status</li>');
     const send = (inputs: string[]) => flowGraph({ steps: [step(1, "r", { kind: "send", inputs, outputs: ["orderId"] })], entries: [entry(1, "main")] });
-    expect(headings(draw(send(["id"]), 1))).toEqual(["입력", "보내는 값", "코드"]);
+    expect(headings(draw(send(["id"]), 1))).toEqual(["코드", "입력", "보내는 값"]);
     expect(textOf(draw(send([]), 1))).toContain(`보내는 값 orderId ${CHECK}`);
     expect(draw(flowGraph({ steps: [step(1)], entries: [entry(1, "main")] }), 1)).not.toContain(CHECK);
   });
 
-  it("R157: a step in front is a button with its name, the kind of the link and the verdict", () => {
-    expect(buttons(section(draw(shopGraph(), 7), "앞 단계"))).toEqual(["POST /orders/:id/pay 등록 확인 안 됨"]);
-    expect(section(draw(shopGraph(), 13), "앞 단계")).toContain('aria-label="PaymentGateway.charge, 호출, 확인됨"');
+  it("R254: the code and what is wrong with it are apart from the rest, which stands beside them when the panel is opened to the full", () => {
+    const [code, more] = draw(errorFlow([named(cause(2, editLine(0, 12)), "비교 오류")]), 2).split('<div class="panel-more">');
+    expect(code).toContain('<div class="panel-code">');
+    expect(headings(code!)).toEqual(["에러", "원인과 수정", "코드"]);
+    expect(headings(more!)).toEqual(["다음 단계", "앞 단계", "입력", "출력", "세션이 본 순서"]);
+  });
+
+  it("R253: a next step is a button with its name, its repo when that is another one, the line that leads there and the verdict", () => {
+    const flow = flowGraph({
+      steps: [step(1, "r", { lines: [10, 20] }), step(2, "r", { name: "near" }), step(3, "far", { name: "away" }), step(4)],
+      links: [link(1, 2, "string_missing", "call", { repoKey: "r", path: "src/f1.ts", line: 14 }), link(1, 3), link(2, 4)],
+      entries: [entry(1, "main")],
+    });
+    const html = section(draw(flow, 1), "다음 단계");
+    expect(buttons(html)).toEqual(["near , 14번 줄 , 확인 안 됨", "away , repo-far"]);
+    expect(codeNames(html.replaceAll("panel-name", "code-name"))).toEqual(["near", "away"]);
+    expect(headings(draw(flow, 4))).not.toContain("다음 단계");
+  });
+
+  it("R157, R253: a step in front is a button to it, and beside it one to the link, with its kind and the verdict", () => {
+    expect(buttons(section(draw(shopGraph(), 7), "앞 단계"))).toEqual(["POST /orders/:id/pay", "등록 연결 확인 안 됨"]);
+    expect(section(draw(shopGraph(), 13), "앞 단계")).toContain('aria-label="호출 연결, 확인됨, PaymentGateway.charge에서"');
   });
 
   it("R157: a step in front that is outside the calculation says 「다른 진입 경로」 in place of the kind and comes last", () => {
     const flow = shopGraph();
     const html = section(draw({ ...flow, links: flow.links.toReversed() }, 10), "앞 단계");
-    expect(buttons(html)).toEqual(["paymentRequested 서비스 경계", "paymentRequested 다른 진입 경로"]);
+    expect(buttons(html)).toEqual(["paymentRequested", "서비스 경계 연결", "paymentRequested", "다른 진입 경로 연결"]);
   });
 
   it("R140: a link of a step to itself is in the list, with its reason, but opens nothing: it has no line", () => {
@@ -126,17 +145,17 @@ describe("R157: step panel", () => {
 });
 
 describe("R150: verdict of a step", () => {
-  /** What stands between the name and the first section. */
-  const top = (flow: FlowGraph, stepId: number, o: Partial<DetailPanelProps> = {}) => textOf(draw(flow, stepId, o).split("</h2>")[1]!.split("<h3")[0]!).replace(/^[^가-힣]*/, "");
+  /** What stands between the repo and the kind and the first section. */
+  const top = (flow: FlowGraph, stepId: number, o: Partial<DetailPanelProps> = {}) => textOf(draw(flow, stepId, o).split("</h2>")[1]!.split("<h3")[0]!).replace(/^\S+의 \S+ , /, "");
 
   it("R150: an unconfirmed step has its reason, whoever filled it in", () => {
-    expect(top(shopGraph(), 7)).toBe("확인 안 됨 들어오는 연결: 근거 줄에 문자열 없음 분석기가 채운 단계");
+    expect(top(shopGraph(), 7)).toBe("확인 안 됨 , 분석기가 채운 단계 들어오는 연결: 근거 줄에 문자열 없음");
   });
 
   it("R150: a detached step says why, and the reason of its place once", () => {
     const flow = shopGraph({ steps: [step(20, "api"), step(21, "api", { reason: "symbol_missing" })] });
-    expect(top(flow, 20)).toBe("떨어진 단계 시작점에서 이어지지 않음 분석기가 채운 단계");
-    expect(top(flow, 21)).toBe("떨어진 단계 시작점에서 이어지지 않음 적힌 위치에 이름이 없음 분석기가 채운 단계");
+    expect(top(flow, 20)).toBe("떨어진 단계 , 분석기가 채운 단계 시작점에서 이어지지 않음");
+    expect(top(flow, 21)).toBe("떨어진 단계 , 분석기가 채운 단계 시작점에서 이어지지 않음 적힌 위치에 이름이 없음");
   });
 
   const files = (state: CodeStatusFile["state"], path = "src/f1.ts"): DetailPanelProps["codeStatus"] => ({ kind: "ok", value: { comparedWithDefault: false, files: [{ repoKey: "r", path, state }] } });
@@ -144,15 +163,15 @@ describe("R150: verdict of a step", () => {
 
   it.each<[string, DetailPanelProps["codeStatus"], string]>([
     ["the same file", files("same"), ""],
-    ["a changed file", files("changed"), " · 코드 바뀜"],
-    ["a deleted file", files("missing"), " · 지금 파일 없음"],
-    ["a repo that is gone", files("repo_missing"), " · 지금 레포 없음"],
-    ["a file that could not be compared", files("unknown"), ` · ${NOT_CHECKED}`],
-    ["a file the answer does not have", files("same", "src/other.ts"), ` · ${NOT_CHECKED}`],
+    ["a changed file", files("changed"), " , 코드 바뀜"],
+    ["a deleted file", files("missing"), " , 지금 파일 없음"],
+    ["a repo that is gone", files("repo_missing"), " , 지금 레포 없음"],
+    ["a file that could not be compared", files("unknown"), ` , ${NOT_CHECKED}`],
+    ["a file the answer does not have", files("same", "src/other.ts"), ` , ${NOT_CHECKED}`],
     ["an answer that did not come yet", null, ""],
-    ["a request that failed", { kind: "error" }, ` · ${NOT_CHECKED}`],
+    ["a request that failed", { kind: "error" }, ` , ${NOT_CHECKED}`],
   ])("R151: the code status of %s", (_, codeStatus, text) => {
-    expect(top(one, 1, { codeStatus })).toBe(`확인됨 분석기가 채운 단계${text}`);
+    expect(top(one, 1, { codeStatus })).toBe(`확인됨 , 분석기가 채운 단계${text}`);
   });
 });
 
@@ -170,7 +189,7 @@ describe("R157: group panel", () => {
   it("R157: the verdict and the steps inside, in order, and nothing else", () => {
     const html = draw(flow, 4, { sessionView: came() });
     expect(html).toMatch(/<h2[^>]*>필터 3개<\/h2>/); // no name from the code
-    expect(textOf(html)).toMatch(/^repo-api · 묶음 필터 3개 확인 안 됨 하위 단계 1개가 확인 안 됨 분석기가 채운 단계 하위 단계 /);
+    expect(textOf(html)).toMatch(/^필터 3개 repo-api의 묶음 , 확인 안 됨 , 분석기가 채운 단계 하위 단계 1개가 확인 안 됨 하위 단계 /);
     expect(headings(html)).toEqual(["하위 단계"]);
     expect(buttons(section(html, "하위 단계"))).toEqual(["requireUser 필터", "rateLimit 필터", "requireAdmin 필터 확인 안 됨"]);
   });
@@ -186,9 +205,9 @@ describe("R157: group panel", () => {
       kind: "ok", value: { comparedWithDefault: false, files: [{ repoKey: "r", path: "src/f3.ts", state: a }, { repoKey: "r", path: "src/f4.ts", state: b }] },
     });
     const html = draw(inner, 2, { codeStatus: status("changed", "same") });
-    expect(textOf(html)).toContain("분석기가 채운 단계 · 코드 바뀜");
+    expect(textOf(html)).toContain("분석기가 채운 단계 , 코드 바뀜");
     expect(buttons(section(html, "하위 단계"))).toEqual(["에러 f3 함수 코드 바뀜", "f4 함수"]);
-    expect(textOf(draw(inner, 2, { codeStatus: status("same", "unknown") }))).toContain(`분석기가 채운 단계 · ${NOT_CHECKED}`);
+    expect(textOf(draw(inner, 2, { codeStatus: status("same", "unknown") }))).toContain(`분석기가 채운 단계 , ${NOT_CHECKED}`);
   });
 
   it("R157: the activities of the group itself come below the steps inside, as guesses; those of a step inside are in its own panel", () => {
@@ -212,7 +231,7 @@ describe("R160: causes and edits", () => {
     ["a line of the code outside the file", { kind: "state", repoKey: "api", path: "src/a.ts", line: 900 }, "line_out_of_range", "src/a.ts 900번 줄 확인 안 됨 줄 범위 밖"],
     ["a line outside the step's own lines", { kind: "state", repoKey: "api", path: "src/a.ts", line: 2 }, undefined, "src/a.ts 2번 줄 확인됨"],
     ["a line of another file", { kind: "state", repoKey: "api", path: "src/b.ts", line: 12 }, undefined, "src/b.ts 12번 줄 확인됨"],
-    ["a line in another repo", { kind: "state", repoKey: "web", path: "src/a.ts", line: 12 }, undefined, "repo-web · src/a.ts 12번 줄 확인됨"],
+    ["a line in another repo", { kind: "state", repoKey: "web", path: "src/a.ts", line: 12 }, undefined, "repo-web의 src/a.ts 12번 줄 확인됨"],
     ["a line before an edit nobody found", { kind: "unresolved", repoKey: "api", path: "src/a.ts", beforeLine: 12 }, "edit_not_found", "src/a.ts 수정 전 12번 줄 확인 안 됨 수정 기록에 없음"],
     ["a line before an edit outside the copy", { kind: "unresolved", repoKey: "api", path: "../x.ts", beforeLine: 12 }, "path_outside_copy", "../x.ts 수정 전 12번 줄 확인 안 됨 파일 경로가 레포 밖"],
   ])("R160: %s is told with its verdict", (_, line, reason, text) => {
@@ -227,7 +246,7 @@ describe("R160: causes and edits", () => {
   it("R160: the edit of another file is there when a cause points at it, with its path; in another repo with that too", () => {
     const of = (o: Parameters<typeof fileEdit>[2]) => causesOf(one(editLine(0, 12)), { sessionView: came({ edits: [fileEdit(0, [change(12)], o)] }) });
     expect(of({ path: "src/z.ts" })).toContain("비교 오류 src/z.ts 수정 전 12번 줄 확인됨 src/z.ts ");
-    expect(of({ repoKey: "web" })).toContain("비교 오류 repo-web · src/a.ts 수정 전 12번 줄 확인됨 repo-web · src/a.ts ");
+    expect(of({ repoKey: "web" })).toContain("비교 오류 repo-web의 src/a.ts 수정 전 12번 줄 확인됨 repo-web의 src/a.ts ");
   });
 
   it("R160: causes keep their order, two of one edit stand over one diff, and an edit without a cause comes last", () => {
@@ -306,6 +325,44 @@ describe("R130: session view in the step panel", () => {
   });
 });
 
+describe("R257: the code of a step below its edits", () => {
+  const SIDE = "이 단계의 코드 보기";
+  const READING = "코드를 불러오는 중입니다.";
+  /** Step 2 is at src/a.ts:10-20 in api. */
+  const edited = (o: Partial<Parameters<typeof fileEdit>[2]> = {}, hunks: Parameters<typeof fileEdit>[1] = [change(12)]) => ({ sessionView: came({ edits: [fileEdit(0, hunks, { activitySeqs: [15], ...o })] }) });
+
+  it("R257: it is folded, and not read before it is opened", () => {
+    const html = draw(errorFlow(), 2, edited());
+    expect(headings(html)).not.toContain("코드");
+    expect(html).toMatch(new RegExp(`<details class="code-fold"><summary>${SIDE}`));
+    expect(html).not.toContain(READING);
+    expect(html.indexOf(SIDE)).toBeGreaterThan(html.indexOf("원인과 수정"));
+  });
+
+  it("R257: opened to the full it is the whole file", () => {
+    expect(draw(errorFlow(), 2, { ...edited(), full: true })).toContain("<summary>파일 전체 보기");
+    expect(textOf(section(draw(errorFlow(), 2, { full: true }), "코드"))).toBe(`코드 src/a.ts , 이 단계는 10–20번 줄 ${READING}`);
+  });
+
+  it("R257: it starts open when a cause is told in it", () => {
+    const at = (path: string) => errorFlow([cause(2, { kind: "state", repoKey: "api", path, line: 12 })]);
+    const html = draw(at("src/a.ts"), 2, edited());
+    expect(html).toContain('<details class="code-fold" open="">');
+    expect(html).toContain(READING);
+    expect(draw(at("src/b.ts"), 2, edited())).toContain('<details class="code-fold"><summary>');
+  });
+
+  it("R257: it is not folded without lines of an edit in its own file", () => {
+    const folded = (o: Partial<DetailPanelProps>, causes: Cause[] = []) => draw(errorFlow(causes), 2, o).includes("code-fold");
+    expect(folded(edited())).toBe(true);
+    expect(folded(edited({}, []))).toBe(false); // undone
+    expect(folded(edited({ noDiff: "other_tool" }, null))).toBe(false);
+    expect(folded(edited({ path: "src/b.ts" }), [cause(2, editLine(0, 12))])).toBe(false);
+    expect(folded({ sessionView: { kind: "error" } })).toBe(false);
+    expect(folded({ sessionView: came() })).toBe(false);
+  });
+});
+
 describe("R161: code of a step", () => {
   it("R161: the place, and that the lines are on their way", () => {
     expect(textOf(section(draw(errorFlow(), 2), "코드"))).toBe("코드 src/a.ts:10–20 코드를 불러오는 중입니다.");
@@ -318,20 +375,20 @@ describe("R161: code of a step", () => {
     const state = (line: number, path = "src/a.ts", repoKey = "api") => cause(1, { kind: "state", repoKey, path, line });
     const status: DetailPanelProps["codeStatus"] = { kind: "ok", value: { comparedWithDefault: false, files: [{ repoKey: "web", path: "src/a.ts", state: "same" }, { repoKey: "api", path: "src/a.ts", state: "changed" }] } };
 
-    it("R161: its lines, one more around them, the color of a cause and the state of its file", () => {
-      expect(stepCode(node!, [], status)).toEqual({
-        file: { repoKey: "api", path: "src/a.ts" }, place: "src/a.ts", range: { from: 10, to: 20 }, around: 1, marks: [], tone: "cause", fileState: "changed",
+    it("R161: its lines, one more around them, and the state of its file", () => {
+      expect(stepCode(node!, [], [], status)).toEqual({
+        file: { repoKey: "api", path: "src/a.ts" }, place: "src/a.ts", range: { from: 10, to: 20 }, around: 1, marks: [], fileState: "changed",
       });
-      expect(stepCode(node!, [], null)!.fileState).toBeNull();
+      expect(stepCode(node!, [], [], null)!.fileState).toBeNull();
     });
 
     it("R160: the causes that point at a line of the step's own file", () => {
       const causes = [state(3), state(12), state(4, "src/b.ts"), state(5, "src/a.ts", "web"), cause(1, editLine(0, 6)), cause(1, { kind: "unresolved", repoKey: "api", path: "src/a.ts", beforeLine: 7 })];
-      expect(stepCode(node!, causes, null)!.marks).toEqual([{ line: 3, label: "원인" }, { line: 12, label: "원인" }]);
+      expect(stepCode(node!, causes, [], null)!.marks).toEqual([3, 12].map((line) => ({ kind: "cause", line, name: "cause 1", confirmed: true })));
     });
 
     it("R161: nothing for a step without a place in the repo", () => {
-      const of = (reason: ReasonCode) => stepCode(step(1, "api", { reason }).node!, [], null);
+      const of = (reason: ReasonCode) => stepCode(step(1, "api", { reason }).node!, [], [], null);
       expect([of("path_outside_copy"), of("locator_invalid"), of("repo_missing")]).toEqual([null, null, null]);
       expect(of("symbol_missing")).not.toBeNull();
     });
