@@ -1,0 +1,168 @@
+{
+ "activities": [
+  {
+   "seq": 1,
+   "at": "2026-01-01T00:00:01.000Z",
+   "actor": {
+    "kind": "main"
+   },
+   "toolName": "mcp__errtrack__search_issues",
+   "inputPreview": "{\"query\":\"parseGatewayResponse\",\"requestPath\":\"/orders/42/pay\"}",
+   "result": "ok"
+  },
+  {
+   "seq": 2,
+   "at": "2026-01-01T00:00:03.000Z",
+   "actor": {
+    "kind": "main"
+   },
+   "toolName": "Bash",
+   "inputPreview": "{\"command\":\"sed -n '1,40p' /home/me/shop/example-worker/src/gateway-response.ts\",\"description\":\"read the gateway response parser\"}",
+   "result": "ok"
+  },
+  {
+   "seq": 3,
+   "at": "2026-01-01T00:10:00.000Z",
+   "actor": {
+    "kind": "main"
+   },
+   "toolName": "Edit",
+   "inputPreview": "{\"file_path\":\"/home/me/shop/example-worker/src/gateway-response.ts\",\"old_string\":\"'APPROVED'\",\"new_string\":\"'approved'\"}",
+   "result": "ok"
+  },
+  {
+   "seq": 4,
+   "at": "2026-01-01T00:11:00.000Z",
+   "actor": {
+    "kind": "main"
+   },
+   "toolName": "Read",
+   "inputPreview": "{\"file_path\":\"/home/me/shop/example-api/src/middleware/auth.ts\"}",
+   "result": "ok"
+  },
+  {
+   "seq": 5,
+   "at": "2026-01-01T00:12:00.000Z",
+   "actor": {
+    "kind": "main"
+   },
+   "toolName": "Grep",
+   "inputPreview": "{\"pattern\":\"paymentRequested\",\"path\":\"/home/me/shop/example-worker\"}",
+   "result": "ok"
+  },
+  {
+   "seq": 6,
+   "at": "2026-01-01T00:13:00.000Z",
+   "actor": {
+    "kind": "main"
+   },
+   "toolName": "Bash",
+   "inputPreview": "{\"command\":\"npx tsc --noEmit src/gateway.ts\",\"description\":\"type check the gateway\"}",
+   "result": "error"
+  },
+  {
+   "seq": 7,
+   "at": "2026-01-01T00:14:00.000Z",
+   "actor": {
+    "kind": "main"
+   },
+   "toolName": "Bash",
+   "inputPreview": "{\"command\":\"git diff --stat\",\"description\":\"list the changed files\"}",
+   "result": "ok"
+  },
+  {
+   "seq": 9,
+   "at": "2026-01-01T00:16:00.000Z",
+   "actor": {
+    "kind": "subagent",
+    "agentType": "general-purpose"
+   },
+   "toolName": "Edit",
+   "inputPreview": "{\"file_path\":\"/home/me/shop/example-worker/src/gateway.ts\",\"old_string\":\"await res.json()\",\"new_string\":\"(await res.json()) as { status:",
+   "result": "ok"
+  },
+  {
+   "seq": 10,
+   "at": "2026-01-01T00:17:00.000Z",
+   "actor": {
+    "kind": "main"
+   },
+   "toolName": "Read",
+   "inputPreview": "{\"file_path\":\"/home/me/shop/example-worker/src/gateway-response.ts\"}",
+   "result": "ok"
+  },
+  {
+   "seq": 11,
+   "at": "2026-01-01T00:18:00.000Z",
+   "actor": {
+    "kind": "main"
+   },
+   "toolName": "Grep",
+   "inputPreview": "{\"pattern\":\"APPROVED\",\"path\":\"/home/me/shop/example-worker/src/gateway-response.ts\"}",
+   "result": "ok"
+  },
+  {
+   "seq": 12,
+   "at": "2026-01-01T00:19:00.000Z",
+   "actor": {
+    "kind": "main"
+   },
+   "toolName": "Read",
+   "inputPreview": "{\"file_path\":\"/home/me/shop/example-worker/src/gateway-response.ts\",\"offset\":1,\"limit\":8}",
+   "result": "ok"
+  }
+ ],
+ "edits": [
+  {
+   "index": 0,
+   "repoKey": "root:a683b8509a18bd5e6835f96f52ab8f40723526d7",
+   "path": "src/gateway-response.ts",
+   "activitySeqs": [
+    3
+   ],
+   "afterRanges": [
+    {
+     "start": 3,
+     "end": 3
+    }
+   ],
+   "hunks": [
+    {
+     "oldStart": 1,
+     "oldLines": 6,
+     "newStart": 1,
+     "newLines": 6,
+     "lines": [
+      " // Example only: read, never run.",
+      " export function parseGatewayResponse(body: { status: string }): { approved: boolean } {",
+      "-  if (body.status === 'APPROVED') {",
+      "+  if (body.status === 'approved') {",
+      "     return { approved: true };",
+      "   }",
+      "   return { approved: false };"
+     ]
+    }
+   ],
+   "omittedLines": 0,
+   "cutLines": false,
+   "noDiff": null,
+   "shellMentionAfterLastEdit": false
+  },
+  {
+   "index": 1,
+   "repoKey": "root:a683b8509a18bd5e6835f96f52ab8f40723526d7",
+   "path": "src/gateway.ts",
+   "activitySeqs": [
+    9
+   ],
+   "hunks": null,
+   "afterRanges": null,
+   "omittedLines": 0,
+   "cutLines": false,
+   "noDiff": "unknown_content",
+   "shellMentionAfterLastEdit": false
+  }
+ ],
+ "unmappedEdits": 0,
+ "otherActivities": 1
+}

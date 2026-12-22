@@ -1,0 +1,75 @@
+{
+ "analysis": {
+  "id": "99776b9e-a627-48e6-bb34-837a889b14d9",
+  "workspaceId": 1,
+  "sessionId": "10fc32a8-567b-4dd5-b709-e238857aee23",
+  "status": "completed",
+  "codeBasis": "session_copy",
+  "warnings": [],
+  "analyzerVersion": "2.4.0-v1",
+  "model": null,
+  "batchSize": 100,
+  "concurrency": 2,
+  "totalCalls": 2,
+  "completedCalls": 2,
+  "toolCalls": 2,
+  "failureCode": null,
+  "failureDetail": null,
+  "verified": true,
+  "flowCount": 1,
+  "startedAt": "2026-12-22T04:54:24.694Z",
+  "finishedAt": "2026-12-22T04:54:25.398Z",
+  "durationMs": 704,
+  "claudePath": "/home/me/fake-bin/claude",
+  "claudeVersion": "2.1.330",
+  "codeState": {
+   "basis": "session_copy",
+   "repos": [
+    {
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "displayName": "example-api",
+     "copyPath": "/home/me/shop/example-api",
+     "baseCopyPath": "/home/me/shop/example-api",
+     "usedTempWorktree": false,
+     "commit": "cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "branch": "main",
+     "targetBranch": null,
+     "dirty": false
+    },
+    {
+     "repoKey": "root:29aeddedc44d61f631147b8d8cfb3d37169198da",
+     "displayName": "example-web",
+     "copyPath": "/home/me/shop/example-web",
+     "baseCopyPath": "/home/me/shop/example-web",
+     "usedTempWorktree": false,
+     "commit": "29aeddedc44d61f631147b8d8cfb3d37169198da",
+     "branch": "main",
+     "targetBranch": null,
+     "dirty": false
+    },
+    {
+     "repoKey": "root:a683b8509a18bd5e6835f96f52ab8f40723526d7",
+     "displayName": "example-worker",
+     "copyPath": "/home/me/shop/example-worker",
+     "baseCopyPath": "/home/me/shop/example-worker",
+     "usedTempWorktree": false,
+     "commit": "a683b8509a18bd5e6835f96f52ab8f40723526d7",
+     "branch": "main",
+     "targetBranch": null,
+     "dirty": true
+    }
+   ],
+   "missingEditFiles": [],
+   "skippedEditFiles": [
+    "/home/me/shop/example-worker/src/gateway.ts"
+   ]
+  },
+  "stoppedPhase": null,
+  "summary": {
+   "flowCount": 1,
+   "activityCount": 12,
+   "fileEditCount": 2,
+   "truncatedFieldCount": 0
+  }
+ }
+}

@@ -1,0 +1,874 @@
+{
+ "flow": {
+  "id": 1,
+  "runId": "99776b9e-a627-48e6-bb34-837a889b14d9",
+  "sessionId": "10fc32a8-567b-4dd5-b709-e238857aee23",
+  "title": "결제 요청 흐름",
+  "sessionTaskIndex": 1,
+  "status": "latest",
+  "codeBasis": "session_copy",
+  "steps": [
+   {
+    "id": 1,
+    "ref": "screen",
+    "node": {
+     "key": "root:29aeddedc44d61f631147b8d8cfb3d37169198da\u0000screen\u0000screen:/checkout",
+     "repoKey": "root:29aeddedc44d61f631147b8d8cfb3d37169198da",
+     "kind": "screen",
+     "locator": "screen:/checkout",
+     "name": "Checkout page",
+     "path": "src/pages/checkout.tsx",
+     "lineStart": 9,
+     "lineEnd": 18,
+     "registrationEnd": null,
+     "inputs": [
+      "orderId"
+     ],
+     "outputs": [
+      "orderId"
+     ],
+     "verdict": {
+      "confirmed": true
+     }
+    },
+    "group": null,
+    "child": null,
+    "isError": false,
+    "sessionSeen": false
+   },
+   {
+    "id": 2,
+    "ref": "sendWeb",
+    "node": {
+     "key": "root:29aeddedc44d61f631147b8d8cfb3d37169198da\u0000send\u0000send:http:POST /orders/:id/pay@src/pages/checkout.tsx#submitPayment",
+     "repoKey": "root:29aeddedc44d61f631147b8d8cfb3d37169198da",
+     "kind": "send",
+     "locator": "send:http:POST /orders/:id/pay@src/pages/checkout.tsx#submitPayment",
+     "name": "send http POST /orders/:id/pay",
+     "path": "src/pages/checkout.tsx",
+     "lineStart": 4,
+     "lineEnd": 7,
+     "registrationEnd": null,
+     "inputs": [
+      "id"
+     ],
+     "outputs": [
+      "id"
+     ],
+     "verdict": {
+      "confirmed": true
+     }
+    },
+    "group": null,
+    "child": null,
+    "isError": false,
+    "sessionSeen": false
+   },
+   {
+    "id": 3,
+    "ref": "epPay",
+    "node": {
+     "key": "root:cce38032e7e0261871cfab715a7bf90f21620b3b\u0000endpoint\u0000POST /orders/:id/pay",
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "kind": "endpoint",
+     "locator": "POST /orders/:id/pay",
+     "name": "POST /orders/:id/pay",
+     "path": "src/routes/orders.ts",
+     "lineStart": 10,
+     "lineEnd": 13,
+     "registrationEnd": 10,
+     "inputs": [
+      "params.id",
+      "headers.authorization"
+     ],
+     "outputs": [
+      "202 status"
+     ],
+     "verdict": {
+      "confirmed": true
+     }
+    },
+    "group": null,
+    "child": null,
+    "isError": false,
+    "sessionSeen": false
+   },
+   {
+    "id": 4,
+    "ref": "filters",
+    "node": null,
+    "group": {
+     "name": "필터",
+     "ownerStepId": 3
+    },
+    "child": null,
+    "isError": false,
+    "sessionSeen": false
+   },
+   {
+    "id": 5,
+    "ref": "requireUser",
+    "node": {
+     "key": "root:cce38032e7e0261871cfab715a7bf90f21620b3b\u0000filter\u0000src/middleware/auth.ts#requireUser",
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "kind": "filter",
+     "locator": "src/middleware/auth.ts#requireUser",
+     "name": "requireUser",
+     "path": "src/middleware/auth.ts",
+     "lineStart": 4,
+     "lineEnd": 10,
+     "registrationEnd": null,
+     "inputs": [
+      "headers.authorization"
+     ],
+     "outputs": [
+      "401 unauthorized"
+     ],
+     "verdict": {
+      "confirmed": true
+     }
+    },
+    "group": null,
+    "child": {
+     "groupStepId": 4,
+     "order": 0
+    },
+    "isError": false,
+    "sessionSeen": true
+   },
+   {
+    "id": 6,
+    "ref": "rateLimit",
+    "node": {
+     "key": "root:cce38032e7e0261871cfab715a7bf90f21620b3b\u0000filter\u0000src/middleware/rateLimit.ts#rateLimit",
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "kind": "filter",
+     "locator": "src/middleware/rateLimit.ts#rateLimit",
+     "name": "rateLimit",
+     "path": "src/middleware/rateLimit.ts",
+     "lineStart": 6,
+     "lineEnd": 15,
+     "registrationEnd": null,
+     "inputs": [
+      "ip"
+     ],
+     "outputs": [
+      "429 too_many_requests"
+     ],
+     "verdict": {
+      "confirmed": true
+     }
+    },
+    "group": null,
+    "child": {
+     "groupStepId": 4,
+     "order": 1
+    },
+    "isError": false,
+    "sessionSeen": false
+   },
+   {
+    "id": 7,
+    "ref": "requireAdmin",
+    "node": {
+     "key": "root:cce38032e7e0261871cfab715a7bf90f21620b3b\u0000filter\u0000src/middleware/auth.ts#requireAdmin",
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "kind": "filter",
+     "locator": "src/middleware/auth.ts#requireAdmin",
+     "name": "requireAdmin",
+     "path": "src/middleware/auth.ts",
+     "lineStart": 12,
+     "lineEnd": 18,
+     "registrationEnd": null,
+     "inputs": [
+      "headers.x-role"
+     ],
+     "outputs": [
+      "403 forbidden"
+     ],
+     "verdict": {
+      "confirmed": true
+     }
+    },
+    "group": null,
+    "child": {
+     "groupStepId": 4,
+     "order": 2
+    },
+    "isError": false,
+    "sessionSeen": false
+   },
+   {
+    "id": 8,
+    "ref": "orderPay",
+    "node": {
+     "key": "root:cce38032e7e0261871cfab715a7bf90f21620b3b\u0000function\u0000src/orders/service.ts#OrderService.pay",
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "kind": "function",
+     "locator": "src/orders/service.ts#OrderService.pay",
+     "name": "OrderService.pay",
+     "path": "src/orders/service.ts",
+     "lineStart": 5,
+     "lineEnd": 7,
+     "registrationEnd": null,
+     "inputs": [
+      "orderId"
+     ],
+     "outputs": [
+      "orderId",
+      "amount"
+     ],
+     "verdict": {
+      "confirmed": true
+     }
+    },
+    "group": null,
+    "child": null,
+    "isError": false,
+    "sessionSeen": false
+   },
+   {
+    "id": 9,
+    "ref": "sendPay",
+    "node": {
+     "key": "root:cce38032e7e0261871cfab715a7bf90f21620b3b\u0000send\u0000send:action:paymentRequested@src/orders/service.ts#OrderService.pay",
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "kind": "send",
+     "locator": "send:action:paymentRequested@src/orders/service.ts#OrderService.pay",
+     "name": "send action paymentRequested",
+     "path": "src/orders/service.ts",
+     "lineStart": 6,
+     "lineEnd": 6,
+     "registrationEnd": null,
+     "inputs": [
+      "orderId",
+      "amount"
+     ],
+     "outputs": [
+      "action",
+      "orderId",
+      "amount"
+     ],
+     "verdict": {
+      "confirmed": true
+     }
+    },
+    "group": null,
+    "child": null,
+    "isError": false,
+    "sessionSeen": false
+   },
+   {
+    "id": 10,
+    "ref": "action",
+    "node": {
+     "key": "root:a683b8509a18bd5e6835f96f52ab8f40723526d7\u0000queue_action\u0000action:paymentRequested",
+     "repoKey": "root:a683b8509a18bd5e6835f96f52ab8f40723526d7",
+     "kind": "queue_action",
+     "locator": "action:paymentRequested",
+     "name": "action paymentRequested",
+     "path": "src/actions/index.ts",
+     "lineStart": 4,
+     "lineEnd": 4,
+     "registrationEnd": 4,
+     "inputs": [
+      "action"
+     ],
+     "outputs": [
+      "message"
+     ],
+     "verdict": {
+      "confirmed": true
+     }
+    },
+    "group": null,
+    "child": null,
+    "isError": false,
+    "sessionSeen": false
+   },
+   {
+    "id": 11,
+    "ref": "handler",
+    "node": {
+     "key": "root:a683b8509a18bd5e6835f96f52ab8f40723526d7\u0000function\u0000src/actions/payment.ts#handlePaymentRequested",
+     "repoKey": "root:a683b8509a18bd5e6835f96f52ab8f40723526d7",
+     "kind": "function",
+     "locator": "src/actions/payment.ts#handlePaymentRequested",
+     "name": "handlePaymentRequested",
+     "path": "src/actions/payment.ts",
+     "lineStart": 5,
+     "lineEnd": 8,
+     "registrationEnd": null,
+     "inputs": [
+      "message.orderId",
+      "message.amount"
+     ],
+     "outputs": [
+      "payment declined"
+     ],
+     "verdict": {
+      "confirmed": true
+     }
+    },
+    "group": null,
+    "child": null,
+    "isError": false,
+    "sessionSeen": false
+   },
+   {
+    "id": 12,
+    "ref": "charge",
+    "node": {
+     "key": "root:a683b8509a18bd5e6835f96f52ab8f40723526d7\u0000external_call\u0000src/gateway.ts#PaymentGateway.charge@http:pay.example.com",
+     "repoKey": "root:a683b8509a18bd5e6835f96f52ab8f40723526d7",
+     "kind": "external_call",
+     "locator": "src/gateway.ts#PaymentGateway.charge@http:pay.example.com",
+     "name": "PaymentGateway.charge",
+     "path": "src/gateway.ts",
+     "lineStart": 5,
+     "lineEnd": 11,
+     "registrationEnd": null,
+     "inputs": [
+      "orderId",
+      "amount"
+     ],
+     "outputs": [
+      "approved"
+     ],
+     "verdict": {
+      "confirmed": true
+     }
+    },
+    "group": null,
+    "child": null,
+    "isError": false,
+    "sessionSeen": true
+   },
+   {
+    "id": 13,
+    "ref": "parse",
+    "node": {
+     "key": "root:a683b8509a18bd5e6835f96f52ab8f40723526d7\u0000function\u0000src/gateway-response.ts#parseGatewayResponse",
+     "repoKey": "root:a683b8509a18bd5e6835f96f52ab8f40723526d7",
+     "kind": "function",
+     "locator": "src/gateway-response.ts#parseGatewayResponse",
+     "name": "parseGatewayResponse",
+     "path": "src/gateway-response.ts",
+     "lineStart": 2,
+     "lineEnd": 7,
+     "registrationEnd": null,
+     "inputs": [
+      "body.status"
+     ],
+     "outputs": [
+      "approved"
+     ],
+     "verdict": {
+      "confirmed": true
+     }
+    },
+    "group": null,
+    "child": null,
+    "isError": true,
+    "sessionSeen": true
+   },
+   {
+    "id": 14,
+    "ref": "epSub",
+    "node": {
+     "key": "root:cce38032e7e0261871cfab715a7bf90f21620b3b\u0000endpoint\u0000POST /subscriptions/renew",
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "kind": "endpoint",
+     "locator": "POST /subscriptions/renew",
+     "name": "POST /subscriptions/renew",
+     "path": "src/routes/subscriptions.ts",
+     "lineStart": 9,
+     "lineEnd": 12,
+     "registrationEnd": 9,
+     "inputs": [
+      "user.id"
+     ],
+     "outputs": [
+      "202 status"
+     ],
+     "verdict": {
+      "confirmed": true
+     }
+    },
+    "group": null,
+    "child": null,
+    "isError": false,
+    "sessionSeen": false
+   },
+   {
+    "id": 15,
+    "ref": "subRenew",
+    "node": {
+     "key": "root:cce38032e7e0261871cfab715a7bf90f21620b3b\u0000function\u0000src/subscriptions/service.ts#SubscriptionService.renew",
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "kind": "function",
+     "locator": "src/subscriptions/service.ts#SubscriptionService.renew",
+     "name": "SubscriptionService.renew",
+     "path": "src/subscriptions/service.ts",
+     "lineStart": 5,
+     "lineEnd": 7,
+     "registrationEnd": null,
+     "inputs": [
+      "userId"
+     ],
+     "outputs": [
+      "orderId",
+      "amount"
+     ],
+     "verdict": {
+      "confirmed": true
+     }
+    },
+    "group": null,
+    "child": null,
+    "isError": false,
+    "sessionSeen": false
+   },
+   {
+    "id": 16,
+    "ref": "sendSub",
+    "node": {
+     "key": "root:cce38032e7e0261871cfab715a7bf90f21620b3b\u0000send\u0000send:action:paymentRequested@src/subscriptions/service.ts#SubscriptionService.renew",
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "kind": "send",
+     "locator": "send:action:paymentRequested@src/subscriptions/service.ts#SubscriptionService.renew",
+     "name": "send action paymentRequested (renew)",
+     "path": "src/subscriptions/service.ts",
+     "lineStart": 6,
+     "lineEnd": 6,
+     "registrationEnd": null,
+     "inputs": [
+      "orderId",
+      "amount"
+     ],
+     "outputs": [
+      "action",
+      "orderId",
+      "amount"
+     ],
+     "verdict": {
+      "confirmed": true
+     }
+    },
+    "group": null,
+    "child": null,
+    "isError": false,
+    "sessionSeen": false
+   }
+  ],
+  "links": [
+   {
+    "fromStepId": 1,
+    "toStepId": 2,
+    "kind": "call",
+    "evidence": {
+     "repoKey": "root:29aeddedc44d61f631147b8d8cfb3d37169198da",
+     "path": "src/pages/checkout.tsx",
+     "line": 14
+    },
+    "claimed": {
+     "repoKey": "root:29aeddedc44d61f631147b8d8cfb3d37169198da",
+     "path": "src/pages/checkout.tsx",
+     "line": 14
+    },
+    "linkKey": null,
+    "verdict": {
+     "confirmed": true
+    }
+   },
+   {
+    "fromStepId": 2,
+    "toStepId": 3,
+    "kind": "boundary",
+    "evidence": {
+     "repoKey": "root:29aeddedc44d61f631147b8d8cfb3d37169198da",
+     "path": "src/pages/checkout.tsx",
+     "line": 5
+    },
+    "claimed": {
+     "repoKey": "root:29aeddedc44d61f631147b8d8cfb3d37169198da",
+     "path": "src/pages/checkout.tsx",
+     "line": 5
+    },
+    "linkKey": {
+     "type": "http",
+     "value": "POST /orders/:id/pay"
+    },
+    "verdict": {
+     "confirmed": true
+    }
+   },
+   {
+    "fromStepId": 3,
+    "toStepId": 5,
+    "kind": "register",
+    "evidence": {
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "path": "src/routes/orders.ts",
+     "line": 10
+    },
+    "claimed": {
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "path": "src/routes/orders.ts",
+     "line": 10
+    },
+    "linkKey": null,
+    "verdict": {
+     "confirmed": true
+    }
+   },
+   {
+    "fromStepId": 3,
+    "toStepId": 6,
+    "kind": "register",
+    "evidence": {
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "path": "src/routes/orders.ts",
+     "line": 10
+    },
+    "claimed": {
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "path": "src/routes/orders.ts",
+     "line": 10
+    },
+    "linkKey": null,
+    "verdict": {
+     "confirmed": true
+    }
+   },
+   {
+    "fromStepId": 3,
+    "toStepId": 7,
+    "kind": "register",
+    "evidence": null,
+    "claimed": {
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "path": "src/routes/orders.ts",
+     "line": 10
+    },
+    "linkKey": null,
+    "verdict": {
+     "confirmed": false,
+     "reason": "string_missing"
+    }
+   },
+   {
+    "fromStepId": 3,
+    "toStepId": 8,
+    "kind": "call",
+    "evidence": {
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "path": "src/routes/orders.ts",
+     "line": 11
+    },
+    "claimed": {
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "path": "src/routes/orders.ts",
+     "line": 11
+    },
+    "linkKey": null,
+    "verdict": {
+     "confirmed": true
+    }
+   },
+   {
+    "fromStepId": 8,
+    "toStepId": 9,
+    "kind": "contain",
+    "evidence": null,
+    "claimed": null,
+    "linkKey": null,
+    "verdict": {
+     "confirmed": true
+    }
+   },
+   {
+    "fromStepId": 9,
+    "toStepId": 10,
+    "kind": "boundary",
+    "evidence": {
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "path": "src/orders/service.ts",
+     "line": 6
+    },
+    "claimed": {
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "path": "src/orders/service.ts",
+     "line": 6
+    },
+    "linkKey": {
+     "type": "action",
+     "value": "paymentRequested"
+    },
+    "verdict": {
+     "confirmed": true
+    }
+   },
+   {
+    "fromStepId": 10,
+    "toStepId": 11,
+    "kind": "register",
+    "evidence": null,
+    "claimed": null,
+    "linkKey": null,
+    "verdict": {
+     "confirmed": true
+    }
+   },
+   {
+    "fromStepId": 11,
+    "toStepId": 12,
+    "kind": "call",
+    "evidence": {
+     "repoKey": "root:a683b8509a18bd5e6835f96f52ab8f40723526d7",
+     "path": "src/actions/payment.ts",
+     "line": 6
+    },
+    "claimed": {
+     "repoKey": "root:a683b8509a18bd5e6835f96f52ab8f40723526d7",
+     "path": "src/actions/payment.ts",
+     "line": 6
+    },
+    "linkKey": null,
+    "verdict": {
+     "confirmed": true
+    }
+   },
+   {
+    "fromStepId": 12,
+    "toStepId": 13,
+    "kind": "call",
+    "evidence": {
+     "repoKey": "root:a683b8509a18bd5e6835f96f52ab8f40723526d7",
+     "path": "src/gateway.ts",
+     "line": 10
+    },
+    "claimed": {
+     "repoKey": "root:a683b8509a18bd5e6835f96f52ab8f40723526d7",
+     "path": "src/gateway.ts",
+     "line": 10
+    },
+    "linkKey": null,
+    "verdict": {
+     "confirmed": true
+    }
+   },
+   {
+    "fromStepId": 14,
+    "toStepId": 15,
+    "kind": "call",
+    "evidence": {
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "path": "src/routes/subscriptions.ts",
+     "line": 10
+    },
+    "claimed": {
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "path": "src/routes/subscriptions.ts",
+     "line": 10
+    },
+    "linkKey": null,
+    "verdict": {
+     "confirmed": true
+    }
+   },
+   {
+    "fromStepId": 15,
+    "toStepId": 16,
+    "kind": "contain",
+    "evidence": null,
+    "claimed": null,
+    "linkKey": null,
+    "verdict": {
+     "confirmed": true
+    }
+   },
+   {
+    "fromStepId": 16,
+    "toStepId": 10,
+    "kind": "boundary",
+    "evidence": {
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "path": "src/subscriptions/service.ts",
+     "line": 6
+    },
+    "claimed": {
+     "repoKey": "root:cce38032e7e0261871cfab715a7bf90f21620b3b",
+     "path": "src/subscriptions/service.ts",
+     "line": 6
+    },
+    "linkKey": {
+     "type": "action",
+     "value": "paymentRequested"
+    },
+    "verdict": {
+     "confirmed": true
+    }
+   }
+  ],
+  "entries": [
+   {
+    "stepId": 1,
+    "role": "main",
+    "basis": "error_request",
+    "basisActivitySeq": null,
+    "basisVerdict": "accepted"
+   },
+   {
+    "stepId": 14,
+    "role": "other",
+    "basis": "none",
+    "basisActivitySeq": null,
+    "basisVerdict": null
+   }
+  ],
+  "debug": {
+   "symptom": {
+    "source": "errtrack",
+    "errorType": "ParseError",
+    "message": "gateway status was not recognized",
+    "count": 12,
+    "requestPath": "/orders/42/pay",
+    "activitySeq": 1
+   },
+   "errorStepId": 13,
+   "causes": [
+    {
+     "stepId": 13,
+     "line": {
+      "kind": "edit",
+      "fileEditIndex": 0,
+      "beforeLine": 3
+     },
+     "name": "status compared to APPROVED",
+     "activitySeqs": [
+      3
+     ],
+     "verdict": {
+      "confirmed": true
+     }
+    },
+    {
+     "stepId": 11,
+     "line": {
+      "kind": "state",
+      "repoKey": "root:a683b8509a18bd5e6835f96f52ab8f40723526d7",
+      "path": "src/actions/payment.ts",
+      "line": 7
+     },
+     "name": "거절과 해석 실패를 구분하지 않음",
+     "activitySeqs": [
+      5
+     ],
+     "verdict": {
+      "confirmed": true
+     }
+    }
+   ]
+  },
+  "activities": [
+   {
+    "seq": 1,
+    "kind": "external",
+    "summary": "error tracker lookup",
+    "stepId": null,
+    "verdict": null
+   },
+   {
+    "seq": 2,
+    "kind": "read",
+    "summary": "read the response parser",
+    "stepId": 13,
+    "verdict": "match"
+   },
+   {
+    "seq": 3,
+    "kind": "edit",
+    "summary": "fix the status spelling",
+    "stepId": 13,
+    "verdict": "match"
+   },
+   {
+    "seq": 4,
+    "kind": "read",
+    "summary": "로그인 확인 필터 읽기",
+    "stepId": 5,
+    "verdict": "match"
+   },
+   {
+    "seq": 5,
+    "kind": "search",
+    "summary": "결제 메시지를 받는 곳 검색",
+    "stepId": 11,
+    "verdict": "guess"
+   },
+   {
+    "seq": 6,
+    "kind": "run",
+    "summary": "게이트웨이 타입 검사",
+    "stepId": 12,
+    "verdict": "match"
+   },
+   {
+    "seq": 7,
+    "kind": "run",
+    "summary": "바뀐 파일 확인",
+    "stepId": null,
+    "verdict": null
+   },
+   {
+    "seq": 9,
+    "kind": "edit",
+    "summary": "게이트웨이 응답 타입 맞추기",
+    "stepId": 12,
+    "verdict": "match"
+   },
+   {
+    "seq": 10,
+    "kind": "read",
+    "summary": "고친 해석 함수 다시 읽기",
+    "stepId": 13,
+    "verdict": "match"
+   },
+   {
+    "seq": 11,
+    "kind": "search",
+    "summary": "남은 대문자 비교 검색",
+    "stepId": 13,
+    "verdict": "match"
+   },
+   {
+    "seq": 12,
+    "kind": "read",
+    "summary": "수정 결과 마지막 확인",
+    "stepId": 13,
+    "verdict": "match"
+   }
+  ]
+ },
+ "verdicts": {
+  "scope": "main",
+  "stepVerdicts": {
+   "1": true,
+   "2": true,
+   "3": true,
+   "4": false,
+   "5": true,
+   "6": true,
+   "7": false,
+   "8": true,
+   "9": true,
+   "10": true,
+   "11": true,
+   "12": true,
+   "13": true
+  },
+  "confirmedSteps": 11,
+  "countedSteps": 12
+ }
+}
