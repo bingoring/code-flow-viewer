@@ -15,7 +15,7 @@
 | 2-4 | Verifier and Map | MERGED | | | | [2-4](02-construction/2-4-verifier-and-map.md) · [PR #20](https://github.com/bingoring/code-flow-viewer/pull/20) |
 | 2-5 | Flow Screen | MERGED | | | | [2-5](02-construction/2-5-flow-screen.md) · [PR #21](https://github.com/bingoring/code-flow-viewer/pull/21) |
 | 2-6 | Session List and Settings | MERGED | | | | [2-6](02-construction/2-6-session-list.md) · [PR #23](https://github.com/bingoring/code-flow-viewer/pull/23) |
-| 2-7 | First Real Trial | IN_PROGRESS | | 구현: 앱 전체 필터를 고친 빌드로 같은 세션을 다시 분석해 판정(시험 실행 7) | 오너 할 일 | [PR #24](https://github.com/bingoring/code-flow-viewer/pull/24) |
+| 2-7 | First Real Trial | IN_PROGRESS | | 구현: 시험 실행 7 끝(확인 비율 18/19), 화면·표본·세 질문의 오너 판정 대기 | 오너 할 일 | [PR #24](https://github.com/bingoring/code-flow-viewer/pull/24) |
 | 2-8 | Flow Screen Polish | MERGED | | | | [2-8](02-construction/2-8-flow-screen-polish.md) · [PR #25](https://github.com/bingoring/code-flow-viewer/pull/25) |
 | 2-9 | Step Roles and Outside Triggers | PENDING | | | 2-7 머지 | |
 | R-1 | Independent Code Review 🔍 | PENDING | | | | |
@@ -24,4 +24,4 @@
 
 ## 오너 할 일
 
-- [ ] 같은 세션을 opus로 다시 분석(2-7 시험 실행 7, 서버는 새 빌드로 열림) (막음: 2-7)
+- [ ] 시험 실행 7의 흐름 화면에서 합격 조건 1·3과 세 질문 판정 (막음: 2-7)
