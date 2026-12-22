@@ -26,7 +26,7 @@ export function ActivityPanel({ model, sessionView, onRetrySessionView, onSelect
   const detail = view?.activities.find((a) => a.seq === seq);
   return (
     <>
-      <PanelHead overline={`${activityWords([number])} · ${ACTIVITY_KIND_LABELS[kind]}`} title={summary} onClose={onClose} titleRef={titleRef} />
+      <PanelHead title={summary} facts={[activityWords([number]), ACTIVITY_KIND_LABELS[kind]]} onClose={onClose} titleRef={titleRef} />
       {step && (
         <Section title="단계">
           <button type="button" className="panel-row" onClick={() => onSelect(step.target)}>

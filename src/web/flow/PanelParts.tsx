@@ -3,6 +3,7 @@ import type { ReactNode, Ref } from "react";
 import type { CodeStatusFile, CodeStatusResponse, FlowGraph, SessionViewResponse } from "../../shared/api";
 import { REASON_LABELS, type Verdict } from "../../shared/verdicts";
 import type { JsonOutcome } from "../api";
+import { MetaRow } from "../MetaRow";
 import type { ReadSnippet } from "./data";
 import type { Selection } from "./FlowScreen";
 import { Icon } from "./icons";
@@ -37,12 +38,13 @@ export const Chips = ({ values }: { values: string[] }) => (
   <ul className="chips">{values.map((v, i) => <li key={i} className="code-name">{v}</li>)}</ul>
 );
 
-export function PanelHead({ overline, title, onClose, titleRef }: { overline: string; title: ReactNode } & Pick<PanelProps, "onClose" | "titleRef">) {
+/** R235: the title, and under it what the panel is about, as facts parted by space. */
+export function PanelHead({ title, facts, onClose, titleRef }: { title: ReactNode; facts: ReactNode[] } & Pick<PanelProps, "onClose" | "titleRef">) {
   return (
     <header className="panel-head">
       <div>
-        <p className="panel-over">{overline}</p>
         <h2 className="panel-title" id={PANEL_TITLE_ID} ref={titleRef} tabIndex={-1}>{title}</h2>
+        <MetaRow className="fact-row" items={facts} />
       </div>
       <button type="button" className="panel-close" aria-label="세부 닫기" onClick={onClose}><Icon name="close" /></button>
     </header>
@@ -51,6 +53,17 @@ export function PanelHead({ overline, title, onClose, titleRef }: { overline: st
 
 export function Section({ title, children }: { title: string; children: ReactNode }) {
   return <section><h3>{title}</h3>{children}</section>;
+}
+
+/** R150, R235: a verdict as one of the facts of a row. Its reasons stand below the row. */
+export const VerdictFact = ({ mark }: { mark: StepMark }) => (
+  <span className={mark === "confirmed" ? "fact" : "fact is-unsure"}><Icon name={mark === "confirmed" ? "check" : "question"} />{MARK_LABELS[mark]}</span>
+);
+
+/** R150: why something is not confirmed, one below the other. */
+export function Reasons({ reasons }: { reasons: string[] }) {
+  if (reasons.length === 0) return null;
+  return <div className="panel-reasons">{reasons.map((r) => <p key={r}>{r}</p>)}</div>;
 }
 
 /** R150: a verdict in words, with the reasons one below the other. */
@@ -68,7 +81,7 @@ export const verdictOf = (v: Verdict): { mark: StepMark; reasons: string[] } => 
 
 /** A file as the panels name it: its path, with the repo in front when it is not the one the panel is about. */
 export const placeOf = (file: RepoFile, homeRepo: string, repoName: PanelProps["repoName"]): string =>
-  file.repoKey === homeRepo ? file.path : `${repoName(file.repoKey)} · ${file.path}`;
+  file.repoKey === homeRepo ? file.path : `${repoName(file.repoKey)}의 ${file.path}`;
 
 /** R151: the state of a file now. Null until the answer comes; a file it says nothing about is as unknown as after a failure. */
 export function stateNow(codeStatus: PanelProps["codeStatus"], file: RepoFile): CodeStatusFile["state"] | null {

@@ -38,7 +38,7 @@ describe("R152: items", () => {
   });
 
   it("R152: the symptom is the error's type, count and source", () => {
-    expect(textOf(keyedButton(draw(flow), "symptom").content)).toBe("ParseError 12회 · errtrack");
+    expect(textOf(keyedButton(draw(flow), "symptom").content)).toBe("ParseError 12회 , errtrack");
     const { symptom, ...debug } = flow.debug!;
     const { count: _, ...uncounted } = symptom;
     expect(textOf(keyedButton(draw({ ...flow, debug: { ...debug, symptom: uncounted } }), "symptom").content)).toBe("ParseError errtrack");
@@ -46,14 +46,14 @@ describe("R152: items", () => {
 
   it("R152: an activity has its number, summary, kind and step", () => {
     const html = draw(flow);
-    expect(textOf(keyedButton(html, "activity:15").content)).toBe("2 응답 해석 함수 읽기 읽기 · parseGatewayResponse");
+    expect(textOf(keyedButton(html, "activity:15").content)).toBe("2 응답 해석 함수 읽기 읽기 , parseGatewayResponse");
     expect(keyedButton(html, "activity:15").content).toContain("icon-read");
-    expect(textOf(keyedButton(html, "activity:12").content)).toBe("1 이슈 조회 외부 조회 · 단계 없음");
+    expect(textOf(keyedButton(html, "activity:12").content)).toBe("1 이슈 조회 외부 조회 , 단계 없음");
   });
 
   it("R152: a guessed step has the dashed circle and the word", () => {
     const html = draw(flow);
-    expect(textOf(keyedButton(html, "activity:19").content)).toBe("3 결제 검색 검색 · 추정 · OrderService.pay");
+    expect(textOf(keyedButton(html, "activity:19").content)).toBe("3 결제 검색 검색 , 추정 , OrderService.pay");
     expect(keyedButton(html, "activity:19").content).toContain("is-guess");
     for (const key of ["activity:12", "activity:15", "activity:23"]) expect(keyedButton(html, key).content).not.toMatch(/is-guess|추정/);
   });
@@ -62,9 +62,9 @@ describe("R152: items", () => {
     const html = draw(flow, { sessionView: came([detail(19, { result: "error" }), detail(12)]) });
     /** The pieces of the line under the summary, each with whether it may be cut. */
     const pieces = (key: string) => [...keyedButton(html, key).content.split('class="activity-meta">')[1]!.matchAll(/<span( class="may-cut")?>(.*?)<\/span>/g)].map((m) => [textOf(m[2]!), m[1] !== undefined]);
-    expect(pieces("activity:19")).toEqual([["검색 실패 ·", false], [expect.stringMatching(/^\d\d:\d\d ·$/), false], ["추정 ·", false], ["OrderService.pay", true]]);
-    expect(pieces("activity:12")).toEqual([["외부 조회 ·", false], [expect.stringMatching(/^\d\d:\d\d ·$/), false], ["단계 없음", false]]);
-    expect(pieces("symptom")).toEqual([["12회 ·", false], ["errtrack", true]]);
+    expect(pieces("activity:19")).toEqual([["검색 실패", false], [expect.stringMatching(/^\d\d:\d\d$/), false], ["추정", false], ["OrderService.pay", true]]);
+    expect(pieces("activity:12")).toEqual([["외부 조회", false], [expect.stringMatching(/^\d\d:\d\d$/), false], ["단계 없음", false]]);
+    expect(pieces("symptom")).toEqual([["12회", false], ["errtrack", true]]);
   });
 
   it("R152: a guess keeps its own circle when it is selected", () => {
@@ -75,7 +75,7 @@ describe("R152: items", () => {
 
   it("R152: the name of a group step is its group's name", () => {
     const shop = shopGraph({ activities: [activity(40, 4)] });
-    expect(textOf(keyedButton(draw(shop), "activity:40").content)).toContain("· 필터");
+    expect(textOf(keyedButton(draw(shop), "activity:40").content)).toContain(", 필터");
   });
 
   it("R152: without a debug path there is no symptom", () => {
@@ -104,8 +104,8 @@ describe("R152: what the session view adds", () => {
     const html = draw(flow, { sessionView: came([detail(12), detail(15), detail(19, { result: "missing" }), detail(23, { result: "error" })]) });
     const { content } = keyedButton(html, "activity:15");
     expect(content).toContain('<time dateTime="2026-07-03T05:15:00.000Z">');
-    expect(textOf(content)).toMatch(/^2 응답 해석 함수 읽기 읽기 · \d\d:\d\d · parseGatewayResponse$/);
-    expect(textOf(keyedButton(html, "activity:23").content)).toMatch(/^4 테스트 실행 실행 실패 · \d\d:\d\d · parseGatewayResponse$/);
+    expect(textOf(content)).toMatch(/^2 응답 해석 함수 읽기 읽기 , \d\d:\d\d , parseGatewayResponse$/);
+    expect(textOf(keyedButton(html, "activity:23").content)).toMatch(/^4 테스트 실행 실행 실패 , \d\d:\d\d , parseGatewayResponse$/);
     for (const key of ["activity:12", "activity:15", "activity:19"]) expect(keyedButton(html, key).content).not.toContain("실패");
   });
 
@@ -165,7 +165,7 @@ describe("R152: times", () => {
     const at = [detail(1, { at: NO_TIME }), detail(2, { at: "2026-07-03T05:02:00.000Z" }), detail(3, { at: NO_TIME }), detail(4, { at: "2026-07-03T05:06:00.000Z" })];
     expect(labels(at, "UTC")).toEqual([[2, "05:02"], [4, "05:06"]]);
     const flow = flowGraph({ steps: [step(1)], entries: [entry(1, "main")], activities: [activity(12, 1)] });
-    expect(textOf(keyedButton(draw(flow, { sessionView: came([detail(12, { at: NO_TIME })]) }), "activity:12").content)).toBe("1 activity 12 읽기 · f1");
+    expect(textOf(keyedButton(draw(flow, { sessionView: came([detail(12, { at: NO_TIME })]) }), "activity:12").content)).toBe("1 activity 12 읽기 , f1");
   });
 
   it("R152: the date stands where the day changes in that zone", () => {

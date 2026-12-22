@@ -3,9 +3,10 @@ import type { NodeKind } from "../../shared/analyzerSchema";
 import type { FlowGraphLink } from "../../shared/api";
 import { usesNoEvidence } from "../../shared/evidence";
 import { LINK_KIND_LABELS } from "../../shared/labels";
+import { MetaRow } from "../MetaRow";
 import { CodeBlock, type CodeSource } from "./CodeBlock";
 import { findCard, isFlowFile, type FlowCard } from "./model";
-import { CardName, Chips, PanelHead, placeOf, stateNow, VerdictLine, verdictOf, type PanelProps } from "./PanelParts";
+import { CardName, Chips, PanelHead, placeOf, Reasons, stateNow, VerdictFact, verdictOf, type PanelProps } from "./PanelParts";
 import { endsOf } from "./panelRows";
 import { kindOf, titleOf } from "./StepCard";
 
@@ -37,6 +38,9 @@ export function linkCode(
   };
 }
 
+/** R235: the facts of one link under its title. */
+const factsOf = ({ kind, verdict }: FlowGraphLink) => [`${LINK_KIND_LABELS[kind]} 연결`, <VerdictFact mark={verdictOf(verdict).mark} />];
+
 export function WirePanel({ wireId, ...props }: PanelProps & { wireId: string }) {
   const { flow, model, onSelect, onClose, titleRef } = props;
   const wire = model.wires.find((w) => w.id === wireId)!;
@@ -48,10 +52,11 @@ export function WirePanel({ wireId, ...props }: PanelProps & { wireId: string })
   if (!only) {
     // R140: a line from an owner to its group that no link is on.
     const [from, to] = [cardOf(wire.from), cardOf(wire.to)];
+    const { mark, reasons } = verdictOf({ confirmed: false, reason: "no_evidence" });
     return (
       <>
-        <PanelHead overline="연결" title={<Path from={from} to={to} />} {...head} />
-        <VerdictLine {...verdictOf({ confirmed: false, reason: "no_evidence" })} />
+        <PanelHead title={<Path from={from} to={to} />} facts={["연결", <VerdictFact mark={mark} />]} {...head} />
+        <Reasons reasons={reasons} />
         <EndButtons from={from} to={to} onSelect={onSelect} />
       </>
     );
@@ -59,21 +64,21 @@ export function WirePanel({ wireId, ...props }: PanelProps & { wireId: string })
   if (links.length === 1) {
     return (
       <>
-        <PanelHead overline={`연결 · ${LINK_KIND_LABELS[only.kind]}`} title={<Path from={cardOf(only.fromStepId)} to={cardOf(only.toStepId)} />} {...head} />
-        <VerdictLine {...verdictOf(only.verdict)} />
+        <PanelHead title={<Path from={cardOf(only.fromStepId)} to={cardOf(only.toStepId)} />} facts={factsOf(only)} {...head} />
+        <Reasons reasons={verdictOf(only.verdict).reasons} />
         <LinkDetail {...props} link={only} heading="h3" />
       </>
     );
   }
   return (
     <>
-      <PanelHead overline={`연결 ${links.length}개`} title={<Path from={cardOf(wire.from)} to={cardOf(wire.to)} />} {...head} />
+      <PanelHead title={<Path from={cardOf(wire.from)} to={cardOf(wire.to)} />} facts={[`연결 ${links.length}개`]} {...head} />
       {links.map((link, i) => (
         <section key={i} className="panel-link">
           <div>
             <h3><Path from={cardOf(link.fromStepId)} to={cardOf(link.toStepId)} /></h3>
-            <p className="panel-note">{LINK_KIND_LABELS[link.kind]}</p>
-            <VerdictLine {...verdictOf(link.verdict)} />
+            <MetaRow className="fact-row" items={factsOf(link)} />
+            <Reasons reasons={verdictOf(link.verdict).reasons} />
           </div>
           <LinkDetail {...props} link={link} heading="h4" />
         </section>

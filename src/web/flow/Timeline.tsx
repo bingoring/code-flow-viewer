@@ -4,6 +4,7 @@ import type { FlowActivityDetail, FlowGraph, SessionViewResponse } from "../../s
 import { ACTIVITY_KIND_LABELS } from "../../shared/labels";
 import { NO_TIME } from "../../shared/noTime";
 import type { JsonOutcome } from "../api";
+import { HiddenComma } from "../MetaRow";
 import type { Selection } from "./FlowScreen";
 import { Icon } from "./icons";
 import type { TimelineItem } from "./model";
@@ -100,7 +101,7 @@ export function Timeline({ flow, items, sessionView, onRetrySessionView, selecti
                 <span className="dot is-error"><Icon name="error" /></span>
                 <span className="activity-name">{debug.symptom.errorType}</span>
                 <span className="activity-meta">
-                  {debug.symptom.count !== undefined && <span>{debug.symptom.count}회 ·</span>}
+                  {debug.symptom.count !== undefined && <><span>{debug.symptom.count}회</span><HiddenComma /></>}
                   <span className="may-cut">{debug.symptom.source}</span>
                 </span>
               </button>
@@ -122,9 +123,9 @@ export function Timeline({ flow, items, sessionView, onRetrySessionView, selecti
                   <Dot number={item.number} guess={item.match === "guess"} />
                   <span className="activity-name">{item.summary}</span>
                   <span className="activity-meta">
-                    <span><Icon name={item.kind} />{ACTIVITY_KIND_LABELS[item.kind]}{detail?.result === "error" && " 실패"} ·</span>
-                    {time && <span><time dateTime={detail!.at}>{time}</time> ·</span>}
-                    {item.match === "guess" && <span>추정 ·</span>}
+                    <span><Icon name={item.kind} />{ACTIVITY_KIND_LABELS[item.kind]}{detail?.result === "error" && " 실패"}</span><HiddenComma />
+                    {time && <><span><time dateTime={detail!.at}>{time}</time></span><HiddenComma /></>}
+                    {item.match === "guess" && <><span>추정</span><HiddenComma /></>}
                     {item.stepId === null ? <span>단계 없음</span> : <span className="may-cut">{nameOf(item.stepId)}</span>}
                   </span>
                 </button>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import type { FlowGraph } from "../../shared/api";
 import { getJson } from "../api";
 import { NO_SESSION_TEXT } from "../format";
+import { APP_TITLE, documentTitleOf } from "../route";
 import { NO_EXTRAS, openFlow, snippetReader, type FlowExtras, type FlowLoad, type FlowPart, type FlowReader } from "./data";
 import { DetailPanel } from "./DetailPanel";
 import { FlowCanvas } from "./FlowCanvas";
@@ -18,8 +19,6 @@ export type Selection =
   | { kind: "step"; stepId: number }
   | { kind: "wire"; wireId: string }
   | { kind: "activity"; seq: number };
-
-const BASE_TITLE = "code-flow-viewer";
 
 /** Reads one flow and what comes after it (R130). `retry` reads all of it again, `retryPart` one part alone. */
 function useFlow(flowId: number) {
@@ -50,12 +49,12 @@ export function FlowScreen({ flowId }: { flowId: number }) {
   const title = state.kind === "ok" ? state.graph.flow.title : null;
   useEffect(() => {
     if (title === null) return;
-    document.title = `${title} · ${BASE_TITLE}`;
+    document.title = documentTitleOf({ page: "flow", flowId }, title);
     heading.current?.focus();
     return () => {
-      document.title = BASE_TITLE;
+      document.title = APP_TITLE;
     };
-  }, [title]);
+  }, [flowId, title]);
 
   const onRetry = useCallback(() => {
     // The retry button disappears; keep keyboard focus on an element that stays.
@@ -91,6 +90,7 @@ export function FlowScreenView({ state, extras, onRetry, onRetryPart, mainRef, h
         <>
           <p role="alert" className="problem">흐름을 불러오지 못했습니다.</p>
           <button type="button" onClick={onRetry}>다시 시도</button>
+          <p><a href="#/">세션 목록</a></p>
         </>
       )}
       {state.kind === "ok" && <LoadedFlow load={state} extras={extras} onRetryPart={onRetryPart} headingRef={headingRef} />}

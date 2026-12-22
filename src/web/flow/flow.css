@@ -813,7 +813,7 @@
 .activity-meta {
   display: flex;
   flex-wrap: wrap;
-  column-gap: 0.25em;
+  column-gap: 10px;
   color: var(--muted);
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
@@ -882,15 +882,35 @@
   gap: 12px;
 }
 
-.panel-over,
+.fact-row,
 .panel-note {
   color: var(--muted);
   font-size: 0.8125rem;
 }
 
-/* The space in front is for its ring, which would touch the line above. */
-.panel .panel-title {
+/* Facts parted by space alone (R235). */
+.fact-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+}
+
+.panel .fact-row {
   margin-block-start: 4px;
+}
+
+.fact {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.fact.is-unsure,
+.panel-reasons {
+  color: var(--unsure);
+}
+
+.panel .panel-title {
   font-size: 1rem;
   font-weight: 700;
   line-height: 1.35;

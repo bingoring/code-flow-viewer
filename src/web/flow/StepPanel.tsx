@@ -5,7 +5,7 @@ import { REASON_LABELS, type ReasonCode } from "../../shared/verdicts";
 import { CodeBlock, type CodeMark, type CodeSource } from "./CodeBlock";
 import { editsForStep, type FlowCause } from "./edits";
 import { findCard, isSameFile, stepReasons, type FlowCard } from "./model";
-import { CardName, Chips, PanelHead, Section, stateNow, VerdictLine, type PanelProps } from "./PanelParts";
+import { CardName, Chips, PanelHead, Reasons, Section, stateNow, VerdictFact, type PanelProps } from "./PanelParts";
 import { causesElsewhere } from "./panelRows";
 import { kindOf, Mark, seenText } from "./StepCard";
 import { StepEdits } from "./StepEdits";
@@ -37,11 +37,13 @@ export function StepPanel({ stepId, ...props }: PanelProps & { stepId: number })
   const state = codeText(card, nodes, codeStatus);
   return (
     <>
-      <PanelHead overline={`${repoName(card.lane)} · ${kindOf(card)}`} title={<CardName card={card} />} onClose={onClose} titleRef={titleRef} />
-      <div>
-        <VerdictLine mark={card.mark} reasons={stepReasons(flow, model, stepId)} />
-        <p className="panel-note">{seenText(card)}{state && ` · ${state}`}</p>
-      </div>
+      <PanelHead
+        title={<CardName card={card} />}
+        facts={[`${repoName(card.lane)}의 ${kindOf(card)}`, <VerdictFact mark={card.mark} />, seenText(card), state]}
+        onClose={onClose}
+        titleRef={titleRef}
+      />
+      <Reasons reasons={stepReasons(flow, model, stepId)} />
       {step.node ? (
         <NodeSections {...props} step={step} node={step.node} />
       ) : (

@@ -21,10 +21,10 @@ describe("R130: FlowScreen reading states", () => {
     expect(h).toContain("흐름을 찾을 수 없습니다.");
     expect(h).toContain('<a href="#/">세션 목록</a>');
   });
-  it("R130: other failures have the text and a retry button", () => {
+  it("R130, R236: other failures have the text, a retry button and then the link to the session list", () => {
     const h = view({ kind: "error" });
     expect(h).toContain("흐름을 불러오지 못했습니다.");
-    expect(h).toContain('<button type="button">다시 시도</button>');
+    expect(h).toContain('<button type="button">다시 시도</button><p><a href="#/">세션 목록</a></p>');
   });
 });
 
@@ -78,6 +78,15 @@ describe("R130: FlowScreen with a flow", () => {
       expect(html.split(text)).toHaveLength(2);
     }
     expect(view(loaded(shopGraph()))).not.toContain("세션 기록을 불러오지 못했습니다.");
+  });
+});
+
+describe("R235: no 「·」 on the flow screen", () => {
+  it("R235: the header, the diagram and the timeline, also with everything that comes later", () => {
+    const at = "2026-07-03T05:02:00.000Z";
+    const activities = [1, 2, 3].map((seq) => ({ seq, at, actor: { kind: "main" as const }, toolName: "Read", inputPreview: "", result: "error" as const }));
+    for (const flow of [shopGraph(), flowGraph({})])
+      for (const extras of [NO_EXTRAS, { ...NO_EXTRAS, sessionView: { kind: "ok" as const, value: { activities, edits: [], unmappedEdits: 2, otherActivities: 3 } } }]) expect(view(loaded(flow), extras)).not.toContain("·");
   });
 });
 
