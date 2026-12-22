@@ -61,22 +61,35 @@ interface RouterFile {
   variables: Map<string, Variable>;
 }
 
-/** A line without indentation and comments: `* …` and `/* …` at its start, and a `// …` after a space outside of quotes. */
-function withoutComments(line: string): string {
-  let text = line.trimStart();
-  if (text.startsWith("/*") || /^\*(?:[\s/]|$)/.test(text)) {
-    const close = text.indexOf("*/");
-    text = close === -1 ? "" : text.slice(close + 2).trimStart();
-  }
-  if (!text.includes("//")) return text;
+/** The index of a `// …` that starts a line or follows a space, outside of quotes, or the end of the line. */
+function lineCommentAt(line: string): number {
+  if (!line.includes("//")) return line.length;
   const open = new Set<string>();
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i]!;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]!;
     if (c === "\\") i++;
-    else if (c === '"' || c === "'" || c === "`") open.has(c) ? open.delete(c) : open.add(c);
-    else if (c === "/" && text[i + 1] === "/" && open.size === 0 && (i === 0 || /\s/.test(text[i - 1]!))) return text.slice(0, i);
+    else if (c === '"' || c === "'" || c === "`") {
+      if (!open.delete(c)) open.add(c);
+    } else if (c === "/" && line[i + 1] === "/" && open.size === 0 && (i === 0 || /\s/.test(line[i - 1]!))) return i;
   }
-  return text;
+  return line.length;
+}
+
+/**
+ * The lines without indentation and comments. A comment over several lines counts only when it starts its line: `/*` in the
+ * middle may be part of a string, like a file pattern. What is not taken for a comment stays code, the safe side.
+ */
+function codeOf(lines: string[]): string[] {
+  let inComment = false;
+  return lines.map((line) => {
+    let text = line.trimStart();
+    if (inComment || text.startsWith("/*")) {
+      const close = text.indexOf("*/", inComment ? 0 : 2);
+      inComment = close === -1;
+      text = inComment ? "" : text.slice(close + 2).trimStart();
+    }
+    return text.slice(0, lineCommentAt(text));
+  });
 }
 
 const REQUIRE_BINDING = new RegExp(String.raw`^(?:const|let|var|import)\s+(${NAME})\s*(?::[^=\n]*)?=\s*require\(\s*(["'\`])([^"'\`\n]+)\2\s*\)(?:\.default)?${LINE_END}`);
@@ -219,17 +232,43 @@ const RELATIVE_MODULE = /(["'`])(\.\.?\/[^"'`\n]*)\1|(?:\bfrom\s*|\b(?:require|i
 
 const modulesIn = (line: string): string[] => [...line.matchAll(RELATIVE_MODULE)].map((m) => (m[2] ?? m[4])!);
 
-/** A call that hands a request on to what it is given. A query is no such call: `db.all("SELECT …")`. */
-const MOUNTS = /\.use\(|\.all\(\s*["'`]\//;
+/** A call that hands a request on to what it is given, wherever it stands. A query is no such call: `db.all("SELECT …")`. */
+const MOUNTS = /\.use\(|\.route\(|\.all\(\s*(?:["'`][/*(]|\/)/;
+/** A top-level statement whose lines run only when it is called, or never. */
+const DECLARES = /^(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(?:function|class|interface|type|enum|namespace)\b/;
+const OPENS_BODY = /(?:=>|\))\s*\{\s*$/;
+const CONTROL = /^(?:\}\s*)?(?:if|else|for|while|switch|try|catch|with|do)\b/;
 
-/** Whether a file may hand a request on to a module it names: it mounts something, or it exports what it imported. */
-function handsOn(file: RouterFile): boolean {
-  return file.code.some(
-    (line, i) =>
-      MOUNTS.test(line) ||
-      (/^(?:export\b|\}|module\.exports\b|exports\b)/.test(line) &&
-        ((!file.importLines.has(i + 1) && modulesIn(line).length > 0) || exportsOf(line).some(([local]) => file.imports.has(local)))),
-  );
+/** The lines (index) of the statements that run when the file is loaded, without the bodies of the functions in them. */
+function topLevelLines(file: RouterFile): number[] {
+  const found: number[] = [];
+  let runs = false;
+  let body = Infinity;
+  for (const [i, line] of file.code.entries()) {
+    if (line === "") continue;
+    const indent = indentOf(file.lines[i]!);
+    if (indent > body) continue;
+    body = OPENS_BODY.test(line) && !CONTROL.test(line) ? indent : Infinity;
+    if (indent === 0 && !/^[)\]}]/.test(line)) runs = !DECLARES.test(line);
+    if (runs) found.push(i);
+  }
+  return found;
+}
+
+/**
+ * The modules a file may hand a request on to: all it names when it mounts something, else those it names in its top-level
+ * statements, where it exports, collects or registers what it imported. What a statement does with a name is not asked.
+ */
+function handedOn(file: RouterFile): string[] {
+  const all = file.code.some((line) => MOUNTS.test(line));
+  const lines = all ? file.code.map((_, i) => i) : topLevelLines(file);
+  const specs = new Set<string>();
+  for (const i of lines) {
+    if (file.importLines.has(i + 1)) continue;
+    for (const spec of modulesIn(file.code[i]!)) specs.add(spec);
+    for (const [name] of file.code[i]!.matchAll(IDENTIFIER)) for (const ref of file.imports.get(name) ?? []) specs.add(ref.spec);
+  }
+  return [...specs];
 }
 
 /** Thrown when a search passes its limit: an unfinished search confirms nothing. */
@@ -259,7 +298,7 @@ class MountSearch {
     if (!read.ok && read.reason !== "file_missing") return undefined;
     let file: RouterFile | null = null;
     if (read.ok) {
-      const code = read.lines.map(withoutComments);
+      const code = codeOf(read.lines);
       file = { path, lines: read.lines, code, ...readImports(code), uses: readUses(code), variables: readVariables(read.lines) };
     }
     this.files.set(path, file);
@@ -361,11 +400,7 @@ class MountSearch {
         return true;
       }
       seen.add(file.path);
-      if (!handsOn(file)) continue;
-      const specs = [
-        ...[...file.imports.values()].flat().map((ref) => ref.spec),
-        ...file.code.flatMap((line, i) => (file.importLines.has(i + 1) ? [] : modulesIn(line))),
-      ];
+      const specs = handedOn(file);
       // The endpoint's own file first: a folder of routers is then not read whole.
       for (const s of specs) if (this.mayBeGoal(file.path, s)) queue.push(await this.module(file.path, s));
       if (queue.some((f) => f?.path === this.goal.path)) continue;
