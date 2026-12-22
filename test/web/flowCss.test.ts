@@ -41,6 +41,11 @@ describe("R166: where the panel is and how large", () => {
     expect(rule(".is-full > .timeline")).toEqual(["grid-area: 3 / 1"]);
   });
 
+  it("R254: opened to the full, from 960px on, the code of a step has the wide column and the rest one of 17rem", () => {
+    expect(rule(".is-full .panel-body:has(> .panel-code)", WIDE)).toContain("grid-template-columns: minmax(0, 1fr) 17rem");
+    expect(rule(".is-full .panel-body > .panel-reasons", WIDE)).toEqual(["grid-column: 1 / -1"]);
+  });
+
   it("R245: the head stays while the rest scrolls, but not in a low panel below the diagram", () => {
     expect(rule(".panel-body")).not.toContain("overflow-y: auto");
     expect(rule(".flow-grid > .panel > .panel-body", WIDE)).toContain("overflow-y: auto");
@@ -72,6 +77,7 @@ describe("R167: what is selected or marked is told by more than its color (WCAG 
     const FORCED = "@media (forced-colors: active)";
     expect(rule('.flow-screen .flow-button[aria-pressed="true"]', FORCED)).toContain("border-width: 3px");
     expect(rule('.activity[aria-pressed="true"] .dot', FORCED)).toContain("outline: 2px solid");
-    expect(rule(".code-line:is(.is-cause, .is-evidence)", FORCED)).toContain("outline: 2px solid");
+    expect(rule(".line-group:is(.is-cause, .is-evidence)", FORCED)).toContain("outline: 2px solid");
+    expect(rule(".line-group.is-next", FORCED)).toContain("outline: 1px dashed");
   });
 });

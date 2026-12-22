@@ -39,7 +39,8 @@ updated: 2026-12-22
 | `src/web/flow/DetailPanel.tsx`, `PanelParts.tsx` | 손잡이 + 스크롤하는 몸, 제목·사실·버튼 | 기존 |
 | `src/web/flow/focus.ts`, `useCamera.ts`, `FlowCanvas.tsx`, `Timeline.tsx`, `FlowScreen.tsx` | Esc 순서, 덮였을 때의 포커스, 카메라 멈춤, `inert` | 기존 |
 | `src/web/flow/nextSteps.ts` | 다음 단계와 그 줄 | 신규 |
-| `src/web/flow/LineNotes.tsx` | 줄 아래의 메모, 줄의 종류와 누르기 | 신규 |
+| `src/web/flow/lineMarks.ts` | 줄에 대한 말의 순서, 줄의 종류, 누르면 가는 곳, 들여쓰기 | 신규 |
+| `src/web/flow/LineNotes.tsx` | 줄 아래의 메모 | 신규 |
 | `src/web/flow/splitRows.ts`, `SplitDiff.tsx` | 짝짓기, 좌우 비교 | 신규 |
 | `src/web/flow/codeReader.ts`, `CodeBlock.tsx`, `CodeLines.tsx`, `DiffView.tsx`, `causeLines.ts` | 앞뒤로 읽기, 메모, 창 | 기존 |
 | `src/web/flow/StepPanel.tsx`, `StepEdits.tsx`, `StepLists.tsx`, `WirePanel.tsx`, `ActivityPanel.tsx` | 새 순서와 「다음 단계」 | 기존 |
@@ -63,7 +64,7 @@ updated: 2026-12-22
 - [x] A. 사실 줄과 「·」(R235), 읽기 실패 화면의 링크(R236)
 - [x] B. 목록의 자리(R237~R240)
 - [x] C. 너비, 크게 보기, 닫기(R241~R247)
-- [ ] D. 다음 단계와 줄 아래 메모(R248~R254)
+- [x] D. 다음 단계와 줄 아래 메모(R248~R254)
 - [ ] E. 좌우 비교(R255, R256), 파일 전체(R257~R260)
 - [ ] F. 브라우저 확인, 디자인 점검, 독립 리뷰
 

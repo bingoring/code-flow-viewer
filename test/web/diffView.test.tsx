@@ -3,13 +3,15 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { FlowEdit, Hunk } from "../../src/shared/api";
 import { DiffView, openLines } from "../../src/web/flow/DiffView";
 import type { StepEdit } from "../../src/web/flow/edits";
+import type { CodeMark } from "../../src/web/flow/lineMarks";
 import { codeLines, textOf } from "../helpers/html";
 import { change, fileEdit, hunk, hunkAt } from "../helpers/sessionView";
 import { buttons } from "./drawPanel";
 
-const draw = (main: Hunk[], o: Partial<Omit<StepEdit, "main" | "edit">> & { edit?: Partial<FlowEdit> } = {}) => {
-  const rest = o.rest ?? [];
-  return renderToStaticMarkup(<DiffView place="src/a.ts" stepEdit={{ edit: fileEdit(0, [...main, ...rest], o.edit), causeLines: o.causeLines ?? [], main, rest, changeHidden: o.changeHidden ?? false }} />);
+const draw = (main: Hunk[], o: Partial<Omit<StepEdit, "main" | "edit">> & { edit?: Partial<FlowEdit>; after?: CodeMark[] } = {}) => {
+  const { rest = [], causeLines = [], changeHidden = false } = o;
+  const before = causeLines.map((line): CodeMark => ({ kind: "cause", line, name: "비교 오류", confirmed: true }));
+  return renderToStaticMarkup(<DiffView place="src/a.ts" stepEdit={{ edit: fileEdit(0, [...main, ...rest], o.edit), causeLines, main, rest, changeHidden }} marks={{ before, after: o.after ?? [] }} onNext={() => {}} />);
 };
 
 describe("R160: lines of a diff", () => {
@@ -20,12 +22,12 @@ describe("R160: lines of a diff", () => {
   });
 
   it("R160: a removed line that a cause names has the word", () => {
-    expect(codeLines(draw([hunk(10, " a", "-old", "+new")], { causeLines: [11] }))).toEqual([["", "10 10 a"], ["is-del is-cause", "11 - old 원인"], ["is-add", "11 + new"]]);
+    expect(codeLines(draw([hunk(10, " a", "-old", "+new")], { causeLines: [11] }))).toEqual([["", "10 10 a"], ["is-del is-cause", "11 - old 원인 비교 오류"], ["is-add", "11 + new"]]);
   });
 
   it("R160: in an edit that only added lines the cause is the line that was there, by its number before the edit", () => {
     const added = hunkAt(60, [" a", "+x", "+y", " b"], 70);
-    expect(codeLines(draw([added], { causeLines: [61] }))).toEqual([["", "60 70 a"], ["is-add", "71 + x"], ["is-add", "72 + y"], ["is-cause", "61 73 b 원인"]]);
+    expect(codeLines(draw([added], { causeLines: [61] }))).toEqual([["", "60 70 a"], ["is-add", "71 + x"], ["is-add", "72 + y"], ["is-cause", "61 73 b 원인 비교 오류"]]);
   });
 
   it("R160: a diff is text, never markup", () => {
@@ -60,7 +62,7 @@ describe("R160: what a diff leaves out", () => {
   it("R160: a cause behind the first 80 lines is among the 80 that are shown, with a button for each side", () => {
     const html = draw([kept(200)], { causeLines: [101] });
     const lines = codeLines(html);
-    expect([lines[0]![1], lines[20], lines.at(-1)![1]]).toEqual(["81 81 line 81", ["is-cause", "101 101 line 101 원인"], "160 160 line 160"]);
+    expect([lines[0]![1], lines[20], lines.at(-1)![1]]).toEqual(["81 81 line 81", ["is-cause", "101 101 line 101 원인 비교 오류"], "160 160 line 160"]);
     expect(buttons(html)).toEqual(["앞의 80줄 보기", "40줄 더 보기"]);
     expect(html.indexOf("앞의 80줄")).toBeLessThan(html.indexOf("<pre"));
     expect(html).toContain('aria-label="src/a.ts diff, 수정 전 81번 줄부터"');

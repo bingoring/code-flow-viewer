@@ -1,4 +1,4 @@
-// A piece of code of the flow (2-5 R161): reads it and shows it, with the lines that matter marked.
+// A piece of code of the flow (2-5 R161): reads it and shows it, with what is to be said of its lines (2-8 R249).
 import { useEffect, useRef, useState } from "react";
 import type { CodeSnippetResponse, CodeStatusFile } from "../../shared/api";
 import { NO_SESSION_TEXT } from "../format";
@@ -6,6 +6,8 @@ import { outOfViewText } from "./causeLines";
 import { CodeLine, CodeLines, MoreLines } from "./CodeLines";
 import { hasMore, lastLine, linesToCome, nextRange, NOTHING_READ, openCode, type CodeReader, type Range, type SnippetRead } from "./codeReader";
 import type { ReadSnippet } from "./data";
+import { marksOn, type CodeMark } from "./lineMarks";
+import type { OnNext } from "./LineNotes";
 import type { RepoFile } from "./model";
 
 const UNAVAILABLE_LABELS: Record<Extract<CodeSnippetResponse, { content: "unavailable" }>["reason"], string> = {
@@ -14,12 +16,6 @@ const UNAVAILABLE_LABELS: Record<Extract<CodeSnippetResponse, { content: "unavai
   unreadable: "파일을 읽지 못함",
   too_large_or_binary: "파일이 너무 크거나 글이 아님",
 };
-
-export interface CodeMark {
-  line: number;
-  /** Left out: the line is marked, and what stands above the block says why. */
-  label?: string;
-}
 
 /** What stands above the lines of a part when the analyzed code and the file now may differ. */
 function warningOf(snippet: CodeSnippetResponse, fileState: CodeViewProps["fileState"]): string | null {
@@ -34,8 +30,8 @@ export interface CodeViewProps {
   /** The part right above this one: what it says of its lines is not said again. */
   before?: CodeSnippetResponse;
   marks: CodeMark[];
-  /** The color of a marked line: a cause is a problem, evidence is not. */
-  tone: "cause" | "evidence";
+  /** Only a block with next steps needs it. */
+  onNext?: OnNext;
   /** The lines the block is about. Those around them are muted. */
   range: Range;
   /** The last line of the block, also when it comes with a later answer: all numbers are as wide as this one. */
@@ -45,18 +41,15 @@ export interface CodeViewProps {
 }
 
 /** Lines that were read, or why there are none. */
-export function CodeView({ snippet, before, marks, tone, range, last, fileState }: CodeViewProps) {
+export function CodeView({ snippet, before, marks, onNext, range, last, fileState }: CodeViewProps) {
   if (snippet.content === "unavailable") return <p className="code-note">{UNAVAILABLE_LABELS[snippet.reason]}</p>;
   const { path, content, from, totalLines, lines } = snippet;
   const warning = warningOf(snippet, fileState);
 
   // In the file as it is now the numbers of the analysis may be those of other lines.
   const isAnalyzed = content === "analyzed";
-  const marked = new Map(isAnalyzed ? marks.map((m) => [m.line, m]) : []);
-  const classOf = (line: number): string | undefined => {
-    if (marked.has(line)) return `is-marked is-${tone}`;
-    return isAnalyzed && (line < range.from || line > range.to) ? "is-context" : undefined;
-  };
+  const said = isAnalyzed ? marks : [];
+  const classOf = (line: number): string | undefined => (isAnalyzed && (line < range.from || line > range.to) ? "is-context" : undefined);
   return (
     <>
       {warning && !(before && warningOf(before, fileState) === warning) && <p className="code-warning">{warning}</p>}
@@ -64,7 +57,7 @@ export function CodeView({ snippet, before, marks, tone, range, last, fileState 
         <p className="code-note">{totalLines === 0 ? "파일이 비어 있습니다." : "이 줄 번호가 파일에 없음"}</p>
       ) : (
         <CodeLines name={`${path} 코드`} last={last}>
-          {lines.map((text, i) => <CodeLine key={i} className={classOf(from + i)} numbers={[from + i]} text={text} label={marked.get(from + i)?.label} />)}
+          {lines.map((text, i) => <CodeLine key={i} className={classOf(from + i)} numbers={[from + i]} text={text} marks={marksOn(said, from + i)} onNext={onNext} />)}
         </CodeLines>
       )}
       {hasCutLines(snippet) && !(before && hasCutLines(before)) && <p className="code-note">긴 줄은 500자까지 보임</p>}
@@ -95,7 +88,7 @@ export function CodeBlockView({ place, span, read: { status, parts }, onRead, ..
   const { from, to } = view.range;
   const ask = nextRange(span, parts);
   const button = status === "failed" ? "다시 시도" : status === "read" && hasMore(span, parts) ? "다음 줄 더 보기" : null;
-  const missing = outOfViewText(linesToCome(span, parts, view.marks.map((m) => m.line)));
+  const missing = outOfViewText(linesToCome(span, parts, view.marks.filter((m) => m.kind === "cause").map((m) => m.line)));
   return (
     <figure className="code" ref={block} tabIndex={-1}>
       <figcaption><span className="code-name">{place}:{from === to ? from : `${from}–${to}`}</span></figcaption>

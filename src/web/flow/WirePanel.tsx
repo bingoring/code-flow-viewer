@@ -32,8 +32,7 @@ export function linkCode(
     place: placeOf(at, homeRepo, repoName),
     range: { from: line, to: line },
     around: AROUND,
-    marks: [evidence ? { line, label: "근거" } : { line }],
-    tone: "evidence",
+    marks: [{ kind: "evidence", line, claimed: evidence === null }],
     fileState: stateNow(codeStatus, at),
   };
 }

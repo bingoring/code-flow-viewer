@@ -45,6 +45,16 @@
     overflow-y: auto;
   }
 
+  /* Opened to the full, a step has its code in the wide column and the rest beside it (R254). */
+  .is-full .panel-body:has(> .panel-code) {
+    grid-template-columns: minmax(0, 1fr) 17rem;
+    column-gap: 40px;
+  }
+
+  .is-full .panel-body > .panel-reasons {
+    grid-column: 1 / -1;
+  }
+
   /* Half of it lies on the diagram. */
   .panel-handle {
     position: absolute;
@@ -913,9 +923,22 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: 16px;
+  gap: 24px;
   padding: var(--space);
   overscroll-behavior: contain;
+}
+
+.panel-code,
+.panel-more {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 24px;
+  min-width: 0;
+}
+
+:is(.panel-code, .panel-more):empty {
+  display: none;
 }
 
 .is-full .panel-body {
@@ -1173,7 +1196,6 @@
 
 .panel-list {
   display: grid;
-  gap: 8px;
 }
 
 .panel-row {
@@ -1192,9 +1214,27 @@
   text-align: start;
 }
 
+/* In a list the names are what is pressed; a frame around each would be one box per line. */
+.flow-screen .panel-list > li > button.panel-row {
+  width: calc(100% + 16px);
+  margin-inline: -8px;
+  padding-inline: 8px;
+  border: 0;
+  background: none;
+}
+
+.panel-row.is-text {
+  min-height: 32px;
+}
+
 .panel-name {
   font-size: 0.8125rem;
   font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+button.panel-row > .panel-name {
+  color: var(--accent);
 }
 
 .panel-row > time {
@@ -1203,6 +1243,7 @@
 }
 
 @media (hover: hover) {
+  .flow-screen .panel-list > li > button.panel-row:hover,
   .flow-screen .panel-row:hover {
     background: var(--lane);
   }
@@ -1296,6 +1337,7 @@
 }
 
 .panel .code-lines {
+  container-type: inline-size; /* a note is at most as wide as what is seen of the lines */
   padding-block: 6px;
   overflow-x: auto;
   font-size: 0.8125rem;
@@ -1320,9 +1362,29 @@
   font: inherit;
 }
 
+.line-group {
+  display: block;
+}
+
+.line-group.is-next {
+  background: var(--accent-soft);
+}
+
+.line-group.is-cause {
+  background: var(--problem-soft);
+}
+
+.line-group.is-evidence {
+  background: var(--lane);
+}
+
+/* A line that changed keeps its own color, and what is said of it has none (R250). */
+.line-group:has(> :is(.is-add, .is-del)) {
+  background: none;
+}
+
 .code-line {
   display: flex;
-  background: var(--surface);
 }
 
 .line-number {
@@ -1345,14 +1407,80 @@
   padding-inline-end: 10px;
 }
 
-/* Stays at the end of the block while the line is scrolled under it. */
-.line-label {
+@media (hover: hover) {
+  .can-press {
+    cursor: pointer;
+  }
+
+  .can-press:hover > .line-text {
+    text-decoration: underline;
+    text-decoration-color: var(--accent);
+    text-underline-offset: 3px;
+  }
+}
+
+/* What is said of a line stands below it, from where its code begins (R249). It stays when the line is scrolled. */
+.line-note {
   position: sticky;
-  inset-inline-end: 0;
-  padding-inline: 8px 10px;
-  background: inherit;
-  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  inset-inline-start: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  max-width: 100cqi;
+  color: var(--muted);
+}
+
+/* As wide as the numbers, the sign and the indent of the line above, in its font. */
+.line-note::before {
+  content: "";
+  width: calc((var(--columns) * var(--digits) + var(--sign) + var(--indent)) * 1ch + var(--columns) * 16px);
+}
+
+.line-note > span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  min-height: 24px;
+  padding: 0 10px 4px 0;
+  font-family: var(--font-sans);
+  line-height: 1.5;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.line-note.is-cause,
+.line-note.is-evidence {
+  color: var(--fg);
+}
+
+.line-note.is-cause > span > :is(.icon, strong) {
+  color: var(--problem);
+}
+
+.line-note.is-next > span > .icon {
+  color: var(--accent);
+}
+
+.line-note.is-unsure {
+  color: var(--unsure);
+}
+
+.flow-screen .go {
+  min-height: 24px;
+  color: var(--accent);
+  font-family: var(--font-mono);
   font-weight: 600;
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.flow-screen .is-unsure .go {
+  color: inherit;
+  text-decoration-style: dashed;
 }
 
 .code-line.is-context .line-text {
@@ -1367,23 +1495,6 @@
 .code-line.is-del {
   background: var(--del);
   color: var(--del-fg);
-}
-
-.code-line.is-marked.is-cause {
-  background: var(--problem-soft);
-}
-
-.code-line.is-cause {
-  box-shadow: inset 3px 0 0 var(--problem);
-}
-
-.code-line.is-cause .line-label {
-  color: var(--problem);
-}
-
-.code-line.is-evidence {
-  background: var(--lane);
-  box-shadow: inset 3px 0 0 var(--fg);
 }
 
 .code-rest summary {
@@ -1414,8 +1525,13 @@
     outline-offset: 2px;
   }
 
-  .code-line:is(.is-cause, .is-evidence) {
+  .line-group:is(.is-cause, .is-evidence) {
     outline: 2px solid;
     outline-offset: -2px;
+  }
+
+  .line-group.is-next {
+    outline: 1px dashed;
+    outline-offset: -1px;
   }
 }

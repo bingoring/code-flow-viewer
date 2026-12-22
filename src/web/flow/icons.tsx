@@ -9,6 +9,7 @@ const SHAPES = {
   /** "Not equal": the file is no longer the analyzed one. */
   changed: <path d="M3.5 6h9M3.5 10h9M10.5 3l-5 10" />,
   chevron: <path d="m6 4 4 4-4 4" />,
+  next: <path d="M3 8h9.5M9 4.5 12.5 8 9 11.5" />,
   plus: <path d="M8 3.5v9M3.5 8h9" />,
   minus: <path d="M3.5 8h9" />,
   close: <path d="m4.5 4.5 7 7M11.5 4.5l-7 7" />,

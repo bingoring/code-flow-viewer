@@ -1,8 +1,11 @@
 // The causes on a step and the edits that belong to it (2-5 R160).
-import type { CauseLine, FlowGraphNode, SessionViewResponse } from "../../shared/api";
+import type { CauseLine, CodeBasis, FlowGraphNode, SessionViewResponse } from "../../shared/api";
 import { DiffView } from "./DiffView";
 import type { FlowCause, StepEdit } from "./edits";
+import type { CodeMark } from "./lineMarks";
+import type { OnNext } from "./LineNotes";
 import type { RepoFile, TimelineItem } from "./model";
+import { marksAfterEdit, type NextStep } from "./nextSteps";
 import { placeOf, SessionProblem, VerdictLine, verdictOf, type PanelProps } from "./PanelParts";
 import { activityWords } from "./StepCard";
 
@@ -57,17 +60,24 @@ function Cause({ cause: { name, activitySeqs, line, verdict }, model, view, plac
   );
 }
 
+/** The causes of a block name lines before its edit. */
+const causeMarks = (causes: FlowCause[]): CodeMark[] =>
+  causes.flatMap(({ name, line, verdict }): CodeMark[] => (line.kind === "edit" ? [{ kind: "cause", line: line.beforeLine, name, confirmed: verdict.confirmed }] : []));
+
 export interface StepEditsProps extends Pick<PanelProps, "model" | "repoName" | "onRetrySessionView"> {
   node: FlowGraphNode;
   causes: FlowCause[];
   /** Empty until the session view is there. */
   edits: StepEdit[];
+  next: NextStep[];
+  onNext: OnNext;
+  codeBasis: CodeBasis | null;
   view: SessionViewResponse | null;
   /** The session view could not be read, so whether the step was edited is not known. */
   failed: boolean;
 }
 
-export function StepEdits({ model, repoName, onRetrySessionView, node, causes, edits, view, failed }: StepEditsProps) {
+export function StepEdits({ model, repoName, onRetrySessionView, node, causes, edits, next, onNext, codeBasis, view, failed }: StepEditsProps) {
   if (causes.length === 0 && edits.length === 0 && !failed) return null;
   const place = (file: RepoFile): string => placeOf(file, node.repoKey, repoName);
   return (
@@ -76,7 +86,7 @@ export function StepEdits({ model, repoName, onRetrySessionView, node, causes, e
       {blocksOf(causes, edits).map(({ causes, edit }, i) => (
         <div key={i} className="step-edit">
           {causes.map((cause, j) => <Cause key={j} cause={cause} model={model} view={view} place={place} />)}
-          {edit && <DiffView place={place(edit.edit)} stepEdit={edit} />}
+          {edit && <DiffView place={place(edit.edit)} stepEdit={edit} marks={{ before: causeMarks(causes), after: marksAfterEdit(next, { edit: edit.edit, node, codeBasis }) }} onNext={onNext} />}
         </div>
       ))}
       {failed && <SessionProblem onRetry={onRetrySessionView} />}

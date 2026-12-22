@@ -1,0 +1,109 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import type { ReactElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { ReasonCode } from "../../src/shared/verdicts";
+import { CodeLine } from "../../src/web/flow/CodeLines";
+import { indentOf, marksOn, pressLeadsTo, toneOf, type CodeMark } from "../../src/web/flow/lineMarks";
+import { buildFlowModel, findCard } from "../../src/web/flow/model";
+import { shopGraph } from "../helpers/flowGraph";
+import { codeLines, textOf } from "../helpers/html";
+import { buttons } from "./drawPanel";
+
+const model = buildFlowModel(shopGraph(), null);
+const next = (stepId: number, reason?: ReasonCode, line = 7): CodeMark => ({ kind: "next", line, card: findCard(model, stepId)!, verdict: reason ? { confirmed: false, reason } : { confirmed: true } });
+const cause = (o: Partial<Extract<CodeMark, { kind: "cause" }>> = {}): CodeMark => ({ kind: "cause", line: 7, name: "비교 오류", confirmed: true, ...o });
+const evidence = (claimed = false): CodeMark => ({ kind: "evidence", line: 7, claimed });
+const draw = (marks: CodeMark[], text = "  pay();") => renderToStaticMarkup(<CodeLine numbers={[7]} text={text} marks={marks} onNext={() => {}} />);
+
+describe("R249: what is said of a line, below it", () => {
+  it("R249: a cause has the word and its name, and says when it is not confirmed", () => {
+    expect(textOf(draw([cause()]))).toBe("7 pay(); 원인 비교 오류");
+    expect(textOf(draw([cause({ confirmed: false })]))).toBe("7 pay(); 원인 비교 오류 확인 안 됨");
+  });
+
+  it("R249: evidence has the word; a line that is only named has none", () => {
+    expect(textOf(draw([evidence()]))).toBe("7 pay(); 근거");
+    expect(textOf(draw([evidence(true)]))).toBe("7 pay();");
+    expect(codeLines(draw([evidence(true)]))[0]![0]).toBe("is-evidence");
+  });
+
+  it("R249: a next step is a button with its name", () => {
+    expect(buttons(draw([next(8)]))).toEqual(["다음 단계 OrderService.pay"]);
+  });
+
+  it("R249: the causes first, then the evidence, then the next steps", () => {
+    const marks = [next(8), evidence(), cause(), next(9, undefined, 12)];
+    expect(marksOn(marks, 7).map((m) => m.kind)).toEqual(["cause", "evidence", "next"]);
+    expect(textOf(draw(marksOn(marks, 7)))).toBe("7 pay(); 원인 비교 오류 근거 다음 단계 OrderService.pay");
+  });
+
+  it("R249: it begins where the code of the line does, by at most 12 places", () => {
+    expect([indentOf("pay();"), indentOf("    pay();"), indentOf(" ".repeat(40) + "x"), indentOf("")]).toEqual([0, 4, 12, 0]);
+    // A tab goes to the next eighth place, as the browser draws it.
+    expect([indentOf("\tpay();"), indentOf("  \tpay();"), indentOf("\t\tpay();")]).toEqual([8, 8, 12]);
+    expect(draw([cause()], "    pay();")).toContain("--indent:4");
+  });
+
+  it("R249: a line that nothing is said of has nothing below it", () => {
+    expect(draw([])).toBe('<span class="line-group"><span class="code-line"><span class="line-number">7</span><span class="line-text">  pay();</span></span></span>');
+  });
+});
+
+describe("R250: how a line that leads on looks", () => {
+  it("R250: the ground tells a cause before anything else, and a next step only when it is confirmed", () => {
+    expect(toneOf([cause(), next(8)])).toBe("cause");
+    expect(toneOf([evidence(), next(8)])).toBe("evidence");
+    expect(toneOf([next(8)])).toBe("next");
+    expect(toneOf([next(7, "string_missing"), next(8)])).toBe("next");
+    expect(toneOf([next(7, "string_missing")])).toBeNull();
+    expect(toneOf([])).toBeNull();
+  });
+
+  it("R250: one that is not confirmed has the question mark and its reason in place of the arrow", () => {
+    const html = draw([next(7, "string_missing")]);
+    expect(textOf(html)).toBe("7 pay(); 다음 단계 requireAdmin 확인 안 됨: 근거 줄에 문자열 없음");
+    expect(html).toContain("icon-question");
+    expect(html).toContain("is-unsure");
+    expect(draw([next(8)])).toContain("icon-next");
+  });
+
+  it("R250: three next steps of a line are named, and how many more are in the list", () => {
+    const four = [next(5), next(6), next(7), next(8)];
+    expect(buttons(draw(four.slice(0, 3)))).toHaveLength(3);
+    expect(draw(four.slice(0, 3))).not.toContain("나머지");
+    expect(buttons(draw(four))).toHaveLength(3);
+    expect(textOf(draw([...four, next(9)]))).toMatch(/나머지 2개는 「다음 단계」 목록에 있음$/);
+  });
+});
+
+describe("R251: a press on a line that leads on", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("R251: only when it leads to one step, and that is confirmed", () => {
+    expect(pressLeadsTo([next(8)])).toBe(8);
+    expect(pressLeadsTo([cause(), next(8)])).toBe(8);
+    expect(pressLeadsTo([next(7, "string_missing")])).toBeNull();
+    expect(pressLeadsTo([next(8), next(9)])).toBeNull();
+    expect(pressLeadsTo([next(8), next(7, "string_missing")])).toBeNull();
+    expect(pressLeadsTo([cause()])).toBeNull();
+  });
+
+  it("R251: not while text is selected, which a drag over the line does", () => {
+    const pressed: number[] = [];
+    const press = (isCollapsed: boolean): void => {
+      vi.stubGlobal("getSelection", () => ({ isCollapsed }));
+      const line = CodeLine({ numbers: [7], text: "pay();", marks: [next(8)], onNext: (id) => pressed.push(id) }) as ReactElement<{ children: [ReactElement<{ className: string; onClick(): void }>] }>;
+      const [code] = line.props.children;
+      expect(code.props.className).toContain("can-press");
+      code.props.onClick();
+    };
+    press(false);
+    expect(pressed).toEqual([]);
+    press(true);
+    expect(pressed).toEqual([8]);
+  });
+
+  it("R251: a line that leads nowhere is no place to press", () => {
+    for (const marks of [[], [cause()], [next(7, "string_missing")]]) expect(draw(marks)).not.toContain("can-press");
+  });
+});

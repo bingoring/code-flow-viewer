@@ -31,7 +31,7 @@ stepsAfter(flow, model, stepId): NextStep[]
 
 연결마다: 자기 자신이면 뺀다 → `at = evidence ?? claimed` → 없으면 `usesNoEvidence(kind, to)`일 때만 `contain`: 도착 노드의 `lineStart`, `register`: 이 노드의 `lineStart` → `isSameFile(at, node)`이면 `at.line`, 아니면 `null` → 안정 정렬.
 
-줄 메모: `notesOn(line, marks)`가 원인 → 근거 → 다음 단계 순서로 돌려준다. `toneOf(notes)`는 `cause`, `evidence`, `next`(확인된 것이 있을 때), 없음 가운데 하나다. `goFrom(notes)`는 다음 단계가 하나이고 확인됨일 때 그 단계다.
+줄 메모(`lineMarks.ts`): `marksOn(marks, line)`이 그 줄에 대한 말을 원인 → 근거 → 다음 단계 순서로 돌려준다. `toneOf(marks)`는 `cause`, `evidence`, `next`(확인된 것이 있을 때), 없음 가운데 하나다. `pressLeadsTo(marks)`는 다음 단계가 하나이고 확인됨일 때 그 단계다. `indentOf(text)`는 메모의 들여쓰기(최대 12칸, 탭은 8칸 자리까지)다. 수정 뒤의 줄에 다는 것은 `marksAfterEdit(steps, {edit, node, codeBasis})`가 정한다(R252).
 
 ## §4. 짝짓기 (R255, R256)
 

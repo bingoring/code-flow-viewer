@@ -1,5 +1,7 @@
 // The lists of a step's panel (2-5 R157): the steps of a group, the steps in front and what the session did here.
+import { HiddenComma } from "../MetaRow";
 import type { FlowCard } from "./model";
+import type { NextStep } from "./nextSteps";
 import { Section, SessionProblem, VerdictLine, verdictOf, type PanelProps } from "./PanelParts";
 import { activitiesOf, stepsBefore, stepsInside } from "./panelRows";
 import { cardLabel, ErrorTag, kindOf, Mark, MARK_LABELS, Stale } from "./StepCard";
@@ -19,6 +21,27 @@ export function ChildSteps({ card, repoName, onSelect }: Pick<PanelProps, "repoN
               <span className="panel-note">{kindOf(c)}</span>
               {c.stale && <Stale stale={c.stale} />}
               <Mark mark={c.mark} />
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Section>
+  );
+}
+
+/** R253: where the flow goes on, each with a way there. `lane` is the repo of this step: a name of another one is told. */
+export function StepsAfter({ steps, lane, repoName, onSelect }: Pick<PanelProps, "repoName" | "onSelect"> & { steps: NextStep[]; lane: string }) {
+  if (steps.length === 0) return null;
+  return (
+    <Section title="다음 단계">
+      <ul className="panel-list">
+        {steps.map(({ card, verdict, line }, i) => (
+          <li key={i}>
+            <button type="button" className="panel-row" onClick={() => onSelect({ kind: "step", stepId: card.id })}>
+              <span className="panel-name">{card.name}</span>
+              {card.lane !== lane && <><HiddenComma /><span className="panel-note">{repoName(card.lane)}</span></>}
+              {line !== null && <><HiddenComma /><span className="panel-note">{line}번 줄</span></>}
+              {!verdict.confirmed && <><HiddenComma /><Mark mark="unconfirmed" /></>}
             </button>
           </li>
         ))}

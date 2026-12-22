@@ -54,13 +54,13 @@ describe("R158: one link", () => {
 
     it("R158: the line of the evidence, with the word, two lines around it and the state of its file", () => {
       expect(of({ evidence: at(14, "src/f2.ts"), claimed: at(3) })).toEqual({
-        file: { repoKey: "r", path: "src/f2.ts" }, place: "src/f2.ts", range: { from: 14, to: 14 }, around: 2, marks: [{ line: 14, label: "근거" }], tone: "evidence", fileState: "changed",
+        file: { repoKey: "r", path: "src/f2.ts" }, place: "src/f2.ts", range: { from: 14, to: 14 }, around: 2, marks: [{ kind: "evidence", line: 14, claimed: false }], fileState: "changed",
       });
     });
 
     it("R158: a line the analyzer only named is marked without the word: it is no evidence", () => {
       expect(of({ claimed: at(7) })).toEqual({
-        file: { repoKey: "r", path: "src/f1.ts" }, place: "src/f1.ts", range: { from: 7, to: 7 }, around: 2, marks: [{ line: 7 }], tone: "evidence", fileState: "unknown",
+        file: { repoKey: "r", path: "src/f1.ts" }, place: "src/f1.ts", range: { from: 7, to: 7 }, around: 2, marks: [{ kind: "evidence", line: 7, claimed: true }], fileState: "unknown",
       });
     });
 

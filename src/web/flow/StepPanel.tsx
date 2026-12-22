@@ -1,21 +1,23 @@
-// A step of the flow in full, the most important part first (2-5 R157); a group has its verdict, its steps and its own activities.
+// A step of the flow in full, the most important part first (2-8 R254); a group has its verdict, its steps and its own activities.
 import type { FlowGraph, FlowGraphNode, FlowGraphStep } from "../../shared/api";
 import { STALE_LABELS } from "../../shared/labels";
 import { REASON_LABELS, type ReasonCode } from "../../shared/verdicts";
-import { CodeBlock, type CodeMark, type CodeSource } from "./CodeBlock";
+import { CodeBlock, type CodeSource } from "./CodeBlock";
 import { editsForStep, type FlowCause } from "./edits";
+import type { CodeMark } from "./lineMarks";
 import { findCard, isSameFile, stepReasons, type FlowCard } from "./model";
+import { nextMarks, stepsAfter, type NextStep } from "./nextSteps";
 import { CardName, Chips, PanelFrame, Reasons, Section, stateNow, VerdictFact, type PanelProps } from "./PanelParts";
 import { causesElsewhere } from "./panelRows";
 import { kindOf, Mark, seenText } from "./StepCard";
 import { StepEdits } from "./StepEdits";
-import { ChildSteps, SeenBy, StepsBefore } from "./StepLists";
+import { ChildSteps, SeenBy, StepsAfter, StepsBefore } from "./StepLists";
 
 /** R161: without a place in the repo there is no code to ask for. */
 const NO_CODE: readonly ReasonCode[] = ["path_outside_copy", "locator_invalid", "repo_missing"];
 
-/** The code block of a step; null when there is no place to ask for. R160: the causes that point at a line of the file are marked. */
-export function stepCode(node: FlowGraphNode, causes: FlowCause[], codeStatus: PanelProps["codeStatus"]): CodeSource | null {
+/** The code block of a step; null when there is no place to ask for. The causes that point at a line of the file are told there, and where it goes on (R160, R249). */
+export function stepCode(node: FlowGraphNode, causes: FlowCause[], next: NextStep[], codeStatus: PanelProps["codeStatus"]): CodeSource | null {
   const { verdict, repoKey, path, lineStart, lineEnd } = node;
   if (!verdict.confirmed && NO_CODE.includes(verdict.reason)) return null;
   return {
@@ -23,8 +25,10 @@ export function stepCode(node: FlowGraphNode, causes: FlowCause[], codeStatus: P
     place: path,
     range: { from: lineStart, to: lineEnd },
     around: 1,
-    marks: causes.flatMap(({ line }): CodeMark[] => (line.kind === "state" && isSameFile(line, node) ? [{ line: line.line, label: "원인" }] : [])),
-    tone: "cause",
+    marks: [
+      ...causes.flatMap(({ name, line, verdict }): CodeMark[] => (line.kind === "state" && isSameFile(line, node) ? [{ kind: "cause", line: line.line, name, confirmed: verdict.confirmed }] : [])),
+      ...nextMarks(next),
+    ],
     fileState: stateNow(codeStatus, node),
   };
 }
@@ -42,8 +46,8 @@ export function StepPanel({ stepId, ...props }: PanelProps & { stepId: number })
         <NodeSections {...props} step={step} node={step.node} />
       ) : (
         <>
-          <ChildSteps {...props} card={card} />
-          <SeenBy {...props} stepId={stepId} />
+          <div className="panel-code"><ChildSteps {...props} card={card} /></div>
+          <div className="panel-more"><SeenBy {...props} stepId={stepId} /></div>
         </>
       )}
     </PanelFrame>
@@ -64,17 +68,36 @@ function NodeSections(props: PanelProps & { step: FlowGraphStep; node: FlowGraph
   // A guessed activity is no sign that its edit belongs here.
   const matchedSeqs = flow.activities.filter((a) => a.stepId === step.id && a.verdict === "match").map((a) => a.seq);
   const edits = view ? editsForStep({ step, causes, view, matchedSeqs, codeBasis: flow.codeBasis }) : [];
-  const code = stepCode(node, causes, codeStatus);
+  const next = stepsAfter(flow, model, step.id);
+  const onNext = (stepId: number): void => onSelect({ kind: "step", stepId });
+  const code = stepCode(node, causes, next, codeStatus);
   return (
     <>
-      {flow.debug?.errorStepId === step.id && <ErrorBox debug={flow.debug} model={model} onSelect={onSelect} />}
-      <StepEdits model={model} repoName={repoName} onRetrySessionView={onRetrySessionView} node={node} causes={causes} edits={edits} view={view} failed={failed} />
-      <Values node={node} />
-      <Section title="코드">
-        {code ? <CodeBlock {...code} readSnippet={readSnippet} /> : !node.verdict.confirmed && <p>{REASON_LABELS[node.verdict.reason]}</p>}
-      </Section>
-      <StepsBefore {...props} stepId={step.id} />
-      <SeenBy {...props} stepId={step.id} />
+      <div className="panel-code">
+        {flow.debug?.errorStepId === step.id && <ErrorBox debug={flow.debug} model={model} onSelect={onSelect} />}
+        <StepEdits
+          model={model}
+          repoName={repoName}
+          onRetrySessionView={onRetrySessionView}
+          node={node}
+          causes={causes}
+          edits={edits}
+          next={next}
+          onNext={onNext}
+          codeBasis={flow.codeBasis}
+          view={view}
+          failed={failed}
+        />
+        <Section title="코드">
+          {code ? <CodeBlock {...code} readSnippet={readSnippet} onNext={onNext} /> : !node.verdict.confirmed && <p>{REASON_LABELS[node.verdict.reason]}</p>}
+        </Section>
+      </div>
+      <div className="panel-more">
+        <StepsAfter {...props} steps={next} lane={node.repoKey} />
+        <StepsBefore {...props} stepId={step.id} />
+        <Values node={node} />
+        <SeenBy {...props} stepId={step.id} />
+      </div>
     </>
   );
 }
