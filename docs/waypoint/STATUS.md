@@ -16,7 +16,7 @@
 | 2-5 | Flow Screen | MERGED | | | | [2-5](02-construction/2-5-flow-screen.md) · [PR #21](https://github.com/bingoring/code-flow-viewer/pull/21) |
 | 2-6 | Session List and Settings | MERGED | | | | [2-6](02-construction/2-6-session-list.md) · [PR #23](https://github.com/bingoring/code-flow-viewer/pull/23) |
 | 2-7 | First Real Trial | IN_PROGRESS | | 구현: 앱 전체 필터를 고친 빌드로 같은 세션을 다시 분석해 판정(시험 실행 7) | 오너 할 일 | [PR #24](https://github.com/bingoring/code-flow-viewer/pull/24) |
-| 2-8 | Flow Screen Polish | AI_PROPOSED | | 결과 검토: 목록 자리 기억, 패널 너비와 크게 보기, 좌우 비교, 다음 단계 줄. 머지는 2-7 뒤 | 오너 판정 | [PR #25](https://github.com/bingoring/code-flow-viewer/pull/25) |
+| 2-8 | Flow Screen Polish | HUMAN_APPROVED | | 2-7이 머지되면 rebase하고 검사한 뒤 머지 | 2-7 머지 | [PR #25](https://github.com/bingoring/code-flow-viewer/pull/25) |
 | 2-9 | Step Roles and Outside Triggers | PENDING | | | 2-7 머지 | |
 | R-1 | Independent Code Review 🔍 | PENDING | | | | |
 | 3-1 | Deployment | PENDING | | | | |
