@@ -148,6 +148,14 @@ describe("demo normal", () => {
     expect(nodes.filter((n) => n.values.includes(0))).toEqual([]);
   });
 
+  it("R272: the analyzer's words are on most steps and links, and its lines are lines of their steps", () => {
+    const { flow } = run().graph;
+    expect(flow.steps.filter((s) => s.node?.role === null).map((s) => s.ref)).toEqual(["sendPay", "sendSub"]);
+    expect(flow.links.filter((l) => l.why !== null)).toHaveLength(9);
+    expect(flow.steps.flatMap((s) => (s.node ? s.node.notes.map((n) => [s.ref, n.line >= s.node!.lineStart && n.line <= s.node!.lineEnd]) : []))).toEqual([["epPay", true], ["handler", true], ["parse", true]]);
+    expect(run().analysis.warnings).toEqual([]);
+  });
+
   it("R134, R152: the timeline has an activity on a child step, five on the error step, one guess, one that failed and one without a step; one more is not of this flow", async () => {
     const { activities } = run().graph.flow;
     const view = await sessionView(run());
@@ -202,6 +210,36 @@ describe("demo normal", () => {
     expect([status.comparedWithDefault, status.files.filter((f) => f.state !== "same")]).toEqual([false, []]);
     const { confirmedSteps, countedSteps } = run().graph.verdicts;
     expect([run().graph.flow.codeBasis, run().analysis.warnings, confirmedSteps, countedSteps]).toEqual(["session_copy", [], 11, 12]);
+  });
+});
+
+describe("demo outside", () => {
+  const run = demo("outside");
+
+  it("R281, R284: two paths start outside the code: the main one with the line that says so, the other without a line", () => {
+    const { flow } = run().graph;
+    const job = stepOf(run(), "nightly").node;
+    expect(flow.entries.map((e) => [flow.steps.find((s) => s.id === e.stepId)!.ref, e.role, e.trigger])).toEqual([
+      ["nightly", "main", { kind: "schedule", name: "매일 새벽 예약 실행", line: { repoKey: job.repoKey, path: job.path, line: job.lineStart - 1 } }],
+      ["action", "other", { kind: "event", name: "재정산 요청 메시지", line: null }],
+    ]);
+    expect(run().analysis.warnings).toEqual([]);
+  });
+
+  it("R276: every step and link is confirmed, and the triggers are not among them", () => {
+    const { flow, verdicts } = run().graph;
+    expect([flow.steps.length, verdicts.confirmedSteps, verdicts.countedSteps]).toEqual([7, 5, 5]);
+    expect(flow.links.filter((l) => !l.verdict.confirmed)).toEqual([]);
+  });
+
+  it("R272, R275: the words of the analyzer are there, and the line of the trigger can be read", async () => {
+    const { flow } = run().graph;
+    expect(flow.steps.filter((s) => s.node?.role === null).map((s) => s.ref)).toEqual(["action"]);
+    expect(flow.links.filter((l) => l.why === null)).toHaveLength(1);
+    expect(flow.steps.flatMap((s) => s.node?.notes ?? [])).toHaveLength(2);
+    const { repoKey, path, line } = flow.entries[0]!.trigger!.line!;
+    const code = await run().get<CodeSnippetResponse>(`/api/flows/${run().flowId}/code?${new URLSearchParams({ repo: repoKey, path, from: String(line), to: String(line) })}`);
+    expect(code).toMatchObject({ content: "analyzed", lines: ["/** Runs once a night at 02:00. The schedule is kept on the server, not in this repo. */"] });
   });
 });
 

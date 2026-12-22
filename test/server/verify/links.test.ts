@@ -151,8 +151,8 @@ describe("verifyLink", () => {
   const submitSend = () => node("web", "send", `send:http:POST /orders/:id/pay@${CHECKOUT}#submitPayment`, CHECKOUT, 4, 7);
   const filter = (symbol: string) => node("api", "filter", `src/middleware/auth.ts#${symbol}`, "src/middleware/auth.ts", symbol === "requireUser" ? 4 : 12, symbol === "requireUser" ? 10 : 18);
   const rateLimit = () => node("api", "filter", "src/middleware/rateLimit.ts#rateLimit", "src/middleware/rateLimit.ts", 6, 15);
-  const payAction = () => node("worker", "queue_action", "action:paymentRequested", TABLE, 4);
-  const refundAction = () => node("worker", "queue_action", "action:refundRequested", TABLE, 4);
+  const payAction = () => node("worker", "queue_action", "action:paymentRequested", TABLE, 5);
+  const refundAction = () => node("worker", "queue_action", "action:refundRequested", TABLE, 5);
   const payHandler = () => node("worker", "function", "src/actions/payment.ts#handlePaymentRequested", "src/actions/payment.ts", 5, 8);
   const PAY_KEY: LinkKey = { type: "action", value: "paymentRequested" };
   const HTTP_KEY: LinkKey = { type: "http", value: "POST /orders/:id/pay" };
@@ -716,7 +716,7 @@ describe("verifyLink", () => {
 
     it("R118: a name that is not in the statement is not_in_registration", async () => {
       const other = await node("worker", "function", "src/worker.ts#handleMessage", "src/worker.ts", 5, 8);
-      expect(await judge(link("register", [at("worker", TABLE, 4)]), await payAction(), other)).toEqual(no("not_in_registration", null));
+      expect(await judge(link("register", [at("worker", TABLE, 5)]), await payAction(), other)).toEqual(no("not_in_registration", null));
       // `cancel` is in the handler body (line 16), not in the statement (line 15).
       expect(await judge(link("register"), await deleteRoute(), await cancelFn())).toEqual(no("not_in_registration", null));
     });
@@ -787,7 +787,7 @@ describe("verifyLink", () => {
     });
 
     it("R118: an unconfirmed from node is from_unconfirmed; R114: no name to look for is string_missing", async () => {
-      expect(await judge(link("register"), await node("worker", "queue_action", "action:chargeBack", TABLE, 4), await payHandler())).toEqual(no("from_unconfirmed", null));
+      expect(await judge(link("register"), await node("worker", "queue_action", "action:chargeBack", TABLE, 5), await payHandler())).toEqual(no("from_unconfirmed", null));
       expect(await judge(link("register"), await payAction(), await node("worker", "function", "handlePaymentRequested", "src/actions/payment.ts", 5, 8))).toEqual(no("string_missing", null));
     });
   });
@@ -891,8 +891,8 @@ describe("verifyLink", () => {
       expect(await judge(link("boundary", at6, PAY_KEY), await paySend(), await payRoute())).toEqual(no("link_kind_mismatch", 6));
       expect(await judge(link("boundary", at6, HTTP_KEY), await paySend(), await payAction())).toEqual(no("link_kind_mismatch", 6));
       expect(await judge(link("boundary", at6, { type: "socket", value: "paymentRequested" }), await paySend(), await payAction())).toEqual(no("link_kind_mismatch", 6));
-      const cron = await node("worker", "cron", "cron:paymentRequested", TABLE, 4);
-      const screen = await node("worker", "screen", "screen:paymentRequested", TABLE, 4);
+      const cron = await node("worker", "cron", "cron:paymentRequested", TABLE, 5);
+      const screen = await node("worker", "screen", "screen:paymentRequested", TABLE, 5);
       for (const to of [cron, screen]) expect(await judge(link("boundary", at6, PAY_KEY), await paySend(), to)).toEqual(no("link_kind_mismatch", 6));
     });
 
@@ -946,7 +946,7 @@ describe("verifyLink", () => {
     it("R118: a from locator that does not parse reaches step 4, a to locator that does not parse is not_in_registration", async () => {
       const badFrom = await node("api", "send", "send:paymentRequested", SERVICE, 5, 7);
       expect(await judge(link("boundary", [service(6)], PAY_KEY), badFrom, await payAction())).toEqual(no("from_unconfirmed", 6));
-      const badTo = await node("worker", "queue_action", "paymentRequested", TABLE, 4);
+      const badTo = await node("worker", "queue_action", "paymentRequested", TABLE, 5);
       expect(await judge(link("boundary", [service(6)], PAY_KEY), await paySend(), badTo)).toEqual(no("not_in_registration", 6));
     });
 

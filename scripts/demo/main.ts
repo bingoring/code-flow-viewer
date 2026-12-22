@@ -6,11 +6,12 @@ import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { runBig } from "../../test/helpers/bigFlow";
 import { exampleGit } from "../../test/helpers/exampleRepos";
+import { runSettlement } from "../../test/helpers/settlementRun";
 import { blockOf, claimedNode, lineOf, runShop, type AnalysisRun, type ShopParts } from "../../test/helpers/shopRun";
 import { sessionsReadyLines, startSessionsDemo } from "./sessions";
 
 /** The demos that open the flow of one finished analysis. */
-const FLOW_DEMOS = ["normal", "gaps", "fallback", "big"] as const;
+const FLOW_DEMOS = ["normal", "outside", "gaps", "fallback", "big"] as const;
 export type DemoName = (typeof FLOW_DEMOS)[number];
 /** Every demo `pnpm demo` knows: the flow demos and the scene of the session list. */
 const DEMOS = [...FLOW_DEMOS, "sessions"] as const;
@@ -35,14 +36,52 @@ const VALUES: Record<string, [inputs: string[], outputs: string[]]> = {
   sendSub: [["orderId", "amount"], ["action", "orderId", "amount"]],
 };
 
+/** What the analyzer says in its own words (2-9). As in a real answer, not every step and link has some. */
+const ROLES: Record<string, string> = {
+  screen: "주문을 확인하고 결제를 시작하는 화면",
+  sendWeb: "고른 주문의 결제를 서버에 맡긴다",
+  epPay: "결제 요청을 접수만 하고 바로 답한다",
+  requireUser: "로그인한 사용자만 통과시킨다",
+  rateLimit: "같은 IP가 너무 자주 부르는 것을 막는다",
+  requireAdmin: "관리자만 통과시킨다",
+  orderPay: "결제할 주문과 금액을 워커에 넘긴다",
+  action: "결제 요청을 맡을 함수를 정한다",
+  handler: "주문 하나의 결제를 승인받는다",
+  charge: "결제 회사에 승인을 요청한다",
+  parse: "결제 회사의 응답을 승인 여부로 바꾼다",
+  epSub: "구독 갱신 요청을 접수만 하고 바로 답한다",
+  subRenew: "구독 요금의 결제를 워커에 넘긴다",
+};
+const WHYS: Record<string, string> = {
+  "screen>sendWeb": "버튼을 누르면 결제가 시작된다",
+  "sendWeb>epPay": "결제는 서버에서만 시작할 수 있다",
+  "epPay>requireUser": "로그인 확인",
+  "epPay>rateLimit": "요청 횟수 제한",
+  "epPay>requireAdmin": "관리자 확인",
+  "epPay>orderPay": "결제는 오래 걸려 워커에 맡긴다",
+  "handler>charge": "실제 승인은 결제 회사가 한다",
+  "charge>parse": "회사마다 다른 상태 값을 하나로 맞춘다",
+  "epSub>subRenew": "구독 요금도 결제와 같은 길로 보낸다",
+};
+/** By step: a line of its code, found by its text, and what is said of it. */
+const NOTES: Record<string, [needle: string, text: string][]> = {
+  epPay: [["res.status(202)", "결제 결과가 아니라 접수했다는 답이다"]],
+  handler: [["payment declined", "거절되면 오류를 던져 처리를 멈춘다"]],
+  parse: [["body.status ===", "승인 여부는 상태 값으로만 정한다"]],
+};
+
 /** Times after the session's edit (00:10:01), so that the activities added here get the sequence numbers after its three. */
 const at = (minute: number) => ({ timestamp: `2026-01-01T00:${minute}:00.000Z`, resultTimestamp: `2026-01-01T00:${minute}:01.000Z` });
 
-/** Everything the screen can show of a flow that went well: values, every kind of timeline entry, an edit without a diff and a cause on another step. */
+/** Everything the screen can show of a flow that went well: values, words of the analyzer, every kind of timeline entry, an edit without a diff and a cause on another step. */
 function addDetails({ shop, session, flow, batch }: ShopParts): void {
-  for (const step of flow.steps) {
-    if (step.node) [step.node.inputs, step.node.outputs] = VALUES[step.ref]!;
+  for (const { ref, node } of flow.steps) {
+    if (!node) continue;
+    [node.inputs, node.outputs] = VALUES[ref]!;
+    node.role = ROLES[ref];
+    node.notes = NOTES[ref]?.map(([needle, text]) => ({ line: lineOf(readFileSync(join(node.repo, node.path), "utf8"), needle), text }));
   }
+  for (const link of flow.links) link.why = WHYS[`${link.from}>${link.to}`];
 
   // No shell command here names an edited file after its edit: that would make the edit uncertain (2-2 R72).
   const auth = "src/middleware/auth.ts";
@@ -113,6 +152,8 @@ interface StartOptions {
 
 const START: Record<DemoName, (opts: StartOptions) => Promise<AnalysisRun>> = {
   normal: (opts) => runShop({ ...opts, extend: addDetails }),
+
+  outside: runSettlement,
 
   gaps: async (opts) =>
     after(await runShop({ ...opts, worktree: true, payBoundaryLine: (_send, last) => last, extend: addDetachedStep }), ({ shop }) => {

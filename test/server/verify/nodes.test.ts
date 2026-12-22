@@ -96,8 +96,8 @@ describe("verifyNode", () => {
   });
 
   it("R116: a queue action table line and other start points", async () => {
-    expect(await run(claim("worker", "queue_action", "action:paymentRequested", "src/actions/index.ts", 4))).toEqual(ok(4));
-    expect(await run(claim("worker", "queue_action", "action:chargeBack", "src/actions/index.ts", 4))).toEqual(no("not_in_registration", 4));
+    expect(await run(claim("worker", "queue_action", "action:paymentRequested", "src/actions/index.ts", 5))).toEqual(ok(5));
+    expect(await run(claim("worker", "queue_action", "action:chargeBack", "src/actions/index.ts", 5))).toEqual(no("not_in_registration", 5));
     const dir = s.realDir("nodes-start-");
     mkdirSync(join(dir, "src"));
     writeFileSync(join(dir, "src", "events.ts"), "io.on('chat:send', (m) => {\n  x();\n});\ncron.schedule('nightlyClean', () => {\n});\n");
