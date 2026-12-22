@@ -1,0 +1,68 @@
+/* What 2-9 would add to flow.css. No new color: the lines take those that the code and the text have already. */
+
+/* The lines into the selected step and out of it. Each edge is an svg of its own: these lie over the others, but under the cards and the "?". */
+.react-flow__edges {
+  isolation: isolate;
+}
+
+.react-flow__edges svg:has(:is(.is-in, .is-out)) {
+  z-index: 1 !important;
+}
+
+.react-flow__edges svg:has(:is(.is-in, .is-out):not(.is-far)) {
+  z-index: 2 !important;
+}
+
+.wire:is(.is-in, .is-out):not(.is-far) .wire-line {
+  stroke-width: 3;
+}
+
+.wire.is-in:not(.is-unsure) .wire-line { stroke: var(--fg); }
+.wire.is-in:not(.is-unsure) .wire-tip { fill: var(--fg); }
+.wire.is-out:not(.is-unsure) .wire-line { stroke: var(--accent); }
+.wire.is-out:not(.is-unsure) .wire-tip { fill: var(--accent); }
+
+.panel .panel-role {
+  margin-block-end: -12px;
+  text-wrap: pretty;
+}
+
+.row-role {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+/* The start outside the code: a pill, because it is no step and has no verdict. */
+.card:has([data-key="card:100"]),
+.card:has([data-key="card:100"]) .card-button {
+  border-radius: 100px;
+}
+
+.card:has([data-key="card:100"])::before {
+  border: 1.5px dotted var(--edge);
+  background: var(--bg);
+}
+
+.card:has([data-key="card:100"]) :is(.mark, .card-foot) {
+  display: none;
+}
+
+.card:has([data-key="card:100"]) .card-button {
+  padding-inline: 22px;
+}
+
+[data-key="card:100"] .card-name,
+.is-outside > :first-child > .panel-name {
+  font-family: inherit;
+}
+
+.react-flow__edge[data-id^="100"] .wire-line {
+  stroke-dasharray: 1.5 5;
+  stroke-linecap: round;
+}
+
+.legend-pill {
+  border: 1.5px dotted var(--edge);
+  border-radius: 100px;
+}
