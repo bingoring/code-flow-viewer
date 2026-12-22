@@ -38,14 +38,18 @@ export function isOpaquePath(firstArg: string): boolean {
   return firstArg.startsWith("/") || (firstArg.startsWith("[") && /^["'`/]/.test(skipBlockGap(firstArg.slice(1))));
 }
 
-function indentOf(line: string): number {
+/** The number of white-space characters a line starts with. */
+export function indentOf(line: string): number {
   return line.length - line.trimStart().length;
 }
 
-/** R118: no line between the `.use(` line and a later statement leaves its block: another function may reuse the variable name. */
+/**
+ * R118: no line from the `.use(` line to a later statement leaves its block, the statement's first line included: another
+ * function may reuse the variable name, and a `.use(` that is deeper than the statement hangs on a condition.
+ */
 export function staysInBlock(originalLines: string[], useLine: number, statementStart: number): boolean {
   const depth = indentOf(originalLines[useLine - 1]!);
-  return originalLines.slice(useLine, statementStart - 1).every((l) => l.trim() === "" || indentOf(l) >= depth);
+  return originalLines.slice(useLine, statementStart).every((l) => l.trim() === "" || indentOf(l) >= depth);
 }
 
 /** Index after the string that starts at `i`; an unclosed quote ends with its line. */
@@ -63,8 +67,11 @@ function afterComment(text: string, i: number): number {
   return end === -1 ? text.length : text[end] === "*" ? end + 2 : end;
 }
 
-/** R118: the arguments of a call, from the text after its `(`, without comments; null when the text ends before the `)`. */
-export function callArguments(text: string): string[] | null {
+/**
+ * R118: the arguments of a call, from the text after its `(`, without comments, and the index after its `)`; null when the
+ * text ends before that. A regular expression that holds a quote, a bracket or `//` is not told apart and may give null.
+ */
+export function callArguments(text: string): { args: string[]; end: number } | null {
   const args: string[] = [];
   let depth = 0;
   let current = "";
@@ -80,7 +87,7 @@ export function callArguments(text: string): string[] | null {
     i++;
     if (depth === 0 && (c === "," || c === ")")) {
       if (current.trim() !== "") args.push(current.trim());
-      if (c === ")") return args;
+      if (c === ")") return { args, end: i };
       current = "";
       continue;
     }

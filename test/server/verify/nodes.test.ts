@@ -143,6 +143,7 @@ describe("verifyNode", () => {
       "src/consumers/limitsLoaded.ts": ["export default ({ max: 3, pick: (a) => a });"],
       "src/consumers/feedRefreshed.ts": ["export default wrap(refresh);"],
       "src/consumers/mailQueued.ts": ["export default {", "  run(msg) {},", "};"],
+      "src/consumers/badgeRevoked.ts": ["import revoke from '../revoke';", "// function revoke() moved to ../revoke", "log('function revoke() is gone');", "function audit() {", "  const revoke = (x) => x;", "}", "export default revoke;"],
       "src/consumers/quotaReset.ts": ["export default null;"],
       "src/consumers/seatHeld.ts": ["const hold: Handler = async (msg) => {", "  await seats.hold(msg);", "};", "export default hold;"],
       "src/consumers/seatFreed.ts": ["let free = function (msg) {", "  seats.free(msg);", "};", "module.exports = free;"],
@@ -195,6 +196,8 @@ describe("verifyNode", () => {
       // A bare name must be a function declared in the same file; an imported name is not looked up.
       expect(await action("settingsSaved", "src/consumers/settingsSaved.ts", 2)).toEqual(no("not_in_registration", 2));
       expect(await action("badgeGranted", "src/consumers/badgeGranted.ts", 2)).toEqual(no("not_in_registration", 2));
+      // The name in a comment, in a string or inside another function declares nothing.
+      expect(await action("badgeRevoked", "src/consumers/badgeRevoked.ts", 7)).toEqual(no("not_in_registration", 7));
       expect(await action("quotaReset", "src/consumers/quotaReset.ts", 1)).toEqual(no("not_in_registration", 1));
       // Parentheses must close a parameter list followed by =>.
       expect(await action("limitsLoaded", "src/consumers/limitsLoaded.ts", 1)).toEqual(no("not_in_registration", 1));

@@ -228,12 +228,12 @@ function filterSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], ori
 
 /** Filter row (2-7): the `.use(` lines of another file of the repo that run before the endpoint, near the claimed line. */
 async function mountedFilterSearch(from: VerifiedNode, to: VerifiedNode, path: string, claimed: number, reader: CodeReader): Promise<Search> {
-  const router = from.kind === "endpoint" ? receiverOf((await readStatement(from, reader)) ?? "") : null;
+  const router = receiverOf((await readStatement(from, reader)) ?? "");
   const near = NEAR_OFFSETS.map((d) => claimed + d);
   const filters =
     router === null
       ? new Map<number, string>()
-      : await mountedFilters(reader, { repoKey: from.repoKey, path: stripDot(from.path), router }, path, near);
+      : await mountedFilters(reader, { repoKey: from.repoKey, path: stripDot(from.path), line: from.lineStart, router }, path, near);
   return { placeOk: (j) => filters.has(j), textAt: (j) => filters.get(j)!, needles: symbolName(to) };
 }
 
@@ -276,13 +276,13 @@ export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: Verifi
     return allIn(handlerText(from, statement), handlerName) ? confirmed(null) : fail("not_in_registration");
   }
 
-  // 5, 6. place and search (R117). Evidence outside the from file is judged without reading it, except the filters that
-  // the app or a parent router takes in another file of the same repo.
+  // 5, 6. place and search (R117). Evidence outside the from file is judged without reading it, except for the filters of
+  // an endpoint: the app or a parent router may take them in another file of the same repo.
   const path = stripDot(claim.path);
   const placeFail: ReasonCode = row === "filter" ? "registration_misplaced" : "evidence_outside_from";
   if (pathIssues.has(`${claim.repo}\0${path}`)) return fail("path_outside_copy");
   const inFromFile = sameFile(from, claim.repo, path);
-  if (!inFromFile && (row !== "filter" || claim.repo !== from.repoKey)) return fail(placeFail);
+  if (!inFromFile && !(row === "filter" && from.kind === "endpoint" && claim.repo === from.repoKey)) return fail(placeFail);
   const read = await reader.read(claim.repo, path);
   if (!read.ok) return fail(read.reason);
   const lines = read.masked;

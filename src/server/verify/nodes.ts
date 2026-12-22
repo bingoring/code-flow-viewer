@@ -147,7 +147,7 @@ const FUNCTION_VALUE = /^(?:async\s+)?(?:function\b|[A-Za-z_$][\w$]*\s*=>)/;
 /** `(` or `async (`: a function only when the parameter list it opens is followed by `=>`. */
 const PAREN_VALUE = /^(?:async\s*)?\(/;
 const AFTER_PARAMS = /^\s*(?::[^=;{}]*)?=>/;
-const BARE_NAME = /^([A-Za-z_$][\w$]*)\s*;?\s*$/;
+const BARE_NAME = /^([A-Za-z_$][\w$]*)\s*(?:;\s*)?$/;
 
 /** Whether the `(` at `open` closes into a parameter list followed by `=>` (an optional return type between). */
 function opensArrow(text: string, open: number): boolean {
@@ -166,17 +166,18 @@ function isFunctionValue(value: string): boolean {
 }
 
 /**
- * Whether a line of the file declares `name` as a function: `function name(`, or `const name = ` followed on the same
- * line by a function. A parameter list over several lines is not followed: that misses, the safe side.
+ * Whether the file declares `name` as a function at its top level: a line that starts with `function name(`, or with
+ * `const name = ` followed on the same line by a function. The name in a comment, in a string or inside another function
+ * is no declaration. A parameter list over several lines is not followed: that misses, the safe side.
  */
 function declaresFunction(lines: string[], name: string): boolean {
   const n = name.replace(/\$/g, "\\$");
-  const declared = new RegExp(`(?:^|[^\\w$.])function\\s*\\*?\\s*${n}\\s*[(<]`);
-  const bound = new RegExp(`(?:^|[^\\w$.])(?:const|let|var)\\s+${n}\\s*(?::[^=]*)?=\\s*`);
+  const declared = new RegExp(`^(?:export\\s+)?(?:async\\s+)?function\\s*(?:\\*\\s*)?${n}\\s*[(<]`);
+  const bound = new RegExp(`^(?:export\\s+)?(?:const|let|var)\\s+${n}\\s*(?::[^=]*)?=\\s*`);
   return lines.some((l) => {
     if (declared.test(l)) return true;
     const m = bound.exec(l);
-    return m !== null && isFunctionValue(l.slice(m.index + m[0].length));
+    return m !== null && isFunctionValue(l.slice(m[0].length));
   });
 }
 

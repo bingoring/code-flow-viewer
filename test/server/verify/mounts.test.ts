@@ -78,8 +78,14 @@ describe("a filter above the mount of the endpoint's router (R118, 2-7)", () => 
     ["a name with the file extension of the output", { [APP]: ["import orders from './routes/orders.js';", "app.use(requireUser);", "app.use(orders);"] }],
     ["a router with a second name", { [APP]: ["import { ordersRouter } from './routes/orders';", "app.use(requireUser);", "app.use(ordersRouter);"], [ORDERS]: ["export const ordersRouter = Router();", "const router = ordersRouter;", ...route("router")] }],
     ["other lines and blocks between", { [APP]: app("app.use(requireUser);", "app.use(express.json({", "  limit: '1mb',", "}));", "if (debug) {", "  app.use(logBody);", "}", "app.use('/orders', ordersRouter);") }],
-    ["a mount inside a deeper block", { [APP]: app("app.use(requireUser);", "if (enabled) {", "  app.use('/orders', ordersRouter);", "}") }],
     ["a mount over several lines", { [APP]: app("app.use(requireUser);", "app.use(", "  '/orders',", "  ordersRouter,", ");") }],
+    ["an export list", { [APP]: GOOD, [ORDERS]: ordersFile("export { router as default };") }],
+    ["a name in an export list", { [APP]: ["import { orders } from './routes/orders';", "app.use(requireUser);", "app.use(orders);"], [ORDERS]: ordersFile("export { router as orders, type Order };") }],
+    ["two mounts below the filter", { [APP]: app("app.use(requireUser);", "app.use('/orders', ordersRouter);", "app.use('/v1/orders', ordersRouter);") }],
+    ["the router named in comments", { [APP]: app("// ordersRouter needs a user", "/** ordersRouter:", " * ordersRouter */", "app.use(requireUser); // before ordersRouter", "app.use('/orders', ordersRouter);") }],
+    ["the name of the router as a piece of a path", { [APP]: ["import routes from './routes/orders';", "app.use(requireUser);", "app.use(routes);", "docs({ files: ['./routes/**/*.ts'] });"] }],
+    ["a member of a module as the filter", { [APP]: ["import * as auth from './auth';", "import orders from './routes/orders';", "app.use(auth.requireUser);", "app.use(orders);"] }],
+    ["a filter made by a call", { [APP]: app("app.use(requireUser({ optional: false }));", "app.use('/orders', ordersRouter);") }],
     ["an app inside a function and a class member", { [APP]: ["import orders from './routes/orders';", "class Server {", "  start() {", "    this.app.use(requireUser);", "    this.app.use(orders);", "  }", "}"] }],
   ])("follows %s", async (_, files) => {
     expect(await result(files)).toBe("confirmed");
@@ -117,17 +123,45 @@ describe("what is not a filter of the endpoint (R118, 2-7)", () => {
     ["a filter between two mounts of the same router", { [APP]: app("app.use('/a', ordersRouter);", "app.use(requireUser);", "app.use('/b', ordersRouter);") }],
     ["a filter of another app", { [APP]: app("admin.use(requireUser);", "app.use('/orders', ordersRouter);") }],
     ["a filter inside a condition", { [APP]: app("if (strict) {", "  app.use(requireUser);", "}", "app.use('/orders', ordersRouter);") }],
+    ["a filter under a condition without braces", { [APP]: app("if (strict)", "  app.use(requireUser);", "app.use('/orders', ordersRouter);") }],
+    ["a filter in an arrow function without braces", { [APP]: app("const secure = () =>", "  app.use(requireUser);", "app.use('/orders', ordersRouter);") }],
+    ["a mount inside a condition: not looked into", { [APP]: app("app.use(requireUser);", "if (enabled) {", "  app.use('/orders', ordersRouter);", "}") }],
+    ["a mount on an app of another function", { [APP]: app("app.use(requireUser);", "export function createPublicApp() {", "  const app = express();", "  app.use('/orders', ordersRouter);", "  return app;", "}") }],
+    ["a mount in a function that is called before the filter", { [APP]: app("mountRoutes();", "app.use(requireUser);", "function mountRoutes() {", "  app.use('/orders', ordersRouter);", "}") }],
     ["a filter in another function", { [APP]: app("function a(app) {", "  app.use(requireUser);", "}", "function b(app) {", "  app.use('/orders', ordersRouter);", "}") }],
     ["a filter for a path", { [APP]: app("app.use('/admin', requireUser);", "app.use('/orders', ordersRouter);") }],
     ["a filter for a list of paths", { [APP]: app("app.use(['/a', '/b'], requireUser);", "app.use('/orders', ordersRouter);") }],
     ["a filter for a pattern", { [APP]: app("app.use(/admin/, requireUser);", "app.use('/orders', ordersRouter);") }],
     ["no mount at all", { [APP]: app("app.use(requireUser);") }],
     ["a mount that is a comment", { [APP]: app("app.use(requireUser);", "// app.use('/orders', ordersRouter);") }],
+    // The request may reach the router through a mount that the filter does not cover, whatever that mount looks like.
+    ...[
+      "app.use('/orders', cors()).use('/orders', ordersRouter);",
+      "if (legacy) app.use('/orders', ordersRouter);",
+      "app.use('/orders', wrap(ordersRouter));",
+      "app.use('/orders', [ordersRouter]);",
+      "this.server.app.use('/orders', ordersRouter);",
+      "app.use('/orders', cors({ origin: /^https?:\\/\\// }), ordersRouter);",
+      "app.use('/orders', require('./routes/orders'));",
+      "app.use('/orders', /* v1 */ ordersRouter);",
+      "/* v1 */ app.use('/orders', ordersRouter);",
+      "app.use('/orders', wrap(/* v1 */ordersRouter));",
+      "admin.use('/orders', ordersRouter);",
+      "const legacy = ordersRouter;",
+    ].map((earlier): [string, Files] => [`an earlier mount: ${earlier}`, { [APP]: app(earlier, "app.use(requireUser);", "app.use('/legacy', ordersRouter);") }]),
+    ["a later mount on another app", { [APP]: app("app.use(requireUser);", "app.use('/orders', ordersRouter);", "publicApp.use('/orders', ordersRouter);") }],
+    ["a filter in one of two mounts", { [APP]: app("app.use('/admin', requireUser, ordersRouter);", "app.use('/orders', ordersRouter);") }],
+    ["a filter in the second of two mounts", { [APP]: app("app.use('/orders', ordersRouter);", "app.use('/admin', requireUser, ordersRouter);") }],
     ["a router of another file", { [APP]: ["import ordersRouter from './routes/users';", "app.use(requireUser);", "app.use(ordersRouter);"], "src/routes/users.ts": ordersFile() }],
     ["a file that exports another router", { [APP]: GOOD, [ORDERS]: ordersFile("const publicRouter = Router();", "export default publicRouter;") }],
     ["a named import that is another router", { [APP]: ["import { publicRouter } from './routes/orders';", "app.use(requireUser);", "app.use(publicRouter);"], [ORDERS]: ordersFile("export const publicRouter = Router();", "export default router;") }],
     ["a file with a router of the same name in every function", { [APP]: GOOD, [ORDERS]: ["function make() {", "  const router = Router();", ...route("  router"), "}", "const router = Router();", "export default router;"] }],
     ["a file with two default exports", { [APP]: GOOD, [ORDERS]: ordersFile("const second = Router();", "module.exports = router;", "module.exports = second;") }],
+    ["a route on a parameter with the name of the router", { [APP]: GOOD, [ORDERS]: ["const router = Router();", "export default router;", "export function attach(router) {", ...route("  router"), "}"] }],
+    ["a route on a loop variable with the name of the router", { [APP]: GOOD, [ORDERS]: ["const router = Router();", "export default router;", "for (const router of others) {", ...route("  router"), "}"] }],
+    ["two routers made on two lines from the same name", { [APP]: ["import orders from './routes/orders';", "app.use(requireUser);", "app.use(orders);"], [ORDERS]: ["const express = load();", "const router = express", "  .Router();", "const open = express", "  .Router();", ...route("open"), "export default router;"] }],
+    ["a parameter with the name of the import", { [APP]: ["import ordersRouter from './routes/orders';", "export function boot(ordersRouter) {", "  app.use(requireUser);", "  app.use(ordersRouter);", "}"] }],
+    ["an export list with two defaults", { [APP]: GOOD, [ORDERS]: ordersFile("const second = Router();", "export { second as default };", "export default router;") }],
     ["the result of a call", { [APP]: ["import make from './routes/orders';", "app.use(requireUser);", "app.use(make());"] }],
     ["a package", { [APP]: ["import ordersRouter from 'routes/orders';", "app.use(requireUser);", "app.use(ordersRouter);"] }],
     ["a path alias", { [APP]: ["import ordersRouter from '@/routes/orders';", "app.use(requireUser);", "app.use(ordersRouter);"] }],
@@ -141,6 +175,13 @@ describe("what is not a filter of the endpoint (R118, 2-7)", () => {
     expect(await result({ [APP]: app("app.use(ADMIN, requireUser);", "app.use('/orders', ordersRouter);") }, { mark: "ADMIN" })).toBe("string_missing");
   });
 
+  it.each(["createAdminRouter({ guard: requireUser })", "admin(requireUser)", "unless('/login', requireUser)", "requireUser.unless({ path: '/login' })", "(req, res, next) => requireUser(req, res, next)", "strict ? requireUser : pass"])(
+    "a first argument that only holds the name: %s",
+    async (arg) => {
+      expect(await result({ [APP]: app(`app.use(${arg});`, "app.use('/orders', ordersRouter);") })).toBe("string_missing");
+    },
+  );
+
   it("a filter with another name", async () => {
     expect(await result({ [APP]: app("app.use(requireAdmin);", "app.use('/orders', ordersRouter);") }, { mark: "requireAdmin" })).toBe("string_missing");
   });
@@ -149,6 +190,14 @@ describe("what is not a filter of the endpoint (R118, 2-7)", () => {
     const files: Files = { [APP]: GOOD, "src/routes/orders/index.ts": ordersFile() };
     expect(await result(files, { endpoint: "src/routes/orders/index.ts" })).toBe("registration_misplaced");
     expect(await result(files)).toBe("confirmed");
+  });
+
+  it("the file that the importing language takes first", async () => {
+    // Node reads orders.js for a .js app, whatever TypeScript source lies beside it.
+    const js: Files = { "src/app.js": GOOD, "src/routes/orders.js": ordersFile("module.exports = router;") };
+    expect(await result(js, { file: "src/app.js" })).toBe("registration_misplaced");
+    expect(await result(js, { file: "src/app.js", endpoint: "src/routes/orders.js" })).toBe("confirmed");
+    expect(await result({ [APP]: GOOD, "src/routes/orders.js": ordersFile("module.exports = router;") })).toBe("confirmed");
   });
 
   it("routers that mount each other end the search", async () => {
@@ -160,17 +209,12 @@ describe("what is not a filter of the endpoint (R118, 2-7)", () => {
     expect(await result(files)).toBe("registration_misplaced");
   });
 
-  it("a router more than four files away, and one behind too many files", async () => {
-    const chain = (length: number): Files => {
-      const files: Files = { [APP]: ["import r1 from './r1';", "app.use(requireUser);", "app.use(r1);"] };
-      for (let i = 1; i <= length; i++) {
-        const next = i === length ? "./routes/orders" : `./r${i + 1}`;
-        files[`src/r${i}.ts`] = [`import next from '${next}';`, "const router = Router();", "router.use(next);", "export default router;"];
-      }
-      return files;
-    };
-    expect(await result(chain(3))).toBe("confirmed");
-    expect(await result(chain(4))).toBe("registration_misplaced");
+  it("a router far away is found, one behind too many files is not", async () => {
+    const chain: Files = { [APP]: ["import r1 from './r1';", "app.use(requireUser);", "app.use(r1);"] };
+    for (let i = 1; i <= 8; i++) {
+      chain[`src/r${i}.ts`] = [`import next from '${i === 8 ? "./routes/orders" : `./r${i + 1}`}';`, "const router = Router();", "router.use(next);", "export default router;"];
+    }
+    expect(await result(chain)).toBe("confirmed");
 
     const many: Files = { [APP]: ["import all from './all';", "app.use(requireUser);", "app.use(all);"] };
     const names = Array.from({ length: 320 }, (_, i) => `r${i}`);
@@ -182,7 +226,18 @@ describe("what is not a filter of the endpoint (R118, 2-7)", () => {
   it("evidence in another repo, in a missing file, or for a start point that is no endpoint", async () => {
     expect(await result({ [APP]: GOOD }, { evidenceRepo: "other" })).toBe("registration_misplaced");
     const handlers = ["const bus = createBus();", "bus.on('orderPaid', async (msg) => {", "  save(msg);", "});", "export default bus;"];
-    expect(await result({ [APP]: app("app.use(requireUser);", "app.use(ordersRouter);"), [ORDERS]: handlers }, { kind: "queue_action", locator: "action:orderPaid" })).toBe("registration_misplaced");
+    const queue = { kind: "queue_action" as NodeKind, locator: "action:orderPaid" };
+    expect(await judge({ [APP]: app("app.use(requireUser);", "app.use(ordersRouter);"), [ORDERS]: handlers }, queue)).toMatchObject({ result: "registration_misplaced", states: [AUTH, ORDERS].sort() });
+  });
+});
+
+describe("odd input (R118, 2-7)", () => {
+  it("long runs of spaces and long lines are read in linear time", async () => {
+    const gap = " ".repeat(200_000);
+    const odd = [`const x:${gap}z`, `const y = z${gap}z`, `const y = z;${gap}z`, `export default x${gap}z`, `export { x }${gap}z`, `const q = require('./q'${gap}z`, `const q = require('./q')${gap}z`, `import x${gap}z`, `;${gap}z`, `app.use(${gap}`, `x${gap}// z`, `x.y(${"a,".repeat(100_000)}`];
+    const start = performance.now();
+    expect(await result({ [APP]: [...odd, "app.use(requireUser);", "app.use(require('./routes/orders'));"], [ORDERS]: [...odd, ...ordersFile()] })).toBe("confirmed");
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });
 

@@ -445,6 +445,17 @@ describe("verifyLink", () => {
       expect(await judge(link("register", [admin(7)]), await statsRoute(), await filter("requireUser"))).toEqual(no("string_missing", 7));
     });
 
+    it("R118 (2-7): a .use( line that hangs on a condition without braces is out of place", async () => {
+      const verdictOf = async (...lines: string[]) => {
+        useRepos({ w: { "src/r.ts": [...lines, "r.get('/daily', async (req, res) => {", "});"] } });
+        const from = await node("w", "endpoint", "GET /daily", "src/r.ts", lines.length + 1, lines.length + 2);
+        return judge(link("register", [at("w", "src/r.ts", lines.length)]), from, await node("w", "filter", "src/auth.ts#guard", "src/auth.ts", 1));
+      };
+      expect((await verdictOf("if (strict)", "  r.use(guard);")).verdict.confirmed).toBe(false);
+      expect((await verdictOf("const secure = () =>", "  r.use(guard);")).verdict.confirmed).toBe(false);
+      expect(await verdictOf("setup();", "r.use(guard);")).toEqual(ok(at("w", "src/r.ts", 2)));
+    });
+
     it("R118: a .use( path must be a leading part of the route string in the statement", async () => {
       expect(await judge(link("register", [reports(10)]), await dailyRoute(), await filter("requireAdmin"))).toEqual(ok(reports(10)));
       expect(await judge(link("register", [reports(10)]), await exportRoute(), await filter("requireAdmin"))).toEqual(no("registration_misplaced", 10));
