@@ -84,6 +84,27 @@ describe("R258: lines that come in front", () => {
   });
 });
 
+describe("R264, R265: the lines of a selected step", () => {
+  const width = (selector: string): number => Number(/stroke-width: ([\d.]+)/.exec(rule(selector).join(";"))![1]);
+
+  it("R264: a near line is thicker than a far one, and a far one than the others, so color is not the only cue", () => {
+    expect([width(".wire-line"), width(".wire.is-far .wire-line"), width(".wire:is(.is-in, .is-out) .wire-line")]).toEqual([1.75, 2.5, 3.5]);
+  });
+
+  it("R264: the color of a side is for confirmed lines alone, on the line and on its tip", () => {
+    for (const [side, color] of [["in", "--fg"], ["out", "--accent"]]) {
+      expect(rule(`.wire.is-${side}:not(.is-unsure) .wire-line`)).toEqual([`stroke: var(${color})`]);
+      expect(rule(`.wire.is-${side}:not(.is-unsure) .wire-tip`)).toEqual([`fill: var(${color})`]);
+    }
+  });
+
+  it("R265: they lie over the other lines, near ones on top, and the lines have a layer of their own under the cards", () => {
+    expect(rule(".flow-canvas .react-flow__edges")).toEqual(["isolation: isolate"]);
+    expect(rule(".flow-canvas .react-flow__edges svg:has(:is(.is-in, .is-out))")).toEqual(["z-index: 1 !important"]);
+    expect(rule(".flow-canvas .react-flow__edges svg:has(:is(.is-in, .is-out):not(.is-far))")).toEqual(["z-index: 2 !important"]);
+  });
+});
+
 describe("R167: what is selected or marked is told by more than its color (WCAG 1.4.1)", () => {
   it("R167: a selected child line has a thicker border and its text stays where it was, a selected guess in the timeline has a ring", () => {
     expect(rule(".flow-canvas .child")).toEqual(expect.arrayContaining(["padding: 0 6px", "border: 1.5px solid var(--edge)"]));

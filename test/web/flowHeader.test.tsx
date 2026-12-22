@@ -248,6 +248,14 @@ describe("R155: legend", () => {
     expect(open).toContain("icon-question");
   });
 
+  it("R266: the lines of a selected step, drawn as on the diagram, after the two verdicts of a link", () => {
+    const line = (side: "in" | "out"): string => markup(<Wire points={[[0, 12], [64, 12]]} confirmed tone={{ side, near: true }} />);
+    expect(row("고른 단계로 들어오는 연결. 더 앞의 연결은 덜 굵음")).toContain(line("in"));
+    expect(row("고른 단계에서 나가는 연결. 더 뒤의 연결은 덜 굵음")).toContain(line("out"));
+    const at = (text: string): number => rows.findIndex((r) => r.includes(text));
+    expect(at("고른 단계로 들어오는")).toBe(at("확인 안 된 연결") + 1);
+  });
+
   it("R151: the chip of changed code and its symbol in an opened group", () => {
     const changed = row("분석 뒤에 파일이 바뀜");
     expect(changed).toContain(markup(<Stale stale="changed" />));

@@ -46,6 +46,8 @@ export interface FlowModel {
   lanes: string[]; // repo keys, top to bottom: those of the main cards first (R141)
   cards: FlowCard[]; // every card of the flow, in visit order
   wires: FlowWire[];
+  /** For each link of the flow, in its order, the ids of the lines it runs along, from its start to its end (2-9 R261). */
+  linkWires: string[][];
   timeline: TimelineItem[];
   otherEntries: number;
   detachedSteps: number; // steps with mark "detached", groups not counted
@@ -121,8 +123,11 @@ function buildTimeline(flow: FlowGraph): TimelineItem[] {
     .map((a, i) => ({ number: i + 1, seq: a.seq, kind: a.kind, summary: a.summary, stepId: a.stepId, match: a.verdict }));
 }
 
-/** R140: the wires between cards. An owner's groups are a chain between its card and its next steps. */
-function buildWires(flow: FlowGraph, index: StepIndex, cardOf: Map<number, number>): FlowWire[] {
+/**
+ * R140: the wires between cards. An owner's groups are a chain between its card and its next steps, so a link that leaves
+ * the owner runs along all of the chain (2-9 R261) but is held by the last wire alone.
+ */
+function buildWires(flow: FlowGraph, index: StepIndex, cardOf: Map<number, number>): Pick<FlowModel, "wires" | "linkWires"> {
   const wires = new Map<string, FlowWire>();
   const put = (from: number, to: number, link?: number): void => {
     if (from === to) return;
@@ -132,27 +137,34 @@ function buildWires(flow: FlowGraph, index: StepIndex, cardOf: Map<number, numbe
     if (link !== undefined) wire.links.push(link);
   };
 
+  const chains = new Map<number, number[]>(); // step id -> its card and then its groups
   const before = new Map<number, number>(); // group step id -> the card in front of it in its chain
-  const exit = new Map<number, number>(); // step id -> the card its links leave from
   for (const s of flow.steps) {
-    const card = cardOf.get(s.id)!;
-    let last = card;
-    for (const g of index.groupsOf(s.id)) {
-      before.set(g.id, last);
-      put(last, g.id);
-      last = g.id;
-    }
-    exit.set(s.id, s.child ? card : last);
+    const chain = [cardOf.get(s.id)!, ...index.groupsOf(s.id).map((g) => g.id)];
+    chain.slice(1).forEach((id, i) => {
+      before.set(id, chain[i]!);
+      put(chain[i]!, id);
+    });
+    chains.set(s.id, chain);
   }
-  flow.links.forEach((l, i) => {
-    if (l.fromStepId === l.toStepId) return;
-    const groupId = index.byId.get(l.toStepId)!.child?.groupStepId;
-    if (groupId === undefined) put(exit.get(l.fromStepId)!, l.toStepId, i);
-    else put(before.get(groupId)!, groupId, i);
+  /** The cards a link goes through. A link into a group ends there, also one that starts in it. */
+  const cardsAlong = (from: number, to: number): number[] => {
+    const chain = chains.get(from)!;
+    const groupId = index.byId.get(to)!.child?.groupStepId;
+    // The next steps of a child leave from its group card, not from the groups the child owns itself.
+    if (groupId === undefined) return [...(index.byId.get(from)!.child ? chain.slice(0, 1) : chain), to];
+    return chain.includes(groupId) ? chain.slice(0, chain.indexOf(groupId) + 1) : [before.get(groupId)!, groupId];
+  };
+  const linkWires = flow.links.map((l, i): string[] => {
+    if (l.fromStepId === l.toStepId) return [];
+    const along = cardsAlong(l.fromStepId, l.toStepId);
+    const last = along.at(-1)!;
+    put(along.at(-2) ?? before.get(last)!, last, i);
+    return along.slice(1).map((to, k) => wireIdOf({ from: along[k]!, to }));
   });
 
   for (const w of wires.values()) w.confirmed = w.links.length > 0 && w.links.every((i) => flow.links[i]!.verdict.confirmed);
-  return [...wires.values()];
+  return { wires: [...wires.values()], linkWires };
 }
 
 /** R139: a card that an always-shown card leads to is always shown too. Its mark stays. */
@@ -234,7 +246,7 @@ export function buildFlowModel(flow: FlowGraph, codeStatus: CodeStatusResponse |
     .filter((s) => !s.child)
     .map((s) => (s.group ? groupCard(s) : nodeCard(s, scopeOf(s.id))));
   const cardOf = new Map(flow.steps.map((s) => [s.id, s.child?.groupStepId ?? s.id]));
-  const wires = buildWires(flow, index, cardOf);
+  const { wires, linkWires } = buildWires(flow, index, cardOf);
   showReachedCards(cards, wires);
 
   const lanesOf = (list: FlowCard[]): string[] => list.map((c) => c.lane);
@@ -243,6 +255,7 @@ export function buildFlowModel(flow: FlowGraph, codeStatus: CodeStatusResponse |
     lanes: [...new Set([...lanesOf(cards.filter((c) => c.scope === "main")), ...lanesOf(cards)])],
     cards,
     wires,
+    linkWires,
     timeline,
     otherEntries: others.length,
     detachedSteps: steps.filter((c) => c.mark === "detached").length,

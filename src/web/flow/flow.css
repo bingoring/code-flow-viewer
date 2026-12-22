@@ -683,6 +683,47 @@
   stroke-width: 3;
 }
 
+/*
+ * The lines into the selected step and out of it (2-9 R264, R265). What is farther away differs from the other lines by its
+ * width too, not by color alone. An unconfirmed line keeps its color and its dashes.
+ */
+.wire:is(.is-in, .is-out) .wire-line {
+  stroke-width: 3.5;
+}
+
+.wire.is-far .wire-line {
+  stroke-width: 2.5;
+}
+
+.wire.is-in:not(.is-unsure) .wire-line {
+  stroke: var(--fg);
+}
+
+.wire.is-in:not(.is-unsure) .wire-tip {
+  fill: var(--fg);
+}
+
+.wire.is-out:not(.is-unsure) .wire-line {
+  stroke: var(--accent);
+}
+
+.wire.is-out:not(.is-unsure) .wire-tip {
+  fill: var(--accent);
+}
+
+/* They lie over the other lines and stay under the cards and the "?". Each line is an svg of its own, with a z-index the library writes on it. */
+.flow-canvas .react-flow__edges {
+  isolation: isolate;
+}
+
+.flow-canvas .react-flow__edges svg:has(:is(.is-in, .is-out)) {
+  z-index: 1 !important;
+}
+
+.flow-canvas .react-flow__edges svg:has(:is(.is-in, .is-out):not(.is-far)) {
+  z-index: 2 !important;
+}
+
 :is(.flow-canvas, .legend-line) .wire-mark {
   position: absolute;
   top: 0;

@@ -334,7 +334,7 @@ describe("R141: visit order and lanes", () => {
 
   it("R141: an empty flow gives an empty model", () => {
     const m = buildFlowModel(flowGraph({}), null);
-    expect(m).toEqual({ lanes: [], cards: [], wires: [], timeline: [], otherEntries: 0, detachedSteps: 0, ratio: { confirmed: 0, counted: 0 }, cardOf: new Map() });
+    expect(m).toEqual({ lanes: [], cards: [], wires: [], linkWires: [], timeline: [], otherEntries: 0, detachedSteps: 0, ratio: { confirmed: 0, counted: 0 }, cardOf: new Map() });
   });
 });
 

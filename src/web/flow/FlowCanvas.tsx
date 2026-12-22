@@ -5,13 +5,14 @@ import "@xyflow/react/dist/style.css";
 import type { FlowGraph } from "../../shared/api";
 import { MARGIN, MARGIN_RIGHT } from "./camera";
 import "./flow.css";
-import { FlowEdge, SelectedWire, WireMark, wireName, type WireEdge } from "./FlowEdge";
+import { FlowEdge, SelectedWire, Tones, WireMark, wireName, type WireEdge } from "./FlowEdge";
 import { keepFocus } from "./focus";
 import type { Selection } from "./FlowScreen";
 import { Icon } from "./icons";
 import { markPoint, PORT_Y, wireIdOf, type FlowLayout } from "./layout";
 import type { FlowCard, FlowModel } from "./model";
 import { StepCard, type StepCardProps } from "./StepCard";
+import { tonesOf } from "./tones";
 import { useCamera } from "./useCamera";
 
 export interface FlowCanvasProps {
@@ -119,6 +120,7 @@ function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect
     });
   }, [flow, model, layout]);
 
+  const tones = useMemo(() => tonesOf(flow, model, selection), [flow, model, selection]);
   const selectedStepId = selection?.kind === "step" ? selection.stepId : null;
   const selectedWireId = selection?.kind === "wire" ? selection.wireId : null;
   const selectStep = useCallback((stepId: number, key: string) => onSelect({ kind: "step", stepId }, key), [onSelect]);
@@ -132,40 +134,42 @@ function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect
       {start && (
         <Cards value={cards}>
           <SelectedWire value={selectedWireId}>
-            <ReactFlow
-              ref={fixRoles}
-              aria-label="흐름도"
-              nodes={nodes}
-              edges={edges}
-              nodeTypes={nodeTypes}
-              edgeTypes={edgeTypes}
-              defaultViewport={start}
-              minZoom={0.15}
-              maxZoom={1.5}
-              panOnScroll
-              zoomOnDoubleClick={false}
-              nodesDraggable={false}
-              nodesConnectable={false}
-              nodesFocusable={false}
-              edgesFocusable={false}
-              elementsSelectable={false}
-              disableKeyboardA11y
-              deleteKeyCode={null}
-              selectionKeyCode={null}
-              multiSelectionKeyCode={null}
-              panActivationKeyCode={null}
-              onMoveStart={onUserMove}
-              onMove={onUserMove}
-              onPaneClick={onClose}
-            >
-              <Lanes lanes={layout.lanes} repoName={repoName} />
-              <ViewportPortal>
-                {marks.map(({ wire, at, name }) => (
-                  <WireMark key={wire.id} wire={wire} at={at} name={name} selected={wire.id === selectedWireId} onSelect={(wireId, key) => onSelect({ kind: "wire", wireId }, key)} />
-                ))}
-              </ViewportPortal>
-              <ZoomButtons bounds={layout.bounds} onZoom={onUserMove} />
-            </ReactFlow>
+            <Tones value={tones}>
+              <ReactFlow
+                ref={fixRoles}
+                aria-label="흐름도"
+                nodes={nodes}
+                edges={edges}
+                nodeTypes={nodeTypes}
+                edgeTypes={edgeTypes}
+                defaultViewport={start}
+                minZoom={0.15}
+                maxZoom={1.5}
+                panOnScroll
+                zoomOnDoubleClick={false}
+                nodesDraggable={false}
+                nodesConnectable={false}
+                nodesFocusable={false}
+                edgesFocusable={false}
+                elementsSelectable={false}
+                disableKeyboardA11y
+                deleteKeyCode={null}
+                selectionKeyCode={null}
+                multiSelectionKeyCode={null}
+                panActivationKeyCode={null}
+                onMoveStart={onUserMove}
+                onMove={onUserMove}
+                onPaneClick={onClose}
+              >
+                <Lanes lanes={layout.lanes} repoName={repoName} />
+                <ViewportPortal>
+                  {marks.map(({ wire, at, name }) => (
+                    <WireMark key={wire.id} wire={wire} at={at} name={name} selected={wire.id === selectedWireId} onSelect={(wireId, key) => onSelect({ kind: "wire", wireId }, key)} />
+                  ))}
+                </ViewportPortal>
+                <ZoomButtons bounds={layout.bounds} onZoom={onUserMove} />
+              </ReactFlow>
+            </Tones>
           </SelectedWire>
         </Cards>
       )}
