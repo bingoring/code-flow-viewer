@@ -38,6 +38,7 @@ import { SessionDay } from "./SessionDay";
 import { SessionFilters, type SessionFilter } from "./SessionFilters";
 import { sessionHeadingId, SessionRow } from "./SessionRow";
 import { confirmSlotReducer, NO_CONFIRM } from "./startConfirmState";
+import { listMemory, useListPlace } from "./useListPlace";
 
 export type { SessionFilter } from "./SessionFilters";
 
@@ -47,10 +48,10 @@ export function SessionListScreen() {
   const [load, setLoad] = useState<ListLoad>({ kind: "loading" });
   // R196: the active run, and a count that grows after every status read so that an open confirm judges its block again.
   const [status, setStatus] = useState<StatusKnowledge>({ activeRun: null, judgeKey: 0 });
-  const [filter, setFilter] = useState<SessionFilter>({ workspaceId: null, query: "" });
-  const [pages, setPages] = useState(1);
+  const [filter, setFilter] = useState(() => listMemory.filter);
+  const [pages, setPages] = useState(() => listMemory.pages);
   const [confirm, dispatchConfirm] = useReducer(confirmSlotReducer, NO_CONFIRM);
-  const [openFlows, setOpenFlows] = useState<ReadonlySet<string>>(() => new Set());
+  const [openFlows, setOpenFlows] = useState(() => listMemory.openFlows);
   const [now, setNow] = useState(() => Date.now());
   const [focusRow, setFocusRow] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -58,6 +59,7 @@ export function SessionListScreen() {
   const alive = useRef(true);
   const statusSeq = useRef(0);
   const keeper = useFocusKeeper(heading, SESSION_AROUND);
+  const goBack = useListPlace({ filter, pages, openFlows });
 
   // R185: one read at a time; what comes while it reads is merged and read once after it.
   const queue = useMemo(() => {
@@ -106,14 +108,17 @@ export function SessionListScreen() {
   useServerEvent("workspace", onListEvent("workspace"));
   useServerEvent("status", readStatus);
 
-  // R173: the h1 takes the focus once the first read is done.
-  const loaded = load.kind !== "loading";
-  const focused = useRef(false);
-  useEffect(() => {
-    if (!loaded || focused.current) return;
-    focused.current = true;
-    heading.current?.focus();
-  }, [loaded]);
+  // R173, R239, R240: once the first read is done the list goes back to where it was left, before it is seen elsewhere, and
+  // the focus to what was pressed there. On a first visit, at the top and after a read that failed the h1 takes the focus.
+  const first = load.kind;
+  const arrived = useRef(false);
+  useLayoutEffect(() => {
+    if (first === "loading" || arrived.current) return;
+    arrived.current = true;
+    const target = first === "ok" ? goBack() : null;
+    if (target) target.focus({ preventScroll: true });
+    else heading.current?.focus();
+  }, [first, goBack]);
 
   // R192: the time gone by of a running run, computed again every 30 s (outside any live region, R230).
   const anyRunning = load.kind === "ok" && load.parts.some((p) => p.data?.analyses.some((r) => isRunningStatus(r.status)));

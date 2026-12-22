@@ -5,13 +5,13 @@
 ## §1. 목록의 자리 (R237~R240)
 
 ```ts
-interface ListPlace { row: string | null; top: number; y: number } // row: rowKeyOf(item). null이면 맨 위
+interface ListPlace { row: string | null; top: number; y: number } // row: 칸 제목(h3)의 id. null이면 맨 위
 interface Pressed { row: string; href: string }
 interface ListMemory { filter: SessionFilter; pages: number; openFlows: ReadonlySet<string>; place: ListPlace | null; pressed: Pressed | null }
 ```
 
 1. `placeAt(rows: {key, top, bottom}[], edge, y)`: `y <= 0`이면 `{row: null, top: 0, y: 0}`. 아니면 `bottom > edge`인 첫 칸. `edge`는 머리의 아래쪽이다. 칸이 없으면 `null`(적지 않음).
-2. 적는 때: `scroll`(passive), 목록 안의 클릭(캡처). `useLayoutEffect`로 듣고 지운다. 그래야 다른 화면이 그려진 뒤의 `scroll`이 목록의 자리로 적히지 않는다. `StrictMode`의 두 번째 실행도 안전하다: 읽을 때 지우지 않는다.
+2. 적는 때: `scroll`(passive), 링크의 클릭(캡처). 스크롤 이벤트가 아직 오지 않은 채 링크를 누를 수 있으므로 누를 때도 위치를 다시 잰다. 사용자가 스크롤하면 누른 칸은 지운다(멀리 있을 수 있다). `useLayoutEffect`로 듣고 지운다. 그래야 다른 화면이 그려진 뒤의 `scroll`이 목록의 자리로 적히지 않는다. `StrictMode`의 두 번째 실행도 안전하다: 읽을 때 지우지 않는다.
 3. 되살리기: 첫 `ok` 뒤의 layout effect에서 `scrollFor(place, rows, y)`를 구해 `window.scrollTo`. 칸이 있으면 `y + (지금 top − 적은 top)`, 없으면 `place.y`.
 4. 맞추는 동안(`settling`): 목록의 `ResizeObserver`가 부르면 3을 다시 한다. `wheel`, `touchmove`, `pointerdown`, `keydown`, 또는 우리가 놓은 값과 1px 넘게 다른 `scroll`이 오면 끝난다. 끝날 때까지 자리를 새로 적지 않는다(짧은 목록에서 잘린 값으로 덮어쓰지 않게).
 5. 포커스: R240의 순서대로 찾아 `focus({preventScroll: true})`.
