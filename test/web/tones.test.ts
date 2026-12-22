@@ -86,6 +86,10 @@ describe("R263: other selections", () => {
     });
     expect(marked(flow, stepOf(6))).toEqual(["1>2 in far", "2>3 in", "3>5 in", "5>7 out", "7>8 out far"]);
     expect(marked(flow, stepOf(8))).toEqual(["1>2 in far", "2>3 in far", "3>5 in far", "5>7 in far", "7>8 in"]);
+    // And the other way: what is behind the step inside is behind its owner and its group.
+    expect(marked(flow, stepOf(1))).toEqual(["1>2 out", "2>3 out far", "3>5 out far", "5>7 out far", "7>8 out far"]);
+    expect(marked(flow, stepOf(2))).toEqual(["1>2 in", "2>3 out", "3>5 out", "5>7 out far", "7>8 out far"]);
+    expect(marked(flow, stepOf(5))).toEqual(["1>2 in far", "2>3 in far", "3>5 in", "5>7 out", "7>8 out far"]);
   });
 
   it("R263: a group has the lines at its card, the path to its owner and the one behind it", () => {

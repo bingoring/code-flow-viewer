@@ -132,8 +132,8 @@ describe("R157: step panel", () => {
 
     it("R280: what nobody checked is said once, at the end, by what the panel has", () => {
       const end = "코드와 대조하지 않았습니다.";
-      const texts = `역할과 줄 아래 설명은 분석기가 적은 글이며 ${end}`;
-      const all = `역할과 줄 아래 설명, 입력과 출력은 분석기가 적은 글이며 ${end}`;
+      const texts = `역할과 설명은 분석기가 적은 글이며 ${end}`;
+      const all = `역할과 설명, 입력과 출력은 분석기가 적은 글이며 ${end}`;
       const of = (o: StepOptions, l: Partial<FlowGraphLink> = {}) => textOf(draw(told(o, l), 1));
       const cases: [string, string][] = [
         [of({ role: "r" }), texts],

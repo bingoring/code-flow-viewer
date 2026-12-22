@@ -9,7 +9,7 @@ import { editsForStep, type FlowCause } from "./edits";
 import { Icon } from "./icons";
 import type { CodeMark } from "./lineMarks";
 import { findCard, isSameFile, stepReasons, type FlowCard } from "./model";
-import { nextMarks, stepsAfter, textMarks, type NextStep } from "./nextSteps";
+import { marksAfterEdit, nextMarks, stepsAfter, textMarks, type NextStep } from "./nextSteps";
 import { CardName, Chips, PanelFrame, Reasons, Section, stateNow, VerdictFact, type PanelProps } from "./PanelParts";
 import { causesElsewhere } from "./panelRows";
 import { kindOf, Mark, seenText } from "./StepCard";
@@ -93,6 +93,7 @@ function NodeSections(props: PanelProps & { step: FlowGraphStep; node: FlowGraph
   const onNext = (stepId: number): void => onSelect({ kind: "step", stepId });
   const code = stepCode(node, causes, next, codeStatus);
   const block = code && <CodeBlock {...code} whole={full} readSnippet={readSnippet} onNext={onNext} />;
+  const hasLines = code !== null || edits.some(({ edit }) => marksAfterEdit([], { edit, node, codeBasis: flow.codeBasis }).length > 0);
   const showsEdit = edits.some(({ edit, main }) => main.length > 0 && isSameFile(edit, node));
   return (
     <>
@@ -123,7 +124,7 @@ function NodeSections(props: PanelProps & { step: FlowGraphStep; node: FlowGraph
         <StepsBefore {...props} stepId={step.id} />
         <Values node={node} />
         <SeenBy {...props} stepId={step.id} />
-        <Unchecked node={node} next={next} hasLines={code !== null} />
+        <Unchecked node={node} next={next} hasLines={hasLines} />
       </div>
     </>
   );
@@ -160,11 +161,11 @@ function Values({ node: { kind, inputs, outputs } }: { node: FlowGraphNode }) {
   );
 }
 
-/** R280: said once, at the end of the panel, of everything in it that nobody checked. `hasLines`: there is code that the notes can stand in. */
+/** R280: said once, at the end of the panel, of everything in it that nobody checked. `hasLines`: there is code or a diff that the notes can stand in. */
 function Unchecked({ node: { role, notes, inputs, outputs }, next, hasLines }: { node: FlowGraphNode; next: NextStep[]; hasLines: boolean }) {
   const hasTexts = role !== null || (hasLines && notes.length > 0) || next.some((n) => n.why !== null);
   const hasValues = inputs.length > 0 || outputs.length > 0;
   if (!hasTexts && !hasValues) return null;
-  const what = !hasTexts ? "입력과 출력은 분석기가 적은 값이며" : hasValues ? "역할과 줄 아래 설명, 입력과 출력은 분석기가 적은 글이며" : "역할과 줄 아래 설명은 분석기가 적은 글이며";
+  const what = !hasTexts ? "입력과 출력은 분석기가 적은 값이며" : hasValues ? "역할과 설명, 입력과 출력은 분석기가 적은 글이며" : "역할과 설명은 분석기가 적은 글이며";
   return <p className="panel-note">{what} 코드와 대조하지 않았습니다.</p>;
 }

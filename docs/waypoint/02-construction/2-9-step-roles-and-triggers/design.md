@@ -13,7 +13,7 @@
 | [1c-lines-both.png](mockup/1c-lines-both.png) | 선 강조 안 C(추천): 바로 이어진 연결은 굵게(3.5px), 그 너머의 경로는 덜 굵게(2.5px) |
 | [2-lines-dark.png](mockup/2-lines-dark.png) | 안 C의 어두운 테마. 엔드포인트를 고르면 필터 묶음을 지나 다음 함수까지 이어진다 |
 | [3-lines-child-step.png](mockup/3-lines-child-step.png) | 묶음 안의 하위 단계를 고른 경우. 확인 안 된 연결은 점선과 「?」를 그대로 둔다 |
-| [4-why-without-line.png](mockup/4-why-without-line.png) | 연결의 줄이 이 파일에 없을 때 「왜 부르는지」는 「다음 단계」 목록에 적는다 |
+| [4-why-without-line.png](mockup/4-why-without-line.png) | 연결의 줄이 이 파일에 없을 때 「왜 부르는지」는 「다음 단계」 목록에 적는다. 구현은 줄이 있어도 목록에 적는다([index.md](index.md) §7) |
 | [5-first-step.png](mockup/5-first-step.png) | 외부 트리거로 시작하는 흐름의 첫 단계. 「앞 단계」에 트리거가 있다 |
 | [6-trigger-panel.png](mockup/6-trigger-panel.png) | 트리거를 고른 패널 |
 | [7-legend.png](mockup/7-legend.png) | 「표시 설명」에 더하는 세 줄 |

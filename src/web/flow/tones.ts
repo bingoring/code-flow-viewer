@@ -1,5 +1,5 @@
 // Which lines of the diagram stand out for what is selected, and how (2-9 R262, R263). Pure.
-import type { FlowGraph, FlowGraphStep } from "../../shared/api";
+import type { FlowGraph } from "../../shared/api";
 import type { Selection } from "./FlowScreen";
 import { wireIdOf } from "./layout";
 import { triggerWire, type FlowModel, type FlowTrigger } from "./model";
@@ -22,68 +22,72 @@ export function tonesOf(flow: FlowGraph, model: FlowModel, selection: Selection 
   const put = (wireIds: string[], tone: Tone): void => {
     for (const id of wireIds) if (!tones.has(id)) tones.set(id, tone);
   };
-  const along = (links: number[], tone: Tone): void => links.forEach((i) => put(model.linkWires[i]!, tone));
 
+  const joins = joinsOf(flow, model);
   const fromOutside = (starts: (t: FlowTrigger) => boolean): string[] => model.triggers.filter(starts).map((t) => wireIdOf(triggerWire(t)));
   const { stepId } = selection;
   if (selection.kind === "trigger") {
     put(fromOutside((t) => t.stepId === stepId), { side: "out", near: true });
-    put(pathFrom(flow, model, stepId, "out").wires, { side: "out", near: false });
+    put(pathFrom(joins, stepId, "out").wires, { side: "out", near: false });
     return tones;
   }
-  const { group, child } = stepOf(flow, stepId);
+  const { group } = flow.steps.find((s) => s.id === stepId)!;
   if (group === null) {
-    const before = pathFrom(flow, model, stepId, "in");
-    along(linksOf(flow, stepId, "in"), { side: "in", near: true });
-    if (child) put(wiresToGroup(flow, model, child.groupStepId), { side: "in", near: true });
+    const before = pathFrom(joins, stepId, "in");
+    put(joins.filter((j) => j.to === stepId).flatMap((j) => j.wires), { side: "in", near: true });
     put(fromOutside((t) => t.stepId === stepId), { side: "in", near: true });
-    along(linksOf(flow, stepId, "out"), { side: "out", near: true });
+    put(joins.filter((j) => j.from === stepId).flatMap((j) => j.wires), { side: "out", near: true });
     put(before.wires, { side: "in", near: false });
     put(fromOutside((t) => before.steps.has(t.stepId)), { side: "in", near: false });
-    put(pathFrom(flow, model, stepId, "out").wires, { side: "out", near: false });
+    put(pathFrom(joins, stepId, "out").wires, { side: "out", near: false });
     return tones;
   }
   // No link leads to a group itself: it stands between its owner and what follows the owner.
-  const before = pathFrom(flow, model, group.ownerStepId, "in");
+  const before = pathFrom(joins, group.ownerStepId, "in");
   put(model.wires.filter((w) => w.to === stepId).map((w) => w.id), { side: "in", near: true });
   put(fromOutside((t) => t.cardId === stepId), { side: "in", near: true });
   put(model.wires.filter((w) => w.from === stepId).map((w) => w.id), { side: "out", near: true });
   put(wiresToGroup(flow, model, stepId), { side: "in", near: false });
   put(before.wires, { side: "in", near: false });
   put(fromOutside((t) => before.steps.has(t.stepId)), { side: "in", near: false });
-  put(pathFrom(flow, model, group.ownerStepId, "out").wires, { side: "out", near: false });
+  put(pathFrom(joins, group.ownerStepId, "out").wires, { side: "out", near: false });
   return tones;
 }
 
-const stepOf = (flow: FlowGraph, id: number): FlowGraphStep => flow.steps.find((s) => s.id === id)!;
-
-/** The indexes of the links into a step or out of it. */
-function linksOf({ links }: FlowGraph, stepId: number, side: Tone["side"]): number[] {
-  return links.flatMap((l, i) => ((side === "in" ? l.toStepId : l.fromStepId) === stepId ? [i] : []));
+/** That one step leads to another, with the lines that show it. */
+interface Join {
+  from: number;
+  to: number;
+  wires: string[];
 }
 
-/** The lines of all links that lead to a step, or that it leads to, the nearest first, and the steps on the way with the step itself. */
-function pathFrom(flow: FlowGraph, model: FlowModel, stepId: number, side: Tone["side"]): { steps: Set<number>; wires: string[] } {
+/** Every link, and every step inside a group with its owner: it comes from there also when no link says so (R263). */
+function joinsOf(flow: FlowGraph, model: FlowModel): Join[] {
+  const ownerOf = new Map(flow.steps.flatMap((s) => (s.group ? [[s.id, s.group.ownerStepId] as const] : [])));
+  return [
+    ...flow.links.map((l, i) => ({ from: l.fromStepId, to: l.toStepId, wires: model.linkWires[i]! })),
+    ...flow.steps.flatMap(({ id, child }) => (child ? [{ from: ownerOf.get(child.groupStepId)!, to: id, wires: wiresToGroup(flow, model, child.groupStepId) }] : [])),
+  ];
+}
+
+/** The lines of all that leads to a step, or that it leads to, the nearest first, and the steps on the way with the step itself. */
+function pathFrom(joins: Join[], stepId: number, side: Tone["side"]): { steps: Set<number>; wires: string[] } {
   const steps = new Set([stepId]);
   const wires: string[] = [];
   // A Set loop also visits what is added on the way.
   for (const id of steps) {
-    for (const i of linksOf(flow, id, side)) {
-      wires.push(...model.linkWires[i]!);
-      steps.add(side === "in" ? flow.links[i]!.fromStepId : flow.links[i]!.toStepId);
+    for (const j of joins) {
+      if ((side === "in" ? j.to : j.from) !== id) continue;
+      wires.push(...j.wires);
+      steps.add(side === "in" ? j.from : j.to);
     }
-    // What is inside a group comes from its owner, also when no link says so.
-    const groupId = side === "in" ? stepOf(flow, id).child?.groupStepId : undefined;
-    if (groupId === undefined) continue;
-    wires.push(...wiresToGroup(flow, model, groupId));
-    steps.add(stepOf(flow, groupId).group!.ownerStepId);
   }
   return { steps, wires };
 }
 
 /** The lines from an owner through its groups in front of this one, up to this one. */
 function wiresToGroup(flow: FlowGraph, { wires }: FlowModel, groupId: number): string[] {
-  const { ownerStepId } = stepOf(flow, groupId).group!;
+  const { ownerStepId } = flow.steps.find((s) => s.id === groupId)!.group!;
   const groups = new Set(flow.steps.filter((s) => s.group?.ownerStepId === ownerStepId).map((s) => s.id));
   const ids: string[] = [];
   let at: number | undefined = groupId;

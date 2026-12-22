@@ -73,6 +73,14 @@ describe("R249, R252: the next steps of a step", () => {
     expect(inDiff({ ...told, codeBasis: "current_fallback" })).not.toContain("설명");
   });
 
+  it("R280: a step without a place for its code has its notes in the diff alone, and the panel still says that nobody checked them", () => {
+    const only = flowGraph({ steps: [step(1, "r", { path: "src/f1.ts", lines: [10, 20], reason: "locator_invalid", notes: [{ line: 12, text: "보낸다" }] })], entries: [entry(1, "main")] });
+    const withEdit = textOf(drawPanel(only, selection, edits()));
+    expect(withEdit).toContain("설명 보낸다");
+    expect(withEdit).toMatch(/설명은 분석기가 적은 글이며 코드와 대조하지 않았습니다\.$/);
+    expect(textOf(drawPanel(only, selection))).not.toContain("대조하지");
+  });
+
   const edits = (o: Partial<FlowEdit> = {}) => ({ sessionView: { kind: "ok", value: sessionView({ edits: [fileEdit(0, [change(12)], { repoKey: "r", path: "src/f1.ts", ...o })] }) } }) as const;
   const inDiff = (f: FlowGraph, o: Partial<FlowEdit> = {}) => section(drawPanel(f, selection, edits(o)), "원인과 수정");
 
