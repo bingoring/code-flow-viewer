@@ -34,8 +34,8 @@ updated: 2026-12-22
 | `src/web/sessions/listPlace.ts`, `useListPlace.ts` | 목록의 자리(거르기, 쪽, 펼침, 위치, 누른 칸)를 메모리에 둔다. 앞의 것은 계산과 붙잡기(DOM 없음), 뒤의 것은 이벤트와 포커스 | 신규 |
 | `src/web/sessions/SessionListScreen.tsx` | 자리를 적고 되살린다 | 기존 |
 | `src/web/flow/screenState.ts` | `full`과 그 동작 | 기존 |
-| `src/web/flow/panelWidth.ts` | 너비의 한계, 키보드, 누르기만 했을 때의 값, 메모리 | 신규 |
-| `src/web/flow/PanelHandle.tsx` | 손잡이 | 신규 |
+| `src/web/flow/panelWidth.ts` | 너비의 한계, 키보드, 끌기와 누르기만 했을 때의 값 | 신규 |
+| `src/web/flow/PanelHandle.tsx` | 손잡이, 정한 너비의 기억 | 신규 |
 | `src/web/flow/DetailPanel.tsx`, `PanelParts.tsx` | 손잡이 + 스크롤하는 몸, 제목·사실·버튼 | 기존 |
 | `src/web/flow/focus.ts`, `useCamera.ts`, `FlowCanvas.tsx`, `Timeline.tsx`, `FlowScreen.tsx` | Esc 순서, 덮였을 때의 포커스, 카메라 멈춤, `inert` | 기존 |
 | `src/web/flow/nextSteps.ts` | 다음 단계와 그 줄 | 신규 |
@@ -62,7 +62,7 @@ updated: 2026-12-22
 
 - [x] A. 사실 줄과 「·」(R235), 읽기 실패 화면의 링크(R236)
 - [x] B. 목록의 자리(R237~R240)
-- [ ] C. 너비, 크게 보기, 닫기(R241~R247)
+- [x] C. 너비, 크게 보기, 닫기(R241~R247)
 - [ ] D. 다음 단계와 줄 아래 메모(R248~R254)
 - [ ] E. 좌우 비교(R255, R256), 파일 전체(R257~R260)
 - [ ] F. 브라우저 확인, 디자인 점검, 독립 리뷰

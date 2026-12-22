@@ -23,6 +23,9 @@ export interface PanelProps {
   readSnippet: ReadSnippet;
   onSelect: (selection: Selection) => void;
   onClose: () => void;
+  /** Whether the panel lies on the diagram and the timeline (R244). */
+  full: boolean;
+  onFull: (full: boolean) => void;
   titleRef?: Ref<HTMLHeadingElement>;
 }
 
@@ -38,16 +41,30 @@ export const Chips = ({ values }: { values: string[] }) => (
   <ul className="chips">{values.map((v, i) => <li key={i} className="code-name">{v}</li>)}</ul>
 );
 
-/** R235: the title, and under it what the panel is about, as facts parted by space. */
-export function PanelHead({ title, facts, onClose, titleRef }: { title: ReactNode; facts: ReactNode[] } & Pick<PanelProps, "onClose" | "titleRef">) {
+type FrameProps = { title: ReactNode; facts: ReactNode[]; children: ReactNode } & Pick<PanelProps, "onClose" | "full" | "onFull" | "titleRef">;
+
+/**
+ * R235, R245: what every panel has: the title, under it what the panel is about as facts parted by space, the two buttons,
+ * and the rest. The head is not in the box that scrolls, so nothing with the focus can get behind it.
+ */
+export function PanelFrame({ title, facts, children, onClose, full, onFull, titleRef }: FrameProps) {
   return (
-    <header className="panel-head">
-      <div>
-        <h2 className="panel-title" id={PANEL_TITLE_ID} ref={titleRef} tabIndex={-1}>{title}</h2>
-        <MetaRow className="fact-row" items={facts} />
-      </div>
-      <button type="button" className="panel-close" aria-label="세부 닫기" onClick={onClose}><Icon name="close" /></button>
-    </header>
+    <>
+      <header className="panel-head">
+        <div>
+          <h2 className="panel-title" id={PANEL_TITLE_ID} ref={titleRef} tabIndex={-1}>{title}</h2>
+          <MetaRow className="fact-row" items={facts} />
+        </div>
+        <div className="panel-tools">
+          <button type="button" className="tool" onClick={() => onFull(!full)}>
+            <Icon name={full ? "collapse" : "expand"} />
+            <span className="tool-text">{full ? "작게 보기" : "크게 보기"}</span>
+          </button>
+          <button type="button" className="tool is-icon" aria-label="세부 닫기" onClick={onClose}><Icon name="close" /></button>
+        </div>
+      </header>
+      <div className="panel-body">{children}</div>
+    </>
   );
 }
 

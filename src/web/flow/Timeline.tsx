@@ -20,6 +20,8 @@ export interface TimelineProps {
   selection: Selection | null;
   /** With the data-key of the item that was pressed (R164). */
   onSelect: (selection: Selection, openerKey: string) => void;
+  /** Whether the panel lies on it (R244). */
+  covered?: boolean;
 }
 
 export const TIMELINE_TITLE_ID = "timeline-title";
@@ -59,7 +61,7 @@ function showFocused({ target }: FocusEvent<HTMLElement>): void {
   if (target.matches(":focus-visible")) target.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
-export function Timeline({ flow, items, sessionView, onRetrySessionView, selection, onSelect }: TimelineProps) {
+export function Timeline({ flow, items, sessionView, onRetrySessionView, selection, onSelect, covered = false }: TimelineProps) {
   const title = useRef<HTMLHeadingElement>(null);
   const view = sessionView?.kind === "ok" ? sessionView.value : null;
   const failed = sessionView !== null && view === null;
@@ -84,7 +86,7 @@ export function Timeline({ flow, items, sessionView, onRetrySessionView, selecti
   };
 
   return (
-    <section className="timeline" aria-labelledby={TIMELINE_TITLE_ID}>
+    <section className="timeline" inert={covered} aria-labelledby={TIMELINE_TITLE_ID}>
       <div className="timeline-head">
         <h2 className="timeline-title" id={TIMELINE_TITLE_ID} ref={title} tabIndex={-1}>세션이 한 일</h2>
         {view !== null && view.otherActivities > 0 && <p>이 흐름과 이어지지 않은 작업 {view.otherActivities}개</p>}

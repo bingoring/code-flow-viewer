@@ -1,8 +1,8 @@
 /* The flow screen. Outside any cascade layer, so it wins over the stylesheet of React Flow (2-5 R167). */
 
-/* What the widths below are measured against: an element cannot ask for its own (R166). */
+/* What the widths below are measured against: an element cannot ask for its own (R166). Named, as the panel is one too. */
 .flow-screen {
-  container-type: inline-size;
+  container: screen / inline-size;
 }
 
 /* A full-height page: header, canvas, panel, timeline. The canvas takes what the others leave, but never less than 200px: then the page scrolls (R166). */
@@ -14,10 +14,16 @@
   min-height: 100dvh;
 }
 
-/* The panel beside the diagram and the timeline (R166). The screen has the height of the window then: a long panel scrolls inside. */
-@container (width >= 960px) {
+/* Only for a panel beside the diagram. In front of the block that shows it, which is no more specific than this. */
+.panel-handle {
+  display: none;
+}
+
+/* The panel beside the diagram and the timeline (R166). The screen has the height of the window then: a long panel scrolls
+   inside, below its head (R245). Its handle gives it another width, and both sides keep 20rem (R241). */
+@container screen (width >= 960px) {
   .flow-grid:has(> .panel) {
-    grid-template-columns: minmax(0, 1fr) 24rem;
+    grid-template-columns: minmax(0, 1fr) clamp(20rem, var(--panel, 24rem), 100% - 20rem);
     height: 100dvh;
   }
 
@@ -30,7 +36,56 @@
     max-height: none;
     border-block-start: 0;
     border-inline-start: 1px solid var(--line);
+    overflow: visible;
   }
+
+  .flow-grid > .panel > .panel-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  /* Half of it lies on the diagram. */
+  .panel-handle {
+    position: absolute;
+    z-index: 1;
+    inset-block: 0;
+    inset-inline-start: -12px;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    cursor: col-resize;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+}
+
+/* Opened to the full it lies on the diagram and the timeline, which keep their places below it (R244). */
+.flow-grid.is-full {
+  height: 100dvh;
+}
+
+.flow-grid.is-full > .panel {
+  z-index: 2;
+  grid-area: 2 / 1 / span 2 / -1;
+  max-height: none;
+  border: 0;
+  overflow: visible;
+}
+
+.flow-grid.is-full > .panel > .panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.is-full > :is(.flow-canvas, .flow-empty) {
+  grid-area: 2 / 1;
+}
+
+.is-full > .timeline {
+  grid-area: 3 / 1;
 }
 
 /* Takes back the filled look that app.css gives every button. */
@@ -835,22 +890,36 @@
 
 /* Panel */
 
-/* Below the diagram, unless the screen is wide (R166). Positioned, so that it also holds the empty statuses inside, which are out of the row. */
+/* Below the diagram, unless the screen is wide (R166); there it scrolls as a whole. */
 .panel {
   position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-content: start;
-  gap: 16px;
+  container: panel / inline-size;
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
   max-height: 44dvh;
-  padding: var(--space);
   border-block-start: 1px solid var(--line);
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--surface);
   font-size: 0.875rem;
   line-height: 1.5;
+}
+
+/* Positioned, so that it also holds the empty statuses inside, which are out of the row. */
+.panel-body {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 16px;
+  padding: var(--space);
+  overscroll-behavior: contain;
+}
+
+.is-full .panel-body {
+  padding: 24px clamp(16px, 2.5cqi, 32px);
 }
 
 .panel :is(h2, h3, h4, p, ul, dl, dd, figure, pre) {
@@ -880,6 +949,16 @@
   display: flex;
   justify-content: space-between;
   gap: 12px;
+  padding: 12px var(--space);
+  border-block-end: 1px solid var(--line);
+}
+
+.is-full .panel-head {
+  padding-inline: clamp(16px, 2.5cqi, 32px);
+}
+
+.panel-head > :first-child {
+  min-width: 0;
 }
 
 .fact-row,
@@ -914,6 +993,11 @@
   font-size: 1rem;
   font-weight: 700;
   line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.is-full .panel-title {
+  font-size: 1.125rem;
 }
 
 .code-name,
@@ -931,13 +1015,89 @@
   outline-offset: 2px;
 }
 
-.flow-screen .panel-close {
-  display: grid;
+/* The buttons of the panel */
+
+.panel-tools {
+  display: flex;
   flex: none;
-  place-items: center;
-  width: 32px;
+  gap: 4px;
+}
+
+.flow-screen .tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   height: 32px;
-  border: 1px solid var(--line);
+  padding-inline: 10px;
+  border-radius: 6px;
+  background: var(--control);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.flow-screen .tool.is-icon {
+  width: 32px;
+  padding: 0;
+}
+
+/* Beside a name in a narrow panel the word goes, not the name. It stays the name of the button. */
+@container panel (width < 30rem) {
+  .flow-screen .tool {
+    width: 32px;
+    padding: 0;
+  }
+
+  .tool-text {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+}
+
+@media (hover: hover) {
+  .flow-screen .tool:hover {
+    background: var(--control-hover);
+  }
+}
+
+/* The handle on the left edge of the panel (R242). Its box is at the top, with the place of the panel. */
+
+.panel-handle::before,
+.panel-handle::after {
+  content: "";
+  grid-area: 1 / 1;
+}
+
+.panel-handle::before {
+  z-index: 1;
+  width: 5px;
+  height: 40px;
+  border: 1px solid var(--surface);
+  border-radius: 3px;
+  background: var(--edge);
+}
+
+.panel-handle::after {
+  width: 3px;
+  height: 100%;
+}
+
+.panel-handle:is(.is-active, :focus-visible)::before,
+.panel-handle:is(.is-active, :focus-visible)::after {
+  background: var(--accent);
+}
+
+@media (hover: hover) {
+  .panel-handle:hover::before,
+  .panel-handle:hover::after {
+    background: var(--accent);
+  }
+}
+
+.panel-handle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .verdict {
@@ -1043,7 +1203,7 @@
 }
 
 @media (hover: hover) {
-  .flow-screen :is(.panel-row, .panel-close):hover {
+  .flow-screen .panel-row:hover {
     background: var(--lane);
   }
 }

@@ -27,6 +27,10 @@ export interface FlowCanvasProps {
   /** A press on an empty part of the diagram. */
   onClose: () => void;
   onToggleGroup: (groupId: number) => void;
+  /** Whether the panel lies on it (R244). */
+  covered?: boolean;
+  /** Whether its size is not settled: the view waits (R243). */
+  held?: boolean;
 }
 
 type CardNode = Node<{ card: FlowCard }, "step">;
@@ -102,9 +106,9 @@ export function FlowCanvas(props: FlowCanvasProps) {
   return <ReactFlowProvider><Canvas {...props} /></ReactFlowProvider>;
 }
 
-function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect, onClose, onToggleGroup }: FlowCanvasProps) {
+function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect, onClose, onToggleGroup, covered = false, held = false }: FlowCanvasProps) {
   const canvas = useRef<HTMLDivElement>(null);
-  const { start, onFocus, onUserMove } = useCamera(canvas, { model, layout, openGroups }, selection);
+  const { start, onFocus, onUserMove } = useCamera(canvas, { model, layout, openGroups }, selection, held || covered);
   const nodes = useMemo(() => stepNodes(model, layout), [model, layout]);
   const edges = useMemo(() => wireEdges(layout), [layout]);
   const marks = useMemo(() => {
@@ -124,7 +128,7 @@ function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect
   // library's English instructions; the texts stay in the page, hidden and without a reference. The key codes are off
   // because Space and Shift would otherwise change what a drag does.
   return (
-    <div className="flow-canvas" ref={canvas} onFocus={onFocus} onMouseDownCapture={keepFocus}>
+    <div className="flow-canvas" inert={covered} ref={canvas} onFocus={onFocus} onMouseDownCapture={keepFocus}>
       {start && (
         <Cards value={cards}>
           <SelectedWire value={selectedWireId}>

@@ -5,7 +5,7 @@ import { REASON_LABELS, type ReasonCode } from "../../shared/verdicts";
 import { CodeBlock, type CodeMark, type CodeSource } from "./CodeBlock";
 import { editsForStep, type FlowCause } from "./edits";
 import { findCard, isSameFile, stepReasons, type FlowCard } from "./model";
-import { CardName, Chips, PanelHead, Reasons, Section, stateNow, VerdictFact, type PanelProps } from "./PanelParts";
+import { CardName, Chips, PanelFrame, Reasons, Section, stateNow, VerdictFact, type PanelProps } from "./PanelParts";
 import { causesElsewhere } from "./panelRows";
 import { kindOf, Mark, seenText } from "./StepCard";
 import { StepEdits } from "./StepEdits";
@@ -30,19 +30,13 @@ export function stepCode(node: FlowGraphNode, causes: FlowCause[], codeStatus: P
 }
 
 export function StepPanel({ stepId, ...props }: PanelProps & { stepId: number }) {
-  const { flow, model, repoName, codeStatus, onClose, titleRef } = props;
+  const { flow, model, repoName, codeStatus } = props;
   const step = flow.steps.find((s) => s.id === stepId)!;
   const card = findCard(model, stepId)!;
   const nodes = flow.steps.flatMap((s) => (s.node && (s.id === stepId || s.child?.groupStepId === stepId) ? [s.node] : []));
   const state = codeText(card, nodes, codeStatus);
   return (
-    <>
-      <PanelHead
-        title={<CardName card={card} />}
-        facts={[`${repoName(card.lane)}의 ${kindOf(card)}`, <VerdictFact mark={card.mark} />, seenText(card), state]}
-        onClose={onClose}
-        titleRef={titleRef}
-      />
+    <PanelFrame {...props} title={<CardName card={card} />} facts={[`${repoName(card.lane)}의 ${kindOf(card)}`, <VerdictFact mark={card.mark} />, seenText(card), state]}>
       <Reasons reasons={stepReasons(flow, model, stepId)} />
       {step.node ? (
         <NodeSections {...props} step={step} node={step.node} />
@@ -52,7 +46,7 @@ export function StepPanel({ stepId, ...props }: PanelProps & { stepId: number })
           <SeenBy {...props} stepId={stepId} />
         </>
       )}
-    </>
+    </PanelFrame>
   );
 }
 

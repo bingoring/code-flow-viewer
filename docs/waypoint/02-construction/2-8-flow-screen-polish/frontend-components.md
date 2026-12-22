@@ -12,8 +12,8 @@ LoadedFlow
   ├ FlowCanvas covered=full held=(끄는 중 | full)
   ├ DetailPanel → aside.panel
   │  ├ PanelHandle (full이면 없음)
-  │  └ .panel-body key=선택
-  │     ├ PanelHead: h2, 버튼 둘 / 사실 줄
+  │  ├ .panel-head: h2, 사실 줄 / 버튼 둘   ┐ PanelFrame,
+  │  └ .panel-body                          ┘ key=선택
   │     ├ .panel-code: 에러, 원인과 수정, 코드
   │     └ .panel-more: 다음 단계, 앞 단계, 입력·출력, 세션이 본 순서
   └ Timeline covered=full

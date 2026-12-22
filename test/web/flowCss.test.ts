@@ -14,16 +14,37 @@ function rule(selector: string, within?: string): string[] {
 }
 
 describe("R166: where the panel is and how large", () => {
-  const WIDE = "@container (width >= 960px)";
+  const WIDE = "@container screen (width >= 960px)";
 
   it("R166: the width is measured on the screen itself, and the grid that depends on it is inside", () => {
-    expect(rule(".flow-screen")).toContain("container-type: inline-size");
-    expect(css.match(/@container.*/g)).toEqual([`${WIDE} {`]);
+    expect(rule(".flow-screen")).toContain("container: screen / inline-size");
+    // Named: the panel is a container too, and what is inside would ask the nearest one.
+    expect(css.match(/@container.*/g)).toEqual([`${WIDE} {`, "@container panel (width < 30rem) {"]);
   });
 
-  it("R166: from 960px on the panel is a column of 24rem at the right, without the limit of a panel below", () => {
-    expect(rule(".flow-grid:has(> .panel)", WIDE)).toContain("grid-template-columns: minmax(0, 1fr) 24rem");
+  it("R166, R241: from 960px on the panel is a column at the right, of 24rem or as wide as it was made, without the limit of a panel below", () => {
+    expect(rule(".flow-grid:has(> .panel)", WIDE)).toContain("grid-template-columns: minmax(0, 1fr) clamp(20rem, var(--panel, 24rem), 100% - 20rem)");
     expect(rule(".flow-grid > .panel", WIDE)).toEqual(expect.arrayContaining(["grid-area: 2 / 2 / span 2", "max-height: none"]));
+  });
+
+  it("R242, R247: the handle is there from 960px on alone, 24px wide", () => {
+    expect(rule(".panel-handle")).toEqual(["display: none"]);
+    // The two are equally specific, so the later one counts.
+    expect(css.indexOf("\n.panel-handle {")).toBeLessThan(css.indexOf(WIDE));
+    expect(rule(".panel-handle", WIDE)).toEqual(expect.arrayContaining(["width: 24px", "touch-action: none"]));
+  });
+
+  it("R244: opened to the full the panel lies on the diagram and the timeline, which keep their places below it", () => {
+    expect(rule(".flow-grid.is-full")).toEqual(["height: 100dvh"]);
+    expect(rule(".flow-grid.is-full > .panel")).toEqual(expect.arrayContaining(["grid-area: 2 / 1 / span 2 / -1", "max-height: none"]));
+    expect(rule(".is-full > :is(.flow-canvas, .flow-empty)")).toEqual(["grid-area: 2 / 1"]);
+    expect(rule(".is-full > .timeline")).toEqual(["grid-area: 3 / 1"]);
+  });
+
+  it("R245: the head stays while the rest scrolls, but not in a low panel below the diagram", () => {
+    expect(rule(".panel-body")).not.toContain("overflow-y: auto");
+    expect(rule(".flow-grid > .panel > .panel-body", WIDE)).toContain("overflow-y: auto");
+    expect(rule(".flow-grid.is-full > .panel > .panel-body")).toContain("overflow-y: auto");
   });
 
   it("R166: below the diagram it takes at most 44% of the height of the window", () => {

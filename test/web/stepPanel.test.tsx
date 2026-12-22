@@ -6,10 +6,10 @@ import { stepCode } from "../../src/web/flow/StepPanel";
 import { activity, cause, child, entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
 import { textOf } from "../helpers/html";
 import { change, detail, editLine, fileEdit, hunk, sessionView } from "../helpers/sessionView";
-import { buttons, codeNames, drawPanel, headings, section } from "./drawPanel";
+import { buttons, codeNames, drawContent, headings, section } from "./drawPanel";
 
 type Cause = NonNullable<FlowGraph["debug"]>["causes"][number];
-const draw = (flow: FlowGraph, stepId: number, o: Partial<DetailPanelProps> = {}) => drawPanel(flow, { kind: "step", stepId }, o);
+const draw = (flow: FlowGraph, stepId: number, o: Partial<DetailPanelProps> = {}) => drawContent(flow, { kind: "step", stepId }, o);
 const came = (o: Partial<SessionViewResponse> = {}): DetailPanelProps["sessionView"] => ({ kind: "ok", value: sessionView(o) });
 const FAILED = "세션 기록을 불러오지 못했습니다.";
 const RETRY = "다시 시도";

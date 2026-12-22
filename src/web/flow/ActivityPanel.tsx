@@ -2,7 +2,7 @@
 import type { FlowActivityDetail } from "../../shared/api";
 import { ACTIVITY_KIND_LABELS } from "../../shared/labels";
 import { NO_TIME } from "../../shared/noTime";
-import { CardName, PanelHead, Section, SessionProblem, type PanelProps } from "./PanelParts";
+import { CardName, PanelFrame, Section, SessionProblem, type PanelProps } from "./PanelParts";
 import { stepOfActivity } from "./panelRows";
 import { activityWords } from "./StepCard";
 
@@ -18,15 +18,15 @@ const actorText = (actor: FlowActivityDetail["actor"]): string =>
 const timeText = (at: string): string =>
   new Intl.DateTimeFormat("ko-KR", { month: "long", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(at));
 
-export function ActivityPanel({ model, sessionView, onRetrySessionView, onSelect, onClose, titleRef, seq }: PanelProps & { seq: number }) {
+export function ActivityPanel({ seq, ...props }: PanelProps & { seq: number }) {
+  const { model, sessionView, onRetrySessionView, onSelect } = props;
   const item = model.timeline.find((t) => t.seq === seq)!;
   const { number, kind, summary, match } = item;
   const step = stepOfActivity(model, item);
   const view = sessionView?.kind === "ok" ? sessionView.value : null;
   const detail = view?.activities.find((a) => a.seq === seq);
   return (
-    <>
-      <PanelHead title={summary} facts={[activityWords([number]), ACTIVITY_KIND_LABELS[kind]]} onClose={onClose} titleRef={titleRef} />
+    <PanelFrame {...props} title={summary} facts={[activityWords([number]), ACTIVITY_KIND_LABELS[kind]]}>
       {step && (
         <Section title="단계">
           <button type="button" className="panel-row" onClick={() => onSelect(step.target)}>
@@ -54,6 +54,6 @@ export function ActivityPanel({ model, sessionView, onRetrySessionView, onSelect
           </Section>
         </>
       )}
-    </>
+    </PanelFrame>
   );
 }

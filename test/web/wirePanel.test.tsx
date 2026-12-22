@@ -5,9 +5,9 @@ import { entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowG
 import { textOf } from "../helpers/html";
 import type { DetailPanelProps } from "../../src/web/flow/DetailPanel";
 import { linkCode } from "../../src/web/flow/WirePanel";
-import { buttons, codeNames, drawPanel, headings, section } from "./drawPanel";
+import { buttons, codeNames, drawContent, headings, section } from "./drawPanel";
 
-const draw = (flow: FlowGraph, wireId: string) => drawPanel(flow, { kind: "wire", wireId });
+const draw = (flow: FlowGraph, wireId: string) => drawContent(flow, { kind: "wire", wireId });
 const at = (line: number, path = "src/f1.ts", repoKey = "r") => ({ repoKey, path, line });
 
 /** Step 1 to step 2 of the given kind, with one link. */

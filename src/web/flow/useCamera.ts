@@ -108,9 +108,10 @@ const isByKeyboard = (): boolean => document.activeElement?.matches(":focus-visi
  * R163. `start` is null until the canvas has a size; the diagram is drawn from then on, so its first frame is already in
  * place. After that the view moves only for an event: another selection, a toggle that shows new cards, a change of the
  * selected box (its group opens), a new size, or focus. New card contents alone, such as the code status that comes
- * later, move nothing.
+ * later, move nothing. While the canvas is `held` (the panel is dragged or lies on it, R243, R244) a new size moves
+ * nothing either; that is made up for once when it is let go.
  */
-export function useCamera(canvas: RefObject<HTMLDivElement | null>, scene: Scene, selection: Selection | null) {
+export function useCamera(canvas: RefObject<HTMLDivElement | null>, scene: Scene, selection: Selection | null, held: boolean) {
   const flow = useReactFlow();
   const [start, setStart] = useState<Viewport | null>(null);
   const acted = useRef(false);
@@ -142,8 +143,11 @@ export function useCamera(canvas: RefObject<HTMLDivElement | null>, scene: Scene
   }, [selection, layout]);
 
   const onResize = useRef<() => void>(() => {});
+  const missed = useRef(false);
   useLayoutEffect(() => {
     onResize.current = () => {
+      missed.current = held;
+      if (held) return;
       const focusKey = focusedKey(canvas.current!);
       const now = start && flow.getViewport();
       const to = viewAfterResize({ scene, selection, focusKey, acted: acted.current, now }, sizeOf(canvas.current!));
@@ -158,6 +162,10 @@ export function useCamera(canvas: RefObject<HTMLDivElement | null>, scene: Scene
     observer.observe(canvas.current!);
     return () => observer.disconnect();
   }, []);
+
+  useLayoutEffect(() => {
+    if (!held && missed.current) onResize.current();
+  }, [held]);
 
   const onFocus = (e: FocusEvent<HTMLElement>): void => {
     const { key } = e.target.dataset;

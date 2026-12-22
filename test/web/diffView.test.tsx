@@ -166,6 +166,13 @@ describe("R160: lines that come in above those on the screen", () => {
     expect(done).toEqual(["focus, scrolls false", "open"]);
   });
 
+  it("R245: beside the diagram the body of the panel scrolls, and the panel around it has nothing left to do", () => {
+    const { scroller, at, top, block } = panel(900, 400);
+    const outer = { scrollTop: 0 };
+    openLines({ ...block, closest: (selector: string) => (selector === ".panel-body" ? scroller : outer) } as unknown as HTMLElement, () => (at.above += 1660));
+    expect([scroller.scrollTop, outer.scrollTop, top()]).toEqual([2060, 0, 500]);
+  });
+
   it("R160: outside a panel the lines open all the same", () => {
     const { block, done } = panel(900, 400);
     openLines({ ...block, closest: () => null } as unknown as HTMLElement, () => done.push("open"));

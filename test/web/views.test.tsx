@@ -2,7 +2,11 @@ import { afterEach, describe, it, expect, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AnalysisRunDetail, FlowGraph, FlowListItem, SessionViewResponse } from "../../src/shared/api";
 import { NO_EXTRAS, type FlowExtras } from "../../src/web/flow/data";
+import { FlowCanvas } from "../../src/web/flow/FlowCanvas";
 import { FlowScreenView, SkipButton, type State } from "../../src/web/flow/FlowScreen";
+import { layoutFlow } from "../../src/web/flow/layout";
+import { buildFlowModel, visibleFlow } from "../../src/web/flow/model";
+import { Timeline } from "../../src/web/flow/Timeline";
 import { App, UnknownPage } from "../../src/web/App";
 import { entry, flowGraph, shopGraph, step } from "../helpers/flowGraph";
 import { textOf } from "../helpers/html";
@@ -117,8 +121,23 @@ describe("R139, R164: the flow screen puts its parts together", () => {
   it("R164: a press on it moves the focus to the title of the timeline", () => {
     const focus = vi.fn();
     vi.stubGlobal("document", { getElementById: (id: string) => (id === "timeline-title" ? { focus } : null) });
-    SkipButton().props.onClick();
+    SkipButton({}).props.onClick();
     expect(focus).toHaveBeenCalledOnce();
+  });
+
+  it("R244: under a panel that is opened to the full the button, the diagram and the timeline are inert; nothing is without one", () => {
+    const flow = shopGraph();
+    const model = buildFlowModel(flow, null);
+    const { cards, wires } = visibleFlow(model, { showOther: false, showDetached: false });
+    const layout = layoutFlow(model.lanes, cards.map((c) => ({ id: c.id, lane: c.lane, scope: c.scope, height: 64 })), wires);
+    const parts = (covered: boolean) => [
+      renderToStaticMarkup(<SkipButton covered={covered} />),
+      renderToStaticMarkup(<FlowCanvas flow={flow} model={model} layout={layout} selection={null} openGroups={new Set()} repoName={(k) => k} onSelect={() => {}} onClose={() => {}} onToggleGroup={() => {}} covered={covered} />),
+      renderToStaticMarkup(<Timeline flow={flow} items={model.timeline} sessionView={null} onRetrySessionView={() => {}} selection={null} onSelect={() => {}} covered={covered} />),
+    ];
+    for (const html of parts(true)) expect(html).toMatch(/^<\w+[^>]* inert=""/);
+    for (const html of parts(false)) expect(html).not.toContain("inert");
+    expect(view(loaded(flow))).not.toContain("inert");
   });
 
   it("R166: the grid is inside the element its width is measured on", () => {

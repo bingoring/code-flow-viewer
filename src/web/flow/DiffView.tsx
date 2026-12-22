@@ -43,11 +43,12 @@ export function openLines(block: HTMLElement, open: () => void): void {
   // The button disappears; keep keyboard focus on an element that stays.
   block.focus({ preventScroll: true });
   const line = block.querySelector(".code-line");
-  const panel = block.closest(".panel");
-  if (!line || !panel) return open();
+  // R245: the body of the panel scrolls, or below the diagram the panel itself. The one that cannot scroll stays at 0.
+  const boxes = [block.closest(".panel-body"), block.closest(".panel")].filter((b) => b !== null);
+  if (!line || boxes.length === 0) return open();
   const before = line.getBoundingClientRect().top;
   flushSync(open);
-  panel.scrollTop += line.getBoundingClientRect().top - before;
+  for (const box of boxes) box.scrollTop += line.getBoundingClientRect().top - before;
 }
 
 function HunkLines({ place, hunk, causeLines }: { place: string; hunk: Hunk; causeLines: number[] }) {

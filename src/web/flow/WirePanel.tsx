@@ -6,7 +6,7 @@ import { LINK_KIND_LABELS } from "../../shared/labels";
 import { MetaRow } from "../MetaRow";
 import { CodeBlock, type CodeSource } from "./CodeBlock";
 import { findCard, isFlowFile, type FlowCard } from "./model";
-import { CardName, Chips, PanelHead, placeOf, Reasons, stateNow, VerdictFact, verdictOf, type PanelProps } from "./PanelParts";
+import { CardName, Chips, PanelFrame, placeOf, Reasons, stateNow, VerdictFact, verdictOf, type PanelProps } from "./PanelParts";
 import { endsOf } from "./panelRows";
 import { kindOf, titleOf } from "./StepCard";
 
@@ -42,37 +42,33 @@ export function linkCode(
 const factsOf = ({ kind, verdict }: FlowGraphLink) => [`${LINK_KIND_LABELS[kind]} 연결`, <VerdictFact mark={verdictOf(verdict).mark} />];
 
 export function WirePanel({ wireId, ...props }: PanelProps & { wireId: string }) {
-  const { flow, model, onSelect, onClose, titleRef } = props;
+  const { flow, model, onSelect } = props;
   const wire = model.wires.find((w) => w.id === wireId)!;
   const cardOf = (stepId: number): FlowCard => findCard(model, stepId)!;
   const links = wire.links.map((i) => flow.links[i]!).sort((a, b) => Number(a.verdict.confirmed) - Number(b.verdict.confirmed));
   const [only] = links;
-  const head = { onClose, titleRef };
 
   if (!only) {
     // R140: a line from an owner to its group that no link is on.
     const [from, to] = [cardOf(wire.from), cardOf(wire.to)];
     const { mark, reasons } = verdictOf({ confirmed: false, reason: "no_evidence" });
     return (
-      <>
-        <PanelHead title={<Path from={from} to={to} />} facts={["연결", <VerdictFact mark={mark} />]} {...head} />
+      <PanelFrame {...props} title={<Path from={from} to={to} />} facts={["연결", <VerdictFact mark={mark} />]}>
         <Reasons reasons={reasons} />
         <EndButtons from={from} to={to} onSelect={onSelect} />
-      </>
+      </PanelFrame>
     );
   }
   if (links.length === 1) {
     return (
-      <>
-        <PanelHead title={<Path from={cardOf(only.fromStepId)} to={cardOf(only.toStepId)} />} facts={factsOf(only)} {...head} />
+      <PanelFrame {...props} title={<Path from={cardOf(only.fromStepId)} to={cardOf(only.toStepId)} />} facts={factsOf(only)}>
         <Reasons reasons={verdictOf(only.verdict).reasons} />
         <LinkDetail {...props} link={only} heading="h3" />
-      </>
+      </PanelFrame>
     );
   }
   return (
-    <>
-      <PanelHead title={<Path from={cardOf(wire.from)} to={cardOf(wire.to)} />} facts={[`연결 ${links.length}개`]} {...head} />
+    <PanelFrame {...props} title={<Path from={cardOf(wire.from)} to={cardOf(wire.to)} />} facts={[`연결 ${links.length}개`]}>
       {links.map((link, i) => (
         <section key={i} className="panel-link">
           <div>
@@ -83,7 +79,7 @@ export function WirePanel({ wireId, ...props }: PanelProps & { wireId: string })
           <LinkDetail {...props} link={link} heading="h4" />
         </section>
       ))}
-    </>
+    </PanelFrame>
   );
 }
 

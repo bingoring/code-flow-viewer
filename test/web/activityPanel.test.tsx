@@ -5,11 +5,11 @@ import type { DetailPanelProps } from "../../src/web/flow/DetailPanel";
 import { activity, entry, flowGraph, group, step } from "../helpers/flowGraph";
 import { textOf } from "../helpers/html";
 import { detail, sessionView } from "../helpers/sessionView";
-import { buttons, codeNames, drawPanel, section } from "./drawPanel";
+import { buttons, codeNames, drawContent, section } from "./drawPanel";
 
 const LONG = "에러 추적 서비스에서 결제 요청의 이슈를 찾아 첫 발생 시각까지 확인";
 const flow = flowGraph({ steps: [step(1), group(2, 1, "필터")], entries: [entry(1, "main")], activities: [activity(12, 1), activity(13, 1, "guess"), activity(14, 2, "guess"), activity(15, null, "match", { kind: "external", summary: LONG })] });
-const draw = (view: DetailPanelProps["sessionView"], seq = 15) => drawPanel(flow, { kind: "activity", seq }, { sessionView: view });
+const draw = (view: DetailPanelProps["sessionView"], seq = 15) => drawContent(flow, { kind: "activity", seq }, { sessionView: view });
 const came = (o: Partial<FlowActivityDetail>): DetailPanelProps["sessionView"] => ({ kind: "ok", value: sessionView({ activities: [detail(12), detail(15, { at: "2026-07-03T05:02:00.000Z", toolName: "mcp__errors__search", inputPreview: '{"query":"<b>pay</b>"}', ...o })] }) });
 
 describe("R159: activity panel", () => {
