@@ -72,12 +72,14 @@ export interface StepEditsProps extends Pick<PanelProps, "model" | "repoName" | 
   next: NextStep[];
   onNext: OnNext;
   codeBasis: CodeBasis | null;
+  /** Whether there is room for before and after side by side. */
+  wide: boolean;
   view: SessionViewResponse | null;
   /** The session view could not be read, so whether the step was edited is not known. */
   failed: boolean;
 }
 
-export function StepEdits({ model, repoName, onRetrySessionView, node, causes, edits, next, onNext, codeBasis, view, failed }: StepEditsProps) {
+export function StepEdits({ model, repoName, onRetrySessionView, node, causes, edits, next, onNext, codeBasis, wide, view, failed }: StepEditsProps) {
   if (causes.length === 0 && edits.length === 0 && !failed) return null;
   const place = (file: RepoFile): string => placeOf(file, node.repoKey, repoName);
   return (
@@ -86,7 +88,7 @@ export function StepEdits({ model, repoName, onRetrySessionView, node, causes, e
       {blocksOf(causes, edits).map(({ causes, edit }, i) => (
         <div key={i} className="step-edit">
           {causes.map((cause, j) => <Cause key={j} cause={cause} model={model} view={view} place={place} />)}
-          {edit && <DiffView place={place(edit.edit)} stepEdit={edit} marks={{ before: causeMarks(causes), after: marksAfterEdit(next, { edit: edit.edit, node, codeBasis }) }} onNext={onNext} />}
+          {edit && <DiffView place={place(edit.edit)} stepEdit={edit} marks={{ before: causeMarks(causes), after: marksAfterEdit(next, { edit: edit.edit, node, codeBasis }) }} onNext={onNext} wide={wide} />}
         </div>
       ))}
       {failed && <SessionProblem onRetry={onRetrySessionView} />}

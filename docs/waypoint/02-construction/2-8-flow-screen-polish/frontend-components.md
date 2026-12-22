@@ -29,7 +29,8 @@ LoadedFlow
 | `FlowCanvasProps` | `covered`(inert), `held`(카메라 멈춤) |
 | `TimelineProps`, `SkipButton` | `covered` |
 | `CodeSource` | `marks: CodeMark[]`(원인, 근거, 다음 단계의 합), `whole?: boolean`, `onNext?(stepId)`. `tone`은 없앤다 |
-| `DiffView` | `next: NextStep[]`, `onNext(stepId)`, `wide: boolean` |
+| `DiffView`, `StepEdits` | `DiffView`는 `marks: DiffMarks`(수정 전 줄의 원인, 수정 뒤 줄의 다음 단계), `StepEdits`는 `next: NextStep[]`. 둘 다 `onNext(stepId)`, `wide: boolean` |
+| `CodeBlockView` | `read.side`, `onRead(side)`. 앞과 뒤의 버튼과 상태 글이 따로 있다 |
 
 ## §3. 화면 글
 

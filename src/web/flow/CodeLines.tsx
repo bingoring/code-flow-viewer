@@ -29,6 +29,8 @@ export interface CodeLineProps {
   numbers: (number | null)[];
   /** "+" or "-" in a diff, " " in front of a line it kept. Code has none. */
   sign?: string;
+  /** Read out in place of the sign, where nothing else tells the line apart. */
+  signWord?: string;
   text: string;
   /** What is to be said of this line, in the order it is said in (marksOn). */
   marks?: CodeMark[];
@@ -38,7 +40,7 @@ export interface CodeLineProps {
 
 const nowhere: OnNext = () => {};
 
-export function CodeLine({ className, numbers, sign, text, marks = [], onNext = nowhere }: CodeLineProps) {
+export function CodeLine({ className, numbers, sign, signWord, text, marks = [], onNext = nowhere }: CodeLineProps) {
   const tone = toneOf(marks);
   // R251: for the pointer alone. The button below the line is the way for the keyboard and for a screen reader.
   const target = pressLeadsTo(marks);
@@ -49,7 +51,7 @@ export function CodeLine({ className, numbers, sign, text, marks = [], onNext = 
     <span className={tone ? `line-group is-${tone}` : "line-group"} style={style}>
       <span className={["code-line", className, press && "can-press"].filter(Boolean).join(" ")} onClick={press}>
         {numbers.map((n, i) => <span key={i} className="line-number">{n}</span>)}
-        {sign !== undefined && <span className="line-sign">{sign}</span>}
+        {sign !== undefined && <span className="line-sign">{signWord ? <><span aria-hidden="true">{sign}</span><span className="visually-hidden">{signWord}</span></> : sign}</span>}
         <span className="line-text">{text}</span>
       </span>
       {marks.length > 0 && <LineNotes marks={marks} onNext={onNext} />}

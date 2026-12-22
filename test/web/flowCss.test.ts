@@ -66,6 +66,24 @@ describe("R166: where the panel is and how large", () => {
   });
 });
 
+describe("R255: before and after side by side", () => {
+  it("R255: both sides are as wide as each other, and long lines wrap", () => {
+    expect(rule(".split")).toEqual(expect.arrayContaining(["width: 100%", "table-layout: fixed"]));
+    expect(rule(".split .line-text")).toEqual(expect.arrayContaining(["min-width: 0", "white-space: pre-wrap"]));
+  });
+
+  it("R255: a scroll bar that comes and goes does not change the width the shape is chosen by", () => {
+    for (const box of [".panel", ".panel-body"]) expect(rule(box)).toContain("scrollbar-gutter: stable");
+  });
+});
+
+describe("R258: lines that come in front", () => {
+  it("R258: while they are read, the status is as high as the button that stood there", () => {
+    const height = (selector: string) => rule(selector).find((d) => d.startsWith("min-height:"));
+    expect(height(".code-note.for-button")).toBe(height(".flow-screen .flow-button"));
+  });
+});
+
 describe("R167: what is selected or marked is told by more than its color (WCAG 1.4.1)", () => {
   it("R167: a selected child line has a thicker border and its text stays where it was, a selected guess in the timeline has a ring", () => {
     expect(rule(".flow-canvas .child")).toEqual(expect.arrayContaining(["padding: 0 6px", "border: 1.5px solid var(--edge)"]));

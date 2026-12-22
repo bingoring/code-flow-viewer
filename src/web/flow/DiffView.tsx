@@ -1,12 +1,14 @@
-// One file edit of the session as a diff (2-5 R160).
+// One file edit of the session as a diff (2-5 R160), side by side where there is room for it (2-8 R255).
 import { useRef, useState } from "react";
-import { flushSync } from "react-dom";
 import type { FlowEdit, Hunk } from "../../shared/api";
-import { causesLeftOut, hunkWindow, numbersBefore, outOfViewText } from "./causeLines";
+import { causesLeftOut, hunkWindow, numbersBefore, outOfViewText, rowWindow, type Opened } from "./causeLines";
 import { CodeLine, CodeLines, MoreLines, type CodeLineProps } from "./CodeLines";
 import type { StepEdit } from "./edits";
-import { marksOn, type CodeMark } from "./lineMarks";
+import { openLines } from "./keepPlace";
+import { marksOn, type DiffMarks } from "./lineMarks";
 import type { OnNext } from "./LineNotes";
+import { SplitDiff } from "./SplitDiff";
+import { splitRows } from "./splitRows";
 
 const NO_DIFF_LABELS: Record<NonNullable<FlowEdit["noDiff"]>, string> = {
   other_tool: "셸 명령이나 다른 도구로 고친 파일: diff 없음",
@@ -17,12 +19,6 @@ const NO_DIFF_LABELS: Record<NonNullable<FlowEdit["noDiff"]>, string> = {
 /** In front of a line number: whether it is the one before the edit or the one after it. */
 const BEFORE = "수정 전 ";
 const AFTER = "수정 뒤 ";
-
-/** What is said of the lines of a diff. A cause names a line by its number before the edit, a next step by the one after it. */
-export interface DiffMarks {
-  before: CodeMark[];
-  after: CodeMark[];
-}
 
 /** The lines of a hunk with their numbers before and after the edit. */
 function linesOf(hunk: Hunk, marks: DiffMarks): CodeLineProps[] {
@@ -42,37 +38,41 @@ function nameOf(place: string, [before, after]: CodeLineProps["numbers"]): strin
   return `${place} diff, ${before == null ? `${AFTER}${after}` : `${BEFORE}${before}`}번 줄부터`;
 }
 
-/**
- * Opens more lines of a block. The panel scrolls so that the first line that was there stays where it is on the screen,
- * also where the browser itself does that. It cannot scroll up past its top: there the lines move up when fewer come in
- * than the button was high.
- */
-export function openLines(block: HTMLElement, open: () => void): void {
-  // The button disappears; keep keyboard focus on an element that stays.
-  block.focus({ preventScroll: true });
-  const line = block.querySelector(".code-line");
-  // R245: the body of the panel scrolls, or below the diagram the panel itself. The one that cannot scroll stays at 0.
-  const boxes = [block.closest(".panel-body"), block.closest(".panel")].filter((b) => b !== null);
-  if (!line || boxes.length === 0) return open();
-  const before = line.getBoundingClientRect().top;
-  flushSync(open);
-  for (const box of boxes) box.scrollTop += line.getBoundingClientRect().top - before;
+interface HunkProps extends Pick<DiffViewProps, "place" | "marks" | "onNext" | "wide"> {
+  hunk: Hunk;
+  causeLines: number[];
+  first: boolean;
 }
 
-function HunkLines({ place, hunk, causeLines, marks, onNext }: Pick<DiffViewProps, "place" | "marks" | "onNext"> & { hunk: Hunk; causeLines: number[] }) {
-  const [opened, setOpened] = useState({ above: false, below: false });
-  const block = useRef<HTMLPreElement>(null);
-  const { from, to, causesBelow } = hunkWindow(hunk, causeLines, opened);
-  const below = hunk.lines.length - to;
+/** What was opened counts for both shapes: the panel can get wider and narrower meanwhile (R256). */
+function HunkLines({ place, hunk, causeLines, marks, onNext, wide, first }: HunkProps) {
+  const [opened, setOpened] = useState<Opened>({ above: false, below: false });
+  const block = useRef<HTMLElement | null>(null);
+  const hold = (element: HTMLElement | null): void => {
+    block.current = element;
+  };
+  const show = (side: keyof Opened) => (): void => openLines(block.current!, () => setOpened((o) => ({ ...o, [side]: true })));
+
+  const allRows = wide ? splitRows(hunk) : null;
+  const { from, to, causesBelow } = allRows ? rowWindow(allRows, causeLines, opened) : hunkWindow(hunk, causeLines, opened);
+  const hidden = (allRows ?? hunk.lines).length - to;
+  const above = from > 0 && <MoreLines label={`앞의 ${from}줄 보기`} onShow={show("above")} />;
+  const below = hidden > 0 && <MoreLines label={`${hidden}줄 더 보기`} missing={outOfViewText(causesBelow, BEFORE)} onShow={show("below")} />;
+  const last = Math.max(hunk.oldStart + hunk.oldLines, hunk.newStart + hunk.newLines) - 1;
+
+  if (allRows) {
+    const rows = allRows.slice(from, to);
+    const name = nameOf(place, [rows[0]?.before?.n ?? null, rows[0]?.after?.n ?? null]);
+    return <div className="hunk"><SplitDiff name={name} rows={rows} last={last} marks={marks} onNext={onNext} first={first} above={above} below={below} tableRef={hold} /></div>;
+  }
   const lines = linesOf(hunk, marks).slice(from, to);
-  const show = (side: "above" | "below") => (): void => openLines(block.current!, () => setOpened((o) => ({ ...o, [side]: true })));
   return (
     <div className="hunk">
-      {from > 0 && <MoreLines label={`앞의 ${from}줄 보기`} onShow={show("above")} />}
-      <CodeLines name={nameOf(place, lines[0]?.numbers ?? [])} last={Math.max(hunk.oldStart + hunk.oldLines, hunk.newStart + hunk.newLines) - 1} linesRef={block}>
+      {above}
+      <CodeLines name={nameOf(place, lines[0]?.numbers ?? [])} last={last} linesRef={hold}>
         {lines.map((line, i) => <CodeLine key={from + i} {...line} onNext={onNext} />)}
       </CodeLines>
-      {below > 0 && <MoreLines label={`${below}줄 더 보기`} missing={outOfViewText(causesBelow, BEFORE)} onShow={show("below")} />}
+      {below}
     </div>
   );
 }
@@ -83,10 +83,12 @@ export interface DiffViewProps {
   stepEdit: StepEdit;
   marks: DiffMarks;
   onNext: OnNext;
+  /** Whether there is room for before and after side by side. */
+  wide: boolean;
 }
 
-export function DiffView({ place, stepEdit: { edit, causeLines, main, rest, changeHidden }, marks, onNext }: DiffViewProps) {
-  const draw = (hunks: Hunk[]) => hunks.map((hunk, i) => <HunkLines key={i} place={place} hunk={hunk} causeLines={causeLines} marks={marks} onNext={onNext} />);
+export function DiffView({ place, stepEdit: { edit, causeLines, main, rest, changeHidden }, marks, onNext, wide }: DiffViewProps) {
+  const draw = (hunks: Hunk[]) => hunks.map((hunk, i) => <HunkLines key={i} place={place} hunk={hunk} causeLines={causeLines} marks={marks} onNext={onNext} wide={wide} first={i === 0} />);
   const leftOut = outOfViewText(causesLeftOut(edit.hunks ?? [], causeLines), BEFORE);
   return (
     <figure className="code">

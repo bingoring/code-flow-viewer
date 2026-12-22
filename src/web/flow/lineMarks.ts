@@ -13,6 +13,12 @@ export type CodeMark = { line: number } & (
 
 export type NextMark = Extract<CodeMark, { kind: "next" }>;
 
+/** What is said of the lines of a diff. A cause names a line by its number before the edit, a next step by the one after it. */
+export interface DiffMarks {
+  before: CodeMark[];
+  after: CodeMark[];
+}
+
 const ORDER: CodeMark["kind"][] = ["cause", "evidence", "next"];
 
 /** R249: what is said of one line, in the order it is said in. */

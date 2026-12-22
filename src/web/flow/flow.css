@@ -911,6 +911,7 @@
   max-height: 44dvh;
   border-block-start: 1px solid var(--line);
   overflow-y: auto;
+  scrollbar-gutter: stable; /* before and after get their shape by the width, and a scroll bar must not change that back */
   overscroll-behavior: contain;
   background: var(--surface);
   font-size: 0.875rem;
@@ -925,6 +926,7 @@
   align-content: start;
   gap: 24px;
   padding: var(--space);
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
 }
 
@@ -1029,7 +1031,7 @@
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
 }
 
-.panel :is(.panel-title, .code, .code-lines, summary):focus-visible {
+.panel :is(.panel-title, .code, .code-lines, .split, summary):focus-visible {
   outline: 2px solid var(--accent);
 }
 
@@ -1309,6 +1311,10 @@ button.panel-row > .panel-name {
 }
 
 .panel .code > figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 12px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--line);
   color: var(--muted);
@@ -1324,6 +1330,11 @@ button.panel-row > .panel-name {
 /* The height it is given while the code is read is that of the lines, without the padding. */
 .code-note {
   box-sizing: content-box;
+}
+
+/* It stands where a button was, and the lines below must not move up (R258). */
+.code-note.for-button {
+  min-height: 32px;
 }
 
 /* A status that says nothing takes no room. */
@@ -1345,7 +1356,7 @@ button.panel-row > .panel-name {
 }
 
 /* Inside the block, which cuts what is outside. */
-.panel :is(.code-lines, summary):focus-visible {
+.panel :is(.code-lines, .split, .code summary):focus-visible {
   outline-offset: -2px;
 }
 
@@ -1378,9 +1389,15 @@ button.panel-row > .panel-name {
   background: var(--lane);
 }
 
-/* A line that changed keeps its own color, and what is said of it has none (R250). */
-.line-group:has(> :is(.is-add, .is-del)) {
-  background: none;
+/* A line that changed keeps its own color, whatever is said of it (R250). Side by side the whole cell has it. */
+.line-group:has(> .is-add),
+.split .is-add {
+  background: var(--add);
+}
+
+.line-group:has(> .is-del),
+.split .is-del {
+  background: var(--del);
 }
 
 .code-line {
@@ -1488,19 +1505,90 @@ button.panel-row > .panel-name {
 }
 
 .code-line.is-add {
-  background: var(--add);
   color: var(--add-fg);
 }
 
 .code-line.is-del {
-  background: var(--del);
   color: var(--del-fg);
+}
+
+/* Before and after side by side (R255). Long lines wrap: both sides of a row stay as high as each other. */
+.split {
+  width: 100%;
+  border-spacing: 0;
+  table-layout: fixed;
+}
+
+.split :is(th, td) {
+  padding: 0;
+  text-align: start;
+  vertical-align: top;
+}
+
+.split :is(th, td) + :is(th, td) {
+  border-inline-start: 1px solid var(--line);
+}
+
+.split th {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.hunk:first-of-type > .split th {
+  padding: 6px 10px;
+  border-block-end: 1px solid var(--line);
+}
+
+.split .is-none {
+  background: var(--lane);
+}
+
+.split .line-group {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+}
+
+.split .line-text {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .code-rest summary {
   padding: 6px 10px;
   font-size: 0.8125rem;
   cursor: pointer;
+}
+
+/* What was edited stands above it, so the code of the step is folded (R257). */
+.code-fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  min-height: 24px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.code-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.code-fold > summary .icon {
+  rotate: 90deg;
+}
+
+.code-fold[open] > summary .icon {
+  rotate: -90deg;
+}
+
+.code-fold > .code {
+  margin-block-start: 8px;
 }
 
 /* The button for lines that are not shown, and what is to be said about them. */

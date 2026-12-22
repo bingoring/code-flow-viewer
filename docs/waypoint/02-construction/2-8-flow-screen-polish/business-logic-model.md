@@ -37,7 +37,7 @@ stepsAfter(flow, model, stepId): NextStep[]
 
 `splitRows(hunk)`: 줄을 차례로 읽으며 `-`와 `+`를 모은다. 그대로인 줄을 만나거나 끝나면 모은 것을 `max(지운 수, 더한 수)`개의 행으로 내보내고, 그대로인 줄은 양쪽에 같은 글을 둔다. 행마다 `before {n, text} | null`, `after {n, text} | null`, `changed`가 있다.
 
-창: `windowOf(length, causes: {line, at}[], opened)`가 지금의 `hunkWindow` 계산을 맡고, 한 줄 비교는 줄로, 좌우 비교는 행으로 부른다.
+창: `windowOf(numbers, causeLines, opened)`가 지금의 `hunkWindow` 계산을 맡는다. 한 줄 비교는 `hunkWindow`가 줄로, 좌우 비교는 `rowWindow`가 행으로 부른다.
 
 ## §5. 앞뒤로 읽기 (R258)
 

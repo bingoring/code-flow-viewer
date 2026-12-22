@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { causesLeftOut, hunkWindow, outOfViewText } from "../../src/web/flow/causeLines";
+import { causesLeftOut, hunkWindow, outOfViewText, rowWindow } from "../../src/web/flow/causeLines";
+import { splitRows } from "../../src/web/flow/splitRows";
 import { hunk, hunkAt } from "../helpers/sessionView";
 
 /** `n` lines that the edit kept, numbered from `start` on. */
@@ -61,6 +62,22 @@ describe("R160: hunkWindow", () => {
   it("R160: a removed line counts, as the line it was", () => {
     const removed = hunkAt(1, [...Array.from({ length: 90 }, () => "-old"), " a"]);
     expect(of(removed, [90], CLOSED)).toEqual([11, 91]);
+  });
+});
+
+describe("R256: rowWindow", () => {
+  /** 100 lines were replaced, then 100 were kept: 200 rows, 300 lines. */
+  const replaced = splitRows(hunk(1, ...Array.from({ length: 100 }, () => "-old"), ...Array.from({ length: 100 }, () => "+new"), ...Array.from({ length: 100 }, () => " a")));
+
+  it("R256: 80 rows, not lines, from the top or around the first cause", () => {
+    expect(replaced).toHaveLength(200);
+    expect(rowWindow(replaced, [], CLOSED)).toEqual({ from: 0, to: 80, causesBelow: [] });
+    expect(rowWindow(replaced, [101, 190], CLOSED)).toEqual({ from: 80, to: 160, causesBelow: [190] });
+    expect(rowWindow(replaced, [101, 190], { above: true, below: true })).toEqual({ from: 0, to: 200, causesBelow: [] });
+  });
+
+  it("R256: a row without a line before the edit holds no cause", () => {
+    expect(rowWindow(splitRows(hunk(1, ...Array.from({ length: 90 }, () => "+new"), " a")), [1], CLOSED)).toEqual({ from: 11, to: 91, causesBelow: [] });
   });
 });
 

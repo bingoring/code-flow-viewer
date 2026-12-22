@@ -325,6 +325,44 @@ describe("R130: session view in the step panel", () => {
   });
 });
 
+describe("R257: the code of a step below its edits", () => {
+  const SIDE = "이 단계의 코드 보기";
+  const READING = "코드를 불러오는 중입니다.";
+  /** Step 2 is at src/a.ts:10-20 in api. */
+  const edited = (o: Partial<Parameters<typeof fileEdit>[2]> = {}, hunks: Parameters<typeof fileEdit>[1] = [change(12)]) => ({ sessionView: came({ edits: [fileEdit(0, hunks, { activitySeqs: [15], ...o })] }) });
+
+  it("R257: it is folded, and not read before it is opened", () => {
+    const html = draw(errorFlow(), 2, edited());
+    expect(headings(html)).not.toContain("코드");
+    expect(html).toMatch(new RegExp(`<details class="code-fold"><summary>${SIDE}`));
+    expect(html).not.toContain(READING);
+    expect(html.indexOf(SIDE)).toBeGreaterThan(html.indexOf("원인과 수정"));
+  });
+
+  it("R257: opened to the full it is the whole file", () => {
+    expect(draw(errorFlow(), 2, { ...edited(), full: true })).toContain("<summary>파일 전체 보기");
+    expect(textOf(section(draw(errorFlow(), 2, { full: true }), "코드"))).toBe(`코드 src/a.ts , 이 단계는 10–20번 줄 ${READING}`);
+  });
+
+  it("R257: it starts open when a cause is told in it", () => {
+    const at = (path: string) => errorFlow([cause(2, { kind: "state", repoKey: "api", path, line: 12 })]);
+    const html = draw(at("src/a.ts"), 2, edited());
+    expect(html).toContain('<details class="code-fold" open="">');
+    expect(html).toContain(READING);
+    expect(draw(at("src/b.ts"), 2, edited())).toContain('<details class="code-fold"><summary>');
+  });
+
+  it("R257: it is not folded without lines of an edit in its own file", () => {
+    const folded = (o: Partial<DetailPanelProps>, causes: Cause[] = []) => draw(errorFlow(causes), 2, o).includes("code-fold");
+    expect(folded(edited())).toBe(true);
+    expect(folded(edited({}, []))).toBe(false); // undone
+    expect(folded(edited({ noDiff: "other_tool" }, null))).toBe(false);
+    expect(folded(edited({ path: "src/b.ts" }), [cause(2, editLine(0, 12))])).toBe(false);
+    expect(folded({ sessionView: { kind: "error" } })).toBe(false);
+    expect(folded({ sessionView: came() })).toBe(false);
+  });
+});
+
 describe("R161: code of a step", () => {
   it("R161: the place, and that the lines are on their way", () => {
     expect(textOf(section(draw(errorFlow(), 2), "코드"))).toBe("코드 src/a.ts:10–20 코드를 불러오는 중입니다.");

@@ -10,10 +10,10 @@ import { drawPanel, section } from "./drawPanel";
 
 vi.mock("../../src/web/flow/CodeBlock", async (original) => {
   const real = await original<typeof import("../../src/web/flow/CodeBlock")>();
-  function CodeBlock({ file, around, readSnippet, ...view }: CodeBlockProps) {
+  function CodeBlock({ file, around, whole, readSnippet, ...view }: CodeBlockProps) {
     const span = { from: view.range.from - around, to: view.range.to + around };
     const lines = Array.from({ length: span.to - span.from + 1 }, (_, i) => `line ${span.from + i}`);
-    return <real.CodeBlockView {...view} span={span} onRead={() => {}} read={{ status: "read", parts: [{ ...file, content: "analyzed", from: span.from, totalLines: 900, lines, cutLines: false }] }} />;
+    return <real.CodeBlockView {...view} span={span} onRead={() => {}} read={{ status: "read", side: "after", parts: [{ ...file, content: "analyzed", from: span.from, totalLines: 900, lines, cutLines: false }] }} />;
   }
   return { ...real, CodeBlock };
 });

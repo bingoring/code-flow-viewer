@@ -1,9 +1,11 @@
 // A step of the flow in full, the most important part first (2-8 R254); a group has its verdict, its steps and its own activities.
+import { useState, type ReactNode } from "react";
 import type { FlowGraph, FlowGraphNode, FlowGraphStep } from "../../shared/api";
 import { STALE_LABELS } from "../../shared/labels";
 import { REASON_LABELS, type ReasonCode } from "../../shared/verdicts";
 import { CodeBlock, type CodeSource } from "./CodeBlock";
 import { editsForStep, type FlowCause } from "./edits";
+import { Icon } from "./icons";
 import type { CodeMark } from "./lineMarks";
 import { findCard, isSameFile, stepReasons, type FlowCard } from "./model";
 import { nextMarks, stepsAfter, type NextStep } from "./nextSteps";
@@ -12,6 +14,7 @@ import { causesElsewhere } from "./panelRows";
 import { kindOf, Mark, seenText } from "./StepCard";
 import { StepEdits } from "./StepEdits";
 import { ChildSteps, SeenBy, StepsAfter, StepsBefore } from "./StepLists";
+import { useWide } from "./useWide";
 
 /** R161: without a place in the repo there is no code to ask for. */
 const NO_CODE: readonly ReasonCode[] = ["path_outside_copy", "locator_invalid", "repo_missing"];
@@ -60,8 +63,23 @@ function codeText(card: FlowCard, nodes: FlowGraphNode[], codeStatus: PanelProps
   return nodes.some((n) => stateNow(codeStatus, n) === "unknown") ? "코드가 바뀌었는지 확인하지 못함" : null;
 }
 
+/** R255: the code column is this wide or wider when before and after stand side by side. */
+const SPLIT_FROM = 720;
+
+/** R257: the code of a step that is folded below what was edited in it. It is not read before it is opened. */
+function FoldedCode({ label, startsOpen, children }: { label: string; startsOpen: boolean; children: ReactNode }) {
+  const [isOpen, setOpen] = useState(startsOpen);
+  return (
+    <details className="code-fold" open={isOpen} onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>{label}<Icon name="chevron" /></summary>
+      {isOpen && children}
+    </details>
+  );
+}
+
 function NodeSections(props: PanelProps & { step: FlowGraphStep; node: FlowGraphNode }) {
-  const { flow, model, repoName, codeStatus, sessionView, onRetrySessionView, readSnippet, onSelect, step, node } = props;
+  const [column, wide] = useWide(SPLIT_FROM);
+  const { flow, model, repoName, codeStatus, sessionView, onRetrySessionView, readSnippet, onSelect, full, step, node } = props;
   const view = sessionView?.kind === "ok" ? sessionView.value : null;
   const failed = sessionView !== null && view === null;
   const causes = flow.debug?.causes.filter((c) => c.stepId === step.id) ?? [];
@@ -71,9 +89,11 @@ function NodeSections(props: PanelProps & { step: FlowGraphStep; node: FlowGraph
   const next = stepsAfter(flow, model, step.id);
   const onNext = (stepId: number): void => onSelect({ kind: "step", stepId });
   const code = stepCode(node, causes, next, codeStatus);
+  const block = code && <CodeBlock {...code} whole={full} readSnippet={readSnippet} onNext={onNext} />;
+  const showsEdit = edits.some(({ edit, main }) => main.length > 0 && isSameFile(edit, node));
   return (
     <>
-      <div className="panel-code">
+      <div className="panel-code" ref={column}>
         {flow.debug?.errorStepId === step.id && <ErrorBox debug={flow.debug} model={model} onSelect={onSelect} />}
         <StepEdits
           model={model}
@@ -85,12 +105,15 @@ function NodeSections(props: PanelProps & { step: FlowGraphStep; node: FlowGraph
           next={next}
           onNext={onNext}
           codeBasis={flow.codeBasis}
+          wide={wide}
           view={view}
           failed={failed}
         />
-        <Section title="코드">
-          {code ? <CodeBlock {...code} readSnippet={readSnippet} onNext={onNext} /> : !node.verdict.confirmed && <p>{REASON_LABELS[node.verdict.reason]}</p>}
-        </Section>
+        {block && showsEdit ? (
+          <FoldedCode label={full ? "파일 전체 보기" : "이 단계의 코드 보기"} startsOpen={code.marks.some((m) => m.kind === "cause")}>{block}</FoldedCode>
+        ) : (
+          <Section title="코드">{block ?? (!node.verdict.confirmed && <p>{REASON_LABELS[node.verdict.reason]}</p>)}</Section>
+        )}
       </div>
       <div className="panel-more">
         <StepsAfter {...props} steps={next} lane={node.repoKey} />

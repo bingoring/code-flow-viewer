@@ -1,12 +1,13 @@
-// Which lines of a diff are on the screen, and which cause lines are not (2-5 R160, R161).
+// Which lines of a diff are on the screen, and which cause lines are not (2-5 R160, R161; 2-8 R256).
 import type { Hunk } from "../../shared/api";
+import type { SplitRow } from "./splitRows";
 
 /** A hunk shows this many lines until the rest is asked for. */
 const HUNK_LINES = 80;
 /** Lines in front of the first cause line when a hunk does not start at its top. */
 const CAUSE_LEAD = 20;
 
-/** The lines of a hunk that are shown, as indexes into `hunk.lines`; `to` is the one behind the last. */
+/** The lines of a hunk that are shown, or its rows when before and after stand side by side, as indexes; `to` is the one behind the last. */
 export interface HunkWindow {
   from: number;
   to: number;
@@ -20,14 +21,20 @@ export function numbersBefore({ oldStart, lines }: Hunk): (number | null)[] {
   return lines.map((text) => (text.startsWith("+") ? null : next++));
 }
 
-/** The cause lines that are in a hunk, with their index in it. */
-const causesIn = (hunk: Hunk, causeLines: number[]): { line: number; at: number }[] =>
-  numbersBefore(hunk).flatMap((line, at) => (line !== null && causeLines.includes(line) ? [{ line, at }] : []));
+/** The cause lines among lines with these numbers, with their index. */
+const causesAmong = (numbers: (number | null)[], causeLines: number[]): { line: number; at: number }[] =>
+  numbers.flatMap((line, at) => (line !== null && causeLines.includes(line) ? [{ line, at }] : []));
+
+/** The sides of a hunk whose other lines were asked for. */
+export interface Opened {
+  above: boolean;
+  below: boolean;
+}
 
 /** The first 80 lines, or 80 others that hold the first cause line when it is not among them, and the sides that were opened. */
-export function hunkWindow(hunk: Hunk, causeLines: number[], opened: { above: boolean; below: boolean }): HunkWindow {
-  const { length } = hunk.lines;
-  const causes = causesIn(hunk, causeLines);
+function windowOf(numbers: (number | null)[], causeLines: number[], opened: Opened): HunkWindow {
+  const { length } = numbers;
+  const causes = causesAmong(numbers, causeLines);
   const first = causes[0]?.at ?? 0;
   const start = first < HUNK_LINES ? 0 : Math.min(first - CAUSE_LEAD, length - HUNK_LINES);
   const from = opened.above ? 0 : start;
@@ -35,9 +42,14 @@ export function hunkWindow(hunk: Hunk, causeLines: number[], opened: { above: bo
   return { from, to, causesBelow: causes.filter((c) => c.at >= to).map((c) => c.line) };
 }
 
+export const hunkWindow = (hunk: Hunk, causeLines: number[], opened: Opened): HunkWindow => windowOf(numbersBefore(hunk), causeLines, opened);
+
+/** The same for before and after side by side: 80 rows. */
+export const rowWindow = (rows: SplitRow[], causeLines: number[], opened: Opened): HunkWindow => windowOf(rows.map((r) => r.before?.n ?? null), causeLines, opened);
+
 /** The cause lines that no hunk of the answer holds: they are among the lines the server left out. */
 export const causesLeftOut = (hunks: Hunk[], causeLines: number[]): number[] =>
-  causeLines.filter((line) => !hunks.some((h) => causesIn(h, [line]).length > 0));
+  causeLines.filter((line) => !hunks.some((h) => numbersBefore(h).includes(line)));
 
 /** Says that cause lines are not on the screen; null without any. `before` stands in front of numbers that are those before an edit. */
 export function outOfViewText(lines: number[], before = ""): string | null {
