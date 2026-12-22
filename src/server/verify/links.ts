@@ -3,7 +3,8 @@ import { HANDLER_KINDS, usesNoEvidence } from "../../shared/evidence";
 import { isParam, lastName, needleIndex, normalizeLocator, parseLocator, registrationStrings, type Needle } from "../../shared/locator";
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
 import type { CodeReader } from "./codeReader";
-import { GAP, leadingLiteral, receiverOf, skipBlockGap, skipGap } from "./codeText";
+import { GAP, isOpaquePath, leadingLiteral, receiverOf, skipBlockGap, skipGap, staysInBlock, USE_CALL } from "./codeText";
+import { mountedFilters } from "./mounts";
 import { allIn, closesStatement } from "./nodes";
 import { stripDot } from "./sanitize";
 import type { VerifiedLink, VerifiedNode } from "./types";
@@ -128,14 +129,7 @@ async function readStatement(node: VerifiedNode, reader: CodeReader): Promise<st
   return read.ok ? statementOf(node, read.masked) : null;
 }
 
-/** Group 1: the router variable. The arguments follow the match. */
-const USE_CALL = /^\s*((?:this\.)?[A-Za-z_$][\w$]*)\.use\(/;
 const FIRST_PAREN = /^[^(]*\(/;
-
-/** A regex, or an array whose first element is a string or a regex: a path that cannot be compared. */
-function isOpaquePath(firstArg: string): boolean {
-  return firstArg.startsWith("/") || (firstArg.startsWith("[") && /^["'`/]/.test(skipBlockGap(firstArg.slice(1))));
-}
 
 function pathSegments(path: string): string[] {
   return path.split("/").filter((seg) => seg.length > 0);
@@ -154,16 +148,6 @@ function isRouterUse(line: string, statement: string): boolean {
   if (mount.quote === "`" && mount.value.includes("${")) return false;
   const routeSegs = pathSegments(route.value);
   return pathSegments(mount.value).every((seg, i) => seg === routeSegs[i]);
-}
-
-function indentOf(line: string): number {
-  return line.length - line.trimStart().length;
-}
-
-/** No line between the `.use(` line and the statement leaves its block: another function may reuse the variable name. */
-function staysInBlock(originalLines: string[], useLine: number, statementStart: number): boolean {
-  const depth = indentOf(originalLines[useLine - 1]!);
-  return originalLines.slice(useLine, statementStart - 1).every((l) => l.trim() === "" || indentOf(l) >= depth);
 }
 
 function escapeRegExp(text: string): string {
@@ -242,6 +226,17 @@ function filterSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], ori
   };
 }
 
+/** Filter row (2-7): the `.use(` lines of another file of the repo that run before the endpoint, near the claimed line. */
+async function mountedFilterSearch(from: VerifiedNode, to: VerifiedNode, path: string, claimed: number, reader: CodeReader): Promise<Search> {
+  const router = receiverOf((await readStatement(from, reader)) ?? "");
+  const near = NEAR_OFFSETS.map((d) => claimed + d);
+  const filters =
+    router === null
+      ? new Map<number, string>()
+      : await mountedFilters(reader, { repoKey: from.repoKey, path: stripDot(from.path), line: from.lineStart, router }, path, near);
+  return { placeOk: (j) => filters.has(j), textAt: (j) => filters.get(j)!, needles: symbolName(to) };
+}
+
 /**
  * R118: the verdict of one link. The first step that fails gives the reason.
  * `pathIssues` holds the "repoKey\0path" keys that failed R108 (from sanitizeFlows).
@@ -281,17 +276,21 @@ export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: Verifi
     return allIn(handlerText(from, statement), handlerName) ? confirmed(null) : fail("not_in_registration");
   }
 
-  // 5, 6. place and search (R117). Evidence outside the from file is judged without reading it.
+  // 5, 6. place and search (R117). Evidence outside the from file is judged without reading it, except for the filters of
+  // an endpoint: the app or a parent router may take them in another file of the same repo.
   const path = stripDot(claim.path);
   const placeFail: ReasonCode = row === "filter" ? "registration_misplaced" : "evidence_outside_from";
   if (pathIssues.has(`${claim.repo}\0${path}`)) return fail("path_outside_copy");
-  if (!sameFile(from, claim.repo, path)) return fail(placeFail);
+  const inFromFile = sameFile(from, claim.repo, path);
+  if (!inFromFile && !(row === "filter" && from.kind === "endpoint" && claim.repo === from.repoKey)) return fail(placeFail);
   const read = await reader.read(claim.repo, path);
   if (!read.ok) return fail(read.reason);
   const lines = read.masked;
   const search =
     row === "filter"
-      ? filterSearch(from, to, lines, read.lines)
+      ? inFromFile
+        ? filterSearch(from, to, lines, read.lines)
+        : await mountedFilterSearch(from, to, path, claim.line, reader)
       : row === "boundary"
         ? rangeSearch(fromRange(from, read.lines), lines, locatorStrings(from, "send"))
         : callSearch(from, to, lines, read.lines);

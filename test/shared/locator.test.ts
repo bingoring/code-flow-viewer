@@ -217,6 +217,14 @@ describe("R113: containsNeedle", () => {
     expect(containsNeedle("'/pay-later' '/pay'", n)).toBe(true);
   });
 
+  it("R113 (2-7): a $ after a path piece is not its end in a needle search; only an endpoint's own statement drops it (R116)", () => {
+    const pay = { text: "/pay", kind: "path" as const };
+    for (const text of ["router.post('/:id/pay$', h)", "fetch(`/pay${suffix}`)", "router.post('/pay$x', h)"]) {
+      expect([text, containsNeedle(text, pay)]).toEqual([text, false]);
+    }
+    expect(containsNeedle("pay$", { text: "pay", kind: "name" })).toBe(false);
+  });
+
   it("R113: a path piece does not match when a slash and another piece follow", () => {
     const pay = { text: "/pay", kind: "path" as const };
     for (const after of ["cancel", ":step", "{step}", "[step]", "${step}", "*", "-x", "(.*)", "/cancel"]) {

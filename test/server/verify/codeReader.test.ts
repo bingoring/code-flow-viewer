@@ -127,6 +127,18 @@ describe("CodeReader", () => {
     }
   });
 
+  it("R112 (2-7): peek gives what read gives and leaves no file state until the file is read", async () => {
+    const { root } = setup();
+    const opened: string[] = [];
+    const r = new CodeReader(new Map([["repo", root]]), { onDiskRead: (p) => opened.push(p) });
+    expect(await r.peek("repo", "nope.ts")).toEqual({ ok: false, reason: "file_missing" });
+    const peeked = await r.peek("repo", "./edge.txt");
+    expect(r.fileStates()).toEqual([]);
+    expect(await r.read("repo", "edge.txt")).toBe(peeked);
+    expect(r.fileStates().map((f) => f.path)).toEqual(["edge.txt"]);
+    expect(opened).toHaveLength(2);
+  });
+
   it("R111: a missing file is file_missing with state missing", async () => {
     const { root } = setup();
     const r = new CodeReader(new Map([["repo", root]]));

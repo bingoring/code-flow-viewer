@@ -366,12 +366,15 @@ describe("verifyLink", () => {
       // Another file: the place code of the row, whether the file is there or not.
       for (const path of ["src/app.ts", "src/routes/none.ts"]) {
         expect(await judge(link("call", [at("api", path, 5)]), ...call)).toEqual(no("evidence_outside_from", 5));
-        expect(await judge(link("register", [at("api", path, 5)]), ...register)).toEqual(no("registration_misplaced", 5));
+        expect(await judge(link("register", [at("web", path, 5)]), ...register)).toEqual(no("registration_misplaced", 5));
         expect(await judge(link("boundary", [at("api", path, 5)], PAY_KEY), ...boundary)).toEqual(no("evidence_outside_from", 5));
       }
       expect(await judge(link("call", [at("nope", ORDERS, 11)]), ...call)).toEqual(no("evidence_outside_from", 11));
       expect(reads).toEqual([]);
       expect(reader.fileStates()).toEqual([]);
+      // 2-7: a filter may stand in another file of the same repo, so that file is read (mounts.test.ts).
+      expect(await judge(link("register", [at("api", "src/app.ts", 5)]), ...register)).toEqual(no("registration_misplaced", 5));
+      expect(await judge(link("register", [at("api", "src/routes/none.ts", 5)]), ...register)).toEqual(no("file_missing", 5));
     });
 
     it("R111: a from file that can no longer be read gives the reader's reason", async () => {
@@ -440,6 +443,17 @@ describe("verifyLink", () => {
       expect(await judge(link("register", [admin(9)]), await statsRoute(), await filter("requireAdmin"))).toEqual(ok(admin(7), 9));
       expect(await judge(link("register", [admin(10)]), await statsRoute(), await filter("requireAdmin"))).toEqual(no("string_missing", 10));
       expect(await judge(link("register", [admin(7)]), await statsRoute(), await filter("requireUser"))).toEqual(no("string_missing", 7));
+    });
+
+    it("R118 (2-7): a .use( line that hangs on a condition without braces is out of place", async () => {
+      const verdictOf = async (...lines: string[]) => {
+        useRepos({ w: { "src/r.ts": [...lines, "r.get('/daily', async (req, res) => {", "});"] } });
+        const from = await node("w", "endpoint", "GET /daily", "src/r.ts", lines.length + 1, lines.length + 2);
+        return judge(link("register", [at("w", "src/r.ts", lines.length)]), from, await node("w", "filter", "src/auth.ts#guard", "src/auth.ts", 1));
+      };
+      expect((await verdictOf("if (strict)", "  r.use(guard);")).verdict.confirmed).toBe(false);
+      expect((await verdictOf("const secure = () =>", "  r.use(guard);")).verdict.confirmed).toBe(false);
+      expect(await verdictOf("setup();", "r.use(guard);")).toEqual(ok(at("w", "src/r.ts", 2)));
     });
 
     it("R118: a .use( path must be a leading part of the route string in the statement", async () => {
@@ -646,6 +660,36 @@ describe("verifyLink", () => {
       expect(await judge(link("register", [orders(10)]), await brokenPayRoute(), await filter("requireUser"))).toEqual(no("from_unconfirmed", 10));
       // The start point's own strings alone never confirm a filter without a name.
       expect(await judge(link("register", [orders(10)]), await payRoute(), await node("api", "filter", "requireUser", "src/middleware/auth.ts", 4, 10))).toEqual(no("string_missing", 10));
+    });
+  });
+
+  describe("a queue action registered by its file name (2-7)", () => {
+    it("R118: it leads the calls in its body, takes the boundary from its sender and registers a handler it exports by name", async () => {
+      useRepos({
+        w: {
+          "src/consumers/refundRequested.ts": ["export default async function ({ orderId }) {", "  const order = await orders.load(orderId);", "  await refundPayment(order);", "}"],
+          "src/consumers/pointsEarned.ts": ["async function earn(msg) {", "  await points.add(msg);", "}", "", "export default earn;", "", "function audit(msg) {", "  logEvent(msg);", "}"],
+          "src/refund.ts": ["export async function refundPayment(order) {", "  return gateway.refund(order.id);", "}"],
+          "src/log.ts": ["export function logEvent(msg) {", "  console.log(msg);", "}"],
+        },
+        a: { "src/orders.ts": ["export async function cancelOrder(id) {", "  await queue.publish({ type: 'refundRequested', orderId: id });", "}"] },
+      });
+      const refund = await node("w", "queue_action", "action:refundRequested", "src/consumers/refundRequested.ts", 1, 4);
+      const pay = await node("w", "function", "src/refund.ts#refundPayment", "src/refund.ts", 1, 3);
+      expect(await judge(link("call", [at("w", "src/consumers/refundRequested.ts", 3)]), refund, pay)).toEqual(ok(at("w", "src/consumers/refundRequested.ts", 3)));
+      const send = await node("a", "send", "send:action:refundRequested@src/orders.ts#cancelOrder", "src/orders.ts", 2);
+      const key = { type: "action" as const, value: "refundRequested" };
+      expect(await judge(link("boundary", [at("a", "src/orders.ts", 2)], key), send, refund)).toEqual(ok(at("a", "src/orders.ts", 2)));
+      const points = await node("w", "queue_action", "action:pointsEarned", "src/consumers/pointsEarned.ts", 5);
+      const earn = await node("w", "function", "src/consumers/pointsEarned.ts#earn", "src/consumers/pointsEarned.ts", 1, 3);
+      expect(await judge(link("register"), points, earn)).toEqual(ok(null));
+      // The export line closes the statement: the lines after it are neither handlers nor the start point's body.
+      const wide = await node("w", "queue_action", "action:pointsEarned", "src/consumers/pointsEarned.ts", 5, 9);
+      const audit = await node("w", "function", "src/consumers/pointsEarned.ts#audit", "src/consumers/pointsEarned.ts", 7, 9);
+      expect(await judge(link("register"), wide, audit)).toEqual(no("not_in_registration", null));
+      expect(await judge(link("register"), wide, earn)).toEqual(ok(null));
+      const log = await node("w", "function", "src/log.ts#logEvent", "src/log.ts", 1, 3);
+      expect(await judge(link("call", [at("w", "src/consumers/pointsEarned.ts", 8)]), wide, log)).toEqual(no("evidence_outside_from", 8));
     });
   });
 

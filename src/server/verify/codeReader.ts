@@ -94,17 +94,16 @@ export class CodeReader {
     return this.copyRoots.has(repoKey);
   }
 
+  /** The same as `read` without a file state row: for a file that is only opened to find another one (R112, 2-7). */
+  async peek(repoKey: string, rawPath: string): Promise<ReadFile> {
+    return (await this.load(repoKey, stripDot(rawPath)))?.result ?? { ok: false, reason: "repo_missing" };
+  }
+
   async read(repoKey: string, rawPath: string): Promise<ReadFile> {
     const relPath = stripDot(rawPath);
-    const root = this.copyRoots.get(repoKey);
-    if (root === undefined) return { ok: false, reason: "repo_missing" };
+    const value = await this.load(repoKey, relPath);
+    if (value === null) return { ok: false, reason: "repo_missing" };
     const key = `${repoKey}\0${relPath}`;
-    let loaded = this.cache.get(key);
-    if (loaded === undefined) {
-      loaded = this.loadUncached(root, relPath);
-      this.cache.set(key, loaded);
-    }
-    const value = await loaded;
     // path_outside_copy produces no file state row (R112).
     if (value.result.ok || value.result.reason !== "path_outside_copy") {
       if (!this.rows.has(key)) this.rows.set(key, { repoKey, path: relPath, state: value.state, blobSha1: value.blobSha1 });
@@ -115,6 +114,19 @@ export class CodeReader {
   /** One row per distinct (repoKey, path) that passed the path check. */
   fileStates(): FileStateRow[] {
     return [...this.rows.values()];
+  }
+
+  /** Reads a file once; null for a repo without a copy. */
+  private async load(repoKey: string, relPath: string): Promise<Loaded | null> {
+    const root = this.copyRoots.get(repoKey);
+    if (root === undefined) return null;
+    const key = `${repoKey}\0${relPath}`;
+    let loaded = this.cache.get(key);
+    if (loaded === undefined) {
+      loaded = this.loadUncached(root, relPath);
+      this.cache.set(key, loaded);
+    }
+    return loaded;
   }
 
   private async loadUncached(root: string, relPath: string): Promise<Loaded> {

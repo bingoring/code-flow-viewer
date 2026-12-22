@@ -106,6 +106,119 @@ describe("verifyNode", () => {
     expect(await run(claim("svc", "cron", "cron:nightlyClean", "src/events.ts", 4, 5))).toEqual(ok(4));
   });
 
+  it("R113 (2-7): a route registered with a closing $ is confirmed", async () => {
+    const dir = s.realDir("nodes-dollar-");
+    mkdirSync(join(dir, "src"));
+    const lines = [
+      "const carts = Router();",
+      'carts.post("/carts/:cartId/checkout$", requireLogin, async (req, res) => {',
+      "  await checkout(req.params.cartId);",
+      "});",
+      'carts.get("/carts$", requireLogin, async (req, res) => {',
+      "  res.json(await listCarts(req.user));",
+      "});",
+    ];
+    writeFileSync(join(dir, "src", "carts.ts"), `${lines.join("\n")}\n`);
+    reader = new CodeReader(new Map([["svc", dir]]));
+    expect(await run(claim("svc", "endpoint", "POST /carts/:cartId/checkout", "src/carts.ts", 2, 4))).toEqual(ok(2));
+    expect(await run(claim("svc", "endpoint", "GET /carts", "src/carts.ts", 5, 7))).toEqual(ok(5));
+    expect(await run(claim("svc", "endpoint", "GET /cart", "src/carts.ts", 5, 7))).toEqual(no("not_in_registration", 5));
+    // Only the endpoint's own registration statement drops the mark: a line that sends to "/checkout$" is no send.
+    writeFileSync(join(dir, "src", "client.ts"), "export async function pay(id) {\n  await http.post('/carts/' + id + '/checkout$');\n}\n");
+    expect(await run(claim("svc", "send", "send:http:POST /carts/:cartId/checkout@src/client.ts#pay", "src/client.ts", 2))).toEqual(no("not_in_registration"));
+  });
+
+  describe("R116 (2-7): a queue action registered by its file name", () => {
+    const files: Record<string, string[]> = {
+      "src/consumers/refundRequested.ts": ["import type { Refund } from '../types';", "", "export default async function ({ orderId }: Refund) {", "  await refunds.start(orderId);", "}"],
+      "src/consumers/stockReserved.ts": ["export default function stockReserved(msg) {", "  return reserve(msg);", "}"],
+      "src/consumers/cartAbandoned.ts": ["export default async (msg) => {", "  await remind(msg.cartId);", "};"],
+      "src/consumers/couponIssued.js": ["module.exports = async function (msg) {", "  await coupons.issue(msg);", "};"],
+      "src/consumers/pointsEarned.ts": ["async function earn(msg) {", "  await points.add(msg);", "}", "", "export default earn;", "", "function audit(msg) {", "  log(msg);", "}"],
+      "src/consumers/levelReached.ts": ["const levelReached: Handler = async (msg) => {", "  await levels.bump(msg);", "};", "module.exports = levelReached;"],
+      "src/consumers/refundIssued.ts": ["export default async ({ orderId }: Refund): Promise<void> => {", "  await notify(orderId);", "};"],
+      "src/consumers/ticketClosed.ts": ["export default async (", "  msg: Ticket,", ") => {", "  await close(msg);", "};"],
+      "src/consumers/settingsSaved.ts": ["const defaults = { retries: 3 };", "export default defaults;"],
+      "src/consumers/badgeGranted.ts": ["import grant from '../grant';", "export default grant;"],
+      "src/consumers/limitsLoaded.ts": ["export default ({ max: 3, pick: (a) => a });"],
+      "src/consumers/feedRefreshed.ts": ["export default wrap(refresh);"],
+      "src/consumers/mailQueued.ts": ["export default {", "  run(msg) {},", "};"],
+      "src/consumers/badgeRevoked.ts": ["import revoke from '../revoke';", "// function revoke() moved to ../revoke", "log('function revoke() is gone');", "function audit() {", "  const revoke = (x) => x;", "}", "export default revoke;"],
+      "src/consumers/quotaReset.ts": ["export default null;"],
+      "src/consumers/seatHeld.ts": ["const hold: Handler = async (msg) => {", "  await seats.hold(msg);", "};", "export default hold;"],
+      "src/consumers/seatFreed.ts": ["let free = function (msg) {", "  seats.free(msg);", "};", "module.exports = free;"],
+      "src/consumers/cacheWarmed.ts": ["const cfg = (load());", "export default cfg;"],
+      "src/consumers/cacheCleared.ts": ["const run = (", "  msg,", ") => clear(msg);", "export default run;"],
+      "src/consumers/fileUploaded.ts": ["const settings = { retries: 3 };", "export default fileUploaded;", "const fileUploaded = settings;"],
+      "src/consumers/ReviewPosted.ts": ["export default async function (msg) {", "  await reviews.publish(msg);", "}"],
+      "src/consumers/orderShipped.d.ts": ["export default interface OrderShipped {", "  id: string;", "}"],
+      "src/consumers/giftWrapped.ts": ["export default class Wrapper {", "  run() {}", "}"],
+      "src/consumers/bundle.ts": ["const table = new Map();", "for (const name of readdirSync(here)) {", "  table.set(basename(name, '.ts'), require(join(here, name)).default);", "}"],
+    };
+    beforeEach(() => {
+      const dir = s.realDir("nodes-file-action-");
+      for (const [f, lines] of Object.entries(files)) {
+        mkdirSync(join(dir, f, ".."), { recursive: true });
+        writeFileSync(join(dir, f), `${lines.join("\n")}\n`);
+      }
+      reader = new CodeReader(new Map([["w", dir]]));
+    });
+    const action = (name: string, path: string, lineStart: number, lineEnd = lineStart) => run(claim("w", "queue_action", `action:${name}`, path, lineStart, lineEnd));
+
+    it("the default export of the file named like the action is its start point", async () => {
+      expect(await action("refundRequested", "src/consumers/refundRequested.ts", 3, 5)).toEqual(ok(3));
+      expect(await action("stockReserved", "src/consumers/stockReserved.ts", 1, 3)).toEqual(ok(1));
+      expect(await action("cartAbandoned", "src/consumers/cartAbandoned.ts", 1, 3)).toEqual(ok(1));
+      expect(await action("couponIssued", "src/consumers/couponIssued.js", 1, 3)).toEqual(ok(1));
+      expect(await action("pointsEarned", "src/consumers/pointsEarned.ts", 5)).toEqual(ok(5));
+      // A line that exports a bare name is a whole statement, even when the range goes on.
+      expect(await action("pointsEarned", "src/consumers/pointsEarned.ts", 5, 9)).toEqual(ok(5));
+      expect(await action("levelReached", "src/consumers/levelReached.ts", 4)).toEqual(ok(4));
+      expect(await action("refundIssued", "src/consumers/refundIssued.ts", 1, 3)).toEqual(ok(1));
+      expect(await action("ticketClosed", "src/consumers/ticketClosed.ts", 1, 5)).toEqual(ok(3));
+      // A name other than the action's, bound to a function in the same file.
+      expect(await action("seatHeld", "src/consumers/seatHeld.ts", 4)).toEqual(ok(4));
+      expect(await action("seatFreed", "src/consumers/seatFreed.ts", 4)).toEqual(ok(4));
+    });
+
+    it("a name bound to anything but a function written on its line is not_in_registration", async () => {
+      expect(await action("cacheWarmed", "src/consumers/cacheWarmed.ts", 2)).toEqual(no("not_in_registration", 2));
+      // Parameters over several lines are not followed: it misses, which is the safe side.
+      expect(await action("cacheCleared", "src/consumers/cacheCleared.ts", 4)).toEqual(no("not_in_registration", 4));
+    });
+
+    it("R116 (2-4) still confirms a statement that holds the action name, whatever it exports", async () => {
+      // A known limit (domain-model §5.7): the 2-4 rule finds the name in the statement and does not read the value.
+      expect(await action("fileUploaded", "src/consumers/fileUploaded.ts", 2)).toEqual(ok(2));
+    });
+
+    it("a value that is no function is not_in_registration", async () => {
+      // A bare name must be a function declared in the same file; an imported name is not looked up.
+      expect(await action("settingsSaved", "src/consumers/settingsSaved.ts", 2)).toEqual(no("not_in_registration", 2));
+      expect(await action("badgeGranted", "src/consumers/badgeGranted.ts", 2)).toEqual(no("not_in_registration", 2));
+      // The name in a comment, in a string or inside another function declares nothing.
+      expect(await action("badgeRevoked", "src/consumers/badgeRevoked.ts", 7)).toEqual(no("not_in_registration", 7));
+      expect(await action("quotaReset", "src/consumers/quotaReset.ts", 1)).toEqual(no("not_in_registration", 1));
+      // Parentheses must close a parameter list followed by =>.
+      expect(await action("limitsLoaded", "src/consumers/limitsLoaded.ts", 1)).toEqual(no("not_in_registration", 1));
+      expect(await action("feedRefreshed", "src/consumers/feedRefreshed.ts", 1)).toEqual(no("not_in_registration", 1));
+      expect(await action("mailQueued", "src/consumers/mailQueued.ts", 1, 3)).toEqual(no("not_in_registration", 1));
+    });
+
+    it("another first line, another file name, a type, a class or the loading file is not_in_registration", async () => {
+      // The range starts inside the handler, not at the export.
+      expect(await action("refundRequested", "src/consumers/refundRequested.ts", 4, 5)).toEqual(no("not_in_registration", 4));
+      // The file name must equal the action name, case included.
+      expect(await action("reviewPosted", "src/consumers/ReviewPosted.ts", 1, 3)).toEqual(no("not_in_registration", 1));
+      expect(await action("stockReleased", "src/consumers/stockReserved.ts", 1, 3)).toEqual(no("not_in_registration", 1));
+      // Only the last extension is dropped, and a type or a class is no handler.
+      expect(await action("orderShipped", "src/consumers/orderShipped.d.ts", 1, 3)).toEqual(no("not_in_registration", 1));
+      expect(await action("giftWrapped", "src/consumers/giftWrapped.ts", 1, 3)).toEqual(no("not_in_registration", 1));
+      // The loop that loads the folder does not name the action.
+      expect(await action("refundRequested", "src/consumers/bundle.ts", 2, 4)).toEqual(no("not_in_registration", 2));
+    });
+  });
+
   it("R116: non-start nodes have registrationEnd null", async () => {
     expect(await run(claim("api", "function", "src/middleware/auth.ts#requireUser", "src/middleware/auth.ts", 4, 10))).toEqual(ok(null));
     expect(await run(claim("api", "function", "src/middleware/auth.ts#requireUser", "src/middleware/auth.ts", 5, 10))).toEqual(no("symbol_missing"));

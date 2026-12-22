@@ -477,4 +477,37 @@ describe("verifyRun on plausible output that breaks the prompt's rules", () => {
       "어느 진입 경로에서도 도달하지 않는 단계가 3개 있습니다.",
     ]);
   });
+
+  it("R118/R127 (2-7): the filters of the app are a group of the endpoint, and one below the mount lowers the ratio", async () => {
+    const root = s.realDir("cfv-vr-app-");
+    mkdirSync(join(root, "src"));
+    const files: Record<string, string[]> = {
+      "src/app.ts": ["import { requireUser, rateLimit, onError } from './filters';", "import orders from './orders';", "app.use(requireUser);", "app.use(rateLimit);", "app.use('/orders', orders);", "app.use(onError);"],
+      "src/orders.ts": ["const router = Router();", "router.get('/:id', async (req, res) => {", "  res.json({});", "});", "export default router;"],
+      "src/filters.ts": ["export const requireUser = (req, res, next) => next();", "export const rateLimit = (req, res, next) => next();", "export const onError = (err, req, res, next) => next(err);"],
+    };
+    for (const [path, lines] of Object.entries(files)) writeFileSync(join(root, path), `${lines.join("\n")}\n`);
+    const repos: RepoCodeState[] = [{ repoKey: "api", displayName: "api", copyPath: root, baseCopyPath: root, usedTempWorktree: false, commit: "c", branch: "main", targetBranch: null, dirty: false }];
+    const names = ["requireUser", "rateLimit", "onError"];
+    const child = (name: string, order: number): Step => ({
+      ref: name,
+      node: { repo: "api", kind: "filter", locator: `src/filters.ts#${name}`, name, path: "src/filters.ts", lineStart: order + 1, lineEnd: order + 1, inputs: [], outputs: [] },
+      child: { groupRef: "filters", order },
+    });
+    const endpoint: Step = { ref: "ep", node: { repo: "api", kind: "endpoint", locator: "GET /orders/:id", name: "ep", path: "src/orders.ts", lineStart: 2, lineEnd: 4, inputs: [], outputs: [] } };
+    const f = flow({
+      steps: [endpoint, { ref: "filters", group: { name: "필터", ownerRef: "ep" } }, ...names.map(child)],
+      links: names.map((name) => ({ from: "ep", to: name, kind: "register", evidence: [{ repo: "api", path: "src/app.ts", line: files["src/app.ts"]!.findIndex((l) => l === `app.use(${name});`) + 1 }] })),
+      entries: [{ step: "ep", basis: "none" }],
+    });
+    const sess = session();
+    const { graph, verdicts } = stored(await run([f], repos, sess), sess);
+    expect(graph.links.map((l) => [l.evidence, l.verdict])).toEqual([
+      [{ repoKey: "api", path: "src/app.ts", line: 3 }, { confirmed: true }],
+      [{ repoKey: "api", path: "src/app.ts", line: 4 }, { confirmed: true }],
+      // R117: a filter in place two lines above does not hold this name.
+      [null, { confirmed: false, reason: "string_missing" }],
+    ]);
+    expect([verdicts.confirmedSteps, verdicts.countedSteps]).toEqual([3, 4]);
+  });
 });
