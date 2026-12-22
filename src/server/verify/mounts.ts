@@ -2,10 +2,12 @@ import { posix } from "node:path";
 import type { CodeReader } from "./codeReader";
 import { callArguments, indentOf, isOpaquePath, staysInBlock, USE_CALL } from "./codeText";
 
-// R118 (2-7): the filters that the app or a parent router takes in another file than the endpoint. A `.use(` line there
-// counts only when every place of that file that names the endpoint's router is a mount below it, on the same variable and
-// in the same block. The router is found by following the modules that the code imports by a relative path. What cannot be
-// followed is not confirmed.
+// R118 (2-7): the filters that the app or a parent router takes in another file than the endpoint. Two questions are asked
+// of that file, and they are answered with different care.
+// - Which statements mount the endpoint's router? Only what is read exactly counts (`mountArgument`).
+// - Where else might a request get to the endpoint's file? Every place that names a module which reaches that file counts,
+//   whatever the code there does with it (`onlyMountedAt`).
+// A `.use(` line is a filter of the endpoint only when the mounts are the only such places and the filter covers them all.
 
 /** The router that registers the endpoint: `router` is the variable of its registration statement, which begins at `line`. */
 export interface MountGoal {
@@ -21,6 +23,8 @@ const MAX_IMPORT_LINES = 100;
 const MAX_USE_LINES = 10;
 
 const NAME = String.raw`[A-Za-z_$][\w$]*`;
+/** The end of a statement that fills its line; the comments are gone by then. */
+const LINE_END = String.raw`\s*(?:;\s*)?$`;
 
 /** An imported module: `name` is the export it takes, null for the default one (or the whole `module.exports`). */
 interface ModuleRef {
@@ -28,7 +32,7 @@ interface ModuleRef {
   name: string | null;
 }
 
-/** A `<receiver>.use(` statement and its first and last line. */
+/** A `<receiver>.use(` statement that fills its lines, and its first and last line. */
 interface UseStatement {
   line: number;
   lastLine: number;
@@ -47,18 +51,41 @@ interface Variable {
 interface RouterFile {
   path: string;
   lines: string[];
-  masked: string[];
-  /** Local name -> module; null for a name that is bound more than once. */
-  imports: Map<string, ModuleRef | null>;
+  /** The lines without indentation and comments. */
+  code: string[];
+  /** Local name -> the modules it is bound to, more than one when the file binds the name again. */
+  imports: Map<string, ModuleRef[]>;
+  /** The lines (1-based) of the import statements that were read whole. */
+  importLines: Set<number>;
   uses: UseStatement[];
   variables: Map<string, Variable>;
 }
 
-const REQUIRE_BINDING = new RegExp(String.raw`^\s*(?:const|let|var|import)\s+(${NAME})\s*(?::[^=\n]*)?=\s*require\(\s*(["'\`])([^"'\`\n]+)\2\s*\)(?:\.default)?\s*(?:;|\/\/|$)`);
+/** A line without indentation and comments: `* …` and `/* …` at its start, and a `// …` after a space outside of quotes. */
+function withoutComments(line: string): string {
+  let text = line.trimStart();
+  if (text.startsWith("/*") || /^\*(?:[\s/]|$)/.test(text)) {
+    const close = text.indexOf("*/");
+    text = close === -1 ? "" : text.slice(close + 2).trimStart();
+  }
+  if (!text.includes("//")) return text;
+  const open = new Set<string>();
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!;
+    if (c === "\\") i++;
+    else if (c === '"' || c === "'" || c === "`") open.has(c) ? open.delete(c) : open.add(c);
+    else if (c === "/" && text[i + 1] === "/" && open.size === 0 && (i === 0 || /\s/.test(text[i - 1]!))) return text.slice(0, i);
+  }
+  return text;
+}
+
+const REQUIRE_BINDING = new RegExp(String.raw`^(?:const|let|var|import)\s+(${NAME})\s*(?::[^=\n]*)?=\s*require\(\s*(["'\`])([^"'\`\n]+)\2\s*\)(?:\.default)?${LINE_END}`);
 const REQUIRE_ARGUMENT = /^require\(\s*(["'`])([^"'`\n]+)\1\s*\)(?:\.default)?$/;
-const IMPORT_START = /^\s*import(?=[\s{*])/;
+const IMPORT_START = /^import(?=[\s{*])/;
 const FROM_MODULE = /\bfrom\s*["']/;
-const IMPORT_FROM = /^\s*import([\w$\s{},*]*?)\bfrom\s*(["'])([^"'\n]+)\2/;
+const IMPORT_FROM = new RegExp(String.raw`^import([\w$\s{},*]*?)\bfrom\s*(["'])([^"'\n]+)\2${LINE_END}`);
+/** `import type X from` and `import type { X } from`: nothing that runs. */
+const TYPE_CLAUSE = /^\s*type\s+[\w$*{]/;
 const BARE_NAME = new RegExp(`^${NAME}$`);
 const WHOLE_BINDING = new RegExp(String.raw`^(?:\*\s*as\s+)?(${NAME})$`);
 const NAMED_BINDING = new RegExp(String.raw`^(${NAME})(?:\s+as\s+(${NAME}))?$`);
@@ -73,6 +100,7 @@ function namedList(list: string): [string, string][] {
 
 /** The names an import clause binds, each with the export it takes: `a, { b as c }` gives a -> default and c -> b. */
 function clauseBindings(clause: string): [string, string | null][] {
+  if (TYPE_CLAUSE.test(clause)) return [];
   const open = clause.indexOf("{");
   const head = open === -1 ? clause : clause.slice(0, open);
   const whole = head.split(",").flatMap((part): [string, string | null][] => {
@@ -83,36 +111,41 @@ function clauseBindings(clause: string): [string, string | null][] {
   return [...whole, ...named.map(([name, local]): [string, string | null] => [local, name === "default" ? null : name])];
 }
 
-/** The modules a file binds to a name: static imports and `const x = require("…")`. */
-function readImports(lines: string[]): RouterFile["imports"] {
+/** The modules a file binds to a name: static imports and `const x = require("…")`, each alone on its lines. */
+function readImports(code: string[]): Pick<RouterFile, "imports" | "importLines"> {
   const imports: RouterFile["imports"] = new Map();
-  const bind = (local: string, ref: ModuleRef): void => void imports.set(local, imports.has(local) ? null : ref);
-  for (let i = 0; i < lines.length; i++) {
-    const required = REQUIRE_BINDING.exec(lines[i]!);
+  const importLines = new Set<number>();
+  const bind = (local: string, ref: ModuleRef): void => void imports.set(local, [...(imports.get(local) ?? []), ref]);
+  for (let i = 0; i < code.length; i++) {
+    const required = REQUIRE_BINDING.exec(code[i]!);
     if (required !== null) {
       bind(required[1]!, { spec: required[3]!, name: null });
+      importLines.add(i + 1);
       continue;
     }
-    if (!IMPORT_START.test(lines[i]!)) continue;
-    const last = Math.min(lines.length, i + MAX_IMPORT_LINES);
+    if (!IMPORT_START.test(code[i]!)) continue;
+    const last = Math.min(code.length, i + MAX_IMPORT_LINES);
     let end = i;
-    while (end < last && !FROM_MODULE.test(lines[end]!) && (end === i || !IMPORT_START.test(lines[end]!))) end++;
-    const m = IMPORT_FROM.exec(lines.slice(i, end + 1).join("\n"));
+    while (end < last && !FROM_MODULE.test(code[end]!) && (end === i || !IMPORT_START.test(code[end]!))) end++;
+    const m = IMPORT_FROM.exec(code.slice(i, end + 1).join("\n"));
     if (m === null) continue;
     for (const [local, name] of clauseBindings(m[1]!)) bind(local, { spec: m[3]!, name });
-    i = end;
+    for (; i < end; i++) importLines.add(i + 1);
+    importLines.add(end + 1);
   }
-  return imports;
+  return { imports, importLines };
 }
 
-/** The `.use(` statements of a file; one that does not close within a few lines is left out. */
-function readUses(masked: string[]): UseStatement[] {
-  return masked.flatMap((line, i) => {
+const REST_OF_LINE = new RegExp(`^${LINE_END}`);
+
+/** The `.use(` statements of a file. One that does not close within a few lines, or that shares its last line with other code, is left out. */
+function readUses(code: string[]): UseStatement[] {
+  return code.flatMap((line, i) => {
     const use = USE_CALL.exec(line);
     if (use === null) return [];
-    const text = [line.slice(use[0].length), ...masked.slice(i + 1, i + MAX_USE_LINES)].join("\n");
+    const text = [line.slice(use[0].length), ...code.slice(i + 1, i + MAX_USE_LINES)].join("\n");
     const call = callArguments(text);
-    if (call === null) return [];
+    if (call === null || !REST_OF_LINE.test(text.slice(call.end).split("\n", 1)[0]!)) return [];
     return [{ line: i + 1, lastLine: i + text.slice(0, call.end).split("\n").length, receiver: use[1]!, args: call.args }];
   });
 }
@@ -120,7 +153,6 @@ function readUses(masked: string[]): UseStatement[] {
 /** `const a = b` counts as a second name only with its `;`: without it the next line may go on (`express` / `.Router()`). */
 const DECLARATION = new RegExp(String.raw`(?:^|[;{])\s*(export\s+)?(?:const|let|var)\s+(${NAME})(?:[^=;{]*=\s*(${NAME})\s*;)?`, "g");
 
-/** The variables of a file. The original lines are read: `const router = require("express").Router()` is blanked in the masked ones. */
 function readVariables(lines: string[]): RouterFile["variables"] {
   const variables: RouterFile["variables"] = new Map();
   for (const line of lines) {
@@ -140,20 +172,20 @@ function routerOf(file: RouterFile, name: string): string | null {
   return variable.other !== undefined && file.variables.get(variable.other)?.declarations === 1 ? variable.other : name;
 }
 
-const MAIN_EXPORT = new RegExp(
-  String.raw`^\s*(?:export\s+default\s+|export\s*=\s*|(?:exports\s*=\s*)?module\.exports\s*=\s*|exports\.default\s*=\s*)(${NAME})\s*(?:;\s*)?(?:\/\/.*)?$`,
-);
-const EXPORT_LIST = /^\s*export\s*\{([^{}]*)\}\s*(?:;\s*)?(?:\/\/.*)?$/;
+const MAIN_EXPORT = new RegExp(String.raw`^(?:export\s+default\s+|export\s*=\s*|(?:exports\s*=\s*)?module\.exports\s*=\s*|exports\.default\s*=\s*)(${NAME})${LINE_END}`);
+const EXPORT_LIST = new RegExp(String.raw`^export\s*\{([^{}]*)\}${LINE_END}`);
+
+/** The variables a line exports: the local name and the name it is exported under, `default` for the main export. */
+function exportsOf(line: string): [string, string][] {
+  const main = MAIN_EXPORT.exec(line)?.[1];
+  return main !== undefined ? [[main, "default"]] : namedList(EXPORT_LIST.exec(line)?.[1] ?? "");
+}
 
 /** The router that a file exports under a name (null: the default export); null when it exports no single variable. */
 function exportedRouter(file: RouterFile, name: string | null): string | null {
   const exported = new Set<string>();
   if (name !== null && file.variables.get(name)?.exported) exported.add(name);
-  for (const line of file.masked) {
-    const main = name === null ? MAIN_EXPORT.exec(line)?.[1] : undefined;
-    if (main !== undefined) exported.add(main);
-    for (const [local, as] of namedList(EXPORT_LIST.exec(line)?.[1] ?? "")) if (as === (name ?? "default")) exported.add(local);
-  }
+  for (const line of file.code) for (const [local, as] of exportsOf(line)) if (as === (name ?? "default")) exported.add(local);
   return exported.size === 1 ? routerOf(file, [...exported][0]!) : null;
 }
 
@@ -180,18 +212,24 @@ function moduleCandidates(fromPath: string, spec: string): string[] {
   return [...(fromJs ? [...written, ...source] : [...source, ...written]), ...extensions.map((e) => base + e), ...index];
 }
 
-/** A name that is no member (`a.b`) and no piece of a path (`"./routes/a.ts"`); the slash may end a comment. */
-const IDENTIFIER = /(?<![\w$.]|(?<!\*)\/)[A-Za-z_$][\w$]*/g;
-const INLINE_MODULE = /(?<![\w$.])(?:require|import)\(\s*(["'`])([^"'`\n]+)\1/g;
+/** A name that is no member (`a.b`, but `...b` is none) and no piece of a path (`"./routes/a.ts"`); the slash may end a comment. */
+const IDENTIFIER = /(?<![\w$]|(?<!\.\.)\.|(?<!\*)\/)[A-Za-z_$][\w$]*/g;
+/** A string that is written like a relative module, wherever it stands; `"."` and `".."` only where a module is named. */
+const RELATIVE_MODULE = /(["'`])(\.\.?\/[^"'`\n]*)\1|(?:\bfrom\s*|\b(?:require|import)\(\s*)(["'`])(\.\.?)\3/g;
 
-/** A line without its comments: `* …` and `/* …` at its start, and a `// …` that starts it or follows a space. */
-function withoutComments(line: string): string {
-  const text = line.trimStart();
-  if (text.startsWith("*") || text.startsWith("//")) return "";
-  const close = text.startsWith("/*") ? text.indexOf("*/") : -2;
-  const code = close === -2 ? text : close === -1 ? "" : text.slice(close + 2);
-  const comment = /\s\/\//.exec(code);
-  return comment === null ? code : code.slice(0, comment.index);
+const modulesIn = (line: string): string[] => [...line.matchAll(RELATIVE_MODULE)].map((m) => (m[2] ?? m[4])!);
+
+/** A call that hands a request on to what it is given. A query is no such call: `db.all("SELECT …")`. */
+const MOUNTS = /\.use\(|\.all\(\s*["'`]\//;
+
+/** Whether a file may hand a request on to a module it names: it mounts something, or it exports what it imported. */
+function handsOn(file: RouterFile): boolean {
+  return file.code.some(
+    (line, i) =>
+      MOUNTS.test(line) ||
+      (/^(?:export\b|\}|module\.exports\b|exports\b)/.test(line) &&
+        ((!file.importLines.has(i + 1) && modulesIn(line).length > 0) || exportsOf(line).some(([local]) => file.imports.has(local)))),
+  );
 }
 
 /** Thrown when a search passes its limit: an unfinished search confirms nothing. */
@@ -199,13 +237,19 @@ class SearchLimit extends Error {}
 
 class MountSearch {
   private readonly files = new Map<string, RouterFile | null>();
-  private readonly modules = new Map<string, RouterFile | null>();
+  private readonly modules = new Map<string, RouterFile | null | undefined>();
   private readonly answers = new Map<string, boolean>();
+  /** Path -> whether the file reaches the endpoint's file. */
+  private readonly reaching = new Map<string, boolean>();
 
+  /** `path` is the file with the filters: a module that imports it back leads nowhere new. */
   constructor(
     private readonly reader: CodeReader,
     private readonly goal: MountGoal,
-  ) {}
+    path: string,
+  ) {
+    this.reaching.set(path, false);
+  }
 
   /** The parsed file; null when it is missing, undefined when it is there and cannot be read. */
   async file(path: string): Promise<RouterFile | null | undefined> {
@@ -213,39 +257,46 @@ class MountSearch {
     if (known !== undefined) return known;
     const read = await this.reader.peek(this.goal.repoKey, path);
     if (!read.ok && read.reason !== "file_missing") return undefined;
-    const file = read.ok
-      ? { path, lines: read.lines, masked: read.masked, imports: readImports(read.lines), uses: readUses(read.masked), variables: readVariables(read.lines) }
-      : null;
+    let file: RouterFile | null = null;
+    if (read.ok) {
+      const code = read.lines.map(withoutComments);
+      file = { path, lines: read.lines, code, ...readImports(code), uses: readUses(code), variables: readVariables(read.lines) };
+    }
     this.files.set(path, file);
     return file;
   }
 
-  private async module(fromPath: string, spec: string): Promise<RouterFile | null> {
+  /** The file a module name means; null when there is none in the repo, undefined when it cannot be read. */
+  private async module(fromPath: string, spec: string): Promise<RouterFile | null | undefined> {
     const candidates = moduleCandidates(fromPath, spec);
     if (candidates.length === 0) return null;
     const key = candidates.join("\0");
-    const known = this.modules.get(key);
-    if (known !== undefined) return known;
+    if (this.modules.has(key)) return this.modules.get(key);
     if (this.modules.size >= MAX_MODULES) throw new SearchLimit();
-    let found: RouterFile | null = null;
+    let found: RouterFile | null | undefined = null;
     for (const path of candidates) {
-      const file = await this.file(path);
-      if (file === null) continue;
-      found = file ?? null;
-      break;
+      found = await this.file(path);
+      if (found !== null) break;
     }
     this.modules.set(key, found);
     return found;
   }
 
+  private mayBeGoal(fromPath: string, spec: string): boolean {
+    return moduleCandidates(fromPath, spec).includes(this.goal.path);
+  }
+
   /** The module an argument of `.use(` names: an imported name or a `require("…")`. */
   private refOf(file: RouterFile, arg: string): ModuleRef | null {
-    if (BARE_NAME.test(arg)) return file.imports.get(arg) ?? null;
+    if (BARE_NAME.test(arg)) {
+      const refs = file.imports.get(arg) ?? [];
+      return refs.length === 1 ? refs[0]! : null;
+    }
     const required = REQUIRE_ARGUMENT.exec(arg);
     return required === null ? null : { spec: required[2]!, name: null };
   }
 
-  /** Whether a module is the endpoint's router, or a router that mounts it, directly or through others. */
+  /** Whether a module is exactly the endpoint's router, or a router that mounts it, directly or through others. */
   private async leadsToGoal(fromPath: string, first: ModuleRef): Promise<boolean> {
     const question = `${fromPath}\0${first.spec}\0${first.name ?? ""}`;
     const known = this.answers.get(question);
@@ -261,11 +312,11 @@ class MountSearch {
     while (level.length > 0) {
       const next: typeof level = [];
       // The endpoint's own file first: a folder of routers is then not read whole.
-      const mayBeGoal = (r: (typeof level)[number]): boolean => moduleCandidates(r.from, r.ref.spec).includes(this.goal.path);
+      const mayBeGoal = (r: (typeof level)[number]): boolean => this.mayBeGoal(r.from, r.ref.spec);
       for (const step of [...level.filter(mayBeGoal), ...level.filter((r) => !mayBeGoal(r))]) {
         const file = await this.module(step.from, step.ref.spec);
         const router = file && exportedRouter(file, step.ref.name);
-        if (!file || router === null || seen.has(`${file.path}\0${router}`)) continue;
+        if (!file || !router || seen.has(`${file.path}\0${router}`)) continue;
         seen.add(`${file.path}\0${router}`);
         if (this.registersGoal(file, router)) return true;
         for (const use of file.uses.filter((u) => routerOf(file, u.receiver) === router)) {
@@ -295,52 +346,83 @@ class MountSearch {
     return -1;
   }
 
-  /** The lines outside the imports that name a router leading to the endpoint, in whatever way. */
-  async mentions(file: RouterFile): Promise<number[]> {
-    const found: number[] = [];
-    for (const [i, line] of file.masked.entries()) {
-      const code = withoutComments(line);
-      const refs: (ModuleRef | null)[] = [...code.matchAll(INLINE_MODULE)].map((m) => ({ spec: m[2]!, name: null }));
-      for (const [name] of code.matchAll(IDENTIFIER)) if (file.imports.has(name)) refs.push(file.imports.get(name)!);
-      for (const ref of refs) {
-        if (ref !== null && !(await this.leadsToGoal(file.path, ref))) continue;
-        found.push(i + 1);
-        break;
+  /**
+   * Whether a module is the endpoint's file, or a file that may hand a request on to it, directly or through others. Which
+   * export is taken and what the files do with it is not asked. A file that cannot be read may do so.
+   */
+  private async reachesGoal(fromPath: string, spec: string): Promise<boolean> {
+    const first = await this.module(fromPath, spec);
+    const queue = [first];
+    const seen = new Set<string>();
+    for (const file of queue) {
+      if (file === null || (file && (seen.has(file.path) || this.reaching.get(file.path) === false))) continue;
+      if (file === undefined || file.path === this.goal.path || this.reaching.get(file.path)) {
+        if (first) this.reaching.set(first.path, true);
+        return true;
       }
+      seen.add(file.path);
+      if (!handsOn(file)) continue;
+      const specs = [
+        ...[...file.imports.values()].flat().map((ref) => ref.spec),
+        ...file.code.flatMap((line, i) => (file.importLines.has(i + 1) ? [] : modulesIn(line))),
+      ];
+      // The endpoint's own file first: a folder of routers is then not read whole.
+      for (const s of specs) if (this.mayBeGoal(file.path, s)) queue.push(await this.module(file.path, s));
+      if (queue.some((f) => f?.path === this.goal.path)) continue;
+      for (const s of specs) queue.push(await this.module(file.path, s));
     }
-    return found;
+    for (const path of seen) this.reaching.set(path, false);
+    return false;
+  }
+
+  /** Whether the file names a module that reaches the endpoint's file, or a name imported from one, on no other line than `mountLines` and its imports. */
+  async onlyMountedAt(file: RouterFile, mountLines: Set<number>): Promise<boolean> {
+    const names = new Set<string>();
+    for (const [name, refs] of file.imports) for (const ref of refs) if (await this.reachesGoal(file.path, ref.spec)) names.add(name);
+    for (const [i, line] of file.code.entries()) {
+      if (mountLines.has(i + 1) || file.importLines.has(i + 1)) continue;
+      for (const [name] of line.matchAll(IDENTIFIER)) if (names.has(name)) return false;
+      for (const spec of modulesIn(line)) if (await this.reachesGoal(file.path, spec)) return false;
+    }
+    return true;
   }
 }
 
 const isString = (arg: string): boolean => /^["'`]/.test(arg);
-const FILTER_HEAD = new RegExp(String.raw`^(?:this\.)?${NAME}(?:\.${NAME})*(?=\(|$)`);
+const FILTER_HEAD = new RegExp(String.raw`^(?:this\.)?${NAME}(?:\.${NAME})*`);
 
-/** The name of the function an argument is or calls: `requireUser` for `auth.requireUser` and `requireUser({ … })`, none for another shape. */
+/** The name of the function an argument is or calls: `requireUser` for `auth.requireUser` and `requireUser({ … })`, none for anything more, like `requireUser().unless(…)`. */
 function filterName(arg: string): string {
-  return FILTER_HEAD.exec(arg)?.[0].split(".").pop() ?? "";
+  const head = FILTER_HEAD.exec(arg)?.[0] ?? "";
+  const rest = arg.slice(head.length);
+  const whole = rest === "" || (rest.startsWith("(") && callArguments(rest.slice(1))?.end === rest.length - 1);
+  return whole ? head.split(".").pop()! : "";
 }
 
 /**
  * The lines among `near` (1-based) of the file `path` whose `.use(` runs before the endpoint, each with the names of the
- * filters it takes. Every line of the file that names a router leading to the endpoint has to be a mount that the filter
- * covers: the request may come through any of them. A filter covers the mounts below it on the same variable and in the
- * same block, when it is the first argument (a path in front would limit it). One written in a mount, before the router,
- * covers that mount only.
+ * filters it takes. A request may come through any place of the file that names a module reaching the endpoint's file, so
+ * all of them have to be mounts that the filter covers. It covers the mounts below it on the same variable and in the same
+ * block, when it is the first argument (a path in front would limit it). One written in a mount, before the router, covers
+ * that mount only.
  */
 export async function mountedFilters(reader: CodeReader, goal: MountGoal, path: string, near: number[]): Promise<Map<number, string>> {
   const found = new Map<number, string>();
-  const search = new MountSearch(reader, goal);
+  const search = new MountSearch(reader, goal, path);
   try {
     const file = await search.file(path);
     const claimed = file?.uses.filter((u) => near.includes(u.line)) ?? [];
     if (!file || claimed.length === 0) return found;
     const mounts: { use: UseStatement; arg: number }[] = [];
+    const mountLines = new Set<number>();
     for (const use of file.uses) {
       const arg = await search.mountArgument(file, use);
-      if (arg !== -1) mounts.push({ use, arg });
+      if (arg === -1) continue;
+      mounts.push({ use, arg });
+      for (let line = use.line; line <= use.lastLine; line++) mountLines.add(line);
     }
-    const inMount = (line: number): boolean => mounts.some(({ use }) => line >= use.line && line <= use.lastLine);
-    if (mounts.length === 0 || !(await search.mentions(file)).every(inMount)) return found;
+    if (mounts.length === 0 || !(await search.onlyMountedAt(file, mountLines))) return found;
+    const lastMount = mounts[mounts.length - 1]!.use.line;
     for (const use of claimed) {
       const own = mounts.find((m) => m.use === use);
       if (own !== undefined) {
@@ -348,13 +430,10 @@ export async function mountedFilters(reader: CodeReader, goal: MountGoal, path: 
         if (mounts.length === 1 && filters.length > 0) found.set(use.line, filters.map(filterName).join("\n"));
         continue;
       }
-      const covers = mounts.every(
-        (m) =>
-          m.use.receiver === use.receiver &&
-          m.use.line > use.line &&
-          indentOf(file.lines[m.use.line - 1]!) === indentOf(file.lines[use.line - 1]!) &&
-          staysInBlock(file.lines, use.line, m.use.line),
-      );
+      const depth = indentOf(file.lines[use.line - 1]!);
+      const covers =
+        mounts.every((m) => m.use.receiver === use.receiver && m.use.line > use.line && indentOf(file.lines[m.use.line - 1]!) === depth) &&
+        staysInBlock(file.lines, use.line, lastMount);
       const first = use.args[0];
       if (covers && first !== undefined && !isString(first) && !isOpaquePath(first)) found.set(use.line, filterName(first));
     }
