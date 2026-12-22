@@ -255,18 +255,35 @@ function topLevelLines(file: RouterFile): number[] {
   return found;
 }
 
+const MEMBERS = /^(?:\s*(?:\?\.|!?\.)\s*[\w$]+)+/;
+/** The start of the arguments of a call that passes on an app or a router. */
+const PASSES_ROUTER = /^\(\s*(?:[^()]*,\s*)?\w*(?:app|router)\s*[,)]/i;
+const MAX_CALL_TEXT = 200;
+
+/** Whether what follows a name only calls it (or one of its members), so that the name itself goes nowhere. */
+function onlyCalled(after: string): boolean {
+  const text = after.slice(0, MAX_CALL_TEXT);
+  const call = text.slice(MEMBERS.exec(text)?.[0].length ?? 0).trimStart();
+  return (call.startsWith("(") && !PASSES_ROUTER.test(call)) || call.startsWith("`");
+}
+
 /**
  * The modules a file may hand a request on to: all it names when it mounts something, else those it names in its top-level
- * statements, where it exports, collects or registers what it imported. What a statement does with a name is not asked.
+ * statements and those whose name it uses as a value anywhere: an argument, a returned value, a part of an object. A module
+ * that is only called stays out, or the search would walk through all the code of the services.
  */
 function handedOn(file: RouterFile): string[] {
   const all = file.code.some((line) => MOUNTS.test(line));
-  const lines = all ? file.code.map((_, i) => i) : topLevelLines(file);
+  const topLevel = new Set(all ? [] : topLevelLines(file));
   const specs = new Set<string>();
-  for (const i of lines) {
+  for (const [i, line] of file.code.entries()) {
     if (file.importLines.has(i + 1)) continue;
-    for (const spec of modulesIn(file.code[i]!)) specs.add(spec);
-    for (const [name] of file.code[i]!.matchAll(IDENTIFIER)) for (const ref of file.imports.get(name) ?? []) specs.add(ref.spec);
+    for (const spec of modulesIn(line)) specs.add(spec);
+    for (const match of line.matchAll(IDENTIFIER)) {
+      const refs = file.imports.get(match[0]);
+      if (refs === undefined || (!all && !topLevel.has(i) && onlyCalled(line.slice(match.index + match[0].length)))) continue;
+      for (const ref of refs) specs.add(ref.spec);
+    }
   }
   return [...specs];
 }
