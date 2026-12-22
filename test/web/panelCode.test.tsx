@@ -60,6 +60,19 @@ describe("R249, R252: the next steps of a step", () => {
     expect(textOf(section(drawPanel(flow, selection), "코드"))).toContain("14 line 14 다음 단계 f3 확인 안 됨: 근거 줄에 문자열 없음");
   });
 
+  it("R278, R279: why the step is called and what a line does stand below their lines, in the code and in the diff", () => {
+    const told: FlowGraph = {
+      ...flow,
+      steps: [step(1, "r", { path: "src/f1.ts", lines: [10, 20], notes: [{ line: 12, text: "금액을 다시 계산한다" }, { line: 14, text: "보낸다" }] }), ...flow.steps.slice(1)],
+      links: flow.links.map((l) => ({ ...l, why: "결제를 요청하려고" })),
+    };
+    const code = section(drawPanel(told, selection), "코드");
+    expect(marked(code)).toEqual([["can-press is-next", "12 line 12 다음 단계 f2 결제를 요청하려고 설명 금액을 다시 계산한다"]]);
+    expect(textOf(code)).toContain("14 line 14 다음 단계 f3 확인 안 됨: 근거 줄에 문자열 없음 설명 보낸다 15 line 15");
+    expect(marked(inDiff(told))).toEqual([["is-add can-press is-next", "12 + new 다음 단계 f2 결제를 요청하려고 설명 금액을 다시 계산한다"]]);
+    expect(inDiff({ ...told, codeBasis: "current_fallback" })).not.toContain("설명");
+  });
+
   const edits = (o: Partial<FlowEdit> = {}) => ({ sessionView: { kind: "ok", value: sessionView({ edits: [fileEdit(0, [change(12)], { repoKey: "r", path: "src/f1.ts", ...o })] }) } }) as const;
   const inDiff = (f: FlowGraph, o: Partial<FlowEdit> = {}) => section(drawPanel(f, selection, edits(o)), "원인과 수정");
 

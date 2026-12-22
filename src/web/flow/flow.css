@@ -51,7 +51,7 @@
     column-gap: 40px;
   }
 
-  .is-full .panel-body > .panel-reasons {
+  .is-full .panel-body > :is(.panel-role, .panel-reasons) {
     grid-column: 1 / -1;
   }
 
@@ -1055,6 +1055,15 @@
   color: var(--unsure);
 }
 
+/* What a step does, in front of everything else in its panel (2-9 R277). */
+.panel-role {
+  text-wrap: pretty;
+}
+
+.panel .panel-role + .panel-reasons {
+  margin-block-start: -12px;
+}
+
 .panel .panel-title {
   font-size: 1rem;
   font-weight: 700;
@@ -1218,7 +1227,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 12px 24px;
-  margin-block-end: 8px;
 }
 
 .chips {
@@ -1281,6 +1289,13 @@
 .flow-screen .panel-list > .panel-pair > button.panel-row {
   width: auto;
   margin-inline: 0;
+}
+
+/* Why the step is called, on a line of its own (2-9 R278). */
+.row-role {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 0.8125rem;
 }
 
 .panel-name {

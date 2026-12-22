@@ -1,9 +1,9 @@
 import { describe, it, expect } from "vitest";
-import type { CauseLine, CodeStatusFile, FlowGraph, SessionViewResponse } from "../../src/shared/api";
+import type { CauseLine, CodeStatusFile, FlowGraph, FlowGraphLink, SessionViewResponse } from "../../src/shared/api";
 import type { ReasonCode } from "../../src/shared/verdicts";
 import type { DetailPanelProps } from "../../src/web/flow/DetailPanel";
 import { stepCode } from "../../src/web/flow/StepPanel";
-import { activity, cause, child, entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
+import { activity, cause, child, entry, flowGraph, group, link, shopGraph, step, type StepOptions } from "../helpers/flowGraph";
 import { textOf } from "../helpers/html";
 import { change, detail, editLine, fileEdit, hunk, sessionView } from "../helpers/sessionView";
 import { buttons, codeNames, drawContent, headings, section } from "./drawPanel";
@@ -88,15 +88,72 @@ describe("R157: step panel", () => {
     expect(of([98, 99])).toContain("비교 오류 이 흐름과 이어지지 않은 작업 2개에서 찾음");
   });
 
-  it("R157: input and output values are chips, with a sentence that nobody checked them", () => {
-    const CHECK = "분석기가 적은 값이며 코드와 대조하지 않았습니다.";
+  it("R157, R280: input and output values are chips, with a sentence at the end of the panel that nobody checked them", () => {
+    const CHECK = "입력과 출력은 분석기가 적은 값이며 코드와 대조하지 않았습니다.";
     const html = draw(errorFlow(), 2);
-    expect(textOf(section(html, "출력"))).toBe(`출력 approved declined ${CHECK}`);
+    expect(textOf(section(html, "출력"))).toBe("출력 approved declined");
+    expect(textOf(html).endsWith(CHECK)).toBe(true);
     expect(section(html, "입력")).toContain('<li class="code-name">body.status</li>');
     const send = (inputs: string[]) => flowGraph({ steps: [step(1, "r", { kind: "send", inputs, outputs: ["orderId"] })], entries: [entry(1, "main")] });
     expect(headings(draw(send(["id"]), 1))).toEqual(["코드", "입력", "보내는 값"]);
     expect(textOf(draw(send([]), 1))).toContain(`보내는 값 orderId ${CHECK}`);
     expect(draw(flowGraph({ steps: [step(1)], entries: [entry(1, "main")] }), 1)).not.toContain(CHECK);
+  });
+
+  describe("the analyzer's own words (2-9)", () => {
+    const at = (line: number, path = "src/f1.ts") => ({ repoKey: "r", path, line });
+    /** Step 1 at src/f1.ts:10-20 with the given options and one link to step 2. */
+    const told = (o: StepOptions, l: Partial<FlowGraphLink> = {}) =>
+      flowGraph({ steps: [step(1, "r", { lines: [10, 20], ...o }), step(2, "r", { name: "next" })], links: [{ ...link(1, 2), ...l }], entries: [entry(1, "main")] });
+
+    it("R277: what the step does stands in front of everything, also in front of why it is not confirmed", () => {
+      const html = draw(told({ role: "주문 하나를 결제한다", reason: "symbol_missing" }), 1);
+      expect(html).toContain('<div class="panel-body"><p class="panel-role">주문 하나를 결제한다</p><div class="panel-reasons"><p>적힌 위치에 이름이 없음</p>');
+      expect(draw(told({}), 1)).not.toContain("panel-role");
+    });
+
+    it("R277: neither the panel of a group nor its list of steps tells it", () => {
+      const flow = flowGraph({ steps: [step(1, "r", { role: "first" }), group(2, 1), child(3, 2, 0, "r", { role: "inside" })], links: [link(1, 3)], entries: [entry(1, "main")] });
+      expect(draw(flow, 2)).not.toMatch(/first|inside|대조하지/);
+      expect(draw(flow, 3)).toContain('<p class="panel-role">inside</p>');
+    });
+
+    it("R278: why the next step is called stands in the list when the code above does not have its line", () => {
+      const why = "결제를 요청하려고";
+      const list = (l: Partial<FlowGraphLink>, o: StepOptions = {}) => buttons(section(draw(told(o, { why, ...l }), 1), "다음 단계"));
+      expect(list({})).toEqual([`next , ${why}`]);
+      expect(list({ evidence: at(12, "src/other.ts") })).toEqual([`next , ${why}`]);
+      expect(list({ evidence: at(40) })).toEqual([`next , 40번 줄 , ${why}`]);
+      expect(list({ evidence: at(12) }, { reason: "path_outside_copy" })).toEqual([`next , 12번 줄 , ${why}`]);
+      for (const line of [10, 20]) expect(list({ evidence: at(line) })).toEqual([`next , ${line}번 줄`]);
+      expect(list({ verdict: { confirmed: false, reason: "string_missing" } })).toEqual(["next , 확인 안 됨"]);
+    });
+
+    it("R280: what nobody checked is said once, at the end, by what the panel has", () => {
+      const end = "코드와 대조하지 않았습니다.";
+      const texts = `역할과 줄 아래 설명은 분석기가 적은 글이며 ${end}`;
+      const all = `역할과 줄 아래 설명, 입력과 출력은 분석기가 적은 글이며 ${end}`;
+      const of = (o: StepOptions, l: Partial<FlowGraphLink> = {}) => textOf(draw(told(o, l), 1));
+      const cases: [string, string][] = [
+        [of({ role: "r" }), texts],
+        [of({ notes: [{ line: 12, text: "n" }] }), texts],
+        [of({}, { why: "w" }), texts],
+        [of({ role: "r", outputs: ["o"] }), all],
+        [of({ inputs: ["i"] }, { why: "w" }), all],
+        [of({ inputs: ["i"] }), `입력과 출력은 분석기가 적은 값이며 ${end}`],
+      ];
+      for (const [text, sentence] of cases) {
+        expect(text.endsWith(sentence)).toBe(true);
+        expect(text.split("대조하지")).toHaveLength(2);
+      }
+      expect(of({})).not.toContain("대조하지");
+      expect(of({}, { why: "w", verdict: { confirmed: false, reason: "string_missing" } })).not.toContain("대조하지");
+    });
+
+    it("R279: what the lines do goes to the code with their numbers", () => {
+      const node = step(1, "r", { notes: [{ line: 3, text: "금액을 다시 계산한다" }] }).node!;
+      expect(stepCode(node, [], [], null)!.marks).toEqual([{ kind: "text", line: 3, text: "금액을 다시 계산한다" }]);
+    });
   });
 
   it("R254: the code and what is wrong with it are apart from the rest, which stands beside them when the panel is opened to the full", () => {
@@ -296,7 +353,8 @@ describe("R130: session view in the step panel", () => {
   it.each(["error", "no_session", "not_found"] as const)("R130: when it failed (%s) the sentence and the button stand in the place of the edits and of the times", (kind) => {
     const html = draw(flow, 2, { sessionView: { kind } });
     expect(textOf(section(html, "원인과 수정"))).toBe(`${CAUSE} ${FAILED} ${RETRY}`);
-    expect(textOf(section(html, "세션이 본 순서"))).toBe(`세션이 본 순서 2 읽기 작업 3 검색 작업 추정 ${FAILED} ${RETRY}`);
+    // The end of the panel comes after the last section.
+    expect(textOf(section(html, "세션이 본 순서").split('<p class="panel-note">')[0]!)).toBe(`세션이 본 순서 2 읽기 작업 3 검색 작업 추정 ${FAILED} ${RETRY}`);
   });
 
   it("R160: when it came without the edit a cause names, that stands under the cause", () => {

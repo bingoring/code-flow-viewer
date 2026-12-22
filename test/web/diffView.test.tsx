@@ -155,7 +155,7 @@ describe("R255: before and after side by side", () => {
 
   it("R252, R255: a cause stands at the left, below its line, and a next step at the right", () => {
     const card = findCard(buildFlowModel(shopGraph(), null), 8)!;
-    const html = wide([hunk(10, "-old", "+new", " a")], { causeLines: [10, 11], after: [{ kind: "next", line: 11, card, verdict: { confirmed: true } }] });
+    const html = wide([hunk(10, "-old", "+new", " a")], { causeLines: [10, 11], after: [{ kind: "next", line: 11, card, verdict: { confirmed: true }, why: null }] });
     expect(rows(html)).toEqual([["is-del 10 - 지운 줄 old 원인 비교 오류", "is-add 10 + 더한 줄 new"], ["11 a 원인 비교 오류", "11 a 다음 단계 OrderService.pay"]]);
   });
 

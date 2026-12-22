@@ -43,7 +43,7 @@ describe("R166: where the panel is and how large", () => {
 
   it("R254: opened to the full, from 960px on, the code of a step has the wide column and the rest one of 17rem", () => {
     expect(rule(".is-full .panel-body:has(> .panel-code)", WIDE)).toContain("grid-template-columns: minmax(0, 1fr) 17rem");
-    expect(rule(".is-full .panel-body > .panel-reasons", WIDE)).toEqual(["grid-column: 1 / -1"]);
+    expect(rule(".is-full .panel-body > :is(.panel-role, .panel-reasons)", WIDE)).toEqual(["grid-column: 1 / -1"]);
   });
 
   it("R245: the head stays while the rest scrolls, but not in a low panel below the diagram", () => {

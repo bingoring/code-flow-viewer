@@ -1,4 +1,4 @@
-// What is to be said of the lines of a block of code or of a diff (2-8 R249~R251). Pure.
+// What is to be said of the lines of a block of code or of a diff (2-8 R249~R251, 2-9 R278, R279). Pure.
 import type { Verdict } from "../../shared/verdicts";
 import type { FlowCard } from "./model";
 
@@ -7,8 +7,10 @@ export type CodeMark = { line: number } & (
   | { kind: "cause"; name: string; confirmed: boolean }
   /** `claimed`: the analyzer only named the line, and what stands above the block says so (R158). */
   | { kind: "evidence"; claimed: boolean }
-  /** The flow goes on from here to `card`; the verdict is that of the link. */
-  | { kind: "next"; card: FlowCard; verdict: Verdict }
+  /** The flow goes on from here to `card`; the verdict is that of the link. `why`: in the analyzer's words, null when the link is not confirmed. */
+  | { kind: "next"; card: FlowCard; verdict: Verdict; why: string | null }
+  /** What the analyzer says the line does. */
+  | { kind: "text"; text: string }
 );
 
 export type NextMark = Extract<CodeMark, { kind: "next" }>;
@@ -19,7 +21,8 @@ export interface DiffMarks {
   after: CodeMark[];
 }
 
-const ORDER: CodeMark["kind"][] = ["cause", "evidence", "next"];
+const TONES = ["cause", "evidence", "next"] as const;
+const ORDER: CodeMark["kind"][] = [...TONES, "text"];
 
 /** R249: what is said of one line, in the order it is said in. */
 export const marksOn = (marks: CodeMark[], line: number): CodeMark[] =>
@@ -27,10 +30,10 @@ export const marksOn = (marks: CodeMark[], line: number): CodeMark[] =>
 
 export const isNext = (mark: CodeMark): mark is NextMark => mark.kind === "next";
 
-/** R250: what the ground of a line tells: the first of its marks that has one. A step that is not confirmed has none. */
-export function toneOf(marks: CodeMark[]): CodeMark["kind"] | null {
+/** R250: what the ground of a line tells: the first of its marks that has one. A step that is not confirmed has none, nor has a text (R279). */
+export function toneOf(marks: CodeMark[]): (typeof TONES)[number] | null {
   const told = marks.filter((m) => !isNext(m) || m.verdict.confirmed).map((m) => m.kind);
-  return ORDER.find((kind) => told.includes(kind)) ?? null;
+  return TONES.find((kind) => told.includes(kind)) ?? null;
 }
 
 /** R251: the step a press anywhere on the line leads to: the only one, when it is confirmed. */

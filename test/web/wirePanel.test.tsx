@@ -115,6 +115,30 @@ describe("R158: one link", () => {
   });
 });
 
+describe("R278, R280: why one step calls the other", () => {
+  const CHECK = "연결의 설명은 분석기가 적은 글이며 코드와 대조하지 않았습니다.";
+
+  it("R278: it stands where the reason would, and the panel says at its end that nobody checked it", () => {
+    const text = textOf(draw(pair({ why: "결제를 요청하려고" }), "1>2"));
+    expect(text).toContain("호출 연결 , 확인됨 결제를 요청하려고 근거 줄");
+    expect(text.endsWith(CHECK)).toBe(true);
+    expect(textOf(draw(pair({}), "1>2"))).not.toContain(CHECK);
+  });
+
+  it("R278: a link that is not confirmed tells only why not", () => {
+    const text = textOf(draw(pair({ why: "결제를 요청하려고", verdict: { confirmed: false, reason: "string_missing" } }), "1>2"));
+    expect(text).toContain("확인 안 됨 근거 줄에 문자열 없음");
+    expect(text).not.toMatch(/요청하려고|대조하지/);
+  });
+
+  it("R278, R280: of more links each has its own, and the sentence stands once", () => {
+    const flow = shopGraph();
+    const text = textOf(draw({ ...flow, links: flow.links.map((l) => ({ ...l, why: `${l.toStepId}번을 부른다` })) }, "3>4"));
+    expect(text.match(/\d번을 부른다/g)).toEqual(["5번을 부른다", "6번을 부른다"]);
+    expect(text.split(CHECK)).toEqual([expect.any(String), ""]);
+  });
+});
+
 describe("R158: more than one link on a line", () => {
   it("R158: all of them, the unconfirmed ones first", () => {
     const html = draw(shopGraph(), "3>4");

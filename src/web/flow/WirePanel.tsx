@@ -61,8 +61,9 @@ export function WirePanel({ wireId, ...props }: PanelProps & { wireId: string })
   if (links.length === 1) {
     return (
       <PanelFrame {...props} title={<Path from={cardOf(only.fromStepId)} to={cardOf(only.toStepId)} />} facts={factsOf(only)}>
-        <Reasons reasons={verdictOf(only.verdict).reasons} />
+        <Told link={only} />
         <LinkDetail {...props} link={only} heading="h3" />
+        <Unchecked links={links} />
       </PanelFrame>
     );
   }
@@ -73,14 +74,28 @@ export function WirePanel({ wireId, ...props }: PanelProps & { wireId: string })
           <div>
             <h3><Path from={cardOf(link.fromStepId)} to={cardOf(link.toStepId)} /></h3>
             <MetaRow className="fact-row" items={factsOf(link)} />
-            <Reasons reasons={verdictOf(link.verdict).reasons} />
+            <Told link={link} />
           </div>
           <LinkDetail {...props} link={link} heading="h4" />
         </section>
       ))}
+      <Unchecked links={links} />
     </PanelFrame>
   );
 }
+
+/** R278: only of a confirmed link. */
+const whyOf = ({ verdict, why }: FlowGraphLink): string | null => (verdict.confirmed ? why : null);
+
+/** Why the link is not confirmed (R158), or what it is there for. */
+function Told({ link }: { link: FlowGraphLink }) {
+  const why = whyOf(link);
+  return why === null ? <Reasons reasons={verdictOf(link.verdict).reasons} /> : <p className="panel-role">{why}</p>;
+}
+
+/** R280. */
+const Unchecked = ({ links }: { links: FlowGraphLink[] }) =>
+  links.some((l) => whyOf(l) !== null) && <p className="panel-note">연결의 설명은 분석기가 적은 글이며 코드와 대조하지 않았습니다.</p>;
 
 type LinkProps = Pick<PanelProps, "flow" | "model" | "repoName" | "codeStatus" | "readSnippet" | "onSelect"> & { link: FlowGraphLink };
 
