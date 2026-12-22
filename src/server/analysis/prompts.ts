@@ -1,6 +1,6 @@
 // R94: analyzer prompts. The analyzer only reads (Read, Grep, Glob) and answers through StructuredOutput.
 
-export const ANALYZER_VERSION = "2.7.0-v1";
+export const ANALYZER_VERSION = "2.7.0-v2";
 
 const COMMON_RULES = [
   "You are a read-only code analyzer. Your only tools are Read, Grep and Glob, plus StructuredOutput for the final answer.",
@@ -59,7 +59,9 @@ export function buildFlowPrompt(runDir: string, workspaceRoot: string): string {
     "  - Give every child step of a group one `register` link from the group's owner step, and never link child steps to each other.",
     "- Trace each flow back to where it really starts, also through repos the session never opened. When the first start point of a flow is reached from somewhere else (a queue_action, a socket_event, or an endpoint that a screen or another service calls), Grep the repo copies in repos.json for the line that sends its link key (the action name, the event name or the path). When you find it, add the send node and the step that holds it (a function, a screen or a start point), a `contain` link to the send and a `boundary` link from the send to the start point. Repeat from that step until you reach a step that a user or a schedule triggers (a screen, a cron job, or an endpoint that no readable repo calls).",
     "  - Follow one sender per start point, the one that fits the user's instruction and the symptom. Go back at most three times. Skip senders in test code and in type definitions.",
-    "  - Add the filters (middleware, guards) that an endpoint on the way registers, each as a `filter` node with a `register` link.",
+    "- Add the filters (middleware, guards) that run before the handler of every endpoint in the flow, each as a `filter` node with a `register` link from the endpoint: those its registration line names, those its router takes with `.use(` above that line, and those the app or a parent router takes with `.use(` above the line that mounts the endpoint's router, or in that line. Open the file that creates the app and follow the mounts down to the endpoint's file to find the last kind; for them the evidence line is the `.use(` line in that file.",
+    "  - Take only filters whose code is in a readable repo. Leave out middleware of a library (body parsers, sessions, request loggers), error handlers, and everything registered below the line that mounts the router.",
+    "  - When an endpoint has two or more filters, put them all in one `group` step whose ownerRef is the endpoint step, as child steps in the order they run.",
     "- entries: at least one when the flow has steps; each points at a node step. basis is error_request, message, stack, session_activity or none; set basisActivitySeq when the entry comes from a session activity.",
     "  - Point entries only at steps without an incoming link. When a screen or a send leads to the endpoint that failed, the first step is the entry and has the basis.",
     "  - Use a basis only when it holds for the steps of that entry. error_request: symptom.requestPath fits its endpoint. message: symptom.messageAction is a queue action it sends or starts from. stack: a file of symptom.stackFiles is the file of one of its steps. session_activity: the call basisActivitySeq is about one of its steps. otherwise none.",

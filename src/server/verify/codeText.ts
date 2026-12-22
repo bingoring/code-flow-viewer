@@ -30,6 +30,24 @@ export function receiverOf(line: string): string | null {
   return /^\s*((?:this\.)?[A-Za-z_$][\w$]*)\./.exec(line)?.[1] ?? null;
 }
 
+/** R118: a `<variable>.use(` line. Group 1: the router variable. The arguments follow the match. */
+export const USE_CALL = /^\s*((?:this\.)?[A-Za-z_$][\w$]*)\.use\(/;
+
+/** R118: a regex, or an array whose first element is a string or a regex: a `.use(` path that cannot be compared. */
+export function isOpaquePath(firstArg: string): boolean {
+  return firstArg.startsWith("/") || (firstArg.startsWith("[") && /^["'`/]/.test(skipBlockGap(firstArg.slice(1))));
+}
+
+function indentOf(line: string): number {
+  return line.length - line.trimStart().length;
+}
+
+/** R118: no line between the `.use(` line and a later statement leaves its block: another function may reuse the variable name. */
+export function staysInBlock(originalLines: string[], useLine: number, statementStart: number): boolean {
+  const depth = indentOf(originalLines[useLine - 1]!);
+  return originalLines.slice(useLine, statementStart - 1).every((l) => l.trim() === "" || indentOf(l) >= depth);
+}
+
 /** Index after the string that starts at `i`; an unclosed quote ends with its line. */
 function afterString(text: string, i: number): number {
   const quote = text[i]!;
@@ -43,6 +61,34 @@ function afterComment(text: string, i: number): number {
   const end = text.startsWith("//", i) ? text.indexOf("\n", i) : text.startsWith("/*", i) ? text.indexOf("*/", i + 2) : i;
   if (end === i) return i;
   return end === -1 ? text.length : text[end] === "*" ? end + 2 : end;
+}
+
+/** R118: the arguments of a call, from the text after its `(`, without comments; null when the text ends before the `)`. */
+export function callArguments(text: string): string[] | null {
+  const args: string[] = [];
+  let depth = 0;
+  let current = "";
+  for (let i = 0; i < text.length; ) {
+    const c = text[i]!;
+    const quoted = c === '"' || c === "'" || c === "`";
+    const next = quoted ? afterString(text, i) : afterComment(text, i);
+    if (next !== i) {
+      if (quoted) current += text.slice(i, next);
+      i = next;
+      continue;
+    }
+    i++;
+    if (depth === 0 && (c === "," || c === ")")) {
+      if (current.trim() !== "") args.push(current.trim());
+      if (c === ")") return args;
+      current = "";
+      continue;
+    }
+    if (c === "(" || c === "[" || c === "{") depth++;
+    else if (c === ")" || c === "]" || c === "}") depth--;
+    current += c;
+  }
+  return null;
 }
 
 /** Index after the type arguments that start at `i`, or `i` when none do. */

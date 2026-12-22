@@ -366,12 +366,15 @@ describe("verifyLink", () => {
       // Another file: the place code of the row, whether the file is there or not.
       for (const path of ["src/app.ts", "src/routes/none.ts"]) {
         expect(await judge(link("call", [at("api", path, 5)]), ...call)).toEqual(no("evidence_outside_from", 5));
-        expect(await judge(link("register", [at("api", path, 5)]), ...register)).toEqual(no("registration_misplaced", 5));
+        expect(await judge(link("register", [at("web", path, 5)]), ...register)).toEqual(no("registration_misplaced", 5));
         expect(await judge(link("boundary", [at("api", path, 5)], PAY_KEY), ...boundary)).toEqual(no("evidence_outside_from", 5));
       }
       expect(await judge(link("call", [at("nope", ORDERS, 11)]), ...call)).toEqual(no("evidence_outside_from", 11));
       expect(reads).toEqual([]);
       expect(reader.fileStates()).toEqual([]);
+      // 2-7: a filter may stand in another file of the same repo, so that file is read (mounts.test.ts).
+      expect(await judge(link("register", [at("api", "src/app.ts", 5)]), ...register)).toEqual(no("registration_misplaced", 5));
+      expect(await judge(link("register", [at("api", "src/routes/none.ts", 5)]), ...register)).toEqual(no("file_missing", 5));
     });
 
     it("R111: a from file that can no longer be read gives the reader's reason", async () => {

@@ -108,7 +108,7 @@ describe("analysis inputs", () => {
   });
 
   it("R94/R97: prompts restrict the analyzer to reading, name the input files, and keep out-of-copy files out of batch targets", () => {
-    expect(ANALYZER_VERSION).toBe("2.7.0-v1");
+    expect(ANALYZER_VERSION).toBe("2.7.0-v2");
     const p = buildFlowPrompt("/run/x", "/work");
     for (const w of ["Read", "Grep", "Glob", "StructuredOutput", "repos.json", "activities-summary.jsonl", "/run/x"]) expect(p).toContain(w);
     const b = buildBatchPrompt("/run/x", 2, 7);
@@ -182,9 +182,19 @@ describe("analysis inputs", () => {
     for (const part of ["repos the session never opened", "Grep the repo copies in repos.json", "`contain` link", "`boundary` link", "a screen, a cron job, or an endpoint that no readable repo calls"]) expect(back).toContain(part);
     expect(line("Follow one sender per start point")).toContain("at most three times");
     expect(line("Follow one sender per start point")).toContain("test code and in type definitions");
-    expect(line("filters (middleware, guards)")).toContain("`filter` node with a `register` link");
     expect(line("lineStart is")).toContain("for a component screen, the line with the component name");
     expect(line("lineStart is")).toContain("a file-name registration, below, counts as registering code");
     expect(line("as a client requests it")).toContain("a `$` at the end");
+  });
+
+  it("2-7: the flow prompt asks for the filters of the route, its router, its parents and the app, as one group", () => {
+    const p = buildFlowPrompt("/run/x", "/work");
+    const line = (part: string): string => p.split("\n").find((l) => l.includes(part)) ?? `no line with: ${part}`;
+    const filters = line("filters (middleware, guards)");
+    for (const part of ["run before the handler of every endpoint", "`filter` node with a `register` link", "its registration line names", "above that line", "above the line that mounts", "Open the file that creates the app", "the evidence line is the `.use(` line in that file"]) expect(filters).toContain(part);
+    const leaveOut = line("Leave out");
+    for (const part of ["a library", "error handlers", "below the line that mounts"]) expect(leaveOut).toContain(part);
+    const group = line("two or more filters");
+    for (const part of ["one `group` step", "ownerRef is the endpoint step", "in the order they run"]) expect(group).toContain(part);
   });
 });
