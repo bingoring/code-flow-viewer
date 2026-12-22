@@ -15,7 +15,7 @@
 | 2-4 | Verifier and Map | MERGED | | | | [2-4](02-construction/2-4-verifier-and-map.md) · [PR #20](https://github.com/bingoring/code-flow-viewer/pull/20) |
 | 2-5 | Flow Screen | MERGED | | | | [2-5](02-construction/2-5-flow-screen.md) · [PR #21](https://github.com/bingoring/code-flow-viewer/pull/21) |
 | 2-6 | Session List and Settings | MERGED | | | | [2-6](02-construction/2-6-session-list.md) · [PR #23](https://github.com/bingoring/code-flow-viewer/pull/23) |
-| 2-7 | First Real Trial | IN_PROGRESS | | 구현: 합격 조건 1~4와 세 질문 통과, 필터 규칙의 마지막 수정을 독립 리뷰 중 | | [PR #24](https://github.com/bingoring/code-flow-viewer/pull/24) |
+| 2-7 | First Real Trial | AI_PROPOSED | | 결과 검토: 합격 기준 모두 통과, 결과 승인과 후속(2-9·2-10) 나누기 확인 | 오너 판정 | [PR #24](https://github.com/bingoring/code-flow-viewer/pull/24) |
 | 2-8 | Flow Screen Polish | MERGED | | | | [2-8](02-construction/2-8-flow-screen-polish.md) · [PR #25](https://github.com/bingoring/code-flow-viewer/pull/25) |
 | 2-9 | Step Roles and Outside Triggers | PENDING | | | 2-7 머지 | |
 | R-1 | Independent Code Review 🔍 | PENDING | | | | |
