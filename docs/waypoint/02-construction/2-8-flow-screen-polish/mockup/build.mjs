@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const out = process.argv[2];
 mkdirSync(out, { recursive: true });
-// The dots of the timeline and of a file in another repo go (decision 8). The real files are not touched.
+// The dots of the timeline go, as the plan says. The real files are not touched.
 const noDots = { name: "no-dots", setup: (b) => b.onLoad({ filter: /flow\/Timeline\.tsx$/ }, ({ path }) => ({ contents: readFileSync(path, "utf8").replaceAll(" ·</span>", "</span>").replaceAll("회 ·", "회"), loader: "tsx" })) };
 await build({ entryPoints: [join(here, "app.jsx")], bundle: true, outdir: out, jsx: "automatic", format: "esm", minify: true, define: { "process.env.NODE_ENV": '"production"' }, plugins: [noDots] });
 writeFileSync(join(out, "index.html"), '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>2-8 화면 목업</title><link rel="stylesheet" href="/app.css"></head><body><div id="root"></div><script type="module" src="/app.js"></script></body></html>');
