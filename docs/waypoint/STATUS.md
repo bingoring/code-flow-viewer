@@ -18,7 +18,8 @@
 | 2-7 | First Real Trial | MERGED | | | | [2-7](02-construction/2-7-first-real-trial.md) · [PR #24](https://github.com/bingoring/code-flow-viewer/pull/24) |
 | 2-8 | Flow Screen Polish | MERGED | | | | [2-8](02-construction/2-8-flow-screen-polish.md) · [PR #25](https://github.com/bingoring/code-flow-viewer/pull/25) |
 | 2-9 | Step Roles and Outside Triggers | MERGED | | | | [2-9](02-construction/2-9-step-roles-and-triggers.md) · [PR #29](https://github.com/bingoring/code-flow-viewer/pull/29) |
-| 2-10 | Trial Follow-ups | AI_PROPOSED | | 계획 검토: 나누기, 범위, 시간 제한, 이어서 분석, 실제 분석 등 여섯 가지를 정한다 | 오너 판정 | [PR #30](https://github.com/bingoring/code-flow-viewer/pull/30) |
+| 2-10 | Trial Follow-ups | IN_PROGRESS | | 구현: 묶음 A(검증기)의 Build Spec과 구현, 첫 PR | | [PR #30](https://github.com/bingoring/code-flow-viewer/pull/30) |
+| 2-11 | Unnamed Filters | PENDING | | | | |
 | R-1 | Independent Code Review 🔍 | PENDING | | | | |
 | 3-1 | Deployment | PENDING | | | | |
 | 3-2 | Monitoring | PENDING | | | | |
