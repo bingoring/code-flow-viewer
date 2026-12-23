@@ -412,7 +412,7 @@ function seedRuns(workspaceId: number, prefix: string, sessionId: string, repoKe
   }
   saveVerifiedRun(db, { runId: ids[0]!, workspaceId, sessionId, verified: richRun(repoKey), complete: { sessionSnapshot: SNAPSHOT, output: { flows: [] }, finishedAt: "2026-12-10T00:00:09Z", durationMs: 1 } });
   insertCall(db, { runId: ids[1]!, kind: "flow", batchIndex: null, outcome: "ok", durationMs: 1, finishedAt: "t" });
-  savePartialFlow(db, { workspaceId, sessionId }, { runId: ids[1]!, flow: { flows: [], truncatedFields: [], leftOut: 0 }, files: [], copies: [], activityCount: 1, sessionGz: new Uint8Array(1), savedAt: "t" });
+  savePartialFlow(db, { workspaceId, sessionId }, { runId: ids[1]!, flow: { flows: [], truncatedFields: [], leftOut: 0 }, files: [], places: [], copies: [], activityCount: 1, sessionGz: new Uint8Array(1), savedAt: "t" });
   savePartialBatch(db, ids[1]!, 0, { value: { activities: [] }, truncated: [], seqOf: [] });
   return ids;
 }

@@ -21,6 +21,7 @@ CREATE TABLE analysis_partials (
   saved_at TEXT NOT NULL,
   copies_json TEXT NOT NULL,      -- RepoCodeState[] of the copies that were read
   files_json TEXT NOT NULL,       -- StoredFile[]
+  places_json TEXT NOT NULL,      -- PlaceText[]
   flow_json TEXT NOT NULL,        -- StoredFlow
   session_gz BLOB NOT NULL) STRICT; -- gzip of StoredSession
 
@@ -46,6 +47,8 @@ interface StoredFlow { flows: Flows; truncatedFields: TruncatedField[]; leftOut:
 interface StoredBatch { value: ActivityBatchOutput; truncated: TruncatedField[]; seqOf: number[] }
 /** sha1: the git blob hash of the bytes; null when there was no such file (or it could not be read). */
 interface StoredFile { repoKey: string; path: string; sha1: string | null }
+/** R327: the hash of the lines from..to (joined by LF, without CR) when the flows were found. */
+interface PlaceText { repoKey: string; path: string; from: number; to: number; sha1: string }
 interface StoredSession {
   v: 1;
   session: SessionRead;

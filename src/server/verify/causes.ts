@@ -2,6 +2,7 @@ import type { FileEdit, Hunk, SessionRead } from "../../shared/api";
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
 import { mapFileEditToRepo, type RunInputRepo } from "../analysis/inputs";
 import type { CodeReader } from "./codeReader";
+import { linePlace, type Place } from "./places";
 import { stripDot, type SanitizedFlow } from "./sanitize";
 import type { CauseLine, VerifiedFlow } from "./types";
 
@@ -15,8 +16,8 @@ export interface VerifyCausesArgs {
   reader: CodeReader;
   /** "repoKey\0path" of paths that failed R108 (sanitize output). */
   pathIssues: Set<string>;
-  /** "repoKey\0path" of the files that changed since the flows were found (R327). */
-  changedFiles: ReadonlySet<string>;
+  /** R327: whether the lines hold something else than when the flows were found. */
+  changed: (place: Place) => Promise<boolean>;
 }
 
 const fail = (reason: ReasonCode): Verdict => ({ confirmed: false, reason });
@@ -34,7 +35,7 @@ function hunkHasOldLine(h: Hunk, line: number): boolean {
 }
 
 export async function verifyCauses(args: VerifyCausesArgs): Promise<VerifiedFlow["debug"]> {
-  const { flow, session, repos, reader, pathIssues, changedFiles } = args;
+  const { flow, session, repos, reader, pathIssues, changed } = args;
   const debug = flow.debug;
   if (debug === undefined) return null;
 
@@ -45,8 +46,7 @@ export async function verifyCauses(args: VerifyCausesArgs): Promise<VerifiedFlow
   for (const c of debug.causes) {
     const path = stripDot(c.line.path);
     const base = { stepRef: c.step, name: c.name, activitySeqs: c.activitySeqs };
-    const file = `${c.line.repo}\0${path}`;
-    const issue = pathIssues.has(file);
+    const issue = pathIssues.has(`${c.line.repo}\0${path}`);
 
     if ("line" in c.line) {
       const line: CauseLine = { kind: "state", repoKey: c.line.repo, path, line: c.line.line };
@@ -57,11 +57,11 @@ export async function verifyCauses(args: VerifyCausesArgs): Promise<VerifiedFlow
       const read = await reader.read(c.line.repo, path);
       const verdict: Verdict = !read.ok
         ? fail(read.reason)
-        : changedFiles.has(file)
-          ? fail("file_changed") // R327: only the number is checked, and it may be another line now
-          : c.line.line >= 1 && c.line.line <= read.lines.length
-            ? { confirmed: true }
-            : fail("line_out_of_range");
+        : c.line.line < 1 || c.line.line > read.lines.length
+          ? fail("line_out_of_range")
+          : (await changed(linePlace(c.line)))
+            ? fail("file_changed") // R327: only the number is checked, and it may be another line now
+            : { confirmed: true };
       causes.push({ ...base, line, verdict });
       continue;
     }

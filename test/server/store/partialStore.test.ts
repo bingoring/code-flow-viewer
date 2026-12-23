@@ -60,6 +60,7 @@ const partial = (runId: string): PartialFlow => ({
   runId,
   flow: { flows: [], truncatedFields: [{ path: "flows[0].title", originalLength: 50 }], leftOut: 1 },
   files: [{ repoKey: "shop", path: "src/a.ts", sha1: null }],
+  places: [{ repoKey: "shop", path: "src/a.ts", from: 1, to: 4, sha1: "b".repeat(40) }],
   copies: [],
   activityCount: 5,
   sessionGz: new Uint8Array([1, 2, 3]),
@@ -79,6 +80,7 @@ describe("the results kept for a resume", () => {
     expect(loadPartialHead(db, "a")).toEqual({
       flow: p.flow,
       files: p.files,
+      places: p.places,
       copies: [],
       activityCount: 5,
       batches: new Map([

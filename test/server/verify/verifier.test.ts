@@ -5,6 +5,7 @@ import { insertAnalysisRun, updateAnalysisPhase } from "../../../src/server/stor
 import { migrate, openDatabase } from "../../../src/server/store/db";
 import { loadFlowGraph, saveVerifiedRun } from "../../../src/server/store/mapStore";
 import { insertWorkspace } from "../../../src/server/store/workspaceStore";
+import { readPlaces, type PlaceText } from "../../../src/server/verify/places";
 import { verifyRun } from "../../../src/server/verify/verifier";
 import type { Flows } from "../../../src/server/analysis/merge";
 import type { FileEdit, Hunk, RepoCodeState, SessionRead } from "../../../src/shared/api";
@@ -59,8 +60,14 @@ function session(fileEdits: FileEdit[] = [], activities: { seq: number }[] = [])
 }
 
 const live = new AbortController().signal;
-const run = (flows: Flows, repos: RepoCodeState[], sess = session(), signal = live, activities: unknown[] = [], changedFiles = new Set<string>()) =>
-  verifyRun({ output: { flows, activities: activities as never, truncatedFields: [] }, session: sess, repos, changedFiles, signal });
+const run = async (flows: Flows, repos: RepoCodeState[], sess = session(), signal = live, activities: unknown[] = [], places?: PlaceText[]) =>
+  verifyRun({
+    output: { flows, activities: activities as never, truncatedFields: [] },
+    session: sess,
+    repos,
+    places: places ?? (await readPlaces(flows, new Map(repos.map((r) => [r.repoKey, r.copyPath])))),
+    signal,
+  });
 
 describe("verifyRun", () => {
   it("R122: a node key on several steps is one node from the first step, with one warning counting the other positions", async () => {
@@ -576,33 +583,79 @@ describe("the analyzer's own words (2-9)", () => {
     expect(out.fileStates.find((f) => f.path === "src/b.ts")).toMatchObject({ state: "ok" });
   });
 
-  it("R327: a changed file keeps no note, trigger line or cause that has only a line number; what is read in the code is judged as ever", async () => {
-    const { repos } = copy();
-    const trigger = (path: string) => ({ kind: "schedule" as const, name: "nightly", line: { repo: "app", path, line: 1 } });
-    const cause = (path: string) => ({ step: "s1", line: { repo: "app", path, line: 1 }, name: "c", activitySeqs: [] });
+  it("R327: a step is confirmed only while its lines hold what they held when the flows were found; its notes go with them", async () => {
+    const { root, repos } = copy();
+    const file = join(root, "src", "a.ts");
+    const trigger = (line: number) => ({ kind: "schedule" as const, name: "nightly", line: { repo: "app", path: "src/a.ts", line } });
+    const cause = (line: number) => ({ step: "s1", line: { repo: "app", path: "src/a.ts", line }, name: "c", activitySeqs: [] });
     const flows = [
       flow({
-        steps: [told(step("s1", "alpha", 1), { notes: [{ line: 1, text: "in a" }] }), told(step("s2", "b", 1, 1, "src/b.ts"), { notes: [{ line: 1, text: "in b" }] })],
-        entries: [{ step: "s1", basis: "none", trigger: trigger("src/a.ts") }, { step: "s2", basis: "none", trigger: trigger("src/b.ts") }],
-        debug: { symptom: { source: "s", errorType: "e", message: "m" }, errorStep: "s1", causes: [cause("src/a.ts"), cause("src/b.ts")] },
+        steps: [told(step("s1", "alpha", 1), { notes: [{ line: 1, text: "in alpha" }] }), told(step("s2", "gamma", 3), { notes: [{ line: 3, text: "in gamma" }] })],
+        links: [],
+        entries: [{ step: "s1", basis: "none", trigger: trigger(1) }, { step: "s2", basis: "none", trigger: trigger(3) }],
+        debug: { symptom: { source: "s", errorType: "e", message: "m" }, errorStep: "s1", causes: [cause(1), cause(3)] },
       }),
     ];
-    const seen = async (changed: string[]) => {
-      const out = await run(flows, repos, session(), live, [], new Set(changed));
+    const places = await readPlaces(flows, new Map([["app", root]]));
+    const seen = async () => {
+      const out = await run(flows, repos, session(), live, [], places);
       const f = out.flows[0]!;
       return {
-        nodes: out.nodes.map((n) => [n.verdict.confirmed, n.notes.map((t) => t.text)]),
-        triggers: f.entries.map((e) => e.trigger!.line?.path ?? null),
+        nodes: out.nodes.map((n) => [n.verdict, n.notes.map((t) => t.text)]),
+        triggers: f.entries.map((e) => e.trigger!.line?.line ?? null),
         causes: f.debug!.causes.map((c) => c.verdict),
         warnings: out.warnings,
       };
     };
-    expect(await seen([])).toEqual({ nodes: [[true, ["in a"]], [true, ["in b"]]], triggers: ["src/a.ts", "src/b.ts"], causes: [{ confirmed: true }, { confirmed: true }], warnings: [] });
-    expect(await seen(["app\0src/a.ts", "other\0src/b.ts"])).toEqual({
-      nodes: [[true, []], [true, ["in b"]]],
-      triggers: [null, "src/b.ts"],
-      causes: [{ confirmed: false, reason: "file_changed" }, { confirmed: true }],
-      warnings: ["흐름을 찾은 뒤 바뀐 파일의 줄 설명 1개를 뺐습니다.", "외부 트리거의 코드 줄 1개를 뺐습니다."],
+    const yes = { confirmed: true };
+    const no = { confirmed: false, reason: "file_changed" };
+    expect(await seen()).toEqual({ nodes: [[yes, ["in alpha"]], [yes, ["in gamma"]]], triggers: [1, 3], causes: [yes, yes], warnings: [] });
+    // Line 2 is no step's: both steps stay, and what has only a line number below it does not.
+    writeFileSync(file, "export function alpha() { beta(); }\nexport function beta(x) {}\nexport function gamma() {}\n");
+    expect(await seen()).toEqual({ nodes: [[yes, ["in alpha"]], [yes, ["in gamma"]]], triggers: [1, null], causes: [yes, no], warnings: ["외부 트리거의 코드 줄 1개를 뺐습니다."] });
+    // The name is still on the line, so nothing else would tell.
+    writeFileSync(file, "export function alpha() { beta(); }\nexport function beta() {}\nexport const other = () => gamma();\n");
+    expect(await seen()).toEqual({
+      nodes: [[yes, ["in alpha"]], [no, []]],
+      triggers: [1, null],
+      causes: [yes, no],
+      warnings: ["흐름을 찾은 뒤 코드가 바뀐 단계의 줄 설명 1개를 뺐습니다.", "외부 트리거의 코드 줄 1개를 뺐습니다."],
     });
+    writeFileSync(file, "\n"); // another reason comes first: the place is not there any more
+    expect((await seen()).nodes).toEqual([[{ confirmed: false, reason: "symbol_missing" }, []], [{ confirmed: false, reason: "line_out_of_range" }, []]]);
+  });
+
+  it("R327: no link is confirmed from lines that changed, also when its strings or its line numbers still fit", async () => {
+    const { root, repos } = copy();
+    const file = join(root, "src", "a.ts");
+    const fn = (ref: string, name: string, from: number, to: number): Step => step(ref, name, from, to);
+    const send: Step = { ref: "q", node: { repo: "app", kind: "send", locator: "send:action:paid@src/a.ts#pay", name: "send", path: "src/a.ts", lineStart: 3, lineEnd: 3, inputs: [], outputs: [] } };
+    const judge = async (before: string, after: string, over: Partial<Flow> & { steps: Step[] }) => {
+      writeFileSync(file, before);
+      const flows = [flow(over)];
+      const places = await readPlaces(flows, new Map([["app", root]]));
+      const verdicts = async () => {
+        const out = await run(flows, repos, session(), live, [], places);
+        return { nodes: out.nodes.map((n) => n.verdict.confirmed), links: out.links.map((l) => l.verdict) };
+      };
+      const first = await verdicts();
+      writeFileSync(file, after);
+      return [first, await verdicts()];
+    };
+    const gone = { confirmed: false, reason: "from_unconfirmed" };
+
+    // The send is gone from pay(): a contain link looks at line numbers only (R118).
+    const contained = { steps: [fn("p", "pay", 1, 4), send], links: [{ from: "p", to: "q", kind: "contain" as const, evidence: [] }] };
+    expect(await judge('function pay() {\n  check();\n  queue.send("paid");\n}\n', "function pay() {\n  check();\n  done();\n}\n", contained)).toEqual([
+      { nodes: [true, true], links: [{ confirmed: true }] },
+      { nodes: [false, false], links: [gone] },
+    ]);
+
+    // Another function took the lines of save(), and it is the one that calls notify().
+    const called = { steps: [fn("a", "save", 1, 3), fn("b", "notify", 4, 4)], links: [{ from: "a", to: "b", kind: "call" as const, evidence: [{ repo: "app", path: "src/a.ts", line: 2 }] }] };
+    expect(await judge("function save(o) {\n  notify(o);\n}\nfunction notify(o) {}\n", "function submit(o) { save(o);\n  notify(o);\n}\nfunction notify(o) {}\nfunction save(o) {}\n", called)).toEqual([
+      { nodes: [true, true], links: [{ confirmed: true }] },
+      { nodes: [false, true], links: [gone] },
+    ]);
   });
 });

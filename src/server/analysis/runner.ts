@@ -46,6 +46,7 @@ import {
   type StoredFlow,
 } from "../store/partialStore";
 import { getWorkspace, listOutsideCopies, type WorkspaceRow } from "../store/workspaceStore";
+import { readPlaces, type PlaceText } from "../verify/places";
 import { verifyRun } from "../verify/verifier";
 import type { VerifiedRun } from "../verify/types";
 import { RegistryStoppedError, type WorkspaceRegistry } from "../workspaces/registry";
@@ -55,7 +56,7 @@ import { MergeError, mergeAnalysisResults, type MergedAnalysisOutput, validateBa
 import { prepareCode, PrepareCodeError, type PreparedCode } from "./prepareCode";
 import { ANALYZER_VERSION, buildBatchPrompt, buildFlowPrompt } from "./prompts";
 import { readResume, type ReadResumeResult } from "./resume";
-import { changedSince, flowFiles, hashAgain, hashFiles, keyOf, preparedSource } from "./resumeFiles";
+import { changedSince, flowFiles, hashFiles, preparedSource } from "./resumeFiles";
 import { decodeSession, encodeSession, withoutTempPaths, type SessionInputs } from "./storedSession";
 import { removeTempWorktree } from "./worktree";
 
@@ -648,9 +649,8 @@ export class AnalysisRunner {
     const copies = prepared.codeState.repos;
     const sources = new Map(copies.map((c) => [c.repoKey, preparedSource(c)]));
     let kept: { flow: StoredFlow; batches: Map<number, StoredBatch> } | null = null;
-    // R327: the files the flows name, when the flows were found and when this run first read them.
-    let filesThen: StoredFile[] = [];
-    let filesHere: StoredFile[] = [];
+    // R327: what the lines the flows name held when the flows were found.
+    let places: PlaceText[] = [];
     if (ctx.from.kind === "resume") {
       // R312: the flows on this code; a file that is neither as it was read nor as the user saw it stops the run.
       const { head, seen, newActivities } = ctx.from;
@@ -663,9 +663,9 @@ export class AnalysisRunner {
       const flows = validateFlowOutput(head.flow.flows, prepared.repoCopies);
       if (!flows.ok) return failed("code_changed", `앞 분석의 흐름을 지금 레포에 맞출 수 없습니다: ${flows.error}`);
       kept = { flow: { ...head.flow, flows: flows.value }, batches: head.batches };
-      filesThen = head.files;
-      filesHere = now;
+      places = head.places;
       // R313.
+      if (changed.length > 0) prepared.warnings.push(`흐름을 찾은 뒤 바뀐 파일 ${changed.length}개: ${changed.map((f) => f.path).join(", ")}`);
       if (newActivities > 0) prepared.warnings.push(`앞 분석 뒤에 이어진 작업 ${newActivities}개는 이 분석에 없습니다.`);
     }
 
@@ -762,20 +762,20 @@ export class AnalysisRunner {
       if (!found.ok) return signal.aborted ? CANCELLED : failed(found.code, `흐름 호출: ${found.detail}`);
       kept = { flow: found.value, batches: new Map() };
       const flow = found.value;
-      const named = flowFiles(flow.flows).filter((f) => sources.has(f.repoKey));
-      // Until they are read, every file on disk counts as changed (R327).
-      filesThen = named.map((f) => ({ ...f, sha1: null }));
+      places = await readPlaces(flow.flows, new Map(copies.map((c) => [c.repoKey, c.copyPath])));
       storing = await this.attempt("flow result", async () => {
-        const files = await hashFiles(named, sources, env);
-        filesThen = files;
+        const files = await hashFiles(
+          flowFiles(flow.flows).filter((f) => sources.has(f.repoKey)),
+          sources,
+          env,
+        );
         const sessionGz = await encodeSession(inputs);
         savePartialFlow(
           db,
           { workspaceId: ctx.workspaceId, sessionId: ctx.sessionId },
-          { runId: ctx.runId, flow, files, copies, activityCount: session.activities.length, sessionGz, savedAt: new Date().toISOString() },
+          { runId: ctx.runId, flow, files, places, copies, activityCount: session.activities.length, sessionGz, savedAt: new Date().toISOString() },
         );
       });
-      filesHere = filesThen;
       // R303: counted as done only now, so that a call that is shown as done is one that was kept.
       completedCalls++;
       writeProgress();
@@ -860,19 +860,15 @@ export class AnalysisRunner {
     this.emitRun(ctx);
     await this.deps.beforeVerify?.();
     if (signal.aborted) return CANCELLED;
-    // R327: read right before the check, so that a change during the batch calls counts too.
-    const changed = changedSince(filesThen, await hashAgain(filesHere, sources, env));
-    if (signal.aborted) return CANCELLED;
     let verified: VerifiedRun;
     try {
       // The temporary worktrees still exist here; execute removes them afterwards (R111).
-      verified = await verifyRun({ output, session: sessionSnapshot, repos: prepared.codeState.repos, changedFiles: new Set(changed.map(keyOf)), signal });
+      verified = await verifyRun({ output, session: sessionSnapshot, repos: prepared.codeState.repos, places, signal });
     } catch (e) {
       if (signal.aborted) return CANCELLED;
       throw e;
     }
     if (signal.aborted) return CANCELLED;
-    if (changed.length > 0) verified.warnings.push(`흐름을 찾은 뒤 바뀐 파일 ${changed.length}개: ${changed.map((f) => f.path).join(", ")}`); // R313
     if (leftOut > 0) verified.warnings.push(`모양이 맞지 않는 분석기의 글 ${leftOut}개를 뺐습니다.`); // R267
     return { kind: "completed", sessionSnapshot, output, verified };
   }

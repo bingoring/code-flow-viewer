@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { posix } from "node:path";
 import type { RepoCodeState } from "../../shared/api";
 import { isDirectory } from "../flow/copies";
 import { readNow } from "../flow/snippet";
@@ -74,13 +75,13 @@ async function blobsOf(source: { repoPath: string; rev: string }, paths: string[
 export async function hashFiles(files: { repoKey: string; path: string }[], sourceOf: Map<string, FileSource>, env: NodeJS.ProcessEnv): Promise<StoredFile[]> {
   const blobs = new Map<string, Map<string, string>>();
   for (const [repoKey, source] of sourceOf) {
-    if (source?.kind === "commit") blobs.set(repoKey, await blobsOf(source, files.filter((f) => f.repoKey === repoKey).map((f) => f.path), env));
+    if (source?.kind === "commit") blobs.set(repoKey, await blobsOf(source, files.filter((f) => f.repoKey === repoKey).map((f) => posix.normalize(f.path)), env));
   }
   const out: StoredFile[] = [];
   for (const { repoKey, path } of files) {
     const source = sourceOf.get(repoKey) ?? null;
     let sha1: string | null = null;
-    if (source?.kind === "commit") sha1 = blobs.get(repoKey)!.get(path) ?? null;
+    if (source?.kind === "commit") sha1 = blobs.get(repoKey)!.get(posix.normalize(path)) ?? null;
     else if (source !== null) {
       const now = await readNow(source.root, path);
       sha1 = typeof now === "string" ? null : now.sha1;
@@ -90,13 +91,7 @@ export async function hashFiles(files: { repoKey: string; path: string }[], sour
   return out;
 }
 
-/** R327: the same files a while later in the same run. Only those on disk are read again: a commit holds what it held. */
-export async function hashAgain(files: StoredFile[], sourceOf: Map<string, FileSource>, env: NodeJS.ProcessEnv): Promise<StoredFile[]> {
-  const onDisk = (f: StoredFile): boolean => sourceOf.get(f.repoKey)?.kind === "disk";
-  return [...files.filter((f) => !onDisk(f)), ...(await hashFiles(files.filter(onDisk), new Map([...sourceOf].filter(([, s]) => s?.kind === "disk")), env))];
-}
-
-export const keyOf = (f: { repoKey: string; path: string }): string => `${f.repoKey}\0${f.path}`;
+const keyOf = (f: { repoKey: string; path: string }): string => `${f.repoKey}\0${f.path}`;
 
 /** The files of `now` that are not as they were in `before`. */
 export function changedSince(before: StoredFile[], now: StoredFile[]): StoredFile[] {

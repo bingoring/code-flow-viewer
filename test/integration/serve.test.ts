@@ -393,7 +393,7 @@ describe("startServer (in process)", () => {
       wsId = insertWorkspace(seed, { root, name: "ws-root", registeredAt: "t" });
       for (const [id, analyzerVersion] of [["old", "0.0.1"], ["now", ANALYZER_VERSION]] as const) {
         insertAnalysisRun(seed, { id, workspaceId: wsId, sessionId, sessionFile: "/f", analyzerVersion, model: null, batchSize: 1, concurrency: 1, startedAt: "t" });
-        savePartialFlow(seed, { workspaceId: wsId, sessionId: `${sessionId}-${id}` }, { runId: id, flow: { flows: [], truncatedFields: [], leftOut: 0 }, files: [], copies: [], activityCount: 1, sessionGz: new Uint8Array(1), savedAt: "t" });
+        savePartialFlow(seed, { workspaceId: wsId, sessionId: `${sessionId}-${id}` }, { runId: id, flow: { flows: [], truncatedFields: [], leftOut: 0 }, files: [], places: [], copies: [], activityCount: 1, sessionGz: new Uint8Array(1), savedAt: "t" });
       }
     } finally { seed.close(); }
     expect(kept()).toEqual(["now", "old"]);

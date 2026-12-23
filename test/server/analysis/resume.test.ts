@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { appendFileSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { API_FILE, makeBench, resetFake, settle, writeSession, type Bench } from "../../helpers/analysisBench";
@@ -213,13 +213,13 @@ describe("resuming an analysis", () => {
     const read = (id: string) => ({
       cause: x.db.prepare("SELECT c.verdict, c.reason FROM debug_causes c JOIN flows f ON f.id = c.flow_id WHERE f.run_id = ?").all(id),
       trigger: (x.db.prepare("SELECT e.trigger_json AS t FROM flow_entries e JOIN flows f ON f.id = e.flow_id WHERE f.run_id = ?").all(id) as { t: string }[]).map((r) => JSON.parse(r.t).line?.line ?? null),
-      warned: x.runner.get(id)!.warnings.filter((w) => w.startsWith("흐름을 찾은 뒤 바뀐 파일")),
+      warned: x.runner.get(id)!.warnings.filter((w) => w.startsWith("흐름을 찾은 뒤")),
     });
     const sure = { cause: [{ verdict: "confirmed", reason: null }], trigger: [line], warned: [] };
     const moved = {
       cause: [{ verdict: "unconfirmed", reason: "file_changed" }],
       trigger: [null],
-      warned: [`흐름을 찾은 뒤 바뀐 파일의 줄 설명 1개를 뺐습니다.`, `흐름을 찾은 뒤 바뀐 파일 1개: ${OTHER_FILE}`],
+      warned: ["흐름을 찾은 뒤 코드가 바뀐 단계의 줄 설명 1개를 뺐습니다."],
     };
     const sessionId = writeSession(x, 3);
 
@@ -229,14 +229,65 @@ describe("resuming an analysis", () => {
     resetFake(x, { name: "analyzer" });
     const second = await resume(x, first.id);
     expect(second.status).toBe("completed");
-    expect(read(second.id)).toEqual(moved);
+    expect(read(second.id)).toEqual({ ...moved, warned: [`흐름을 찾은 뒤 바뀐 파일 1개: ${OTHER_FILE}`, ...moved.warned] });
 
+    // Code that did not change is judged after a resume as it is without one.
     writeFileSync(file, text);
+    resetFake(x, { name: "analyzer", flows: told(x), steps: { "batch-1": ["exit"] } });
+    const again = await run(x, sessionId);
+    resetFake(x, { name: "analyzer" });
+    expect(read((await resume(x, again.id)).id)).toEqual(sure);
+
     resetFake(x, { name: "analyzer", flows: told(x) });
     expect(read((await run(x, sessionId)).id)).toEqual(sure);
     duringRun = () => writeFileSync(file, `// a\n${text}`);
     resetFake(x, { name: "analyzer", flows: told(x) });
     expect(read((await run(x, sessionId)).id)).toEqual(moved);
+  });
+
+  it("R327: so it is between two temporary worktrees, however the path is written", async () => {
+    const x = await setup({ name: "analyzer" });
+    const { text, git } = onFeature(x);
+    git("checkout", "-q", "feature");
+    symlinkSync("src/routes", join(x.shop.api, "linked"));
+    git("add", "linked");
+    git("commit", "-q", "-m", "a link");
+    git("checkout", "-q", "main");
+    const paths = [OTHER_FILE, "src/routes//orders.ts", "linked/orders.ts"];
+    const flows = (flowsOf(x) as Record<string, any>[]).map((f) => ({
+      ...f,
+      debug: { ...f.debug, causes: paths.map((path) => ({ ...f.debug.causes[0], line: { repo: x.shop.api, path, line: 1 } })) },
+    }));
+    resetFake(x, { name: "analyzer", flows, steps: { "batch-0": ["exit", "ok"] } });
+    const sessionId = writeSession(x, 1, { branch: "feature", write: text });
+    const causes = (id: string) => (x.db.prepare("SELECT c.verdict, c.reason FROM debug_causes c JOIN flows f ON f.id = c.flow_id WHERE f.run_id = ? ORDER BY c.rowid").all(id) as { verdict: string; reason: string | null }[]).map((c) => c.reason ?? c.verdict);
+    const first = await run(x, sessionId);
+    expect(first.codeState!.basis).toBe("temp_worktree");
+    expect((await preview(x.runner, first.id)).changedFiles).toEqual([]);
+    git("checkout", "-q", "feature");
+    writeFileSync(join(x.shop.api, OTHER_FILE), `// a\n// b\n${readFileSync(join(x.shop.api, OTHER_FILE), "utf8")}`);
+    git("commit", "-q", "-am", "two lines more");
+    git("checkout", "-q", "main");
+    // git knows the file by one path only, so the way through the link does not show here; no verdict leans on that.
+    expect((await preview(x.runner, first.id)).changedFiles.map((f) => f.path).sort()).toEqual(paths.slice(0, 2).sort());
+    const second = await resume(x, first.id);
+    expect(second).toMatchObject({ status: "completed", codeState: { basis: "temp_worktree" } });
+    expect(causes(second.id)).toEqual(["file_changed", "file_changed", "file_changed"]);
+    // The same flows found in the code as it is now.
+    resetFake(x, { name: "analyzer", flows });
+    expect(causes((await run(x, sessionId)).id)).toEqual(["confirmed", "confirmed", "confirmed"]);
+  });
+
+  it("R303, R304: a call counts as done only once its result is kept", async () => {
+    const x = await setup({ name: "analyzer" });
+    x.db.exec(`CREATE TABLE early (n INTEGER);
+      CREATE TRIGGER count_early AFTER UPDATE OF completed_calls ON analysis_runs
+      WHEN NEW.completed_calls > (SELECT COUNT(*) FROM analysis_partials) + (SELECT COUNT(*) FROM analysis_partial_batches)
+      BEGIN INSERT INTO early VALUES (NEW.completed_calls); END`);
+    resetFake(x, { name: "analyzer", flows: flowsOf(x), steps: { "batch-1": ["exit"] } });
+    const first = await run(x, writeSession(x, 5));
+    expect(first).toMatchObject({ status: "failed", completedCalls: 2 });
+    expect(x.db.prepare("SELECT n FROM early").all()).toEqual([]);
   });
 
   it("R312: a stop because of the code leaves the next resume to look at the copy that was read, not at the one before", async () => {
