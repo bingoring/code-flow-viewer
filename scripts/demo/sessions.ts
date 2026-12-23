@@ -289,6 +289,9 @@ export async function startSessionsDemo(opts: SessionsDemoOptions = {}): Promise
         reads(s, [join(notes.api, "src/export/csv.ts")]);
         s.toolUse("Grep", { pattern: "toCsvRow", path: notes.api });
         s.assistant("toCsvRow does not quote fields with line breaks.");
+        // R186, R190: taken up again days later, so the list has it under that day and not under the one it started on.
+        s.record({ type: "user", timestamp: "2026-12-17T03:10:00.000Z", message: { role: "user", content: "큰따옴표가 든 메모도 깨지는지 봐 줘" } });
+        s.record({ type: "assistant", timestamp: "2026-12-17T03:11:00.000Z", message: { role: "assistant", content: [{ type: "text", text: "Quotes break the row too." }] } });
         return s.write().sessionId;
       })(),
 

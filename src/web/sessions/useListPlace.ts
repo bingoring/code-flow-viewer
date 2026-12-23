@@ -20,6 +20,7 @@ const PAGE: ListView = {
     }
   },
   edge: () => document.querySelector(".app-header")?.getBoundingClientRect().bottom ?? 0,
+  end: () => document.documentElement.clientHeight,
   y: () => window.scrollY,
   scrollTo: (y) => window.scrollTo(0, y),
   // On the body: Chromium goes on anchoring when only the root element has it.

@@ -36,11 +36,29 @@ const newestFirst = (a: number, b: number): number => (a === b ? 0 : a < b ? 1 :
 const newestRunFirst = (a: AnalysisRunSummary, b: AnalysisRunSummary): number => newestFirst(timeOf(a.startedAt), timeOf(b.startedAt)) || byText(a.id, b.id);
 
 /**
- * R186: the sessions of every workspace in one list, newest start first and the same start by id, each with its runs
- * (newest first). A session belongs to one workspace (2-2 R63). The server lists only sessions with a start time (R63);
- * one without is left out here as well, since it has no day to be shown under.
+ * R186, R190: when a session was last active, or started when it has no such time. The one time the list goes by: its
+ * order, its days and the clock of a row. Two of them that went by different times would part the sessions of a day.
  */
-export function mergeSessions(parts: { workspace: WorkspaceListItem; sessions: SessionListResponse; analyses: AnalysisRunSummary[] }[]): { items: SessionItem[]; skippedFiles: number } {
+export const lastActivityOf = (item: Pick<SessionItem, "startedAt" | "endedAt">): string | null => item.endedAt ?? item.startedAt;
+
+/** R195: a row (rowKeyOf) held under the last activity it had, however the session is used on. */
+export interface HeldRow {
+  row: string;
+  at: string | null;
+}
+
+/**
+ * R186: the sessions of every workspace in one list, last active first and the same time by id, each with its runs
+ * (newest first). A session belongs to one workspace (2-2 R63). The server lists only sessions with a start time (R63);
+ * one without has no time at all, so it has no day to be shown under and is left out here as well.
+ *
+ * `held`: the row with the open confirm (R195) stays where it was when that opened. In another day it would be drawn anew,
+ * and with it a confirm that sends or says what went wrong (R198).
+ */
+export function mergeSessions(
+  parts: { workspace: WorkspaceListItem; sessions: SessionListResponse; analyses: AnalysisRunSummary[] }[],
+  held: HeldRow | null = null,
+): { items: SessionItem[]; skippedFiles: number } {
   const items: SessionItem[] = [];
   let skippedFiles = 0;
   for (const { workspace, sessions, analyses } of parts) {
@@ -54,10 +72,11 @@ export function mergeSessions(parts: { workspace: WorkspaceListItem; sessions: S
     const ws = { id: workspace.id, name: workspace.name, root: workspace.root };
     for (const s of sessions.sessions) {
       if (s.startedAt === null) continue;
-      items.push({ ...s, workspace: ws, runs: (runs.get(s.id) ?? []).slice().sort(newestRunFirst) });
+      const item: SessionItem = { ...s, workspace: ws, runs: (runs.get(s.id) ?? []).slice().sort(newestRunFirst) };
+      items.push(held !== null && held.row === rowKeyOf(item) ? { ...item, endedAt: held.at } : item);
     }
   }
-  items.sort((a, b) => newestFirst(timeOf(a.startedAt), timeOf(b.startedAt)) || byText(a.id, b.id) || a.workspace.id - b.workspace.id);
+  items.sort((a, b) => newestFirst(timeOf(lastActivityOf(a)), timeOf(lastActivityOf(b))) || byText(a.id, b.id) || a.workspace.id - b.workspace.id);
   return { items, skippedFiles };
 }
 
@@ -88,10 +107,14 @@ export function latestVerifiedFlows(item: SessionItem): { run: AnalysisRunSummar
 
 const fold = (text: string): string => text.normalize("NFC").toLocaleLowerCase("ko-KR");
 
-/** R187: the workspace, then the words in the title or the first prompt (any case, NFC, spaces around ignored). */
+/** R187: words that can be a session id, whole or in part. Shorter ones (「404」, 「add」) would match by chance, and the row does not show its id. */
+const ID_WORDS = /^[0-9a-f-]{8,}$/;
+
+/** R187: the workspace, then the words in the title, the first prompt or the session id (any case, NFC, spaces around ignored). */
 export function filterSessions(items: SessionItem[], f: { workspaceId: number | null; query: string }): SessionItem[] {
   const q = fold(f.query.normalize("NFC").trim());
-  return items.filter((item) => (f.workspaceId === null || item.workspace.id === f.workspaceId) && (q === "" || fold(`${item.title}\n${item.firstPrompt}`).includes(q)));
+  const matches = (item: SessionItem): boolean => fold(`${item.title}\n${item.firstPrompt}`).includes(q) || (ID_WORDS.test(q) && item.id.toLowerCase().includes(q));
+  return items.filter((item) => (f.workspaceId === null || item.workspace.id === f.workspaceId) && (q === "" || matches(item)));
 }
 
 /** R187: the choices of the workspace filter. A name two workspaces share is followed by the root. */
@@ -141,8 +164,9 @@ export interface DayGroup {
 }
 
 /**
- * R190: groups the visible items by their local start date, keeping their order (it is already newest first). `total`
- * counts that date in the filtered list, so showing more does not change it. A day of another year than `now` has its year.
+ * R190: groups the visible items by the local date of their last activity, keeping their order (it is already newest
+ * first). `total` counts that date in the filtered list, so showing more does not change it. A day of another year than
+ * `now` has its year.
  */
 export function dayGroupsOf(visible: SessionItem[], filtered: SessionItem[], opts: { now: Date; timeZone?: string }): DayGroup[] {
   const { timeZone } = opts;
@@ -160,12 +184,12 @@ export function dayGroupsOf(visible: SessionItem[], filtered: SessionItem[], opt
 
   const totals = new Map<string, number>();
   for (const item of filtered) {
-    const { key } = dayOf(item.startedAt ?? "");
+    const { key } = dayOf(lastActivityOf(item) ?? "");
     totals.set(key, (totals.get(key) ?? 0) + 1);
   }
   const groups: DayGroup[] = [];
   for (const item of visible) {
-    const iso = item.startedAt ?? "";
+    const iso = lastActivityOf(item) ?? "";
     const { key, year } = dayOf(iso);
     const last = groups.at(-1);
     if (last?.key === key) {

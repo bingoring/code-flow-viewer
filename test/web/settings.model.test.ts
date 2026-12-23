@@ -473,7 +473,7 @@ describe("R228: a control the user left for a blank place does not call the focu
 
 describe("R228: where the focus goes when its control is taken away", () => {
   // The settings drawn as nested containers: a section, a card in it, its confirm in the card.
-  const { node } = fakeTree();
+  const { node, page } = fakeTree();
   const section = node(".set-sec#ws", []);
   const h2 = node(".set-sec#ws h2", [".set-sec#ws"]);
   const card = node(".ws#3", [".set-sec#ws"]);
@@ -520,7 +520,7 @@ describe("R228: where the focus goes when its control is taken away", () => {
     ];
     for (const [what, control, gone, to] of table) {
       for (const g of [h2, h3, h4]) g.connected = !gone.includes(g);
-      expect([what, fallbackOf(anchorsAround(control, SETTINGS_AROUND), h1)]).toEqual([what, to]);
+      expect([what, fallbackOf(anchorsAround(control, SETTINGS_AROUND), h1, page)]).toEqual([what, to]);
     }
     for (const g of [h2, h3, h4]) g.connected = true;
   });

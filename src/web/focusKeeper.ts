@@ -8,6 +8,7 @@ import { focusFell } from "./focusLoss";
 
 /** What the choice needs of an element (an HTMLElement is one). */
 export interface FocusNode {
+  readonly id: string;
   readonly isConnected: boolean;
   focus(): void;
   closest(selector: string): FocusNode | null;
@@ -25,9 +26,16 @@ export function anchorsAround(el: FocusNode, around: AroundTable): FocusNode[] {
   });
 }
 
-/** The nearest heading still drawn, else the screen's h1. */
-export function fallbackOf<T extends Pick<FocusNode, "isConnected">>(anchors: readonly T[], h1: T | null): T | null {
-  return anchors.find((a) => a.isConnected) ?? h1;
+/**
+ * The nearest heading still drawn, else the screen's h1. One that went may be drawn anew elsewhere in the page, under the
+ * same id: a session that moved to another day (R190) is another element there, and its title is still the nearest.
+ */
+export function fallbackOf<T extends Pick<FocusNode, "id" | "isConnected">>(anchors: readonly T[], h1: T | null, page: { getElementById(id: string): T | null }): T | null {
+  for (const anchor of anchors) {
+    const now = anchor.isConnected ? anchor : page.getElementById(anchor.id);
+    if (now !== null) return now;
+  }
+  return h1;
 }
 
 /**
@@ -73,7 +81,9 @@ export function useFocusKeeper(h1: RefObject<HTMLElement | null>, around: Around
     const was = last.current;
     if (was === null || was.el.isConnected || !focusFell()) return;
     last.current = null;
-    fallbackOf(was.anchors, h1.current)?.focus();
+    // The headings are HTML elements, as above.
+    const page = document as unknown as { getElementById(id: string): FocusNode | null };
+    fallbackOf<FocusNode>(was.anchors, h1.current as unknown as FocusNode | null, page)?.focus();
   }, [h1]);
   // One object for the life of the screen, so that its parts do not draw again because of it.
   const keeper = useRef<Keeper>({ onFocus, onBlur, check });

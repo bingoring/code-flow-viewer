@@ -7,6 +7,7 @@ export function fakeTree() {
   const node = (name: string, inside: string[]): FocusNode & { connected: boolean } => {
     const n = {
       name,
+      id: name,
       connected: true,
       get isConnected() {
         return this.connected;
@@ -21,5 +22,7 @@ export function fakeTree() {
     nodes.set(name, n);
     return n;
   };
-  return { node, nodes };
+  /** A page that has nothing else with the id of a heading that went. */
+  const page = { getElementById: (_id: string): FocusNode | null => null };
+  return { node, nodes, page };
 }

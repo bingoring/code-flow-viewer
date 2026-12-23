@@ -80,7 +80,7 @@ es.addEventListener(kind) -> parse data -> call handlers of that kind
 
 1. `GET /api/workspaces` → 0개면 R189의 첫 상태.
 2. 작업 폴더마다 `GET …/sessions`와 `GET …/analyses`를 함께 읽는다(`Promise.allSettled`). 실패한 작업 폴더는 `failed`에 모은다.
-3. `mergeSessions`가 세션마다 작업 폴더와 그 세션의 실행(시작이 늦은 것부터)을 붙이고 시작 시각 순서로 정렬한다.
+3. `mergeSessions`가 세션마다 작업 폴더와 그 세션의 실행(시작이 늦은 것부터)을 붙이고 시작 시각 순서로 정렬한다. (2026-12-23 계약 확장: 마지막 활동 시각 순서, [규칙 §1.3](business-rules.md#13-세션-목록))
 4. 화면은 `filterSessions` → 앞에서 `PAGE_SIZE × pages`개만 골라 `dayGroupsOf`로 날짜별로 묶어 그린다.
 5. 모든 다시 읽기는 화면의 `ReloadQueue` 하나를 지난다. `analysis` 알림은 `{all: false, analysesOf: {ws}}`를 요청해 그 작업 폴더의 `…/analyses`만 다시 읽고 그 작업 폴더의 세션에 붙인 실행을 바꾼다. `workspace` 알림과 `open`은 `{all: true}`를 요청한다(작업 폴더 목록, 세션, 분석을 모두 다시 읽고, 없어진 작업 폴더의 세션을 뺀다). 읽는 중에 온 요청은 합쳐 두었다가(`all`이 하나라도 있으면 `all`, 아니면 작업 폴더 집합의 합) 끝난 뒤 한 번 읽는다. 읽기가 겹치지 않으므로 바깥 사본 새로 고침 때문에 늦게 끝나는 전체 읽기(최대 3초)가 그 뒤에 온 분석 결과를 덮지 않는다.
 
@@ -231,6 +231,8 @@ label = Intl "12월 17일 목요일"; add the year when day's year != now's year
 total = count of filtered items with that day
 ```
 
+> 2026-12-23 계약 확장: `startedAt` 대신 마지막 활동 시각(`endedAt`, 없으면 `startedAt`)을 쓴다([규칙 §1.3](business-rules.md#13-세션-목록)).
+
 ### 2.3 찾기 `filterSessions` (R187)
 
 ```
@@ -238,6 +240,8 @@ q = query.normalize("NFC").trim().toLocaleLowerCase("ko-KR")
 keep item if (workspaceId == null or item.workspace.id == workspaceId)
           and (q == "" or (title + "\n" + firstPrompt).normalize("NFC").toLocaleLowerCase("ko-KR").includes(q))
 ```
+
+> 2026-12-23 계약 확장: `q`가 0~9, a~f, 「-」만으로 된 8자 이상이면 세션 id와도 비교한다([규칙 §1.3](business-rules.md#13-세션-목록)).
 
 ### 2.4 단계 `stepsOf`, `stoppedStepOf` (R205, R206)
 

@@ -38,6 +38,7 @@ const draw = (load: ListLoad, over: Partial<SessionListViewProps> = {}) =>
       filter={{ workspaceId: null, query: "" }}
       pages={1}
       openConfirm={null}
+      heldRow={null}
       openFlows={new Set()}
       now={NOW}
       timeZone="Asia/Seoul"
@@ -54,17 +55,19 @@ const rowOf = (html: string, title: string) => {
 };
 
 const VERIFIED3 = run(1, 1, "completed", { verified: true, flowCount: 3, startedAt: "2026-12-16T08:00:00.000Z", finishedAt: "2026-12-16T08:10:00.000Z" });
+/** Last active at `endedAt`, and started long before: every session of a test on the same day, so that nothing of the list goes by it. */
+const active = (endedAt: string) => ({ startedAt: "2026-11-02T01:23:00.000Z", endedAt });
 /** One session in each of the seven states, a running one among them, and one with records it could not read. */
 const ALL_STATES = ok([
   {
     sessions: [
-      session(1, { title: "흐름 있음", startedAt: "2026-12-17T07:05:00.000Z", cwds: ["/home/dev/projects/shop-web-fix"], branches: ["fix/cart-total"], instructionCount: 4 }),
-      session(2, { title: "실패", startedAt: "2026-12-17T02:20:00.000Z" }),
-      session(3, { title: "분석 전", startedAt: "2026-12-16T09:42:00.000Z", unknownRecords: 3, cliVersions: ["2.4.0"] }),
-      session(4, { title: "취소", startedAt: "2026-12-16T01:03:00.000Z" }),
-      session(5, { title: "흐름 0개", startedAt: "2026-12-15T06:30:00.000Z" }),
-      session(6, { title: "검증 전", startedAt: "2026-12-12T00:15:00.000Z" }),
-      session(7, { title: "분석 중", startedAt: "2026-12-11T05:48:00.000Z", firstPrompt: "" }),
+      session(1, { title: "흐름 있음", ...active("2026-12-17T07:05:00.000Z"), cwds: ["/home/dev/projects/shop-web-fix"], branches: ["fix/cart-total"], instructionCount: 4 }),
+      session(2, { title: "실패", ...active("2026-12-17T02:20:00.000Z") }),
+      session(3, { title: "분석 전", ...active("2026-12-16T09:42:00.000Z"), unknownRecords: 3, cliVersions: ["2.4.0"] }),
+      session(4, { title: "취소", ...active("2026-12-16T01:03:00.000Z") }),
+      session(5, { title: "흐름 0개", ...active("2026-12-15T06:30:00.000Z") }),
+      session(6, { title: "검증 전", ...active("2026-12-12T00:15:00.000Z") }),
+      session(7, { title: "분석 중", ...active("2026-12-11T05:48:00.000Z"), firstPrompt: "" }),
     ],
     analyses: [
       VERIFIED3,
@@ -82,7 +85,7 @@ const ALL_STATES = ok([
 describe("R187, R173: the head of the session list", () => {
   it("R173, R187: the h1 takes the focus (tabIndex -1), with the lead, and the filters in a search form", () => {
     const html = draw(ALL_STATES);
-    expect(html).toContain('<div class="page-head"><div><h1 tabindex="-1">세션</h1><p class="lead">작업 폴더에서 시작한 Claude Code 세션입니다. 최근에 시작한 세션이 위에 있습니다.</p></div>');
+    expect(html).toContain('<div class="page-head"><div><h1 tabindex="-1">세션</h1><p class="lead">작업 폴더에서 시작한 Claude Code 세션입니다. 최근에 활동한 세션이 위에 있고, 날짜와 시각은 마지막 활동을 기준으로 합니다.</p></div>');
     expect(html).toMatch(/<form class="filters" role="search"><div class="field"><label for="([^"]+)">작업 폴더<\/label><select id="\1">/);
     expect(html).toContain('<option value="" selected="">모든 작업 폴더</option><option value="1">shop</option></select>');
     expect(html).toMatch(/<div class="field"><label for="([^"]+)">세션 찾기<\/label><input id="\1" type="search" placeholder="예: 장바구니" value=""\/><\/div><\/form>/);
@@ -104,7 +107,7 @@ describe("R190: the sessions by day", () => {
     expect([...html.matchAll(/<h3 id="[^"]+" tabindex="-1">([^<]*)<\/h3>/g)].map((m) => m[1])).toEqual(["흐름 있음", "실패", "분석 전", "취소", "흐름 0개", "검증 전", "분석 중"]);
   });
 
-  it("R190: the row is the clock, the mark, the content, the state and the buttons, in this order", () => {
+  it("R190: the row is the clock of the last activity, the mark, the content, the state and the buttons, in this order", () => {
     const row = rowOf(html, "흐름 있음");
     expect(row).toMatch(/^<li class="session"><time class="s-time" dateTime="2026-12-17T07:05:00.000Z">16:05<\/time><span class="mark mark-done s-mark" aria-hidden="true">.*?<\/span><div class="s-main"><h3 /);
     const order = ["s-time", "s-mark", "s-main", "s-state", "s-actions"].map((c) => row.indexOf(c));
@@ -126,6 +129,14 @@ describe("R190: the sessions by day", () => {
     expect(rowOf(html, "분석 중")).not.toContain("s-prompt");
   });
 
+  it("R190, R195: a row whose confirm is open stays under its day while the session is used on, and moves once it closes", () => {
+    const at = `1:${uuid(3)}`;
+    const used = ok([{ sessions: [session(1, active("2026-12-16T05:00:00.000Z")), session(3, { title: "이어서 쓴 세션", ...active("2026-12-17T06:00:00.000Z") })] }]);
+    const days = (over: Partial<SessionListViewProps>) => [...draw(used, over).matchAll(/<h2 [^>]*>([^<]*) <span|<h3 [^>]*>([^<]*)<\/h3>/g)].map((m) => m[1] ?? m[2]);
+    expect(days({ openConfirm: at, heldRow: { row: at, at: "2026-12-15T05:00:00.000Z" } })).toEqual(["12월 16일 수요일", "세션 1", "12월 15일 화요일", "이어서 쓴 세션"]);
+    expect(days({})).toEqual(["12월 17일 목요일", "이어서 쓴 세션", "12월 16일 수요일", "세션 1"]);
+  });
+
   it("R190, R192, R194: nothing on the screen shows 「·」 (rows, states, band, confirm)", () => {
     const withConfirm = draw(ALL_STATES, { openConfirm: `1:${uuid(3)}`, openFlows: new Set([`1:${uuid(1)}`]) });
     expect(withConfirm).toContain('class="confirm"');
@@ -135,7 +146,7 @@ describe("R190: the sessions by day", () => {
 });
 
 describe("R188: the count and more", () => {
-  const many = ok([{ sessions: Array.from({ length: 92 }, (_, i) => session(i + 1, { startedAt: new Date(Date.parse("2026-12-17T07:00:00.000Z") - i * 3_600_000).toISOString() })), skippedFiles: 2 }]);
+  const many = ok([{ sessions: Array.from({ length: 92 }, (_, i) => session(i + 1, active(new Date(Date.parse("2026-12-17T07:00:00.000Z") - i * 3_600_000).toISOString()))), skippedFiles: 2 }]);
 
   it("R188: the count is a status from the first paint: loading, then all and shown with the skipped files", () => {
     expect(draw({ kind: "loading" })).toContain('<p class="count" role="status">세션을 불러오는 중입니다.</p>');
@@ -276,12 +287,12 @@ describe("R193, R195: what a row opens", () => {
     expect(row).toMatch(/<div class="s-extra is-confirm"><section class="confirm" aria-labelledby="[^"]+"><h4 id="[^"]+" tabindex="-1">「분석 전」 분석을 시작할까요\?<\/h4><p>예상을 계산하는 중입니다\.<\/p>/);
   });
 
-  it("R195, R198, R318: what a row's open confirm says goes under the slot's own key, so that the one that sends is locked", () => {
+  it("R195, R198, R318: what a row's open confirm says goes under the slot's own key, so that the one that sends is locked, and with where the row stands", () => {
     const load = ok([{ sessions: [session(1), session(2)], analyses: [run(8, 2, "failed", { resume: { doneCalls: 2, remainingCalls: 1 } })] }]);
     const said: unknown[] = [];
     const on: SessionListViewProps["on"] = { ...ACTIONS, toggleConfirm: (...a) => said.push(["toggle", ...a]), confirmOpened: (...a) => said.push(["opened", ...a]), confirmBusy: (...a) => said.push(["busy", ...a]) };
     const rowsWith = (openConfirm: string) =>
-      elementsOf<SessionRowProps>(<SessionListView load={load} activeRun={null} judgeKey={0} filter={{ workspaceId: null, query: "" }} pages={1} openConfirm={openConfirm} openFlows={new Set()} now={NOW} on={on} />, SessionRow, [SessionFilters]).map((r) => r.props);
+      elementsOf<SessionRowProps>(<SessionListView load={load} activeRun={null} judgeKey={0} filter={{ workspaceId: null, query: "" }} pages={1} openConfirm={openConfirm} heldRow={null} openFlows={new Set()} now={NOW} on={on} />, SessionRow, [SessionFilters]).map((r) => r.props);
     for (const [key, resume] of [[`1:${uuid(2)}`, null], [`1:${uuid(2)}#${uuid(8, "a0a0")}`, uuid(8, "a0a0")]] as const) {
       said.length = 0;
       const open = rowsWith(key).filter((r) => r.confirm !== null);
@@ -289,7 +300,7 @@ describe("R193, R195: what a row opens", () => {
       open[0]!.onConfirmOpened();
       open[0]!.onConfirmBusy(true);
       open[0]!.onToggleConfirm(resume, false);
-      expect(said).toEqual([["opened", key], ["busy", key, true], ["toggle", key, false]]);
+      expect(said).toEqual([["opened", key], ["busy", key, true], ["toggle", key, false, { row: `1:${uuid(2)}`, at: open[0]!.item.endedAt }]]);
     }
   });
 
