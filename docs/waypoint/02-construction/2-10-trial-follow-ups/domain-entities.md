@@ -17,12 +17,12 @@ CREATE INDEX analysis_calls_by_run ON analysis_calls (run_id);
 
 CREATE TABLE analysis_partials (
   run_id TEXT PRIMARY KEY REFERENCES analysis_runs(id) ON DELETE CASCADE,
-  flow_json TEXT NOT NULL,        -- StoredFlow
-  session_gz BLOB NOT NULL,       -- gzip of StoredSession
-  files_json TEXT NOT NULL,       -- StoredFile[]
-  copies_json TEXT NOT NULL,      -- RepoCodeState[] of the copies that were read
   activity_count INTEGER NOT NULL,
-  saved_at TEXT NOT NULL) STRICT;
+  saved_at TEXT NOT NULL,
+  copies_json TEXT NOT NULL,      -- RepoCodeState[] of the copies that were read
+  files_json TEXT NOT NULL,       -- StoredFile[]
+  flow_json TEXT NOT NULL,        -- StoredFlow
+  session_gz BLOB NOT NULL) STRICT; -- gzip of StoredSession
 
 CREATE TABLE analysis_partial_batches (
   run_id TEXT NOT NULL REFERENCES analysis_partials(run_id) ON DELETE CASCADE ON UPDATE CASCADE,
@@ -36,6 +36,7 @@ ALTER TABLE analysis_runs ADD COLUMN resumed_calls INTEGER NOT NULL DEFAULT 0;
 
 - 저장한 결과를 옮기는 일은 `analysis_partials.run_id`를 고치는 것이다. 묶음의 줄은 `ON UPDATE CASCADE`로 따라간다.
 - 이미 있는 분석은 그대로 읽힌다. `resumed_from`은 `NULL`, `resumed_calls`는 0이고 저장한 결과가 없으므로 이어서 할 수 없다.
+- 큰 칸은 표의 끝에 둔다. SQLite는 큰 값 뒤의 칸을 읽을 때 그 값을 지나가기 때문이다.
 - 실행 목록과 상세를 읽는 SQL은 `session_gz`, `flow_json`, `result_json`을 읽지 않는다. 진행 화면이 알림마다 상세를 다시 읽기 때문이다.
 
 ## 2. 저장하는 JSON (서버 안에서만 쓴다)
@@ -95,7 +96,7 @@ interface ResumePreview {
 interface ResumePreviewResponse { resume: ResumePreview; login: AnalyzerLogin }
 interface ResumeAnalysisRequest { codeVersion: string }
 
-interface ProbeResult { /* … */ login?: AnalyzerLogin } // absent in a result stored before 2-10
+interface ProbeResult { /* … */ login: AnalyzerLogin | null } // null when the probe did not get to ask
 ```
 
 ## 4. 관계

@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { scratch } from "../helpers/scratch";
 import { openDatabase, migrate, currentSchemaVersion } from "../../src/server/store/db";
 import { MIGRATIONS } from "../../src/server/store/migrations";
+import { getAnalysisRun, listAnalysisRunSummaries } from "../../src/server/store/analysisStore";
+import { ANALYZER_VERSION } from "../../src/server/analysis/prompts";
 import { insertSessionStartEvent, countSessionStartEvents } from "../../src/server/store/sessionStartEvents";
 
 const s = scratch();
@@ -74,5 +76,19 @@ VALUES ('r1', 1, 's', '/f', 'failed', 'timeout', '[]', '1', 1, 1, 0, 0, 0, '[]',
     expect(db.prepare("SELECT path, repo_key FROM outside_copies").all()).toEqual([{ path: "/o/a", repo_key: null }]);
     expect(db.prepare("SELECT status, stopped_phase FROM analysis_runs").all()).toEqual([{ status: "failed", stopped_phase: null }]);
     expect(db.prepare("SELECT COUNT(*) AS n FROM settings").get()).toEqual({ n: 0 });
+  });
+  it("2-10: migration 8 keeps the old runs as they were: none was resumed, none can be", () => {
+    const db = fresh();
+    migrate(db, MIGRATIONS.filter((m) => m.version <= 7));
+    db.exec(`INSERT INTO workspaces (id, root, name, registered_at) VALUES (1, '/w', 'w', 't');
+INSERT INTO analysis_runs (id, workspace_id, session_id, session_file, status, failure_code, warnings_json, analyzer_version, batch_size, concurrency, total_calls, completed_calls, tool_calls, pgids_json, started_at, output_json, verified)
+VALUES ('done', 1, 's', '/f', 'completed', NULL, '["w"]', '${ANALYZER_VERSION}', 100, 2, 5, 5, 9, '[]', 't1', '{"flows":[]}', 1),
+  ('failed', 1, 's', '/f', 'failed', 'usage_limit', '[]', '${ANALYZER_VERSION}', 100, 2, 41, 30, 9, '[]', 't2', NULL, 0)`);
+    const before = db.prepare("SELECT * FROM analysis_runs ORDER BY id").all();
+    expect(migrate(db)).toBe(8);
+    expect(db.prepare("SELECT * FROM analysis_runs ORDER BY id").all()).toEqual(before.map((r) => ({ ...r, resumed_from: null, resumed_calls: 0 })));
+    const old = { resume: null, resumedFrom: null, resumedCalls: 0 };
+    expect(listAnalysisRunSummaries(db, 1)).toMatchObject([{ id: "failed", completedCalls: 30, ...old }, { id: "done", completedCalls: 5, ...old }]);
+    expect(getAnalysisRun(db, "done")).toMatchObject({ status: "completed", output: { flows: [] }, warnings: ["w"], ...old });
   });
 });
