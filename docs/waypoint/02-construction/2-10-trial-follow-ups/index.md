@@ -180,6 +180,6 @@ updated: 2026-12-23
 | `runner.test.ts` 묶음의 시간 초과 | 다시 부르지 않음 | 한 번 더 부름 | R299 |
 | `runner.test.ts`, `analysisRoutes.test.ts` 예상의 모양 | 호출 수까지 | `estimatedMs`, `login`이 더 있음 | R302, R316 |
 | `progressScreen.test.tsx` 취소한 실행 | 「다시 분석」 없음 | 있음 | R317 |
-| `progress.model.test.ts` 등 실패 코드의 수 | 9개 | 10개(`code_changed`) | R312 |
+| `progress.model.test.ts`, `labels.test.ts` 실패 코드의 수 | 9개 | 10개(`code_changed`) | R312 |
 | `store.test.ts`, `serve.test.ts` | 스키마 버전 7, 멈춤 순서에 로그인 없음 | 버전 8, 로그인 읽기도 멈춤 | R314 |
 | `test/web`의 읽기 실패 글 | 글만 | 「마지막 시도 …」가 뒤에 붙음 | R323 |

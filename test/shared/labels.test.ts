@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import * as labels from "../../src/shared/labels";
 import { FailureCodeSchema } from "../../src/shared/api";
-import { FAILURE_TEXT, MODEL_PATTERN, MODEL_PRESETS, PROBE_LINK_CODES, PROBE_NEXT_TEXT, SKIP_REASON_TEXT, ACTIVITY_KIND_LABELS, GROUP_LABEL, LINK_KIND_LABELS, NODE_KIND_LABELS, STALE_LABELS } from "../../src/shared/labels";
+import { FAILURE_TEXT, MODEL_PATTERN, MODEL_PRESETS, PROBE_LINK_CODES, PROBE_NEXT_TEXT, RESUME_NEXT_TEXT, SKIP_REASON_TEXT, ACTIVITY_KIND_LABELS, GROUP_LABEL, LINK_KIND_LABELS, NODE_KIND_LABELS, STALE_LABELS } from "../../src/shared/labels";
 import { NODE_KINDS } from "../../src/shared/analyzerSchema";
 import { REASON_LABELS } from "../../src/shared/verdicts";
 
@@ -61,6 +61,7 @@ describe("R204: failure text", () => {
     expect(FAILURE_TEXT.start_check_failed).toEqual({ short: "분석기를 시작하지 못했습니다.", next: "설정에서 분석기 점검을 실행해 원인을 확인하세요." });
     expect(FAILURE_TEXT.cancelled).toEqual({ short: "분석을 취소했습니다.", next: null });
     expect(FAILURE_TEXT.server_restart).toEqual({ short: "서버가 다시 시작되어 분석이 멈췄습니다.", next: "다시 분석하세요." });
+    expect(FAILURE_TEXT.code_changed).toEqual({ short: "이어서 분석하기 전에 코드가 더 바뀌었습니다.", next: "「이어서 분석」을 다시 눌러 바뀐 파일을 확인하세요." });
     expect([...PROBE_LINK_CODES].sort()).toEqual(["auth_failed", "process_exit", "schema_mismatch", "start_check_failed"]);
   });
 
@@ -82,8 +83,20 @@ describe("R220: what to do after a probe that failed", () => {
       start_check_failed: null,
       cancelled: null,
       server_restart: "다시 점검하세요.",
+      code_changed: null, // only a resume ends with it
     });
     for (const next of Object.values(PROBE_NEXT_TEXT)) expect([next, /분석기 점검|다시 분석/.test(next ?? "")]).toEqual([next, false]);
+  });
+});
+
+describe("R317: what to do after a run that failed and can be resumed", () => {
+  it("R317: every failure code has a next step or none, and it never says to analyze again from the start", () => {
+    expect(Object.keys(RESUME_NEXT_TEXT).sort()).toEqual([...FailureCodeSchema.options].sort());
+    for (const [code, next] of Object.entries(RESUME_NEXT_TEXT)) {
+      // The analyzer that did not start is looked at first (the probe), and a cancelled run needs nothing.
+      if (code === "start_check_failed" || code === "cancelled") expect([code, next]).toEqual([code, FAILURE_TEXT[code].next]);
+      else expect([code, next?.includes("「이어서 분석」"), /다시 분석/.test(next ?? "")]).toEqual([code, true, false]);
+    }
   });
 });
 
