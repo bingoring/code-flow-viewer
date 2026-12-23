@@ -1,5 +1,5 @@
-import { containsNeedle, isParam, METHODS, needleIndex, type Needle } from "../../shared/locator";
-import { argumentsOf, firstTokenAt, isMark, languageOf, readAnnotation, scanFile, scanSure, scanText, type Scan } from "./codeScan";
+import { containsNeedle, METHODS, needleIndex, type Needle } from "../../shared/locator";
+import { argumentsOf, firstTokenAt, isMark, languageOf, readAnnotation, scanFile, scanSure, scanText, type Language, type Scan } from "./codeScan";
 import { stripDot } from "./sanitize";
 
 // 2-10: sends whose path and method are not on one line. R290-R292 a call over several lines, R293 an annotation.
@@ -19,17 +19,25 @@ interface Range {
 const NO_CALL = new Set(["if", "for", "while", "switch", "catch", "return", "function", "fun", "await", "typeof", "in", "of", "when", "with"]);
 const DEFINES = new Set(["function", "fun"]);
 const URL_KEYS = new Set(["url", "uri"]);
-/** Calls that take a path and a method and send nothing. */
-const NO_SEND = new Set(["route", "on", "intercept"]);
-/** Variables that take requests: `router.post("/orders", save)` registers. */
-const TAKES_REQUESTS = /^(?:app|server|fastify|router)$|Router$/;
-/** Calls and variables that do nothing but send. */
-const SENDER = /^(?:\$?fetch|ofetch|ajax|request|axios|open)$/;
-const SENDS_ALL = /^(?:axios|\$|jQuery|request|superagent)$/;
-/** What reads the answer of a call: `client.post(…).then(…)`. */
-const READS_ANSWER = new Set(["then", "catch", "finally", "subscribe", "pipe", "toPromise", "execute", "enqueue", "json", "text", "send", "set", "done", "fail", "always", "success", "error"]);
 /** `/orders/:id` as it is written in a route: nothing is sent there. */
 const ROUTE_PARAM = /\/:[A-Za-z_]/;
+
+// R291: a route is registered, mocked or checked in the shapes a request is sent (`api.post("/orders", save)`), so a call
+// counts only when its names say that it sends. The names are compared word by word: `httpClient` is `http` and `client`.
+
+/** Calls that do nothing but send. */
+const SENDS = new Set(["fetch", "$fetch", "ofetch", "ajax", "request", "axios"]);
+/** The first word of a function of the project that sends: `callApi`, `requestJson`; or its last: `authFetch`. */
+const SEND_VERBS = new Set(["fetch", "request", "send", "call", "ajax", "http", "api", "async", "do"]);
+const NO_SEND_WORDS = new Set(["build", "builder", "create", "make", "mock", "stub", "spy", "match", "matcher", "log", "logger", "key", "id", "name", "option", "options", "config", "permission", "guard", "handler", "route", "router", "spec", "schema", "type", "url", "path", "later", "queue", "mail", "email", "event", "message"]);
+/** Variables that are HTTP clients, and those that may be a router or a mock just as well. */
+const CLIENT_WORDS = new Set(["axios", "client", "fetch", "fetcher", "ajax", "request", "superagent", "ky", "got", "jquery"]);
+const MAYBE_CLIENT_WORDS = new Set(["api", "http"]);
+const NO_CLIENT_WORDS = new Set(["mock", "stub", "fake", "spy", "nock", "server", "router", "route", "app", "redis", "cache", "storage", "store", "db"]);
+/** What reads the answer of a call: `api.post(…).then(…)`. */
+const READS_ANSWER = new Set(["then", "catch", "finally", "subscribe", "pipe", "toPromise", "execute", "enqueue", "done", "fail"]);
+/** Modules that register or mock routes with a call that looks like a request. */
+const TAKES_REQUESTS = /^(?:msw|nock|fetch-mock|express|hono|fastify|koa|@koa\/router|koa-router|elysia|restify|polka|itty-router)(?:\/|$)/;
 /** The most tokens of type arguments that are read. */
 const MAX_TYPES = 500;
 
@@ -68,51 +76,83 @@ function chainStart({ tokens, pair }: Scan, callee: number): number {
   return i;
 }
 
-/** Whether a function of the text takes a parameter of this name: `(app) => app.post("/orders", save)` registers. */
-function isParameter({ tokens, pair, parent }: Scan, name: string): boolean {
-  return tokens.some((t, i) => {
-    if (t.kind !== "word" || t.text !== name) return false;
-    if (isMark(tokens[i + 1], "=>") || isMark(tokens[i + 1], "->")) return true;
-    // `{ api }`, a parameter that is taken apart.
-    const open = isMark(tokens[parent[i]!], "{") ? parent[parent[i]!]! : parent[i]!;
-    if (!isMark(tokens[open], "(") || pair[open] === -1 || !(tokens[i - 1]!.kind === "open" || isMark(tokens[i - 1], ",") || tokens[i - 1]!.kind === "word")) return false;
-    if (["if", "for", "while", "switch", "with"].includes(tokens[open - 1]?.text ?? "")) return false;
-    const after = tokens[pair[open]! + 1];
-    return ["{", "=>", "->", ":", "="].some((m) => isMark(after, m));
-  });
+const wordsOf = (name: string): string[] => name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 0);
+
+interface FileFacts {
+  /** The names of the parameters of every function. */
+  parameters: Set<string>;
+  /** Whether it imports a module that registers or mocks routes. */
+  takesRequests: boolean;
 }
 
-/** Whether something in the argument itself, not in a bracket of it, makes it a function: `(c) => {…}`, `this::save`. */
-function isFunction({ tokens, pair }: Scan, { start, end }: Range): boolean {
-  for (let i = start; i < end; i++) {
+/** What `usesAnswer` asks about a whole text; found once per text. */
+const facts = new WeakMap<Scan, FileFacts>();
+
+function factsOf(scan: Scan): FileFacts {
+  let known = facts.get(scan);
+  if (known === undefined) {
+    const { tokens } = scan;
+    const isImport = (i: number): boolean => tokens[i - 1]?.text === "from" || tokens[i - 2]?.text === "require";
+    known = { parameters: parametersOf(scan), takesRequests: tokens.some((t, i) => t.kind === "string" && TAKES_REQUESTS.test(t.text) && isImport(i)) };
+    facts.set(scan, known);
+  }
+  return known;
+}
+
+function parametersOf({ tokens, pair, parent }: Scan): Set<string> {
+  const out = new Set<string>();
+  for (const [i, t] of tokens.entries()) {
+    if (t.kind !== "word") continue;
+    if (isMark(tokens[i + 1], "=>") || isMark(tokens[i + 1], "->")) out.add(t.text);
+    // `{ api }`, a parameter that is taken apart.
+    const open = isMark(tokens[parent[i]!], "{") ? parent[parent[i]!]! : parent[i]!;
+    if (!isMark(tokens[open], "(") || pair[open] === -1 || !(tokens[i - 1]!.kind === "open" || isMark(tokens[i - 1], ",") || tokens[i - 1]!.kind === "word")) continue;
+    if (["if", "for", "while", "switch", "with"].includes(tokens[open - 1]?.text ?? "")) continue;
+    const after = tokens[pair[open]! + 1];
+    if (["{", "=>", "->", ":", "="].some((m) => isMark(after, m))) out.add(t.text);
+  }
+  return out;
+}
+
+/** Whether a function is written anywhere in the arguments of a call, but for the entries of an object: `wrap((req) => …)`. */
+function takesFunction({ tokens, pair }: Scan, open: number, language: Language): boolean {
+  for (let i = open + 1; i < pair[open]!; i++) {
     const t = tokens[i]!;
-    if (t.kind === "open") {
-      // Kotlin and Java: `{ ctx -> … }`, `ctx -> …`.
-      if (t.text === "{" && tokens.slice(i + 1, pair[i]!).some((x) => isMark(x, "->"))) return true;
+    if (isMark(t, "{")) {
+      if (language !== "js") return true; // a lambda of Kotlin
       i = pair[i]!;
     } else if (isMark(t, "=>") || isMark(t, "->") || t.text === "function" || (isMark(t, ":") && isMark(tokens[i + 1], ":"))) return true;
   }
   return false;
 }
 
-/**
- * R291: whether the call sends. A registration is written the same way (`api.post("/orders", auth, save)`), so the call must
- * have a name that only sends, or its answer must be used and no argument be a function.
- */
-function doesSend(scan: Scan, callee: number, open: number, args: Range[], isJvm: boolean): boolean {
-  const { tokens, pair } = scan;
+/** What the names of a call say: it sends, it sends when its answer is used, or nothing. */
+function namesSay({ tokens }: Scan, callee: number, named: boolean, language: Language): "sends" | "may send" | null {
   const name = tokens[callee]!.text;
-  const owner = ownerOf(scan, callee);
-  if (NO_SEND.has(name) || TAKES_REQUESTS.test(owner)) return false;
+  const owner = isMark(tokens[callee - 1], ".") || isMark(tokens[callee - 1], "?.") ? (tokens[callee - 2]!.kind === "word" ? tokens[callee - 2]!.text : ")") : "";
+  const ownerWords = wordsOf(owner);
+  if (ownerWords.some((w) => NO_CLIENT_WORDS.has(w))) return null;
+  if (named) {
+    if (owner.startsWith("$") || ownerWords.some((w) => CLIENT_WORDS.has(w))) return "sends";
+    // Java and Kotlin keep the answer of a router too (`val routes = api.post("/orders", save)`).
+    return language === "js" && ownerWords.some((w) => MAYBE_CLIENT_WORDS.has(w)) ? "may send" : null;
+  }
+  if (SENDS.has(name) || (name === "open" && ownerWords.some((w) => w === "xhr" || w === "request" || w === "req"))) return "sends";
+  const words = wordsOf(name);
+  return (SEND_VERBS.has(words[0] ?? "") || words.at(-1) === "fetch") && !words.some((w) => NO_SEND_WORDS.has(w)) ? "may send" : null;
+}
+
+/** R291: whether the answer of a call is used in a way that a registration is not. */
+function usesAnswer(scan: Scan, callee: number, open: number, language: Language): boolean {
+  const { tokens, pair } = scan;
   const start = chainStart(scan, callee);
   const before = tokens[start - 1];
-  if (isMark(before, "@")) return false;
-  if (SENDER.test(name) || SENDS_ALL.test(owner)) return true;
-  if (args.some((a) => isFunction(scan, a))) return false;
   if (before?.text === "await" || before?.text === "yield") return true;
-  const next = tokens[pair[open]! + 2];
-  const used = before?.text === "return" || isMark(before, "=>") || isMark(before, "->") || (isJvm && isMark(before, "=")) || (isMark(tokens[pair[open]! + 1], ".") && READS_ANSWER.has(next?.text ?? ""));
-  return used && !isParameter(scan, tokens[start]!.text);
+  if (isMark(tokens[pair[open]! + 1], ".") && READS_ANSWER.has(tokens[pair[open]! + 2]?.text ?? "")) return true;
+  // `return api.post("/orders", save)` may give back a router or a mock.
+  if (before?.text !== "return" && !isMark(before, "=>") && !isMark(before, "->") && !(language !== "js" && isMark(before, "="))) return false;
+  const { parameters, takesRequests } = factsOf(scan);
+  return !takesFunction(scan, open, language) && !parameters.has(tokens[start]!.text) && !takesRequests;
 }
 
 /** The address an argument makes: its strings put together with `+`, `${}` for every name and call; null for anything else. */
@@ -122,6 +162,7 @@ function addressOf({ tokens, pair }: Scan, { start, end }: Range): string | null
   for (let i = start; i < end; i++) {
     const t = tokens[i]!;
     if (t.kind === "string") {
+      if (isMark(tokens[i + 1], ".")) return null; // `"/orders/".concat(id, "/cancel")`
       out += t.text;
       isValue = false;
     } else if (t.kind === "word") {
@@ -134,15 +175,15 @@ function addressOf({ tokens, pair }: Scan, { start, end }: Range): string | null
   return out;
 }
 
-/** A piece of an address that stands for a parameter: `${}`, `$id`, `{id}`, `42`. */
-const isValuePiece = (piece: string): boolean => isParam(piece) || piece.includes("${") || /^\$\w+$/.test(piece) || /^\d+$/.test(piece);
+/** A piece of an address that is a parameter and nothing else: `${}`, `$id`, `{id}`, `42`. */
+const VALUE_PIECE = /^(?:\$\{\}|\$\w+|\{[^{}]+\}|\d+)$/;
 
 /** Whether an address is the path of the needle: one that ends in parameters holds nothing else after its last fixed piece. */
 function leadsTo(address: string, path: Needle): boolean {
   const at = needleIndex(address, path);
   if (at === -1 || path.beforeParam !== true) return at !== -1;
   const rest = address.slice(at + path.text.length).split(/[?#]/)[0]!.split("/").filter((p) => p.length > 0);
-  return rest.length > 0 && rest.every(isValuePiece);
+  return rest.length > 0 && rest.every((p) => VALUE_PIECE.test(p));
 }
 
 /** The entries of an object with their key; no key for a shorthand or a spread, whose value starts at the entry. */
@@ -154,41 +195,42 @@ function entriesOf(scan: Scan, open: number): { key: string | null; start: numbe
 }
 
 /** R290, R291: the lines of the call around the string at `at` when that call sends to `path` with `method`, else null. */
-function sendAround(scan: Scan, at: number, method: string, path: Needle, isJvm: boolean): SendLines | null {
+function sendAround(scan: Scan, at: number, method: string, path: Needle, language: Language): SendLines | null {
   const { tokens, pair, parent } = scan;
   let open = parent[at]!;
   let object = -1;
   if (isMark(tokens[open], "{")) {
     object = open;
     open = parent[open]!;
+    // Only the first argument is the request; behind an address an object is the data.
+    if (object !== open + 1) return null;
   }
-  if (!isMark(tokens[open], "(") || pair[open] === -1 || isMark(tokens[pair[open]! + 1], "{") || isMark(tokens[pair[open]! + 1], "=>")) return null;
+  if (!isMark(tokens[open], "(") || pair[open] === -1) return null;
   const callee = calleeOf(scan, open);
-  if (callee === null || ROUTE_PARAM.test(tokens[at]!.text)) return null;
+  if (callee === null || isMark(tokens[callee - 1], "@") || ROUTE_PARAM.test(tokens[at]!.text)) return null;
   const name = tokens[callee]!.text;
+  const named = METHODS.has(name.toUpperCase());
+  const said = namesSay(scan, callee, named, language);
+  if (said === null || (said === "may send" && !usesAnswer(scan, callee, open, language))) return null;
   const args = argumentsOf(scan, open);
   const isObject = (a: Range): boolean => isMark(tokens[a.start], "{") && pair[a.start] === a.end - 1;
-  const own = args.findIndex((a) => at >= a.start && at < a.end);
-  if (own === -1) return null;
-  const named = METHODS.has(name.toUpperCase());
 
   // The string is where the call is sent to.
   let address: string | null;
   if (object === -1) {
+    const own = args.slice(0, named ? 1 : 2).findIndex((a) => at >= a.start && at < a.end);
     // Behind an address there is only data; `open("POST", "/orders")` has a method there.
-    if (own > (named ? 0 : 1) || (own === 1 && addressOf(scan, args[0]!)?.includes("/") === true)) return null;
+    if (own === -1 || (own === 1 && addressOf(scan, args[0]!)?.includes("/") === true)) return null;
     address = addressOf(scan, args[own]!);
   } else {
-    // Only the first argument is the request. Of a call like `hooks.post({ url: "/orders" })` it may be the data.
-    if (own !== 0 || args[0]!.start !== object || !isObject(args[0]!) || (named && !SENDS_ALL.test(ownerOf(scan, callee)))) return null;
+    // `hooks.post({ url: "/orders" })`: of a call by its method the object may be the data, but for these two.
+    if (!isObject(args[0]!) || (named && !["request", "$"].includes(tokens[callee - 2]?.text ?? ""))) return null;
     const entry = entriesOf(scan, object).find((e) => at >= e.start && at < e.end);
     // `path` is the address of Node's `http.request`; elsewhere it is a part of a table of routes.
     if (entry?.key == null || !(URL_KEYS.has(entry.key) || (entry.key === "path" && name === "request"))) return null;
     address = addressOf(scan, entry);
   }
   if (address === null || !leadsTo(address, path)) return null;
-  if (args.some((a) => isObject(a) && entriesOf(scan, a.start).some((e) => e.key === "handler" || (e.key === null && tokens[e.start]!.text === "handler")))) return null;
-  if (!doesSend(scan, callee, open, args, isJvm)) return null;
 
   const lines = (methodLine: number): SendLines => ({ from: tokens[callee]!.line, to: Math.max(tokens[at]!.line, methodLine) });
   if (named) return name.toUpperCase() === method ? lines(tokens[callee]!.line) : null;
@@ -229,13 +271,13 @@ export function sendsOverLines(file: string, lines: string[], lineStart: number,
   const bare = stripDot(file);
   const scan = scanSure(bare, lines) ?? scanLines(bare, lines, lineStart, lineEnd);
   if (scan === null) return [];
-  const isJvm = languageOf(bare) === "java" || languageOf(bare) === "kotlin";
+  const language = languageOf(bare) ?? "js"; // a `.vue` file
   const out: SendLines[] = [];
   const last = firstTokenAt(scan.tokens, lineEnd + 1);
   for (let i = firstTokenAt(scan.tokens, lineStart); i < last; i++) {
     const t = scan.tokens[i]!;
     if (t.kind !== "string" || scan.parent[i] === -1 || !containsNeedle(t.text, path)) continue;
-    const call = sendAround(scan, i, method, path, isJvm);
+    const call = sendAround(scan, i, method, path, language);
     if (call !== null && call.from >= lineStart && call.to <= lineEnd) out.push(call);
   }
   return out;
@@ -248,7 +290,7 @@ function hasSendAnnotation(scan: Scan, sendStart: number, fnStart: number, metho
   let i = firstTokenAt(tokens, sendStart);
   while (i < tokens.length && tokens[i]!.line < fnStart) {
     const a = readAnnotation(scan, i);
-    if (a === null || tokens[a.end - 1]!.line >= fnStart) return false;
+    if (a === null) return false;
     if (a.open !== -1 && a.name.toUpperCase() === method) {
       found ||= tokens.slice(a.open, a.end).some((t) => t.kind === "string" && leadsTo(t.text, path));
     }

@@ -112,6 +112,13 @@ function startsInside(node: VerifiedNode, outer: VerifiedNode): boolean {
   return sameFile(outer, node.repoKey, node.path) && node.lineStart >= outer.lineStart && node.lineStart <= outer.lineEnd;
 }
 
+const DEFAULT_EXPORT = /^\s*(?:export\s+default|module\.exports)\b/;
+/** `router.post(`, `@Post(`, `paid: async (m) => {`, `"paid": handle,`, `case "paid":`. */
+const CALL_OR_ENTRY = /^\s*(?:@|case\s|(?!import\b)[\w$.]+\s*(?:<[^(]*>)?\(|[\w$]+\s*:|(["'])[^"']+\1\s*:)/;
+const DEFINITION = /^\s*(?:(?:export|async|suspend|public|private|protected|static|final|override)\s+)*(?:function|class|fun)\b/;
+/** A variable that holds no plain value; the first group is its name. */
+const VARIABLE = /^\s*(?:export\s+)?(?:const|let|var)\s+([\w$]+)[^=]*=\s*(?!["'`\d{[])/;
+
 /**
  * R297: whether the function or registration of a node begins on its first line. A page or an endpoint that its file's path
  * names (R116) may start at the top of the file, where an import or a constant ends long before the function.
@@ -119,10 +126,13 @@ function startsInside(node: VerifiedNode, outer: VerifiedNode): boolean {
 function beginsAtCode(from: VerifiedNode, firstLine: string): boolean {
   if (from.kind === "send") return false; // its range may start at any statement
   if (!START_KINDS.includes(from.kind)) return true; // R116 found its name there
-  if (/^\s*import\b/.test(firstLine)) return false;
-  if (/^\s*(?:export\s+default|module\.exports)\b/.test(firstLine)) return true;
+  if (DEFAULT_EXPORT.test(firstLine)) return true;
   const names = locatorStrings(from, "receive").filter((n) => n.kind !== "path");
-  return names.some((n) => containsNeedle(firstLine, n)) || (from.kind === "endpoint" && /\.all\b/.test(firstLine));
+  const isNamed = (text: string): boolean => names.some((n) => containsNeedle(text, n)) || (from.kind === "endpoint" && /\.all\b/.test(text));
+  if (CALL_OR_ENTRY.test(firstLine) || DEFINITION.test(firstLine)) return isNamed(firstLine);
+  // `export const POST = withUser(async (req) => {`, but not `const QUEUE = "sendMail";`.
+  const variable = VARIABLE.exec(firstLine);
+  return variable !== null && isNamed(variable[1]!);
 }
 
 /**
@@ -133,7 +143,7 @@ function beginsAtCode(from: VerifiedNode, firstLine: string): boolean {
 function fromRange(from: VerifiedNode, originalLines: string[]): { start: number; end: number } {
   const { lineStart, registrationEnd } = from;
   const end = beginsAtCode(from, originalLines[lineStart - 1] ?? "") ? bodyEnd(from.path, originalLines, lineStart) : null;
-  const lineEnd = Math.min(from.lineEnd, end ?? from.lineEnd);
+  const lineEnd = end === null || end < (registrationEnd ?? 0) ? from.lineEnd : Math.min(from.lineEnd, end);
   if (registrationEnd === null) return { start: lineStart, end: lineEnd };
   return { start: registrationEnd + 1, end: closesStatement(originalLines, lineStart, registrationEnd) ? registrationEnd : lineEnd };
 }

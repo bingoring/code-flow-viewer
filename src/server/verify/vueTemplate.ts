@@ -55,6 +55,8 @@ function readExpression(code: string, line: number, uses: Map<number, Set<string
     if (t.kind !== "word") continue;
     if (t.text === "function") for (const n of namesAt(scan, isMark(tokens[i + 1], "(") ? i + 1 : i + 2)) own.add(n);
     else if (t.text === "const" || t.text === "let" || t.text === "var") for (const n of namesAt(scan, i + 1)) own.add(n);
+    // `{ save() {…} }` makes a function of that name.
+    if (isMark(tokens[i + 1], "(") && isMark(tokens[pair[i + 1]! + 1], "{")) continue;
     // A member, a filter (`x | name`), an object key, an object of its own, a name that is set.
     if ([".", "?.", "|"].some((m) => isMark(before, m)) || [":", ".", "?.", "="].some((m) => isMark(tokens[i + 1], m))) continue;
     const names = uses.get(t.line);

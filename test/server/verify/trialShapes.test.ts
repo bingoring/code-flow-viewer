@@ -138,7 +138,7 @@ describe("R288, R289: a route that takes every method", () => {
   });
 
   it("needs a handler, and for a name alone a variable that is named like a router", async () => {
-    for (const line of ["client.all('/orders', { perPage: 100 });", "router.all('/orders', { perPage: 100 });", "keys.all('/orders', userId);", "store.all('/orders', 'fresh');"]) {
+    for (const line of ["client.all('/orders', { perPage: 100 });", "router.all('/orders', { perPage: 100 });", "keys.all('/orders', userId);", "store.all('/orders', 'fresh');", "api.all('/orders', query);", "api.all('/orders', params).then(render);"]) {
       expect([line, await judged([line], "/orders")]).toEqual([line, "not_in_registration"]);
     }
     for (const line of ["orders.all('/orders', (c) => c.json(list));", "adminRouter.all('/orders', list);", "app.all('/orders', orders.list);", "app.all('/orders', wrap(list));", "app.all('/orders', [auth, list]);"]) {
@@ -175,7 +175,7 @@ describe("R290-R292: a send that is written over several lines", () => {
     expect(await sendOf(["  return axios({", "    method: 'POST',", "    url: '/orders/' + id + '/notes',", "    data: { text },", "  });"])).toBe("ok");
     expect(await sendOf(["  $.ajax({", "    url: BASE + `/orders/${id}/notes`,", "    type: 'POST',", "  });"])).toBe("ok");
     expect(await sendOf(["  xhr.open(", "    'POST',", "    `/orders/${id}/notes`,", "  );"])).toBe("ok");
-    expect(await sendOf(["  val call = client.newCall(", '    "/orders/42/notes",', '    "POST"', "  );"], "POST /orders/:id/notes", "src/Api.kt")).toBe("ok");
+    expect(await sendOf(["  val call = client.request(", '    "/orders/42/notes",', '    "POST"', "  );"], "POST /orders/:id/notes", "src/Api.kt")).toBe("ok");
   });
 
   it("does not take a method from anywhere else", async () => {
@@ -195,7 +195,7 @@ describe("R290-R292: a send that is written over several lines", () => {
       "two methods": ["  await request(", path, "    \"POST\",", "    { method: 'PUT' },", "  );"],
       "the callee's own method": ["  await client.put(", path, "    { method: 'post' },", "  );"],
       "a string with more in it": ["  await request(", path, "    \"POST it\",", "  );"],
-      "a call that does not end in the range": ["  await request(", path, "    \"POST\","],
+      "a call that does not end in the file": ["  await request(", path, "    \"POST\","],
     })) expect([why, await sendOf(call)]).toEqual([why, "not_in_registration"]);
   });
 
@@ -250,6 +250,25 @@ describe("R290-R292: a send that is written over several lines", () => {
       "a method and a path": ["  api.on(", "    'POST',", PATH, "    createNote,", "  );"],
       "an assertion": ["  expect(send).toHaveBeenCalledWith(", PATH, "    { method: 'POST' },", "  );"],
       "an interception": ["  return cy.intercept(", "    'POST',", PATH, "    {},", "  );"],
+      "a chain on a router": ["  return router.use(auth).post(", PATH, "    createNote,", "  );"],
+      "a new router": ["  return express.Router().post(", PATH, "    createNote,", "  );"],
+      "a router by another name": ["  return notes.post(", PATH, "    createNote,", "  );"],
+      "a wrapped handler": ["  return api.post(", PATH, "    asyncHandler(async (req, res) => res.end()),", "  );"],
+      "a mocked fetch": ["  return fetchMock.post(", PATH, "    { status: 200 },", "  );"],
+      "a mocked host": ["  return nock(base).post(", PATH, "  ).reply(200);"],
+      "a request that is only made": ["  return buildRequest({", "    url: '/orders/1/notes',", "    method: 'POST',", "  });"],
+      "a request that is kept": ["  await outbox.save({", "    url: '/orders/1/notes',", "    method: 'POST',", "  });"],
+      "a permission": ["  await acl.require(", PATH, "    'POST',", "  );"],
+      "a permission of a request": ["  await requestPermission(", PATH, "    'POST',", "  );"],
+      "a line in a log": ["  await logger.info(", PATH, "    { method: 'POST' },", "  );"],
+      "an assertion that is returned": ["  return expect(send).toHaveBeenCalledWith({", "    url: '/orders/1/notes',", "    method: 'POST',", "  });"],
+      "a cache": ["  await caches.post(", PATH, "    answer,", "  );"],
+      "a store named client": ["  await cacheClient.post(", PATH, "    answer,", "  );"],
+      "a decorator that is named like a call": ["  class A {", "    @request(", PATH, "      'POST',", "    )", "    create() {}", "  }"],
+      "a pattern of a request": ["  await request(", "    '/orders/:id/notes',", "    'POST',", "  );"],
+      "an object that is not the request": ["  await request(", "    app,", "    { url: '/orders/1/notes', ", "      method: 'POST' },", "  );"],
+      "a path that is no address": ["  await callApi({", "    path: '/orders/1/notes',", "    method: 'POST',", "  });"],
+      "a window": ["  window.open(", PATH, "    'POST',", "  );"],
     })) expect([why, await sendOf(call)]).toEqual([why, "not_in_registration"]);
     for (const [why, call] of Object.entries({
       "it waits": ["  const saved = await api.post(", PATH, "    text,", "  );"],
@@ -258,8 +277,41 @@ describe("R290-R292: a send that is written over several lines", () => {
       "it goes on": ["  api.post(", PATH, "    text,", "  ).then(done);"],
       "a callback inside the options": ["  await api.post(", PATH, "    text,", "    { onUploadProgress: (e) => show(e) },", "  );"],
       "a library that only sends": ["  $.post(", PATH, "    { text },", "    function (saved) { show(saved); },", "  );"],
+      "a client": ["  this.orderClient.post(", PATH, "    text,", "  );"],
+      "a client of a plugin": ["  this.$http.post(", PATH, "    text,", "  );"],
+      "a function of the project": ["  const saved = await callJson<Note>(", PATH, "    'POST',", "  );"],
+      "a fetch of the project": ["  return authFetch(", PATH, "    { method: 'POST' },", "  );"],
+      "a list in the data": ["  await api.post(", PATH, "    notes.map((n) => n.id),", "  );"],
       "fetch": ["  fetch(", PATH, "    { method: 'POST' },", "  );"],
     })) expect([why, await sendOf(call)]).toEqual([why, "ok"]);
+  });
+
+  it("does not take `http` and `api` for clients in a file that registers or mocks routes", async () => {
+    const at = async (first: string, call: string): Promise<string> => {
+      const lines = [first, "export const make = (value) =>", `  ${call}(`, "    '/orders',", "    value,", "  );"];
+      return said(await repo({ [FILE]: lines }).node("send", `send:http:POST /orders@${FILE}#make`, FILE, 2, 6));
+    };
+    for (const first of ["import { http } from 'msw';", "import { Hono } from 'hono';", "const express = require('express');", "import Router from '@koa/router';"]) {
+      expect([first, await at(first, "http.post"), await at(first, "api.post")]).toEqual([first, "not_in_registration", "not_in_registration"]);
+      expect([first, await at(first, "axios.post")]).toEqual([first, "ok"]);
+    }
+    expect(await at("import { http } from './http';", "http.post")).toBe("ok");
+  });
+
+  it("takes only a call that is inside the range", async () => {
+    const lines = ["export async function add(text) {", "  await request(", "    '/orders',", "    'POST',", "  );", "}"];
+    const at = async (start: number, end: number): Promise<string> => said(await repo({ [FILE]: lines }).node("send", `send:http:POST /orders@${FILE}#add`, FILE, start, end));
+    expect([await at(2, 5), await at(2, 4), await at(3, 4), await at(2, 3)]).toEqual(["ok", "ok", "not_in_registration", "not_in_registration"]);
+  });
+
+  it("reads many calls and large tables in time in line with their length", async () => {
+    const calls = Array.from({ length: 8000 }, (_, i) => `function a${i}(b) { return api.post("/orders", b); }`);
+    const table = ["register({", ...Array.from({ length: 16_000 }, (_, i) => `  k${i}: "/orders",`), "});"];
+    for (const lines of [calls, table]) {
+      const start = performance.now();
+      await repo({ [FILE]: lines }).node("send", `send:http:PUT /orders@${FILE}#a`, FILE, 1, lines.length);
+      expect(performance.now() - start).toBeLessThan(2000);
+    }
   });
 
   it("does the same in Java and Kotlin", async () => {
@@ -269,8 +321,14 @@ describe("R290-R292: a send that is written over several lines", () => {
     expect(await kotlin(["  api.post(", PATH_2, "    { ctx -> create(ctx) }", "  )"])).toBe("not_in_registration");
     expect(await kotlin(["  return api.post(", PATH_2, "    { ctx -> create(ctx) }", "  )"])).toBe("not_in_registration");
     expect(await kotlin(["  api.post(", PATH_2, "    createNote", "  )"])).toBe("not_in_registration");
-    expect(await kotlin(["  val saved = api.post(", PATH_2, "    text", "  )"])).toBe("ok");
-    expect(await sendOf(["  Note saved = api.post(", PATH_2, "    text", "  );"], "POST /orders/:id/notes", "src/Api.java")).toBe("ok");
+    expect(await kotlin(["  val routes = api.post(", PATH_2, "    createNote", "  )"])).toBe("not_in_registration");
+    expect(await kotlin(["  return callApi(", PATH_2, '    "POST",', "    { ctx -> create(ctx) }", "  )"])).toBe("not_in_registration");
+    expect(await kotlin(["  val saved = client.post(", PATH_2, "    text", "  )"])).toBe("ok");
+    expect(await kotlin(["  val saved = callApi(", PATH_2, '    "POST"', "  )"])).toBe("ok");
+    expect(await kotlin(["  client.post(", PATH_2, "  ) {", "    setBody(text)", "  }"])).toBe("ok");
+    expect(await sendOf(["  Note saved = client.post(", PATH_2, "    text", "  );"], "POST /orders/:id/notes", "src/Api.java")).toBe("ok");
+    expect(await sendOf(["  return route().POST(", PATH_2, "    createHandler).build();"], "POST /orders/:id/notes", "src/Api.java")).toBe("not_in_registration");
+    expect(await sendOf(["  MappingBuilder m = WireMock.post(", PATH_2, "  ).willReturn(ok());"], "POST /orders/:id/notes", "src/Api.java")).toBe("not_in_registration");
     expect(await sendOf(["  api.post(", PATH_2, "    ctx -> create(ctx)", "  );"], "POST /orders/:id/notes", "src/Api.java")).toBe("not_in_registration");
   });
 
@@ -279,7 +337,7 @@ describe("R290-R292: a send that is written over several lines", () => {
     for (const [address, key] of [["BASE + '/orders'", "POST /orders"], ["'/orders/' + id", "POST /orders/:id"], ["`/orders/${id}?full=1`", "POST /orders/:id"], ["`${BASE}/orders/${id}/${kind}`", "POST /orders/:id/:kind"], ["'/orders/42'", "POST /orders/:id"]] as const) {
       expect([address, await to(address, key)]).toEqual([address, "ok"]);
     }
-    for (const [address, key] of [["BASE + '/orders' + '/cancel'", "POST /orders"], ["'/orders/' + id + '/cancel'", "POST /orders/:id"], ["`/orders/${id}/cancel`", "POST /orders/:id"], ["'/orders'", "POST /orders/:id"], ["'/orders/latest'", "POST /orders/:id"]] as const) {
+    for (const [address, key] of [["BASE + '/orders' + '/cancel'", "POST /orders"], ["'/orders/' + id + '/cancel'", "POST /orders/:id"], ["`/orders/${id}/cancel`", "POST /orders/:id"], ["'/orders'", "POST /orders/:id"], ["'/orders/latest'", "POST /orders/:id"], ["`/orders/${id}:cancel`", "POST /orders/:id"], ["`/orders/${id}-cancel`", "POST /orders/:id"], ["'/orders/' + id + '.pdf'", "POST /orders/:id"], ["'/orders/'.concat(id, '/cancel')", "POST /orders/:id"]] as const) {
       expect([address, await to(address, key)]).toEqual([address, "not_in_registration"]);
     }
     const kotlin = ['  val a = request(', '    "/orders/${ids["a"]}/cancel",', '    "POST",', "  )"];
@@ -467,6 +525,7 @@ describe("R294, R295: a screen whose template and script are two files", () => {
       '<b @done="function (save) { track(save) }"/>',
       '<b @click="const save = 1; track(save)"/>',
       '<b @click="save = true"/>',
+      '<b :on="{ save() { close() } }"/>',
       `<b :title="s.replace(/'/g, '') + t('save')"/>`,
       '<b @click="log(&quot;save&quot;)"/>',
     ]) expect([line, said((await called(vue(line), 3)).v)]).toEqual([line, "string_missing"]);
@@ -585,6 +644,37 @@ describe("R297: lines after the end of a function are not its lines", () => {
       const endpoint = await r.node("endpoint", "POST /api/orders", "src/pages/api/orders.ts", start, 5);
       expect([start, said(endpoint), said(await r.judge("call", endpoint, load, ["src/pages/api/orders.ts", 4]))]).toEqual([start, "ok", "ok"]);
     }
+  });
+
+  it("keeps the range of a start point whose first line only holds its name", async () => {
+    const at = async (kind: NodeKind, locator: string, lines: string[], line: number, file = "src/start.tsx"): Promise<string[]> => {
+      const r = repo({ [file]: lines, "src/load.ts": ["export function load() {", "}"] });
+      const from = await r.node(kind, locator, file, 1, lines.length);
+      return [said(from), said(await r.judge("call", from, await r.node("function", "src/load.ts#load", "src/load.ts", 1, 2), [file, line]))];
+    };
+    const page = ["export default function View() {", "  load();", "  return null;", "}"];
+    expect(await at("queue_action", "action:sendMail", ["const QUEUE = 'sendMail';", "consumer.subscribe(QUEUE, async (m) => {", "  await load(m);", "});"], 3)).toEqual(["ok", "ok"]);
+    expect(await at("socket_event", "socket:chat", ["const EVENT = 'chat';", "io.on(EVENT, async (m) => {", "  await load(m);", "});"], 3)).toEqual(["ok", "ok"]);
+    expect(await at("cron", "cron:cleanup", ["export const name = 'cleanup';", "export const run = async () => {", "  await load();", "};"], 3)).toEqual(["ok", "ok"]);
+    expect(await at("screen", "screen:Cart", ["type Cart = { id: string };", ...page], 3)).toEqual(["ok", "ok"]);
+    expect(await at("screen", "screen:Cart", ["const title = 'Cart';", ...page], 3)).toEqual(["ok", "ok"]);
+  });
+
+  it("ends a start point in every way it begins", async () => {
+    const below = ["", "", "function other() {", "  load();", "}"];
+    const at = async (kind: NodeKind, locator: string, lines: string[]): Promise<string[]> => {
+      const r = repo({ "src/start.ts": [...lines, ...below], "src/load.ts": ["export function load() {", "}"] });
+      const from = await r.node(kind, locator, "src/start.ts", 1, lines.length + 5);
+      return [said(from), said(await r.judge("call", from, await r.node("function", "src/load.ts#load", "src/load.ts", 1, 2), ["src/start.ts", lines.length + 4]))];
+    };
+    for (const [kind, locator, lines] of [
+      ["endpoint", "POST /orders", ["router.post('/orders', async (req, res) => {", "  res.end();", "});"]],
+      ["endpoint", "POST /orders", ["router.all('/orders', async (req, res) => {", "  res.end();", "});"]],
+      ["endpoint", "POST /orders", ["@Post('/orders')", "async create(order) {", "  return order;", "}"]],
+      ["queue_action", "action:paid", ["const paid = async (m) => {", "  await check(m);", "};"]],
+      ["screen", "screen:Cart", ["export const Cart = observer(() => {", "  return null;", "});"]],
+      ["screen", "screen:Cart", ["export class Cart extends Page {", "  open() {}", "}"]],
+    ] as const) expect([lines[0], await at(kind, locator, [...lines])]).toEqual([lines[0], ["ok", "evidence_outside_from"]]);
   });
 
   it("ends a page and a worker that begin on the first line", async () => {

@@ -54,7 +54,7 @@ function pathsOf(scan: Scan, open: number): string[] {
 const REGISTERS = new Set(["all", "route", "del", "register", "add", "on"]);
 
 /** Variables that hold an app or a router. */
-const ROUTER_NAME = /^(?:app|api|server|fastify|router|routes?)$|(?:Router|App|Api|Server|Routes?)$/;
+const ROUTER_NAME = /^(?:app|server|fastify|router|routes?)$|(?:Router|App|Server|Routes?)$/;
 
 /** Whether the arguments below the path hold a handler: a function, or for a variable named like a router any name. */
 function hasHandler({ tokens, pair }: Scan, router: string, rest: { start: number; end: number }[]): boolean {
@@ -113,7 +113,7 @@ export function matchesAllRoute(file: string, lines: string[], lineStart: number
   const start = firstTokenAt(scan.tokens, lineStart);
   if (scan.tokens[start]?.line !== lineStart) return false;
   const call = routerCallAt(scan, start);
-  if (call === null || call.name !== "all" || call.router === "Promise") return false;
+  if (call === null || call.name !== "all") return false;
   const args = argumentsOf(scan, call.open);
   const first = args[0];
   // Without a handler it registers nothing, and the string must be the whole argument.
