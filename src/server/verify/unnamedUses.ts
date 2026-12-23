@@ -117,6 +117,7 @@ function endsWith({ tokens, pair }: Scan, end: number, close: number): boolean {
 function receiverBefore(tokens: Token[], i: number): { name: string; start: number } | null {
   const variable = tokens[i - 2];
   if (!isMark(tokens[i - 1], ".") || !isWord(variable)) return null;
+  if (isMark(tokens[i - 3], "#")) return null;
   if (isMark(tokens[i - 3], ".") && isWord(tokens[i - 4], "this")) return { name: `this.${variable!.text}`, start: i - 4 };
   return isMark(tokens[i - 3], ".") || isMark(tokens[i - 3], "?.") ? null : { name: variable!.text, start: i - 2 };
 }
@@ -132,7 +133,7 @@ export function unnamedUses(path: string, lines: string[]): UnnamedUse[] {
     if (!isWord(token, "use") || !isMark(tokens[open], "(")) return [];
     const receiver = receiverBefore(tokens, i);
     const fn = receiver === null ? null : functionAt(scan, open + 1);
-    if (receiver === null || fn === null || fn.name !== null) return [];
+    if (receiver === null || fn === null || fn.name !== null || isWord(tokens[fn.end], "as") || isWord(tokens[fn.end], "satisfies")) return [];
     const count = (counts.get(receiver.name) ?? 0) + 1;
     counts.set(receiver.name, count);
     const close = pair[open]!;
@@ -174,24 +175,35 @@ function methodEnd(scan: Scan, i: number): number {
   return body === -1 ? -1 : scan.pair[body]!;
 }
 
+const ANY_USE = /\.use\(/;
+
 /**
- * R337: what a line that begins a `.use(` statement names in its arguments, without the parameters and the body of a function
- * written there: `next` is no filter of `router.use((req, res, next) => {`. null for any other line.
+ * R337: what a line with a `.use(` names, without the parameters and the body of a function written into its arguments:
+ * `next` is no filter of `router.use((req, res, next) => {`. Of a line that begins with `<variable>.use(` only the arguments
+ * are read. null for a line without a `.use(`.
  */
 export function argumentNames(path: string, lines: string[], line: number): string | null {
   const text = lines[line - 1] ?? "";
   const use = USE_CALL.exec(text);
-  if (use === null) return null;
+  if (use === null && !ANY_USE.test(text)) return null;
   const scan = scanJs(path, lines);
   // In a file that is not read for sure, a function hides every name.
-  if (scan === null) return /=>|\bfunction\b/.test(text) ? "" : text.slice(use[0].length);
+  if (scan === null) return /=>|\bfunction\b/.test(text) ? "" : text.slice(use?.[0].length ?? 0);
   const { tokens, pair } = scan;
-  const open = firstTokenAt(tokens, line) + 2 * use[1]!.split(".").length + 1;
-  if (!isMark(tokens[open], "(") || !isWord(tokens[open - 1], "use")) return ""; // a comment or a text
+  let i = firstTokenAt(tokens, line);
+  let end = tokens.length;
+  if (use !== null) {
+    const open = i + 2 * use[1]!.split(".").length + 1;
+    if (!isMark(tokens[open], "(") || !isWord(tokens[open - 1], "use")) return ""; // a comment or a text
+    i = open + 1;
+    end = pair[open]!;
+  }
+  let args = use === null ? -1 : end;
   let names = "";
-  for (let i = open + 1; i < pair[open]! && tokens[i]!.line === line; i++) {
-    const fn = functionAt(scan, i);
-    const method = fn === null ? methodEnd(scan, i) : -1;
+  for (; i < end && tokens[i]!.line === line; i++) {
+    if (isWord(tokens[i - 2], "use") && isMark(tokens[i - 1], "(")) args = Math.max(args, pair[i - 1]!);
+    const fn = i < args ? functionAt(scan, i) : null;
+    const method = fn === null && i < args ? methodEnd(scan, i) : -1;
     if (fn?.name != null) names += textOf(tokens, fn.name, fn.name + 1);
     if (fn === null && method === -1) names += textOf(tokens, i, i + 1);
     else i = fn === null ? method : fn.end - 1;

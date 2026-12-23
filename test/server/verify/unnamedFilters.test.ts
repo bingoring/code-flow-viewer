@@ -264,7 +264,11 @@ describe("an unnamed filter in the endpoint's own file (R335)", () => {
     ["hangs on an else", [...HEAD, "if (quiet) skip();", "else", "router.use((req, res, next) => next());", ...ROUTE]],
     ["hangs on a loop that waits", [...HEAD, "for await (const x of list)", "router.use((req, res, next) => next());", ...ROUTE]],
     ["is taken by a router that is replaced", ["let router = Router();", "router.use((req, res, next) => next());", "admin.listen(router);", "router = Router();", ...ROUTE]],
+    ["is taken by a router that is replaced from a list", ["let router = Router();", "router.use((req, res, next) => next());", "[router] = [Router()];", ...ROUTE]],
+    ["is taken by a router that is replaced from an object", ["let router = Router();", "router.use((req, res, next) => next());", "({ parts: [, router] } = build());", ...ROUTE]],
+    ["is taken by a router that is replaced in a loop", ["let router = Router();", "router.use((req, res, next) => next());", "for (router of versions) { log(router); }", ...ROUTE]],
     ["is taken by an app that is replaced in a class", ["class S {", "  start() {", "    this.app.use((req, res, next) => next());", "    this.app = express();", "    this.app.get('/:id', (req, res) => {", "      res.json({});", "    });", "  }", "}"]],
+    ["is taken by an app that is replaced in a loop of a class", ["class S {", "  start() {", "    this.app.use((req, res, next) => next());", "    for (this.app of apps) log();", "    this.app.get('/:id', (req, res) => {", "      res.json({});", "    });", "  }", "}"]],
     ["is taken by the server around the app", ["server.use((req, res, next) => next());", "server.app.get('/:id', (req, res) => {", "  res.json({});", "});"]],
     ["is taken by the app around the router", ["class S {", "  start() {", "    this.app.use((req, res, next) => next());", "    this.app.internal.get('/:id', (req, res) => {", "      res.json({});", "    });", "  }", "}"]],
     ["is taken by what a call gives a part of", ["server.use((req, res, next) => next());", "server.area('/admin').get('/:id', (req, res) => {", "  res.json({});", "});"]],
@@ -291,6 +295,8 @@ describe("an unnamed filter in the endpoint's own file (R335)", () => {
     ["a body with a line at the edge", ["export function build(router) {", "  router.use((req, res, next) => {", "    res.locals.text = `", "at the edge", "`;", "    next();", "  });", DEEP, "}"]],
     ["other functions with their own router between", [...HEAD, ...PASS, "function other() {", "  const router = Router();", "  return router;", "}", "function third() {", "  let router = Router();", "  return router;", "}", ...ROUTE]],
     ["the router put into something between", [...HEAD, ...PASS, "exports.router = router;", "count = 1;", ...ROUTE]],
+    ["new variables of that name between", [...HEAD, ...PASS, "{", "  const { router } = build();", "  let [a, router] = list();", "  for (const router of versions) log(router);", "  x = { router };", "}", ...ROUTE]],
+    ["a list above it without a semicolon", [...HEAD, "const list = [1]", ...PASS, "const more = [2]", ...ROUTE]],
     ["no semicolons", ["const router = Router()", "'use strict'", "router.use((req, res, next) => next())", "router.get('/:id', (req, res) => {", "  res.json({})", "})"]],
     ["a condition that ends above", [...HEAD, "if (debug) { log(); }", ...PASS, "while (wait()) { tick(); }", ...ROUTE]],
     ["a route with a type", [...HEAD, ...PASS, "router.get<{ id: string; lang: string }>('/:id', (req, res) => {", "  res.json({});", "});"]],
@@ -323,6 +329,18 @@ describe("an unnamed filter in the endpoint's own file (R335)", () => {
     expect((await w.link("register", from, to, { path: "src/socket.ts", line: 1 })).result).toBe("registration_misplaced");
   });
 
+  it.each<[string, string]>([["order.updated", "confirmed"], ["disconnect", "registration_misplaced"], ["disconnecting", "registration_misplaced"], ["error", "registration_misplaced"]])(
+    "a filter of the messages of a socket and the event %s: %s",
+    async (event, expected) => {
+      const lines = ["io.on('connection', (socket) => {", "  socket.use((packet, next) => {", "    next();", "  });", `  socket.on('${event}', () => {`, "    leave(socket);", "  });", "});"];
+      const w = world({ "src/socket.ts": lines });
+      const from = await w.node("socket_event", `socket:${event}`, "src/socket.ts", 5, 7);
+      const to = await w.node("filter", "src/socket.ts#socket.use#1", "src/socket.ts", 2, 4);
+      expect([from.verdict, to.verdict]).toEqual([{ confirmed: true }, { confirmed: true }]);
+      expect((await w.link("register", from, to, { path: "src/socket.ts", line: 2 })).result).toBe(expected);
+    },
+  );
+
   it("the link of a socket event finds it in its own file only", async () => {
     const lines = ["io.use((socket, next) => {", "  next();", "});", "io.on('order.updated', (socket) => {", "  socket.emit('x');", "});"];
     const w = world({ "src/socket.ts": lines, "src/other.ts": lines });
@@ -348,6 +366,25 @@ describe("a name that stands only in a function written into `.use(` (R337)", ()
     ["router.use(wrap({ handle(req, res, next) { next(); }, async load(req): Promise<void> { req.next(); } }, () => {", ["next", "req", "handle"]],
   ])("%s is no filter named after it", async (line, symbols) => {
     for (const symbol of symbols) expect(await own(line, symbol)).toBe("symbol_missing / string_missing");
+  });
+
+  it.each<[string, string[]]>([
+    ["the member of another value", ["server.app.use((req, res, next) => {", "  next(); });"]],
+    ["the `.use(` below its variable", ["  .use((req, res, next) => {", "  next(); });"]],
+    ["a function behind another `.use(`", ["export const chain = app.use(b(limit.use(a), (req, res, next) => {", "  next(); }));"]],
+    ["the value that is given", ["export const chain = app.use((req, res, next) => {", "  next(); });"]],
+  ])("the parameter of a function is no filter in any other `.use(` line: %s", async (_, lines) => {
+    const w = world({ "src/a.ts": ["app", ...lines] });
+    expect((await w.node("filter", "src/a.ts#next", "src/a.ts", 2, 3)).verdict).toEqual({ confirmed: false, reason: "symbol_missing" });
+  });
+
+  it("the name in front of a `.use(` that gives a filter still counts", async () => {
+    const w = world({ "src/a.ts": ["export const requireUser = chain.use((req, res, next) => {", "  next(); }).use(audit);", "const both = chain.use((a, next) => next()).use(limit);"] });
+    expect((await w.node("filter", "src/a.ts#requireUser", "src/a.ts", 1, 2)).verdict).toEqual({ confirmed: true });
+    expect((await w.node("filter", "src/a.ts#limit", "src/a.ts", 3, 3)).verdict).toEqual({ confirmed: true });
+    const c = world({ "src/a.ts": ["class Api {", "  requireUser(req, res, next) { return this.chain.use(req, next); }", "}", "const guard = (h) => audit.use(h);"] });
+    expect((await c.node("filter", "src/a.ts#Api.requireUser", "src/a.ts", 2, 2)).verdict).toEqual({ confirmed: true });
+    expect((await c.node("filter", "src/a.ts#audit", "src/a.ts", 4, 4)).verdict).toEqual({ confirmed: true });
   });
 
   it("names outside the function still count", async () => {

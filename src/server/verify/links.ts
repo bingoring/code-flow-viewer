@@ -281,6 +281,9 @@ async function mountGoal(from: VerifiedNode, reader: CodeReader): Promise<MountG
   return router === null ? null : { repoKey: from.repoKey, path: stripDot(from.path), line: from.lineStart, router };
 }
 
+/** What socket.io tells a socket itself: no message comes in, so nothing that `socket.use` takes runs. */
+const OWN_SOCKET_EVENTS = new Set(["socket:disconnect", "socket:disconnecting", "socket:error"]);
+
 /**
  * R334: the place of a filter without a name. Its number tells which statement it is, so nothing is looked for in the text:
  * the claimed line only has to be near that statement, and a request to the start point has to pass it.
@@ -288,7 +291,7 @@ async function mountGoal(from: VerifiedNode, reader: CodeReader): Promise<MountG
 async function unnamedFilterSearch(from: VerifiedNode, to: VerifiedNode, evidence: { repo: string; path: string }, lines: string[], reader: CodeReader): Promise<Search> {
   // R327: of a step whose file changed, the link says so too when the filter still fits.
   const known = to.verdict.confirmed || to.verdict.reason === "file_changed";
-  const use = known && sameFile(to, evidence.repo, evidence.path) ? unnamedStatement(to, lines) : undefined;
+  const use = known && !OWN_SOCKET_EVENTS.has(from.locator) && sameFile(to, evidence.repo, evidence.path) ? unnamedStatement(to, lines) : undefined;
   const registration = { line: from.lineStart, end: from.registrationEnd ?? from.lineStart };
   const inPlace = async (u: UnnamedUse): Promise<boolean> => {
     if (sameFile(from, evidence.repo, evidence.path)) return runsBefore(evidence.path, lines, u, registration);

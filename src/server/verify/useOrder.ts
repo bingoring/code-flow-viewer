@@ -57,14 +57,29 @@ export function registersOn(path: string, lines: string[], { line, end }: Later,
   return scan !== null && callOn(scan, line, end)?.receiver === receiver;
 }
 
-/** Whether the variable gets another value between the two tokens. A `const` or a `let` there is another variable. */
-function isReplaced({ tokens }: Scan, receiver: string, from: number, to: number): boolean {
+/** Whether the word at `i` gets a value there: `a =`, `[a] =`, `{ b: [a] } =`, `for (a of`. A `const` or a `let` makes another variable. */
+function getsValue({ tokens, pair, parent }: Scan, i: number): boolean {
+  let first = i;
+  let last = i;
+  while (!isMark(tokens[last + 1], "=")) {
+    const open = parent[first]!;
+    if (!isMark(tokens[open], "[") && !isMark(tokens[open], "{")) break;
+    first = open;
+    last = pair[open]!;
+  }
+  if (isWord(tokens[first - 1], "const") || isWord(tokens[first - 1], "let")) return false;
+  return isMark(tokens[last + 1], "=") || isWord(tokens[last + 1], "of");
+}
+
+/** Whether the variable gets another value between the two tokens. */
+function isReplaced(scan: Scan, receiver: string, from: number, to: number): boolean {
+  const { tokens } = scan;
   const name = receiver.split(".").pop()!;
   const ofThis = name !== receiver;
   for (let i = from; i < to; i++) {
-    if (!isWord(tokens[i], name) || !isMark(tokens[i + 1], "=")) continue;
-    const member = isMark(tokens[i - 1], ".");
-    if (ofThis ? member && isWord(tokens[i - 2], "this") : !member && !isWord(tokens[i - 1], "const") && !isWord(tokens[i - 1], "let")) return true;
+    if (!isWord(tokens[i], name)) continue;
+    const ofMember = isMark(tokens[i - 1], ".");
+    if ((ofThis ? ofMember && isWord(tokens[i - 2], "this") : !ofMember) && getsValue(scan, i)) return true;
   }
   return false;
 }

@@ -46,6 +46,8 @@ const BEFORE_REGEX = new Set(["(", ",", "=", ":", "[", "!", "&", "|", "?", "{", 
 const WORD_BEFORE_REGEX = new Set(["return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "else", "do", "await", "yield"]);
 /** `if (a) /b/.test(c)`: behind the bracket of one of these a statement starts, so a `/` does not divide. */
 const HEAD_BEFORE_REGEX = new Set(["if", "while", "for", "with"]);
+/** Before one of these words: `a.with(b) / c` calls a method. */
+const MEMBER = new Set([".", "?.", "#"]);
 const MAX_REGEX = 1000;
 const MAX_TEMPLATE_DEPTH = 20;
 
@@ -212,7 +214,7 @@ export function scanText(text: string, language: Language, firstLine = 1): Scan 
       const starts =
         before === undefined ||
         (before.kind === "word" ? WORD_BEFORE_REGEX.has(before.text) : before.kind !== "string" && BEFORE_REGEX.has(before.text)) ||
-        (tokens[head]?.kind === "word" && HEAD_BEFORE_REGEX.has(tokens[head]!.text) && !isMark(tokens[head - 1], "."));
+        (tokens[head]?.kind === "word" && HEAD_BEFORE_REGEX.has(tokens[head]!.text) && !(tokens[head - 1]?.kind === "mark" && MEMBER.has(tokens[head - 1]!.text)));
       const next = starts ? closeRegex(text, i) : i;
       if (next !== i) {
         i = next;

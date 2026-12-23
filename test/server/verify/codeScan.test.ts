@@ -42,6 +42,11 @@ describe("scanText (R287)", () => {
     expect(scanFile("./src/a.mts", ["a()"])?.tokens).toHaveLength(3);
   });
 
+  it("a method named like a statement is followed by a division", () => {
+    for (const call of ["a.with(o)", "a?.with(o)", "this.#with(o)"]) expect([call, scanText(`${call} / f(1000 / 2)`, "js").tokens.some((t) => t.text === "f")]).toEqual([call, true]);
+    expect(scanText("with (o) / f(1000 /.test(a)", "js").tokens.map((t) => t.text)).toEqual(["with", "(", "o", ")", ".", "test", "(", "a", ")"]);
+  });
+
   it("reads type arguments, and takes no comparison for them", () => {
     const end = (text: string): number => afterTypes(scanText(text, "js").tokens, 1);
     expect(end("a<B>(c)")).toBe(4);
