@@ -10,6 +10,7 @@ import {
   countText,
   dayGroupsOf,
   filterSessions,
+  lastActivityOf,
   latestVerifiedFlows,
   markKindOf,
   mergeSessions,
@@ -32,22 +33,71 @@ const SEOUL = { timeZone: "Asia/Seoul" };
 const ids = (items: SessionItem[]) => items.map((i) => `${i.workspace.id}:${i.title}`);
 
 describe("R186: sessions of every workspace in one list", () => {
-  it("R186: two workspaces merge by start time, newest first, and the same time is ordered by id", () => {
+  it("R186: two workspaces merge by last activity, newest first, and the same time is ordered by id", () => {
+    // The starts run the other way, so an order by start would be the reverse.
     const { items } = mergeSessions([
       {
         workspace: SHOP,
-        sessions: { sessions: [session(1, { title: "a", startedAt: "2026-12-15T01:00:00.000Z" }), session(3, { title: "c", startedAt: "2026-12-17T01:00:00Z" })], skippedFiles: 0 },
+        sessions: {
+          sessions: [
+            session(1, { title: "a", startedAt: "2026-12-14T01:00:00.000Z", endedAt: "2026-12-15T01:00:00.000Z" }),
+            session(3, { title: "c", startedAt: "2026-12-02T01:00:00.000Z", endedAt: "2026-12-17T01:00:00Z" }),
+          ],
+          skippedFiles: 0,
+        },
         analyses: [],
       },
       {
         workspace: NOTES,
-        // The same instant written with other fraction digits; the server orders by end, not start.
-        sessions: { sessions: [session(4, { title: "d", startedAt: "2026-12-16T01:00:00.000Z" }), session(2, { title: "b", startedAt: "2026-12-17T01:00:00.000Z" })], skippedFiles: 0 },
+        // The same instant as c's written with other fraction digits.
+        sessions: {
+          sessions: [
+            session(4, { title: "d", startedAt: "2026-12-13T01:00:00.000Z", endedAt: "2026-12-16T01:00:00.000Z" }),
+            session(2, { title: "b", startedAt: "2026-12-01T01:00:00.000Z", endedAt: "2026-12-17T01:00:00.000Z" }),
+          ],
+          skippedFiles: 0,
+        },
         analyses: [],
       },
     ]);
     expect(ids(items)).toEqual(["2:b", "1:c", "2:d", "1:a"]);
     expect(items[0]!.workspace).toEqual({ id: 2, name: "notes-app", root: "/home/dev/projects/notes-app" });
+  });
+
+  it("R186: a session started weeks ago and used today comes before one started and ended yesterday", () => {
+    const { items } = mergeSessions([
+      {
+        workspace: SHOP,
+        sessions: {
+          sessions: [
+            session(1, { title: "어제", startedAt: "2026-12-16T05:00:00.000Z", endedAt: "2026-12-16T06:00:00.000Z" }),
+            session(2, { title: "오래된 세션", startedAt: "2026-11-20T05:00:00.000Z", endedAt: "2026-12-17T05:00:00.000Z" }),
+          ],
+          skippedFiles: 0,
+        },
+        analyses: [],
+      },
+    ]);
+    expect(ids(items)).toEqual(["1:오래된 세션", "1:어제"]);
+  });
+
+  it("R186: a session without a last activity counts by its start", () => {
+    const { items } = mergeSessions([
+      {
+        workspace: SHOP,
+        sessions: {
+          sessions: [
+            session(1, { startedAt: "2026-12-10T01:00:00.000Z", endedAt: "2026-12-15T01:00:00.000Z" }),
+            session(2, { startedAt: "2026-12-16T01:00:00.000Z", endedAt: null }),
+            session(3, { startedAt: "2026-12-09T01:00:00.000Z", endedAt: "2026-12-17T01:00:00.000Z" }),
+          ],
+          skippedFiles: 0,
+        },
+        analyses: [],
+      },
+    ]);
+    expect(items.map((i) => i.id)).toEqual([uuid(3), uuid(2), uuid(1)]);
+    expect(items.map(lastActivityOf)).toEqual(["2026-12-17T01:00:00.000Z", "2026-12-16T01:00:00.000Z", "2026-12-15T01:00:00.000Z"]);
   });
 
   it("R186: each session gets its own runs, newest first, and the skipped files add up", () => {
@@ -95,6 +145,27 @@ describe("R187: finding sessions", () => {
     expect(titles({ workspaceId: null, query: "LOGIN" })).toEqual(["Login timeout"]);
     expect(titles({ workspaceId: null, query: "두 배" })).toEqual(["장바구니 합계가 두 번 더해지는 버그"]);
     expect(titles({ workspaceId: 2, query: "합계" })).toEqual([]);
+  });
+
+  it("R187: a session id, whole or in part from 8 characters on, finds its session (any case, spaces around ignored)", () => {
+    const found = (query: string, workspaceId: number | null = null) => filterSessions(items, { workspaceId, query }).map((i) => i.id);
+    expect(found(uuid(2))).toEqual([uuid(2)]);
+    expect(found(`  ${uuid(2).toUpperCase()} `)).toEqual([uuid(2)]);
+    expect(found("000000000003")).toEqual([uuid(3)]);
+    // The ids of the fixtures begin alike.
+    expect(found("5e550000")).toEqual([uuid(1), uuid(2), uuid(3)]);
+    expect(found(uuid(2), 1)).toEqual([]);
+    expect(found(uuid(9))).toEqual([]);
+  });
+
+  it("R187: shorter words, and words with other letters, never match an id, which the row does not show", () => {
+    const found = (query: string) => filterSessions(items, { workspaceId: null, query });
+    for (const query of ["5e55", "5e55000", "4000", "8000", "-", "5e550000 0000", `x${uuid(2)}`]) expect([query, found(query)]).toEqual([query, []]);
+  });
+
+  it("R187: words that could be an id still match the title and the first prompt", () => {
+    const commit = [item(4, [], { title: "deadbeef 커밋 되돌리기" })];
+    expect(filterSessions(commit, { workspaceId: null, query: "DEADBEEF" }).map((i) => i.id)).toEqual([uuid(4)]);
   });
 
   it("R187: composed and precomposed Hangul are the same word (NFC)", () => {
@@ -146,8 +217,9 @@ describe("R190, R215: the folder a session started in", () => {
   });
 });
 
-describe("R190: sessions grouped by the day they started", () => {
-  const at = (n: number, startedAt: string) => item(n, [], { startedAt });
+describe("R190: sessions grouped by the day of their last activity", () => {
+  // All started on one day, so groups by start would be a single one.
+  const at = (n: number, endedAt: string) => item(n, [], { startedAt: "2025-11-03T03:00:00.000Z", endedAt });
   const now = new Date("2026-12-18T03:00:00.000Z");
 
   it("R190: groups keep the order of the list, and sessions on either side of midnight fall in other days", () => {
@@ -161,6 +233,11 @@ describe("R190: sessions grouped by the day they started", () => {
     ]);
     // In UTC the first three are one day: the zone is the browser's, given here.
     expect(dayGroupsOf(visible, visible, { now, timeZone: "UTC" }).map((g) => [g.key, g.items.length])).toEqual([["2026-12-17", 3], ["2026-12-15", 1]]);
+  });
+
+  it("R190: a session without a last activity is under the day it started", () => {
+    const visible = [item(1, [], { startedAt: "2026-12-16T03:00:00.000Z", endedAt: null })];
+    expect(dayGroupsOf(visible, visible, { now, ...SEOUL }).map((g) => [g.key, g.total])).toEqual([["2026-12-16", 1]]);
   });
 
   it("R190: a day of this year has no year; a day of another year has it", () => {
@@ -384,6 +461,20 @@ describe("R228: where the focus goes on the session list when its control is tak
       for (const g of [h2, h3, h4]) g.connected = !gone.includes(g);
       expect([what, fallbackOf(anchorsAround(control, SESSION_AROUND), h1)]).toEqual([what, to]);
     }
+    for (const g of [h2, h3, h4]) g.connected = true;
+  });
+
+  it("R228, R190: a row that moved to another day is drawn anew there, and the focus follows its title", () => {
+    // The row was last active on another day than when it was read before; its old day may go with it.
+    const movedH3 = node("moved h3", []);
+    const again = (gone: FocusNode) => (gone === h3 ? movedH3 : null);
+    for (const gone of [[h4, h3], [h4, h3, h2]]) {
+      for (const g of [h2, h3, h4]) g.connected = !gone.includes(g);
+      for (const control of [controls.confirmCancel, controls.analyze]) expect(fallbackOf(anchorsAround(control, SESSION_AROUND), h1, again)).toBe(movedH3);
+    }
+    // One that went for good leaves the focus to its day.
+    for (const g of [h2, h3, h4]) g.connected = g === h2;
+    expect(fallbackOf(anchorsAround(controls.analyze, SESSION_AROUND), h1, () => null)).toBe(h2);
     for (const g of [h2, h3, h4]) g.connected = true;
   });
 });

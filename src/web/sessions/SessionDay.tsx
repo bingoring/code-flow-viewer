@@ -1,4 +1,4 @@
-// R190: one day of the list: a section named by its date head, and the sessions started that day.
+// R190: one day of the list: a section named by its date head, and the sessions last active that day.
 import type { ReactNode } from "react";
 import { dayCountText, type DayGroup } from "./model";
 

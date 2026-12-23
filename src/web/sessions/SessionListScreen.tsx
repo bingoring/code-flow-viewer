@@ -276,7 +276,7 @@ export function SessionListView(props: SessionListViewProps) {
           <h1 tabIndex={-1} ref={headingRef}>
             세션
           </h1>
-          <p className="lead">작업 폴더에서 시작한 Claude Code 세션입니다. 최근에 시작한 세션이 위에 있습니다.</p>
+          <p className="lead">작업 폴더에서 시작한 Claude Code 세션입니다. 최근에 활동한 세션이 위에 있고, 날짜와 시각은 마지막 활동을 기준으로 합니다.</p>
         </div>
         {workspaces.length > 0 && <SessionFilters workspaces={workspaces} filter={shownFilter} onFilter={on.filter} queryRef={queryRef} />}
       </div>

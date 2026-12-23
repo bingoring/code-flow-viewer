@@ -1,4 +1,5 @@
-// R190-R193, R195: one session of the list: its clock, its mark, what it was, the state of its analysis and its buttons.
+// R190-R193, R195: one session of the list: the clock of its last activity, its mark, what it was, the state of its
+// analysis and its buttons.
 // What it opens (the flows, the start confirm) comes last in the row, so the reading order is the order of the DOM.
 import { useCallback, useRef, type ReactNode } from "react";
 import type { AnalysisRunSummary } from "../../shared/api";
@@ -8,6 +9,7 @@ import { Mark } from "../Mark";
 import { MetaRow } from "../MetaRow";
 import {
   instructionCountText,
+  lastActivityOf,
   markKindOf,
   readProblemText,
   resumableOf,
@@ -80,6 +82,7 @@ export function SessionRow(props: SessionRowProps) {
   );
 
   const lines = statusLinesOf(state, previousFlows, { now, timeZone });
+  const lastActivity = lastActivityOf(item);
   const folder = item.cwds[0];
   const branch = item.branches[0];
   const problem = readProblemText(item);
@@ -168,8 +171,8 @@ export function SessionRow(props: SessionRowProps) {
 
   return (
     <li className="session">
-      <time className="s-time" dateTime={item.startedAt ?? undefined}>
-        {item.startedAt === null ? "" : formatClock(item.startedAt, timeZone)}
+      <time className="s-time" dateTime={lastActivity ?? undefined}>
+        {lastActivity === null ? "" : formatClock(lastActivity, timeZone)}
       </time>
       <Mark kind={markKindOf(state)} className="s-mark" />
       <div className="s-main">

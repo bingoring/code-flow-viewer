@@ -44,18 +44,23 @@ describe("demo sessions", () => {
   };
   const stateOf = (r: AnalysisRunSummary) => ({ status: r.status, failureCode: r.failureCode, verified: r.verified, flowCount: r.flowCount });
 
-  it("R186, R190: two workspaces with roots of their own, and sessions of several days in both", async () => {
+  it("R186, R190: two workspaces with roots of their own, and sessions of several days in both, one of them taken up again days after its start", async () => {
     const { workspaces } = await demo().get<WorkspaceListResponse>("/api/workspaces");
     expect(workspaces.map((w) => w.name).sort()).toEqual(["notes-app", "shop"]);
     const [a, b] = workspaces.map((w) => w.root);
     expect(a!.startsWith(`${b}/`) || b!.startsWith(`${a}/`) || a === b).toBe(false);
     const days = new Set<string>();
+    let later = 0;
     for (const w of workspaces) {
       const { sessions } = await demo().get<SessionListResponse>(`/api/workspaces/${w.id}/sessions`);
       expect(sessions.length).toBeGreaterThanOrEqual(3);
-      for (const s of sessions) days.add(s.startedAt!.slice(0, 10));
+      for (const s of sessions) {
+        days.add(s.endedAt!.slice(0, 10));
+        if (s.startedAt!.slice(0, 10) !== s.endedAt!.slice(0, 10)) later++;
+      }
     }
     expect(days.size).toBeGreaterThanOrEqual(3);
+    expect(later).toBe(1);
   });
 
   it("R192, R204, R205: a run in every state, each on a session of its own", async () => {

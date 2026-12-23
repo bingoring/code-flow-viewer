@@ -25,10 +25,23 @@ export function anchorsAround(el: FocusNode, around: AroundTable): FocusNode[] {
   });
 }
 
-/** The nearest heading still drawn, else the screen's h1. */
-export function fallbackOf<T extends Pick<FocusNode, "isConnected">>(anchors: readonly T[], h1: T | null): T | null {
-  return anchors.find((a) => a.isConnected) ?? h1;
+/**
+ * The nearest heading still drawn, else the screen's h1. `again` finds a heading that went but is drawn anew elsewhere: a
+ * session that moved to another day (R190) is another element there, and still the nearest.
+ */
+export function fallbackOf<T extends Pick<FocusNode, "isConnected">>(anchors: readonly T[], h1: T | null, again: (gone: T) => T | null = () => null): T | null {
+  for (const anchor of anchors) {
+    const now = anchor.isConnected ? anchor : again(anchor);
+    if (now !== null) return now;
+  }
+  return h1;
 }
+
+/** The heading with the id of one that went. */
+const sameId = (gone: FocusNode): FocusNode | null => {
+  const { id } = gone as unknown as HTMLElement;
+  return id === "" ? null : (document.getElementById(id) as unknown as FocusNode | null);
+};
 
 /**
  * R228: after a blur. A control the user left while it is still drawn (a click on a blank place) is forgotten, so that
@@ -73,7 +86,7 @@ export function useFocusKeeper(h1: RefObject<HTMLElement | null>, around: Around
     const was = last.current;
     if (was === null || was.el.isConnected || !focusFell()) return;
     last.current = null;
-    fallbackOf(was.anchors, h1.current)?.focus();
+    fallbackOf<FocusNode>(was.anchors, h1.current as unknown as FocusNode | null, sameId)?.focus();
   }, [h1]);
   // One object for the life of the screen, so that its parts do not draw again because of it.
   const keeper = useRef<Keeper>({ onFocus, onBlur, check });

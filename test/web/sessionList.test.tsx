@@ -54,17 +54,19 @@ const rowOf = (html: string, title: string) => {
 };
 
 const VERIFIED3 = run(1, 1, "completed", { verified: true, flowCount: 3, startedAt: "2026-12-16T08:00:00.000Z", finishedAt: "2026-12-16T08:10:00.000Z" });
+/** Last active at `endedAt`, and started long before: every session of a test on the same day, so that nothing of the list goes by it. */
+const active = (endedAt: string) => ({ startedAt: "2026-11-02T01:23:00.000Z", endedAt });
 /** One session in each of the seven states, a running one among them, and one with records it could not read. */
 const ALL_STATES = ok([
   {
     sessions: [
-      session(1, { title: "흐름 있음", startedAt: "2026-12-17T07:05:00.000Z", cwds: ["/home/dev/projects/shop-web-fix"], branches: ["fix/cart-total"], instructionCount: 4 }),
-      session(2, { title: "실패", startedAt: "2026-12-17T02:20:00.000Z" }),
-      session(3, { title: "분석 전", startedAt: "2026-12-16T09:42:00.000Z", unknownRecords: 3, cliVersions: ["2.4.0"] }),
-      session(4, { title: "취소", startedAt: "2026-12-16T01:03:00.000Z" }),
-      session(5, { title: "흐름 0개", startedAt: "2026-12-15T06:30:00.000Z" }),
-      session(6, { title: "검증 전", startedAt: "2026-12-12T00:15:00.000Z" }),
-      session(7, { title: "분석 중", startedAt: "2026-12-11T05:48:00.000Z", firstPrompt: "" }),
+      session(1, { title: "흐름 있음", ...active("2026-12-17T07:05:00.000Z"), cwds: ["/home/dev/projects/shop-web-fix"], branches: ["fix/cart-total"], instructionCount: 4 }),
+      session(2, { title: "실패", ...active("2026-12-17T02:20:00.000Z") }),
+      session(3, { title: "분석 전", ...active("2026-12-16T09:42:00.000Z"), unknownRecords: 3, cliVersions: ["2.4.0"] }),
+      session(4, { title: "취소", ...active("2026-12-16T01:03:00.000Z") }),
+      session(5, { title: "흐름 0개", ...active("2026-12-15T06:30:00.000Z") }),
+      session(6, { title: "검증 전", ...active("2026-12-12T00:15:00.000Z") }),
+      session(7, { title: "분석 중", ...active("2026-12-11T05:48:00.000Z"), firstPrompt: "" }),
     ],
     analyses: [
       VERIFIED3,
@@ -82,7 +84,7 @@ const ALL_STATES = ok([
 describe("R187, R173: the head of the session list", () => {
   it("R173, R187: the h1 takes the focus (tabIndex -1), with the lead, and the filters in a search form", () => {
     const html = draw(ALL_STATES);
-    expect(html).toContain('<div class="page-head"><div><h1 tabindex="-1">세션</h1><p class="lead">작업 폴더에서 시작한 Claude Code 세션입니다. 최근에 시작한 세션이 위에 있습니다.</p></div>');
+    expect(html).toContain('<div class="page-head"><div><h1 tabindex="-1">세션</h1><p class="lead">작업 폴더에서 시작한 Claude Code 세션입니다. 최근에 활동한 세션이 위에 있고, 날짜와 시각은 마지막 활동을 기준으로 합니다.</p></div>');
     expect(html).toMatch(/<form class="filters" role="search"><div class="field"><label for="([^"]+)">작업 폴더<\/label><select id="\1">/);
     expect(html).toContain('<option value="" selected="">모든 작업 폴더</option><option value="1">shop</option></select>');
     expect(html).toMatch(/<div class="field"><label for="([^"]+)">세션 찾기<\/label><input id="\1" type="search" placeholder="예: 장바구니" value=""\/><\/div><\/form>/);
@@ -104,7 +106,7 @@ describe("R190: the sessions by day", () => {
     expect([...html.matchAll(/<h3 id="[^"]+" tabindex="-1">([^<]*)<\/h3>/g)].map((m) => m[1])).toEqual(["흐름 있음", "실패", "분석 전", "취소", "흐름 0개", "검증 전", "분석 중"]);
   });
 
-  it("R190: the row is the clock, the mark, the content, the state and the buttons, in this order", () => {
+  it("R190: the row is the clock of the last activity, the mark, the content, the state and the buttons, in this order", () => {
     const row = rowOf(html, "흐름 있음");
     expect(row).toMatch(/^<li class="session"><time class="s-time" dateTime="2026-12-17T07:05:00.000Z">16:05<\/time><span class="mark mark-done s-mark" aria-hidden="true">.*?<\/span><div class="s-main"><h3 /);
     const order = ["s-time", "s-mark", "s-main", "s-state", "s-actions"].map((c) => row.indexOf(c));
@@ -135,7 +137,7 @@ describe("R190: the sessions by day", () => {
 });
 
 describe("R188: the count and more", () => {
-  const many = ok([{ sessions: Array.from({ length: 92 }, (_, i) => session(i + 1, { startedAt: new Date(Date.parse("2026-12-17T07:00:00.000Z") - i * 3_600_000).toISOString() })), skippedFiles: 2 }]);
+  const many = ok([{ sessions: Array.from({ length: 92 }, (_, i) => session(i + 1, active(new Date(Date.parse("2026-12-17T07:00:00.000Z") - i * 3_600_000).toISOString()))), skippedFiles: 2 }]);
 
   it("R188: the count is a status from the first paint: loading, then all and shown with the skipped files", () => {
     expect(draw({ kind: "loading" })).toContain('<p class="count" role="status">세션을 불러오는 중입니다.</p>');
