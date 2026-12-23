@@ -5,7 +5,7 @@ import { errorCode } from "../cli/errors";
 
 type Handler = (request: FastifyRequest, reply: FastifyReply) => Promise<unknown> | unknown;
 
-/** An id as SQLite hands it out: a positive integer, always a safe one. */
+/** An id as SQLite hands it out: a positive integer of at most 16 digits. */
 export const ROW_ID = /^[1-9][0-9]{0,15}$/;
 /** Session and run ids; stored lowercase. */
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

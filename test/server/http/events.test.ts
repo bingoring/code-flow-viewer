@@ -1,5 +1,5 @@
 import { connect, type AddressInfo } from "node:net";
-import type { PassThrough } from "node:stream";
+import { getDefaultHighWaterMark, setDefaultHighWaterMark, type PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ServerEvent } from "../../../src/shared/api";
 import { buildApp, type App, type AppDeps } from "../../../src/server/http/app";
@@ -209,6 +209,25 @@ describe("EventHub (R179, R181)", () => {
     expect(hub.size).toBe(1);
     expect(vi.getTimerCount()).toBe(1); // the heartbeat of the one left
     read.close();
+  });
+
+  it("R321: what waits on both sides of a stream counts, where one side alone takes less than the limit", () => {
+    vi.useFakeTimers();
+    const before = getDefaultHighWaterMark(false);
+    setDefaultHighWaterMark(false, 16 * 1024); // the size on Windows
+    try {
+      const hub = createEventHub();
+      const { stream } = opened(hub);
+      const e: ServerEvent = { kind: "workspace", data: { workspaceId: 1 } };
+      const fits = Math.floor((STREAM_BACKLOG_BYTES - RETRY.length) / Buffer.byteLength(block(e)));
+      // The event between the two sides counts on both.
+      for (let i = 0; i < fits - 1; i++) hub.publish(e);
+      expect([hub.size, stream.readableLength < STREAM_BACKLOG_BYTES / 2]).toEqual([1, true]);
+      for (let i = 0; i < 2; i++) hub.publish(e);
+      expect([hub.size, stream.destroyed]).toEqual([0, true]);
+    } finally {
+      setDefaultHighWaterMark(false, before);
+    }
   });
 
   it("R180, R182: close ends every stream, clears held events and timers, and refuses new streams and events", () => {
