@@ -3,7 +3,7 @@
 // status's last (another tab may probe too).
 import { useRef, useState } from "react";
 import type { ProbeResult, StatusResponse } from "../../shared/api";
-import { PROBE_NEXT_TEXT } from "../../shared/labels";
+import { loginText, PROBE_NEXT_TEXT } from "../../shared/labels";
 import { requestJson } from "../api";
 import { FailureDetail, FailureReason } from "../Failure";
 import { Icon } from "../flow/icons";
@@ -83,6 +83,8 @@ export function ProbeSectionView({ view, timeZone, onProbe }: ProbeSectionViewPr
           // R220: the probe's own next step; the settings are where the probe is, so the way to it is left out.
           <div>
             <FailureReason code={result.outcome} next={PROBE_NEXT_TEXT[result.outcome]} />
+            {/* R316: which plan ran out, say. A failed sign-in says it itself, and what the login says may contradict it. */}
+            {result.login !== null && result.outcome !== "auth_failed" && <p className="hint">{loginText(result.login)}</p>}
             <FailureDetail detail={result.detail} />
           </div>
         )}
@@ -99,6 +101,7 @@ function Passed({ result, timeZone }: { result: ProbeResult & { outcome: "ok" };
       <div>
         <p>{text}</p>
         <MetaRow className="probe-meta" items={meta} />
+        {result.login !== null && <p className="hint">{loginText(result.login)}</p>}
       </div>
     </>
   );

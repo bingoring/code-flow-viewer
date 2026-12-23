@@ -20,6 +20,8 @@ export interface SnippetRead {
   side: Side;
   /** The answers so far, one below the other. */
   parts: CodeSnippetResponse[];
+  /** When it failed (R323); only with `failed`. */
+  failedAt?: number;
 }
 
 export const NOTHING_READ: SnippetRead = { status: "reading", side: "after", parts: [] };
@@ -73,11 +75,11 @@ export function linesToCome(span: Range, parts: CodeSnippetResponse[], lines: nu
 
 export function withAnswer(parts: CodeSnippetResponse[], answer: JsonOutcome<CodeSnippetResponse>, side: Side): SnippetRead {
   // As the first part it would stand for the whole file, and nothing could be asked for in front of it again.
-  if (side === "before" && answer.kind === "ok" && answer.value.content === "unavailable") return { status: "failed", side, parts };
+  if (side === "before" && answer.kind === "ok" && answer.value.content === "unavailable") return { status: "failed", side, parts, failedAt: Date.now() };
   if (answer.kind === "ok") return { status: "read", side, parts: side === "before" ? [answer.value, ...parts] : [...parts, answer.value] };
   if (answer.kind === "no_session") return { status: "no_session", side, parts };
   // The flow itself is on the screen, so what was not found is the file (R136).
-  return { status: answer.kind === "not_found" ? "not_in_flow" : "failed", side, parts };
+  return answer.kind === "not_found" ? { status: "not_in_flow", side, parts } : { status: "failed", side, parts, failedAt: answer.at };
 }
 
 export interface CodeReader {

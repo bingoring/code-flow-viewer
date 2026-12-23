@@ -357,7 +357,8 @@ export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: Verifi
   const evidence = { repoKey: claim.repo, path, line: near.line };
 
   // 7. receiving side: its strings were searched when its place was confirmed, and step 3 compared them with the key.
-  if (row === "boundary" && (!to.verdict.confirmed || startsInside(to, from))) return fail("not_in_registration", evidence);
+  if (row === "boundary" && !to.verdict.confirmed) return fail(to.verdict.reason === "file_changed" ? "file_changed" : "not_in_registration", evidence);
+  if (row === "boundary" && startsInside(to, from)) return fail("not_in_registration", evidence);
   return confirmed(evidence);
 }
 

@@ -5,10 +5,10 @@ import type { Part } from "./data";
 import { WarnBand } from "./WarnBand";
 
 export function ServerSection({ status, timeZone, onRetry }: { status: Part<StatusResponse>; timeZone?: string; onRetry(): void }) {
-  if (status.value === null && !status.failed) return <p>{SERVER_LOADING_TEXT}</p>;
+  if (status.value === null && status.failedAt === null) return <p>{SERVER_LOADING_TEXT}</p>;
   return (
     <>
-      {status.failed && <WarnBand text={SERVER_FAILED_TEXT} retryText={SERVER_RETRY_TEXT} onRetry={onRetry} />}
+      {status.failedAt !== null && <WarnBand text={SERVER_FAILED_TEXT} at={status.failedAt} timeZone={timeZone} retryText={SERVER_RETRY_TEXT} onRetry={onRetry} />}
       {status.value !== null && (
         <dl className="server">
           {serverRowsOf(status.value, timeZone).map((row) => [

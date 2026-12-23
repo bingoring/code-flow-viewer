@@ -1,15 +1,15 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { CodeSnippetResponse, CodeStatusFile, CodeStatusResponse, FlowGraphResponse, FlowListResponse, SessionViewResponse } from "../../shared/api";
 import { computeStepVerdicts } from "../../shared/flowVerdicts";
 import { MAX_SNIPPET_LINES } from "../../shared/limits";
-import { errorCode } from "../cli/errors";
 import { chooseCopies } from "../flow/copies";
 import { buildSessionView } from "../flow/sessionView";
 import { readNow, readSnippet } from "../flow/snippet";
 import { getAnalysisRun, loadRunCopies } from "../store/analysisStore";
 import { listFlowsByRun, listFlowsBySession, loadFlowFiles, loadFlowGraph } from "../store/mapStore";
 import { getWorkspace } from "../store/workspaceStore";
+import { guardedBy, ROW_ID, uuidOf, workspaceIdOf } from "./routeHelpers";
 
 export interface FlowRouteDeps {
   db: DatabaseSync;
@@ -17,9 +17,6 @@ export interface FlowRouteDeps {
   env: NodeJS.ProcessEnv; // for git; passed in by the entry point (R43)
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const WORKSPACE_ID = /^[1-9][0-9]{0,15}$/;
-const FLOW_ID = /^[1-9][0-9]{0,15}$/;
 /** A line number, 1 or more; always a safe integer. */
 const LINE_NUMBER = /^[1-9][0-9]{0,14}$/;
 /** R126: at most this many files are hashed at once. */
@@ -59,27 +56,17 @@ function snippetQuery(query: unknown): { repo: string; path: string; from: numbe
 export function registerFlowRoutes(app: FastifyInstance, deps: FlowRouteDeps): void {
   const { db, log, env } = deps;
 
-  const guarded =
-    (fn: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown> | unknown) =>
-    async (request: FastifyRequest, reply: FastifyReply) => {
-      try {
-        return await fn(request, reply);
-      } catch (err) {
-        log(`api error ${request.url.split("?")[0]} ${errorCode(err)}`);
-        return reply.code(500).send({ error: "internal_error" });
-      }
-    };
+  const guarded = guardedBy(log);
 
   // A flow id that is not a positive integer is just an unknown flow.
   const flowIdOf = (request: FastifyRequest): number | null => {
     const raw = (request.params as { flowId: string }).flowId;
-    return FLOW_ID.test(raw) ? Number(raw) : null;
+    return ROW_ID.test(raw) ? Number(raw) : null;
   };
 
   app.get("/api/analyses/:id/flows", guarded(async (request, reply) => {
-    const raw = (request.params as { id: string }).id;
-    if (!UUID_RE.test(raw)) return reply.code(400).send({ error: "invalid_id" });
-    const id = raw.toLowerCase();
+    const id = uuidOf(request, reply);
+    if (id === null) return reply;
     const run = getAnalysisRun(db, id);
     if (!run) return reply.code(404).send({ error: "analysis_not_found" });
     // A run that was not verified has no flows, whatever its status.
@@ -88,9 +75,9 @@ export function registerFlowRoutes(app: FastifyInstance, deps: FlowRouteDeps): v
   }));
 
   app.get("/api/workspaces/:id/sessions/:sessionId/flows", guarded(async (request, reply) => {
-    const { id: rawId, sessionId } = request.params as { id: string; sessionId: string };
-    if (!WORKSPACE_ID.test(rawId)) return reply.code(400).send({ error: "invalid_id" });
-    const workspaceId = Number(rawId);
+    const workspaceId = workspaceIdOf(request, reply);
+    if (workspaceId === null) return reply;
+    const { sessionId } = request.params as { sessionId: string };
     if (!getWorkspace(db, workspaceId)) return reply.code(404).send({ error: "workspace_not_found" });
     const res: FlowListResponse = { flows: listFlowsBySession(db, workspaceId, sessionId.toLowerCase()) };
     return res;

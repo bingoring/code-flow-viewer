@@ -196,4 +196,22 @@ ALTER TABLE node_observations ADD COLUMN notes_json TEXT;
 ALTER TABLE link_observations ADD COLUMN why TEXT;
 ALTER TABLE flow_entries ADD COLUMN trigger_json TEXT;`,
   },
+  {
+    // 2-10. The large columns of analysis_partials come last: SQLite reads through a large value to reach what follows it.
+    version: 8,
+    name: "resume_and_calls",
+    sql: `CREATE TABLE analysis_calls (
+  id INTEGER PRIMARY KEY, run_id TEXT NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('flow','batch')), batch_index INTEGER, outcome TEXT NOT NULL,
+  duration_ms INTEGER NOT NULL, finished_at TEXT NOT NULL) STRICT;
+CREATE INDEX analysis_calls_by_run ON analysis_calls (run_id);
+CREATE TABLE analysis_partials (
+  run_id TEXT PRIMARY KEY REFERENCES analysis_runs(id) ON DELETE CASCADE, activity_count INTEGER NOT NULL, saved_at TEXT NOT NULL,
+  copies_json TEXT NOT NULL, files_json TEXT NOT NULL, texts_json TEXT NOT NULL, flow_json TEXT NOT NULL, session_gz BLOB NOT NULL) STRICT;
+CREATE TABLE analysis_partial_batches (
+  run_id TEXT NOT NULL REFERENCES analysis_partials(run_id) ON DELETE CASCADE ON UPDATE CASCADE,
+  batch_index INTEGER NOT NULL, result_json TEXT NOT NULL, PRIMARY KEY (run_id, batch_index)) STRICT;
+ALTER TABLE analysis_runs ADD COLUMN resumed_from TEXT;
+ALTER TABLE analysis_runs ADD COLUMN resumed_calls INTEGER NOT NULL DEFAULT 0;`,
+  },
 ];

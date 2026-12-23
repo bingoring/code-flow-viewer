@@ -190,8 +190,8 @@ export function SettingsView({ state, note, timeZone, refs, onFocus, onBlur, on 
                   </>
                 )}
               </div>
-              {state.workspaces.failed && <WarnBand text={WORKSPACES_FAILED_TEXT} retryText={WORKSPACES_RETRY_TEXT} onRetry={() => on.retry({ part: "workspaces" })} />}
-              {workspaces === null && !state.workspaces.failed && <p className="ws-note">{WORKSPACES_LOADING_TEXT}</p>}
+              {state.workspaces.failedAt !== null && <WarnBand text={WORKSPACES_FAILED_TEXT} at={state.workspaces.failedAt} timeZone={timeZone} retryText={WORKSPACES_RETRY_TEXT} onRetry={() => on.retry({ part: "workspaces" })} />}
+              {workspaces === null && state.workspaces.failedAt === null && <p className="ws-note">{WORKSPACES_LOADING_TEXT}</p>}
               {workspaces?.length === 0 && <p className="ws-note">{WORKSPACES_EMPTY_TEXT}</p>}
               {workspaces?.map((w) => (
                 <WorkspaceCard

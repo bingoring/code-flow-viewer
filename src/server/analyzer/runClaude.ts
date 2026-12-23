@@ -89,6 +89,9 @@ const AUTH_PHRASES = ["not logged in", "please run /login", "invalid api key"];
 const USAGE_ERRORS = new Set(["rate_limit", "billing_error"]);
 const USAGE_TERMINAL = new Set(["blocking_limit", "rapid_refill_breaker", "budget_exhausted"]);
 const USAGE_PHRASES = ["rate limit", "usage limit", "quota exceeded"];
+/** R328: the API turned down this request (too long, not valid): the next one may still be answered. */
+const REQUEST_STATUS = new Set([400, 413, 422]);
+const REQUEST_PHRASES = /^API Error: (?:400|413|422)\b|output token maximum|prompt is too long/i;
 
 const hasPhrase = (text: string, phrases: string[]): boolean => {
   const t = text.toLowerCase();
@@ -268,6 +271,18 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
       return null;
     };
 
+    /** R328: the API could not answer anyone: not an answer of a wrong shape. null also when it only refused this request. */
+    const apiError = (r: Record<string, unknown>): string | null => {
+      if (r.is_error !== true) return null;
+      const own = typeof r.api_error_status === "number" ? r.api_error_status : null;
+      const text = typeof r.result === "string" ? r.result.slice(0, 200) : "";
+      if (own === null && lastApiStatus === null && r.terminal_reason !== "api_error" && !text.startsWith("API Error")) return null;
+      // The status of an earlier try says nothing about how the last one ended.
+      if ((own !== null && REQUEST_STATUS.has(own)) || REQUEST_PHRASES.test(text)) return null;
+      const status = own !== null ? `(${own})` : lastApiStatus !== null ? `(앞선 시도 ${lastApiStatus})` : "";
+      return `API 오류${status}${text === "" ? "" : `: ${text}`}`;
+    };
+
     child.on("close", (code, signal) => {
       if (finished) return;
       const r = result;
@@ -288,7 +303,8 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
       } else if (r !== null && !sawInit) {
         finish(fail("start_check_failed", "시작 메시지(system/init)를 받지 못했습니다."));
       } else if (r !== null) {
-        finish(fail("schema_mismatch", `${String(r.subtype)} ${text}`.trim()));
+        const api = apiError(r);
+        finish(api !== null ? fail("process_exit", api) : fail("schema_mismatch", `${String(r.subtype)} ${text}`.trim()));
       } else {
         const how = code !== null ? `끝 코드 ${code}` : `신호 ${signal}`;
         finish(fail("process_exit", withTail(how, stderrTail.toString("utf8").trim())));

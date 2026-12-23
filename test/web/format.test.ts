@@ -39,7 +39,7 @@ describe("R177: how times and durations are written", () => {
   });
 });
 
-const base = { startedAt: "2026-12-18T00:12:01.000Z", finishedAt: "2026-12-18T00:12:05.200Z", claudePath: "/c", claudeVersion: "2.4.1", durationMs: 4_200, toolCalls: 2 };
+const base = { startedAt: "2026-12-18T00:12:01.000Z", finishedAt: "2026-12-18T00:12:05.200Z", claudePath: "/c", claudeVersion: "2.4.1", durationMs: 4_200, toolCalls: 2, login: null };
 // A probe that failed is said by FailureReason with the probe's next step (settings.test.tsx), in one place.
 describe("R220: what a probe that passed says", () => {
   it("R220: a probe that passed says so, then the version, when it ran and how long it took, with no 「·」", () => {

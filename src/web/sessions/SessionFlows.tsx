@@ -4,6 +4,7 @@ import type { FlowListItem } from "../../shared/api";
 import { getJson } from "../api";
 import { Icon } from "../flow/icons";
 import { useKeepFocus } from "../focusKeeper";
+import { ReadFailed } from "../ReadFailed";
 import { useReread } from "../serverEvents";
 import { readSessionFlows, type FlowsLoad } from "./data";
 import { confirmedStepsText, olderFlowsText } from "./model";
@@ -55,7 +56,9 @@ export function SessionFlowsView({ state, onRetry }: { state: FlowsLoad; onRetry
   if (state.kind === "failed") {
     return (
       <div className="run-problem">
-        <p role="alert">흐름 목록을 불러오지 못했습니다.</p>
+        <p role="alert">
+          <ReadFailed text="흐름 목록을 불러오지 못했습니다." at={state.at} />
+        </p>
         <button className="secondary small" type="button" onClick={onRetry}>
           흐름 목록 다시 읽기
         </button>

@@ -76,10 +76,11 @@ export interface StepEditsProps extends Pick<PanelProps, "model" | "repoName" | 
   wide: boolean;
   view: SessionViewResponse | null;
   /** The session view could not be read, so whether the step was edited is not known. */
-  failed: boolean;
+  sessionView: PanelProps["sessionView"];
 }
 
-export function StepEdits({ model, repoName, onRetrySessionView, node, causes, edits, next, onNext, codeBasis, wide, view, failed }: StepEditsProps) {
+export function StepEdits({ model, repoName, onRetrySessionView, node, causes, edits, next, onNext, codeBasis, wide, view, sessionView }: StepEditsProps) {
+  const failed = sessionView !== null && view === null;
   if (causes.length === 0 && edits.length === 0 && !failed) return null;
   const place = (file: RepoFile): string => placeOf(file, node.repoKey, repoName);
   return (
@@ -91,7 +92,7 @@ export function StepEdits({ model, repoName, onRetrySessionView, node, causes, e
           {edit && <DiffView place={place(edit.edit)} stepEdit={edit} marks={{ before: causeMarks(causes), after: marksAfterEdit(next, { edit: edit.edit, node, codeBasis }) }} onNext={onNext} wide={wide} />}
         </div>
       ))}
-      {failed && <SessionProblem onRetry={onRetrySessionView} />}
+      {failed && <SessionProblem sessionView={sessionView} onRetry={onRetrySessionView} />}
     </section>
   );
 }

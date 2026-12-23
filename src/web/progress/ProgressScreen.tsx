@@ -5,17 +5,19 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type Ref } from "react";
 import type { AnalysisRunDetail, CancelAnalysisResponse, ServerEvent } from "../../shared/api";
 import { getJson, requestJson } from "../api";
+import { RESUME_NEXT_TEXT } from "../../shared/labels";
 import { FailureDetail, FailureReason, hasProbeLink, ProbeLink } from "../Failure";
 import { Icon } from "../flow/icons";
 import { focusFell } from "../focusLoss";
 import { ELAPSED_TICK_MS, NO_SESSION_TEXT } from "../format";
 import { Mark } from "../Mark";
+import { ReadFailed } from "../ReadFailed";
 import { mergeProgressScopes, ReloadQueue, reloadPlanOf, serverEventOf, type ProgressScope } from "../reload";
 import { documentTitleOf } from "../route";
 import { useReread, useServerEvent } from "../serverEvents";
-import { blockerOf, confirmedStepsText, latestVerifiedFlows, markKindOf, runStateOf } from "../sessions/model";
+import { blockerOf, confirmedStepsText, latestVerifiedFlows, markKindOf, resumeOfferedFor, runStateOf } from "../sessions/model";
 import { StartConfirm } from "../sessions/StartConfirm";
-import { confirmSlotReducer, NO_CONFIRM, type ConfirmSlot } from "../sessions/startConfirmState";
+import { confirmKeyOf, confirmSlotReducer, NO_CONFIRM, openConfirmOf, RESUME_BUTTON, type ConfirmSlot, type OpenConfirm } from "../sessions/startConfirmState";
 import { CANCEL_CLOSED, cancelAnswerOf, cancelOpen, cancelReducer, type CancelAction, type CancelState } from "./cancel";
 import { CancelConfirm } from "./CancelConfirm";
 import { applyProgressRead, INITIAL_PROGRESS, readProgress, runsOf, sessionOf, type FlowsLoad, type ListedSession, type ProgressState } from "./data";
@@ -42,7 +44,7 @@ import {
 } from "./model";
 import { ProgressSteps } from "./ProgressSteps";
 
-/** The key of this screen's one start confirm (「다시 분석」) in its slot (R195, R198). */
+/** The base key of this screen's confirms (「다시 분석」, 「이어서 분석」) in its slot (R195, R198, R318). */
 const AGAIN = "again";
 
 /** R202-R209: the progress screen of one run. Another run is another screen (its ErrorBoundary key, R173). */
@@ -56,6 +58,7 @@ export function ProgressScreen({ runId }: { runId: string }) {
   const cancelTitle = useRef<HTMLHeadingElement>(null);
   const cancelTrigger = useRef<HTMLButtonElement>(null);
   const againTrigger = useRef<HTMLButtonElement>(null);
+  const resumeTrigger = useRef<HTMLButtonElement>(null);
   const alive = useRef(true);
   const cancelSending = useRef(false);
   // The element in the screen that last had the focus: a change that removes it moves the focus (focusAfter).
@@ -121,7 +124,7 @@ export function ProgressScreen({ runId }: { runId: string }) {
   // R209, R228, WCAG 2.4.3: after every change of what the screen shows, the focus goes where focusAfter says: to the
   // cancel confirm's title when it opens, back to 「분석 취소」 when the user closes it, and to an element that stays when
   // the change took away the control that had it (only then, so a focus the user put elsewhere stays there).
-  const view: FocusView = { load: state.load.kind, running, cancel, reread: rereadOf(state), again: canAgainOf(state) };
+  const view: FocusView = { load: state.load.kind, running, cancel, reread: rereadAtOf(state) !== null, again: canAgainOf(state), resume: resumeOf(state) !== null };
   const shownView = useRef(view);
   useLayoutEffect(() => {
     const before = shownView.current;
@@ -132,7 +135,7 @@ export function ProgressScreen({ runId }: { runId: string }) {
     const to: Record<FocusTarget, HTMLElement | null> = { heading: heading.current, status: status.current, cancel_title: cancelTitle.current, cancel_trigger: cancelTrigger.current };
     if (target !== null) to[target]?.focus();
     // The view's parts are its identity: a new object with the same parts is no change.
-  }, [view.load, view.running, view.cancel, view.reread, view.again]);
+  }, [view.load, view.running, view.cancel, view.reread, view.again, view.resume]);
 
   // R209: the cancel. Its answer, when the user is still here, reads the run again; one that comes after the user left
   // moves no focus and reads nothing.
@@ -158,13 +161,14 @@ export function ProgressScreen({ runId }: { runId: string }) {
     },
     cancel: dispatchCancel,
     sendCancel,
-    toggleAgain: (open) => dispatchAgain({ type: "toggle", key: AGAIN, open }),
-    againOpened: () => dispatchAgain({ type: "opened", key: AGAIN }),
-    againBusy: (busy) => dispatchAgain({ type: "busy", key: AGAIN, busy }),
-    againClosed: ({ returnFocus, reloadList }) => {
-      // R195: the button that opened it takes the focus back before the confirm goes.
-      if (returnFocus) againTrigger.current?.focus();
-      dispatchAgain({ type: "toggle", key: AGAIN, open: false });
+    toggleAgain: (resume, open) => dispatchAgain({ type: "toggle", key: confirmKeyOf(AGAIN, resume), open }),
+    againOpened: ({ key }) => dispatchAgain({ type: "opened", key }),
+    againBusy: ({ key }, busy) => dispatchAgain({ type: "busy", key, busy }),
+    againClosed: ({ key, resume }, { returnFocus, reloadList }) => {
+      // R195, R228: the button that opened it takes the focus back before the confirm goes. 「이어서 분석」 may be gone by then
+      // (another run of the session started meanwhile): the status sentence takes it.
+      if (returnFocus) ((resume === null ? againTrigger : resumeTrigger).current ?? status.current)?.focus();
+      dispatchAgain({ type: "toggle", key, open: false });
       if (reloadList) readAll();
     },
     // R198: 409 analysis_running: the status and the workspace's runs name the run in progress.
@@ -186,23 +190,30 @@ export function ProgressScreen({ runId }: { runId: string }) {
       cancelTitleRef={cancelTitle}
       cancelTriggerRef={cancelTrigger}
       againTriggerRef={againTrigger}
+      resumeTriggerRef={resumeTrigger}
     />
   );
 }
 
 /** R202: 「분석 정보 다시 읽기」 beside a shown run: its flows or its workspace could not be read. */
-const rereadOf = (state: ProgressState): boolean => state.load.kind === "ok" && (state.load.flows.kind === "failed" || state.contextFailed);
+const rereadAtOf = ({ load, contextFailedAt }: ProgressState): number | null => {
+  if (load.kind !== "ok") return null;
+  return load.flows.kind === "failed" ? Math.max(load.flows.at, contextFailedAt ?? 0) : contextFailedAt;
+};
 
 /**
- * R209: 「다시 분석」 for a failed run and for a completed one with no flows to show, once its session is known (the start
- * confirm is named after it).
+ * R209, R317: 「다시 분석」 for a failed or cancelled run and for a completed one with no flows to show, once its session is
+ * known (the start confirm is named after it).
  */
 const canAgainOf = (state: ProgressState): boolean => state.load.kind === "ok" && againOfferedFor(state.load.run) && sessionOf(state) !== null;
+
+/** R317: the run 「이어서 분석」 resumes, or null. It needs no session: the run kept what it read of it. */
+const resumeOf = (state: ProgressState): string | null => (state.load.kind === "ok" ? resumeOfferedFor(state.load.run, runsOf(state)?.runs ?? null) : null);
 
 export interface ProgressScreenViewProps {
   state: ProgressState;
   cancel: CancelState;
-  /** The slot of the start confirm of 「다시 분석」. */
+  /** The slot of the confirms of 「다시 분석」 and 「이어서 분석」. */
   again: ConfirmSlot;
   now: number;
   /** The browser's own when absent; tests give one. */
@@ -212,16 +223,18 @@ export interface ProgressScreenViewProps {
   cancelTitleRef?: Ref<HTMLHeadingElement>;
   cancelTriggerRef?: Ref<HTMLButtonElement>;
   againTriggerRef?: Ref<HTMLButtonElement>;
+  resumeTriggerRef?: Ref<HTMLButtonElement>;
   on: {
     /** 「분석 정보 다시 읽기」. */
     retry(): void;
     /** Opening and closing the cancel confirm. */
     cancel(action: CancelAction): void;
     sendCancel(): void;
-    toggleAgain(open: boolean): void;
-    againOpened(): void;
-    againBusy(busy: boolean): void;
-    againClosed(how: { returnFocus: boolean; reloadList: boolean }): void;
+    /** `resume`: the run of 「이어서 분석」, or null for 「다시 분석」. */
+    toggleAgain(resume: string | null, open: boolean): void;
+    againOpened(confirm: OpenConfirm): void;
+    againBusy(confirm: OpenConfirm, busy: boolean): void;
+    againClosed(confirm: OpenConfirm, how: { returnFocus: boolean; reloadList: boolean }): void;
     /** R198: a start was refused because another run is in progress. */
     running(): void;
     /** An element of the screen took the focus. */
@@ -263,14 +276,14 @@ export function ProgressScreenView(props: ProgressScreenViewProps) {
           {load.kind === "failed" && (
             <div className="run-problem">
               <p role="alert" className="problem">
-                {LOAD_FAILED_TEXT}
+                <ReadFailed text={LOAD_FAILED_TEXT} at={load.at} timeZone={timeZone} />
               </p>
               <button type="button" onClick={on.retry}>
                 {RETRY_TEXT}
               </button>
             </div>
           )}
-          {run !== null && load.kind === "ok" && <RunBody run={run} flows={load.flows} reread={rereadOf(state)} onRetry={on.retry} />}
+          {run !== null && load.kind === "ok" && <RunBody run={run} flows={load.flows} resumable={resumeOf(state) !== null} rereadAt={rereadAtOf(state)} timeZone={timeZone} onRetry={on.retry} />}
         </div>
         {run !== null && <RunAside {...props} run={run} session={session} />}
       </div>
@@ -282,7 +295,7 @@ export function ProgressScreenView(props: ProgressScreenViewProps) {
  * R204-R207, R209: the failure, the copy warning, what could not be read beside the run, then the flows of a completed run
  * (in place of its steps, as the approved design draws it) or the steps, and what the analyzer left.
  */
-function RunBody({ run, flows, reread, onRetry }: { run: AnalysisRunDetail; flows: FlowsLoad; reread: boolean; onRetry(): void }) {
+function RunBody({ run, flows, resumable, rereadAt, timeZone, onRetry }: { run: AnalysisRunDetail; flows: FlowsLoad; resumable: boolean; rereadAt: number | null; timeZone?: string; onRetry(): void }) {
   const steps = stepsOf(run);
   const band = warningBandOf(run);
   const note = completedNoteOf(run);
@@ -290,12 +303,12 @@ function RunBody({ run, flows, reread, onRetry }: { run: AnalysisRunDetail; flow
   const failed = run.status === "failed";
   return (
     <>
-      {failed && run.failureCode !== null && <FailureReason code={run.failureCode} />}
+      {failed && run.failureCode !== null && <FailureReason code={run.failureCode} next={resumable ? RESUME_NEXT_TEXT[run.failureCode] : undefined} />}
       {band !== null && <WarnBand band={band} />}
-      {reread && (
+      {rereadAt !== null && (
         <div className="run-problem">
           <p role="alert" className="problem">
-            {LOAD_FAILED_TEXT}
+            <ReadFailed text={LOAD_FAILED_TEXT} at={rereadAt} timeZone={timeZone} />
           </p>
           <button className="secondary" type="button" onClick={onRetry}>
             {RETRY_TEXT}
@@ -363,11 +376,19 @@ function ResultFlows({ flows }: { flows: FlowsLoad }) {
 
 /** R208, R209: the facts, what can be done now, and the confirm it opens, right under the button that opened it. */
 function RunAside(props: ProgressScreenViewProps & { run: AnalysisRunDetail; session: ListedSession | null }) {
-  const { run, session, state, cancel, again, now, timeZone, cancelTitleRef, cancelTriggerRef, againTriggerRef, on } = props;
+  const { run, session, state, cancel, again, now, timeZone, cancelTitleRef, cancelTriggerRef, againTriggerRef, resumeTriggerRef, on } = props;
   const running = isRunningStatus(run.status);
   const confirmOpen = running && cancelOpen(cancel);
   const canAgain = canAgainOf(state);
-  const againOpen = canAgain && again.key === AGAIN;
+  const resumable = resumeOf(state);
+  const open = openConfirmOf(again.key, AGAIN);
+  const resuming = open?.resume ?? null;
+  // The confirm of a resume stays with its run in the key, whatever a read says meanwhile; the one of a new analysis goes
+  // with the session it is named after.
+  const shown = open !== null && (resuming !== null || canAgain) ? open : null;
+  const againOpen = shown !== null;
+  // R325: while the confirm sends, neither button can open or close one: they say so and keep the focus.
+  const sending = again.sending ? "true" : undefined;
   const facts = factsOf(run, { now, timeZone });
   const runs = runsOf(state);
   const actions = [
@@ -376,8 +397,21 @@ function RunAside(props: ProgressScreenViewProps & { run: AnalysisRunDetail; ses
         분석 취소
       </button>
     ),
+    resumable !== null && (
+      <button key="resume" type="button" aria-expanded={resuming === resumable} aria-disabled={sending} ref={resumeTriggerRef} onClick={() => on.toggleAgain(resumable, resuming !== resumable)}>
+        {RESUME_BUTTON}
+      </button>
+    ),
     canAgain && (
-      <button key="again" type="button" aria-expanded={againOpen} ref={againTriggerRef} onClick={() => on.toggleAgain(!againOpen)}>
+      <button
+        key="again"
+        className={resumable !== null ? "secondary" : undefined}
+        type="button"
+        aria-expanded={againOpen && resuming === null}
+        aria-disabled={sending}
+        ref={againTriggerRef}
+        onClick={() => on.toggleAgain(null, !(againOpen && resuming === null))}
+      >
         다시 분석
       </button>
     ),
@@ -400,20 +434,22 @@ function RunAside(props: ProgressScreenViewProps & { run: AnalysisRunDetail; ses
         ))}
       </dl>
       {actions.length > 0 && <div className="actions">{actions}</div>}
-      {confirmOpen && <CancelConfirm state={cancel} titleRef={cancelTitleRef} onAction={on.cancel} onSend={on.sendCancel} />}
-      {againOpen && session !== null && (
+      {confirmOpen && <CancelConfirm state={cancel} completedCalls={run.completedCalls} titleRef={cancelTitleRef} onAction={on.cancel} onSend={on.sendCancel} />}
+      {shown !== null && (
         <StartConfirm
           workspaceId={run.workspaceId}
-          session={{ id: session.id, title: session.title }}
+          session={{ id: run.sessionId, title: session?.title ?? null }}
+          resume={resuming}
           // R197: the flows a new run replaces, while the session's runs are known.
           previousFlows={runs !== null ? (latestVerifiedFlows(runs)?.count ?? null) : null}
           // R196: with the runs unknown (their read failed), the status alone names a run in progress.
           blockedBy={blockerOf(state.items ?? [], state.status.activeRun)}
           judgeKey={state.status.judgeKey}
           takeFocus={again.takeFocus}
-          onOpened={on.againOpened}
-          onBusy={on.againBusy}
-          onClose={on.againClosed}
+          onOpened={() => on.againOpened(shown)}
+          onBusy={(busy) => on.againBusy(shown, busy)}
+          onClose={(how) => on.againClosed(shown, how)}
+          onRestart={canAgain ? () => on.toggleAgain(null, true) : null}
           onRunning={on.running}
         />
       )}

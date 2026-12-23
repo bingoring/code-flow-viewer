@@ -5,6 +5,7 @@ import { computeStepVerdicts } from "../../shared/flowVerdicts";
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
 import type { FileStateRow, VerifiedRun } from "../verify/types";
 import { writeRunCompletion, type CompletePatch } from "./analysisStore";
+import { deletePartialsOfSession } from "./partialStore";
 
 // The service map and verified flows (2-4 R122~R127, domain-entities §2.4).
 
@@ -126,6 +127,8 @@ ON CONFLICT (workspace_id, from_node_id, to_node_id, kind) DO UPDATE SET kind = 
 
     // 6. Complete the run (R122); the verifier's warnings go after the existing ones.
     if (writeRunCompletion(db, runId, args.complete, { verified: true, appendWarnings: v.warnings }) !== 1) throw new Error(`analysis run not found: ${runId}`);
+    // 7. R305: the session's analysis is complete, so nothing is kept to go on from.
+    deletePartialsOfSession(db, workspaceId, sessionId);
     db.exec("COMMIT");
   } catch (e) {
     try {

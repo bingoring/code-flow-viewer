@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { DataDir } from "../dataDir";
 import { allowlistedEnv } from "../env";
@@ -11,16 +11,11 @@ import { pruneWorktrees, removeTempWorktree } from "../analysis/worktree";
 import { markUnfinishedRunsRestarted } from "../store/analysisStore";
 import { listRepos, listWorkspaces } from "../store/workspaceStore";
 
-/**
- * Where a leftover worktree came from, read from its `.git` file ("gitdir: <common git dir>/worktrees/<name>").
- * A common git dir named `.git` gives the owner folder directly (2-3); any other name (submodule, separate git dir) gives only the common git dir.
- */
-function originOf(wtDir: string): { owner: string } | { commonGitDir: string } | null {
+/** The common git dir a leftover worktree names in its `.git` file ("gitdir: <common git dir>/worktrees/<name>"); null when it names none. */
+function commonGitDirOf(wtDir: string): string | null {
   try {
     const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(join(wtDir, ".git"), "utf8"));
-    if (!m) return null;
-    const commonGitDir = dirname(dirname(m[1]!.trim()));
-    return basename(commonGitDir) === ".git" ? { owner: dirname(commonGitDir) } : { commonGitDir };
+    return m && dirname(dirname(m[1]!.trim()));
   } catch {
     return null;
   }
@@ -34,7 +29,7 @@ function realOrNull(p: string): string | null {
   }
 }
 
-/** R224: the registered copy whose common git dir is this one; the `.git` file's path is only compared, never handed to git. */
+/** R224, R326: the registered copy whose common git dir is this one; the `.git` file's path is only compared, never handed to git. */
 async function registeredCopyOf(commonGitDir: string, copies: string[], env: NodeJS.ProcessEnv): Promise<string | null> {
   const want = realOrNull(commonGitDir);
   if (!want) return null;
@@ -86,7 +81,7 @@ export async function recoverOnStart(
 
   // R102 ③: leftover temporary worktrees, then prune every registered default copy.
   const repos = new Set<string>();
-  // R224: every copy of every registered repo (default and other copies), the only candidates for a submodule-style worktree.
+  // R326: every copy of every registered repo (default and other copies), the only ones a leftover worktree may lead git to.
   const registeredCopies: string[] = [];
   try {
     for (const ws of listWorkspaces(db)) for (const r of listRepos(db, ws.id)) for (const c of r.copies) registeredCopies.push(c.path);
@@ -97,13 +92,9 @@ export async function recoverOnStart(
     for (const name of readdirSync(d.worktrees)) {
       const wt = join(d.worktrees, name);
       try {
-        const origin = originOf(wt);
-        let owner: string | null = null;
-        if (origin && "owner" in origin) owner = origin.owner;
-        else if (origin) {
-          owner = await registeredCopyOf(origin.commonGitDir, registeredCopies, env);
-          if (!owner) log("recovery left the worktree registration of an unregistered repo");
-        }
+        const commonGitDir = commonGitDirOf(wt);
+        const owner = commonGitDir === null ? null : await registeredCopyOf(commonGitDir, registeredCopies, env);
+        if (commonGitDir !== null && !owner) log("recovery left the worktree registration of an unregistered repo");
         if (owner) {
           repos.add(owner);
           await removeTempWorktree(owner, wt, env);

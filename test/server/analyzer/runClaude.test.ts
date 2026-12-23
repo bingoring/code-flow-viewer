@@ -211,6 +211,24 @@ describe("runClaude", () => {
       expect(ok).toMatchObject({ ok: true });
     });
 
+    it("R328: an answer that is an API error is process_exit with its status, not an answer of a wrong shape", async () => {
+      const text = "API Error: 529 overloaded";
+      expect(await run([errResult({ api_error_status: 529, result: text })])).toMatchObject({ ok: false, failure: "process_exit", detail: `API 오류(529): ${text}` });
+      expect(await run([errResult({ terminal_reason: "api_error" })])).toMatchObject({ failure: "process_exit", detail: "API 오류" });
+      expect(await run([errResult({ result: "API Error: Connection error." })])).toMatchObject({ failure: "process_exit", detail: "API 오류: API Error: Connection error." });
+      expect(await run([j({ type: "system", subtype: "api_retry", error: "overloaded_error", error_status: 529 }), errResult({ result: "x" })])).toMatchObject({ failure: "process_exit", detail: "API 오류(앞선 시도 529): x" });
+      // Turned down because of what was asked: the other batches can still be answered.
+      const tooMuch = "API Error: Claude's response exceeded the 32000 output token maximum.";
+      for (const r of [{ api_error_status: 400, result: "API Error: 400 invalid_request_error" }, { api_error_status: 413 }, { api_error_status: 422 }, { result: "API Error: 400 invalid_request_error" }, { result: tooMuch }, { terminal_reason: "api_error", result: "Prompt is too long" }]) {
+        expect(await run([errResult(r)])).toMatchObject({ failure: "schema_mismatch" });
+      }
+      // How an earlier try ended does not say how the last one did.
+      expect(await run([j({ type: "system", subtype: "api_retry", error_status: 413 }), errResult({ result: "API Error: Connection error." })])).toMatchObject({ failure: "process_exit", detail: "API 오류(앞선 시도 413): API Error: Connection error." });
+      // The words alone do not make an error, and an analyzer that ran out of turns did answer.
+      expect(await run([j({ type: "result", subtype: "success", is_error: false, result: text })], 0)).toMatchObject({ failure: "schema_mismatch" });
+      expect(await run([errResult({ subtype: "error_max_turns" })])).toMatchObject({ failure: "schema_mismatch" });
+    });
+
     it("R83: a later assistant message without error clears earlier api_retry / assistant error signals", async () => {
       const noStructured = j({ type: "result", subtype: "success", is_error: false, num_turns: 1 });
       // api_retry rate_limit/429, then a clean assistant turn, then a non-success result: not usage_limit

@@ -36,7 +36,7 @@ export function ActivityPanel({ seq, ...props }: PanelProps & { seq: number }) {
         </Section>
       )}
       {view && !detail && <p>세션 기록에 이 작업이 없음</p>}
-      {sessionView !== null && view === null && <SessionProblem onRetry={onRetrySessionView} />}
+      {sessionView !== null && view === null && <SessionProblem sessionView={sessionView} onRetry={onRetrySessionView} />}
       {detail && (
         <>
           <dl className="panel-facts">

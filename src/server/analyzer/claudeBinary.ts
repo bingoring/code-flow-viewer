@@ -31,17 +31,23 @@ export function findClaude(
 }
 
 /**
- * `claude --version`; an aborted signal or the 10 second timeout ends the process group (SIGTERM, then SIGKILL after
- * 3 seconds) and resolves null at once (R11, R82).
+ * A short claude command that calls no model: its stdout up to a limit, and its exit code. An aborted signal or the time
+ * limit ends the process group (SIGTERM, then SIGKILL after 3 seconds) and resolves null at once (R11, R82).
  */
-export function claudeVersion(path: string, env: Record<string, string>, signal?: AbortSignal): Promise<string | null> {
+export function captureClaude(
+  path: string,
+  args: string[],
+  env: Record<string, string>,
+  opts: { timeoutMs: number; maxChars: number; signal?: AbortSignal },
+): Promise<{ stdout: string; code: number | null } | null> {
+  const { signal } = opts;
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve(null);
     let done = false;
     let out = "";
     let timer: NodeJS.Timeout | undefined;
-    const child = spawn(path, ["--version"], { env, detached: true, stdio: ["ignore", "pipe", "ignore"] });
-    const finish = (v: string | null, kill: boolean): void => {
+    const child = spawn(path, args, { env, detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    const finish = (v: { stdout: string; code: number | null } | null, kill: boolean): void => {
       if (done) return;
       done = true;
       if (timer) clearTimeout(timer);
@@ -50,15 +56,21 @@ export function claudeVersion(path: string, env: Record<string, string>, signal?
       resolve(v);
     };
     const onAbort = (): void => finish(null, true);
-    timer = setTimeout(() => finish(null, true), 10_000);
+    timer = setTimeout(() => finish(null, true), opts.timeoutMs);
     signal?.addEventListener("abort", onAbort, { once: true });
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (d: string) => {
-      if (out.length < 4096) out += d;
+      out += d.slice(0, opts.maxChars - out.length);
     });
     child.on("error", () => finish(null, false));
-    child.on("close", (code) => finish(code === 0 ? (/^(\d+\.\d+\.\d+)/.exec(out.trim())?.[1] ?? null) : null, false));
+    child.on("close", (code) => finish({ stdout: out, code }, false));
   });
+}
+
+/** `claude --version`; null when it fails or does not answer within 10 seconds. */
+export async function claudeVersion(path: string, env: Record<string, string>, signal?: AbortSignal): Promise<string | null> {
+  const r = await captureClaude(path, ["--version"], env, { timeoutMs: 10_000, maxChars: 4096, signal });
+  return r?.code === 0 ? (/^(\d+\.\d+\.\d+)/.exec(r.stdout.trim())?.[1] ?? null) : null;
 }
 
 export function isVersionAtLeast(v: string, min: string): boolean {

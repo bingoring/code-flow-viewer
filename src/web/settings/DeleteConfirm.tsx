@@ -52,7 +52,8 @@ export function DeleteConfirmView({ workspace, counts, state, blockedRunId, titl
       </h4>
       {blockedRunId !== null && !sending ? (
         <>
-          <p>{DELETE_BLOCKED_TEXT}</p>
+          {/* R324: refused while the run was known already: what happened to the press is said here, once. */}
+          {state.kind === "open" && state.failure !== null ? <p role="alert">{state.failure}</p> : <p>{DELETE_BLOCKED_TEXT}</p>}
           <div className="actions">
             <a className="button secondary" href={`#/analyses/${blockedRunId}`}>
               진행 보기

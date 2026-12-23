@@ -40,9 +40,10 @@ function env() {
   return { root, base, repos, reader: new CodeReader(new Map([["app", root]])) };
 }
 
-async function run(flow: SanitizedFlow, fileEdits: FileEdit[] = [], pathIssues = new Set<string>()) {
+const nothingChanged = async (_repoKey: string, _path: string): Promise<boolean> => false;
+async function run(flow: SanitizedFlow, fileEdits: FileEdit[] = [], pathIssues = new Set<string>(), changed = nothingChanged) {
   const { repos, reader } = cur!;
-  return verifyCauses({ flow, session: { fileEdits }, repos, reader, pathIssues });
+  return verifyCauses({ flow, session: { fileEdits }, repos, reader, pathIssues, changed });
 }
 let cur: ReturnType<typeof env> | undefined;
 
@@ -70,7 +71,7 @@ describe("verifyCauses state shape (R121)", () => {
     const e = await setup();
     const reads: string[] = [];
     const reader = new CodeReader(new Map([["app", e.root]]), { onDiskRead: (p) => reads.push(p) });
-    const out = await verifyCauses({ flow: flowOf([state(1, "../escape.ts"), state(1, "src/a.ts")]), session: { fileEdits: [] }, repos: e.repos, reader, pathIssues: new Set(["app\0../escape.ts", "app\0src/a.ts"]) });
+    const out = await verifyCauses({ flow: flowOf([state(1, "../escape.ts"), state(1, "src/a.ts")]), session: { fileEdits: [] }, repos: e.repos, reader, pathIssues: new Set(["app\0../escape.ts", "app\0src/a.ts"]), changed: nothingChanged });
     expect(out!.causes.map((c) => c.verdict)).toEqual([{ confirmed: false, reason: "path_outside_copy" }, { confirmed: false, reason: "path_outside_copy" }]);
     expect(reads).toEqual([]);
     expect(reader.fileStates()).toEqual([]);
@@ -89,6 +90,14 @@ describe("verifyCauses state shape (R121)", () => {
       { confirmed: false, reason: "repo_missing" },
       { confirmed: false, reason: "file_unreadable" },
     ]);
+  });
+  it("R327: a line of a file that changed since the flows were found is not confirmed: its number may be another line now", async () => {
+    const e = await setup();
+    writeFileSync(join(e.root, "src", "b.ts"), "l1\n");
+    const edits = [edit(join(e.root, "src/a.ts"), [hunk([" a"], 2)])];
+    const out = await run(flowOf([state(2, "./src/a.ts"), state(1, "src/b.ts"), state(1, "src/nope.ts"), state(9), before(2)]), edits, new Set(), async (repo, path) => repo === "app" && path !== "src/b.ts");
+    // A line of a session edit is looked for in the session, which is stored.
+    expect(out!.causes.map((c) => c.verdict)).toEqual([{ confirmed: false, reason: "file_changed" }, { confirmed: true }, { confirmed: false, reason: "file_missing" }, { confirmed: false, reason: "line_out_of_range" }, { confirmed: true }]);
   });
   it("R121: a flow without debug has nothing to judge", async () => {
     await setup();
@@ -169,7 +178,7 @@ describe("verifyCauses before shape (R121)", () => {
     // The worktree is gone, so the run judges the repo root: both roots are the same folder.
     const repos = [{ repoKey: "app", copyPath: e.root, baseCopyPath: e.root }];
     const causeLines = async (edits: FileEdit[], ...lines: number[]) =>
-      (await verifyCauses({ flow: flowOf(lines.map((n) => before(n))), session: { fileEdits: edits }, repos, reader: e.reader, pathIssues: new Set() }))!.causes.map((c) => [c.line, c.verdict.confirmed]);
+      (await verifyCauses({ flow: flowOf(lines.map((n) => before(n))), session: { fileEdits: edits }, repos, reader: e.reader, pathIssues: new Set(), changed: nothingChanged }))!.causes.map((c) => [c.line, c.verdict.confirmed]);
     const other = edit(join(e.root, "src/b.ts"), [hunk([" a", "-b"], 7)]);
     const inWorktree = edit(join(e.root, ".claude/worktrees/w1/src/a.ts"), [hunk([" a", "-b"], 7)]);
     expect(await causeLines([other, inWorktree], 8, 9)).toEqual([

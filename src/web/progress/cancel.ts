@@ -5,7 +5,9 @@ import type { HttpResult } from "../api";
 import { isComposingKey, type ComposingKey } from "../keys";
 
 export const CANCEL_TITLE = "분석을 취소할까요?";
-export const CANCEL_BODY = "지금까지 받은 결과는 저장하지 않습니다. 다시 분석하면 처음부터 합니다.";
+/** R317: what a cancel leaves. The calls that are done are kept (R303), also those taken over from another run (R311). */
+export const cancelBody = (completedCalls: number): string =>
+  completedCalls > 0 ? "마친 호출의 결과는 남습니다. 나중에 이어서 분석할 수 있습니다." : "아직 마친 호출이 없어 이 분석에서 남는 결과는 없습니다.";
 export const CANCEL_FAILED_TEXT = "분석을 취소하지 못했습니다. 다시 누르세요.";
 
 export type CancelState =

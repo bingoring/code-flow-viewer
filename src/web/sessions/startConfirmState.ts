@@ -1,15 +1,37 @@
-// R195-R198: the start confirm as a state machine (business-logic-model §3.2), outside React so that it is tested without
-// a DOM. Decision 1: no path starts an analysis without the estimate shown first.
-import type { AnalysisEstimate, AnalysisEstimateResponse, StartAnalysisRequest, StartAnalysisResponse } from "../../shared/api";
+// R195-R198, R318-R320: the start confirm as a state machine (business-logic-model §3.2), outside React so that it is
+// tested without a DOM. A new analysis and the resume of a stopped one are the same machine: only what it reads and sends,
+// and the words, differ. Decision 1: no path starts an analysis without the estimate shown first.
+import type {
+  AnalysisEstimate,
+  AnalysisEstimateResponse,
+  AnalyzerLogin,
+  ChangedFile,
+  ResumeAnalysisRequest,
+  ResumePreview,
+  ResumePreviewResponse,
+  StartAnalysisRequest,
+  StartAnalysisResponse,
+} from "../../shared/api";
 import { isNoSession, type HttpResult } from "../api";
 import { isComposingKey, type ComposingKey } from "../keys";
 import type { Blocker } from "./model";
 
 export interface EstimateView {
+  kind: "start";
   estimate: AnalysisEstimate;
   /** The stored model the start will use; null is the account's default (R200). */
   model: string | null;
+  login: AnalyzerLogin;
 }
+
+/** R319: what a resume would do. */
+export interface ResumeView {
+  kind: "resume";
+  resume: ResumePreview;
+  login: AnalyzerLogin;
+}
+
+export type ConfirmView = EstimateView | ResumeView;
 
 export type NotFound = "session_not_found" | "workspace_not_found";
 
@@ -18,14 +40,19 @@ export type StartConfirmState =
   | { kind: "closed"; returnFocus: boolean; reloadList: boolean }
   | { kind: "blocked"; blocker: Blocker }
   | { kind: "loading" }
-  /** `refreshing`: a settings event reads the estimate again; what is shown stays meanwhile (R185). */
-  | { kind: "ready"; view: EstimateView; refreshing: boolean }
+  /**
+   * `refreshing`: a settings event reads the estimate again; what is shown stays meanwhile (R185).
+   * `changed`: the resume was refused because the files changed after this confirm read them (R320).
+   */
+  | { kind: "ready"; view: ConfirmView; refreshing: boolean; changed?: true }
   | { kind: "estimate_failed" }
   | { kind: "not_found"; error: NotFound }
-  | { kind: "sending"; view: EstimateView }
-  | { kind: "send_failed"; view: EstimateView; error: "server_stopping" | "other" }
+  /** R320: the run cannot be resumed (any more). */
+  | { kind: "unavailable" }
+  | { kind: "sending"; view: ConfirmView }
+  | { kind: "send_failed"; view: ConfirmView; error: "server_stopping" | "other" }
   /** 202: the screen goes to the progress of the run. */
-  | { kind: "started"; runId: string; view: EstimateView }
+  | { kind: "started"; runId: string; view: ConfirmView }
   /** R176: 401, the screen's session is gone; only the open command opens it again. */
   | { kind: "no_session" };
 
@@ -33,6 +60,8 @@ export type StartOutcome =
   | { kind: "started"; runId: string }
   | { kind: "running"; activeRunId: string | null }
   | { kind: "confirm"; estimate: AnalysisEstimate }
+  | { kind: "resume_changed"; resume: ResumePreview }
+  | { kind: "unavailable" }
   | { kind: "not_found"; error: NotFound }
   | { kind: "failed"; error: "server_stopping" | "other" }
   | { kind: "no_session" };
@@ -41,8 +70,8 @@ export type StartConfirmAction =
   | { type: "open"; blocker: Blocker | null }
   /** R196: what blocks a start, judged again after the screen read the status or the analyses. */
   | { type: "judge"; blocker: Blocker | null }
-  | { type: "estimate_loaded"; view: EstimateView }
-  | { type: "estimate_failed"; error: NotFound | "other" | "no_session" }
+  | { type: "estimate_loaded"; view: ConfirmView }
+  | { type: "estimate_failed"; error: NotFound | "other" | "no_session" | "unavailable" }
   /** A settings event: the model of the estimate may have changed. */
   | { type: "refresh" }
   | { type: "retry_estimate" }
@@ -68,6 +97,7 @@ export function startConfirmReducer(state: StartConfirmState, action: StartConfi
       return state;
     case "estimate_failed":
       if (action.error === "no_session") return state.kind === "loading" || (state.kind === "ready" && state.refreshing) ? { kind: "no_session" } : state;
+      if (action.error === "unavailable") return awaitsEstimate(state) ? { kind: "unavailable" } : state;
       if (state.kind === "loading") return action.error === "other" ? { kind: "estimate_failed" } : { kind: "not_found", error: action.error };
       // A failed refresh keeps the estimate that is shown; a missing session or workspace is said.
       if (state.kind === "ready" && state.refreshing) return action.error === "other" ? { ...state, refreshing: false } : { kind: "not_found", error: action.error };
@@ -89,7 +119,7 @@ export function startConfirmReducer(state: StartConfirmState, action: StartConfi
   }
 }
 
-function afterSend(view: EstimateView, outcome: StartOutcome): StartConfirmState {
+function afterSend(view: ConfirmView, outcome: StartOutcome): StartConfirmState {
   switch (outcome.kind) {
     case "started":
       return { kind: "started", runId: outcome.runId, view };
@@ -97,7 +127,11 @@ function afterSend(view: EstimateView, outcome: StartOutcome): StartConfirmState
       return { kind: "blocked", blocker: { runId: outcome.activeRunId, title: null } };
     case "confirm":
       // The session grew after the confirm opened (R198): the new estimate is shown, with the same model.
-      return { kind: "ready", view: { estimate: outcome.estimate, model: view.model }, refreshing: false };
+      return view.kind === "start" ? { kind: "ready", view: { ...view, estimate: outcome.estimate }, refreshing: false } : { kind: "send_failed", view, error: "other" };
+    case "resume_changed":
+      return view.kind === "resume" ? { kind: "ready", view: { ...view, resume: outcome.resume }, refreshing: false, changed: true } : { kind: "send_failed", view, error: "other" };
+    case "unavailable":
+      return { kind: "unavailable" };
     case "not_found":
       return { kind: "not_found", error: outcome.error };
     case "failed":
@@ -119,7 +153,7 @@ function controlsOf(state: StartConfirmState): string {
     case "sending":
     case "send_failed":
     case "started":
-      return "estimate";
+      return restartOffered(state.view) ? "estimate-restart" : "estimate";
     default:
       return state.kind;
   }
@@ -153,6 +187,28 @@ export function afterAnswer(action: StartConfirmAction, mounted: boolean, left =
   return { navigate, close: !mounted && navigate === null };
 }
 
+/** R319: a resume leaves something out (later activities) or rests on code that changed: starting over is offered too. */
+export const restartOffered = (view: ConfirmView): boolean => view.kind === "resume" && (view.resume.changedFiles.length > 0 || view.resume.newActivities > 0);
+
+/**
+ * R318: the key of a confirm in its slot. A place that can open one (`base`: a row, the progress screen) has two, for a new
+ * analysis and for the resume of a run. The run is in the key, so that a reread that takes the run's 「이어서 분석」 away
+ * leaves the open confirm (which may be sending) as it is.
+ */
+export const confirmKeyOf = (base: string, resume: string | null): string => (resume === null ? base : `${base}#${resume}`);
+
+/** A confirm that is open: its key in the slot, and the run it resumes (null: a new analysis). */
+export interface OpenConfirm {
+  key: string;
+  resume: string | null;
+}
+
+/** What a place has open, from the key of the slot, or nothing (null). What the confirm says goes back under the same key. */
+export function openConfirmOf(slotKey: string | null, base: string): OpenConfirm | null {
+  if (slotKey === base) return { key: base, resume: null };
+  return slotKey !== null && slotKey.startsWith(`${base}#`) ? { key: slotKey, resume: slotKey.slice(base.length + 1) } : null;
+}
+
 /** R195, R198: the one open confirm of the list: whose row, whether it sends, and whether it is still to take the focus. */
 export interface ConfirmSlot {
   key: string | null;
@@ -164,7 +220,7 @@ export interface ConfirmSlot {
 export const NO_CONFIRM: ConfirmSlot = { key: null, sending: false, takeFocus: false };
 
 export type ConfirmSlotAction =
-  /** The 「분석」 or 「다시 분석」 button of a row, or the confirm closing itself. */
+  /** The 「분석」, 「다시 분석」 or 「이어서 분석」 button of a row, 「처음부터 분석」 of a resume, or the confirm closing itself. */
   | { type: "toggle"; key: string; open: boolean }
   /** The confirm took the focus. */
   | { type: "opened"; key: string }
@@ -205,6 +261,19 @@ export function startRequestOf(sessionId: string, estimate: AnalysisEstimate): S
   return { sessionId, confirm: estimate.requiresConfirmation, expectedCalls: estimate.estimatedCalls };
 }
 
+/** R310: the resume sends back which changed files the confirm showed. */
+export const resumeRequestOf = (resume: ResumePreview): ResumeAnalysisRequest => ({ codeVersion: resume.codeVersion });
+
+/** R197, R308: where a confirm reads what it shows. */
+export const readPathOf = (workspaceId: number, sessionId: string, resume: string | null): string =>
+  resume === null ? `/api/workspaces/${workspaceId}/sessions/${sessionId}/estimate` : `/api/analyses/${resume}/resume`;
+
+/** R198, R310: what 「분석 시작」 or 「이어서 분석」 sends: that of the view it shows, whatever else the screen knows. */
+export const sendRequestOf = (workspaceId: number, sessionId: string, view: ConfirmView): { path: string; body: StartAnalysisRequest | ResumeAnalysisRequest } =>
+  view.kind === "start"
+    ? { path: `/api/workspaces/${workspaceId}/analyses`, body: startRequestOf(sessionId, view.estimate) }
+    : { path: `/api/analyses/${view.resume.runId}/resume`, body: resumeRequestOf(view.resume) };
+
 const errorOf = (res: HttpResult<unknown>): unknown => (res.ok ? null : res.body?.error);
 const notFoundOf = (res: HttpResult<unknown>): NotFound | null => {
   const error = errorOf(res);
@@ -213,12 +282,23 @@ const notFoundOf = (res: HttpResult<unknown>): NotFound | null => {
 
 /** R197: the answer of GET …/estimate as a step of the confirm. */
 export function estimateActionOf(res: HttpResult<AnalysisEstimateResponse>): StartConfirmAction {
-  if (res.ok) return { type: "estimate_loaded", view: { estimate: res.value.estimate, model: res.value.model } };
+  if (res.ok) return { type: "estimate_loaded", view: { kind: "start", estimate: res.value.estimate, model: res.value.model, login: res.value.login } };
   if (isNoSession(res)) return { type: "estimate_failed", error: "no_session" };
   return { type: "estimate_failed", error: notFoundOf(res) ?? "other" };
 }
 
-/** R198: the answer of POST …/analyses as a step of the confirm. */
+/** R320: the run cannot be resumed: its results are gone, or the run is. */
+const isUnavailable = (res: HttpResult<unknown>): boolean =>
+  !res.ok && ((res.status === 409 && errorOf(res) === "resume_unavailable") || (res.status === 404 && errorOf(res) === "analysis_not_found"));
+
+/** R308: the answer of GET /api/analyses/:id/resume as a step of the confirm. */
+export function previewActionOf(res: HttpResult<ResumePreviewResponse>): StartConfirmAction {
+  if (res.ok) return { type: "estimate_loaded", view: { kind: "resume", resume: res.value.resume, login: res.value.login } };
+  if (isNoSession(res)) return { type: "estimate_failed", error: "no_session" };
+  return { type: "estimate_failed", error: isUnavailable(res) ? "unavailable" : "other" };
+}
+
+/** R198, R310: the answer of POST …/analyses or POST /api/analyses/:id/resume as a step of the confirm. */
 export function sentActionOf(res: HttpResult<StartAnalysisResponse>): StartConfirmAction {
   const outcome = ((): StartOutcome => {
     if (res.ok) return typeof res.value.analysis?.id === "string" ? { kind: "started", runId: res.value.analysis.id } : { kind: "failed", error: "other" };
@@ -231,6 +311,10 @@ export function sentActionOf(res: HttpResult<StartAnalysisResponse>): StartConfi
     if (res.status === 409 && error === "confirmation_required" && typeof res.body?.estimate === "object" && res.body.estimate !== null) {
       return { kind: "confirm", estimate: res.body.estimate as AnalysisEstimate };
     }
+    if (res.status === 409 && error === "resume_changed" && typeof res.body?.resume === "object" && res.body.resume !== null) {
+      return { kind: "resume_changed", resume: res.body.resume as ResumePreview };
+    }
+    if (isUnavailable(res)) return { kind: "unavailable" };
     const missing = notFoundOf(res);
     if (missing) return { kind: "not_found", error: missing };
     if (res.status === 503 && error === "server_stopping") return { kind: "failed", error: "server_stopping" };
@@ -242,6 +326,8 @@ export function sentActionOf(res: HttpResult<StartAnalysisResponse>): StartConfi
 // ---- the words (R195-R198), one function for each sentence with a value ----
 
 export const confirmTitleText = (title: string): string => `「${title}」 분석을 시작할까요?`;
+/** R319. Without the title (the session's file is gone; the run kept what it read of it) it names no session. */
+export const resumeTitleText = (title: string | null): string => (title === null ? "분석을 이어서 할까요?" : `「${title}」 분석을 이어서 할까요?`);
 export const ESTIMATE_LOADING_TEXT = "예상을 계산하는 중입니다.";
 export const ESTIMATE_FAILED_TEXT = "예상을 계산하지 못했습니다.";
 export const BLOCKED_LEAD = "지금은 분석을 시작할 수 없습니다.";
@@ -251,9 +337,57 @@ export const STARTING_TEXT = "시작하는 중입니다";
 export const blockedText = (title: string | null): string =>
   title === null ? "다른 세션을 분석하고 있습니다. 분석은 한 번에 하나만 합니다." : `다른 세션을 분석하고 있습니다: 「${title}」. 분석은 한 번에 하나만 합니다.`;
 
+const modelText = (model: string | null): string => `모델: ${model ?? "계정 기본 모델"}.`;
+
 /** R197 */
 export const estimateText = (view: EstimateView): string =>
-  `작업 ${view.estimate.activityCount}개를 ${view.estimate.batchSize}개씩 나눠 모델을 ${view.estimate.estimatedCalls}번 부릅니다. 모델: ${view.model ?? "계정 기본 모델"}.`;
+  `작업 ${view.estimate.activityCount}개를 ${view.estimate.batchSize}개씩 나눠 모델을 ${view.estimate.estimatedCalls}번 부릅니다. ${modelText(view.model)}`;
+
+/** R319: the calls the earlier run made, and the ones that are left. */
+export function resumeText({ doneCalls, remainingCalls, model }: ResumePreview): string {
+  const total = doneCalls + remainingCalls;
+  if (remainingCalls === 0) return `모델 호출 ${total}번을 모두 마쳤습니다. 모델을 더 부르지 않고 결과를 합치고 확인합니다.`;
+  return `모델 호출 ${total}번 가운데 ${doneCalls}번을 마쳤습니다. 남은 ${remainingCalls}번만 부릅니다. ${modelText(model)}`;
+}
+
+/** R312, R319: how long the calls will take; null when no call is left to make. */
+export function timeText(view: ConfirmView): string | null {
+  if (view.kind === "resume" && view.resume.remainingCalls === 0) return null;
+  const ms = view.kind === "start" ? view.estimate.estimatedMs : view.resume.estimatedMs;
+  if (ms === null) return "이 모델로 분석한 기록이 없어 걸리는 시간은 어림하지 못했습니다.";
+  const lead = ms < 60_000 ? "1분 안에 끝날 것으로 보입니다." : `약 ${Math.round(ms / 60_000)}분 걸릴 것으로 보입니다.`;
+  return `${lead} 이 모델의 지난 호출 시간으로 어림했습니다.`;
+}
+
+const LONG_MS = 10 * 60_000;
+/**
+ * R319: an analysis over 10 minutes, or over the threshold of calls, says that a stop on the way loses nothing. A resume
+ * has no threshold, so with no time to go by it says so whenever a call is left.
+ */
+export const saysKept = (view: ConfirmView): boolean =>
+  view.kind === "start"
+    ? view.estimate.requiresConfirmation || (view.estimate.estimatedMs ?? 0) > LONG_MS
+    : view.resume.remainingCalls > 0 && (view.resume.estimatedMs === null || view.resume.estimatedMs > LONG_MS);
+export const KEPT_TEXT = "도중에 사용 한도에 걸려도 마친 결과는 남습니다. 나중에 이어서 분석할 수 있습니다.";
+
+/** R319 */
+export const newActivitiesText = (n: number): string => `앞 분석 뒤에 이어진 작업 ${n}개는 들어가지 않습니다. 함께 분석하려면 처음부터 분석하세요.`;
+/** R319 */
+export const changedFilesText = (n: number): string =>
+  `앞 분석 뒤에 바뀐 파일이 ${n}개 있습니다. 흐름은 바뀌기 전 코드에서 찾은 것이라, 이어서 하면 이 파일의 단계와 연결은 「확인 안 됨」이 됩니다.`;
+const CHANGED_SHOWN = 5;
+/** R319: the first five changed files by name, and how many more there are. */
+export function changedFileNames(files: ChangedFile[]): { names: string[]; more: string | null } {
+  const names = files.slice(0, CHANGED_SHOWN).map((f) => `${f.displayName}/${f.path}${f.state === "missing" ? " (지금 없거나 읽을 수 없음)" : ""}`);
+  return { names, more: files.length > CHANGED_SHOWN ? `그 밖에 ${files.length - CHANGED_SHOWN}개` : null };
+}
+/** R320: also when a changed file was put back, and none is left to list. */
+export const RESUME_CHANGED_TEXT = "그사이 파일이 달라져 시작하지 않았습니다. 내용을 확인하고 다시 누르세요.";
+/** R320: `canRestart`: 「처음부터 분석」 is beside it; without the session it is not. */
+export const unavailableText = (canRestart: boolean): string =>
+  canRestart ? "이 분석은 이어서 할 수 없습니다. 처음부터 분석하세요." : "이 분석은 이어서 할 수 없고, 세션 기록을 찾지 못해 처음부터 분석할 수도 없습니다.";
+export const RESUME_BUTTON = "이어서 분석";
+export const RESTART_BUTTON = "처음부터 분석";
 
 /** R197: the latest flows the new analysis will replace. */
 export const replaceText = (n: number): string => `분석을 마치면 지금 흐름 ${n}개는 「대체됨」으로 바뀝니다.`;

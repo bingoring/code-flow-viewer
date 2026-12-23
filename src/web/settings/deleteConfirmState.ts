@@ -21,8 +21,9 @@ export const NAME_MISMATCH_TEXT = "이름이 다릅니다. 위의 이름을 그�
 export const deleteButtonText = (name: string): string => `${name} 지우기`;
 export const DELETE_BLOCKED_TEXT = "이 작업 폴더의 세션을 분석하고 있어 지금은 지울 수 없습니다.";
 /**
- * R218: 409 analysis_running, said in the confirm until the next send. It tells what happened to this press, so it stays
- * true once the run ends (DELETE_BLOCKED_TEXT, 「지금은」, would not).
+ * R218: 409 analysis_running, said in the confirm until the next send, or until the confirm is drawn blocked by that run
+ * (R324). It tells what happened to this press, so it stays true if the run ends first (DELETE_BLOCKED_TEXT, 「지금은」,
+ * would not).
  */
 export const DELETE_RUNNING_TEXT = "이 작업 폴더의 세션을 분석하고 있어 지우지 못했습니다.";
 export const COUNTS_CHANGED_TEXT = "그사이 분석 수가 바뀌었습니다. 개수를 확인하고 다시 누르세요.";
@@ -44,9 +45,9 @@ export type DeleteAnswer =
   | { kind: "changed"; analyses: number; flows: number }
   /**
    * 409 analysis_running: a run of this workspace is in progress. The confirm says so (DELETE_RUNNING_TEXT), and the
-   * status is read again so that it is drawn blocked by the run (DELETE_BLOCKED_TEXT), which hides that sentence. The
-   * sentence is what says it when the blocked shape is not drawn: the status read failed, or the run is still starting
-   * (the runner refuses already, the status names no run yet).
+   * status is read again so that it is drawn blocked by the run (DELETE_BLOCKED_TEXT), which takes the place of that
+   * sentence. The sentence stays while the shape does: the status read failed, the run is still starting (the runner
+   * refuses already, the status names no run yet), or the status named the run before this answer came.
    */
   | { kind: "running" }
   | { kind: "failed"; text: string }
@@ -93,7 +94,9 @@ export type DeleteAction =
   | { type: "mismatch" }
   | { type: "send" }
   /** `seen`: the counts the list had when the answer came. */
-  | { type: "answer"; answer: DeleteAnswer; seen: Counts };
+  | { type: "answer"; answer: DeleteAnswer; seen: Counts }
+  /** R324: a run of the workspace started or ended: the confirm is drawn blocked by it, or no longer. */
+  | { type: "block_changed" };
 
 export const DELETE_CLOSED: DeleteState = { kind: "closed", returnFocus: false };
 
@@ -111,6 +114,9 @@ export function deleteConfirmReducer(state: DeleteState, action: DeleteAction): 
       return state.kind === "open" ? { ...state, nameError: true, failure: null } : state;
     case "send":
       return state.kind === "open" ? { kind: "sending", typed: state.typed, changed: state.changed } : state;
+    case "block_changed":
+      // R324: the refusal was read when it came. The other shape would draw it anew, and it would be read again.
+      return state.kind === "open" && state.failure !== null ? { ...state, failure: null } : state;
     case "answer": {
       if (state.kind !== "sending") return state;
       const { answer } = action;

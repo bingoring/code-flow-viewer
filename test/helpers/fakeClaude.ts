@@ -14,14 +14,26 @@ export type FakeScenario = {
   stdout?: string;
   exitCode?: number;
   /** With name "analyzer": what each call does by key ("flow", "batch-<k>") and attempt number (default "ok"). */
-  steps?: Record<string, ("ok" | "mismatch" | "hang" | "auth" | "usage" | "bad" | "exit")[]>;
+  steps?: Record<string, ("ok" | "mismatch" | "hang" | "auth" | "usage" | "overloaded" | "bad" | "exit")[]>;
   /** With name "analyzer": the flow call's `flows` answer (default []). */
   flows?: unknown[];
   /** With name "analyzer": each batch call waits this long before answering. */
   batchDelayMs?: number;
   /** With name "analyzer": fields that replace the default batch answer item of a seq (e.g. kind "edit" with targets). */
   batchActivities?: Record<number, Record<string, unknown>>;
+  /** What `auth status` prints (default: signed in with a Max subscription, with PRIVATE_MARKER in every private field). */
+  auth?: { stdout?: string; exitCode?: number; delayMs?: number };
 };
+
+/** In every field of the fake `auth status` answer that must never leave the server (2-10 R314). */
+export const PRIVATE_MARKER = "PRIVATE-MARKER";
+
+/** The `claude auth` runs, in order. */
+export function readFakeClaudeAuthRuns(t: TestHome): { argv: string[]; pid: number; envKeys: string[] }[] {
+  const f = join(t.home, ".fake-claude-auth.jsonl");
+  if (!existsSync(f)) return [];
+  return readFileSync(f, "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as { argv: string[]; pid: number; envKeys: string[] });
+}
 
 export interface FakeAnalyzerCall {
   key: string;

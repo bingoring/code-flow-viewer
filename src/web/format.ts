@@ -35,6 +35,11 @@ export function formatClock(iso: string, timeZone?: string): string {
   return formatWith(iso, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }, timeZone);
 }
 
+/** R323: the clock to the second, 「16:05:12」, of a time in milliseconds. */
+export function formatClockSeconds(at: number, timeZone?: string): string {
+  return formatWith(new Date(at).toISOString(), { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }, timeZone);
+}
+
 /** R177: how long something took, 「{분}분 {초}초」 or 「{초}초」 under a minute. */
 export function formatDuration(ms: number): string {
   const seconds = Math.floor(Math.max(0, ms) / 1000);

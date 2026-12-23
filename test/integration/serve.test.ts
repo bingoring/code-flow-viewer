@@ -10,7 +10,7 @@ import { makeTestHome, type TestHome } from "../helpers/testHome";
 import { buildServerBundle } from "../helpers/bundle";
 import { waitFor } from "../helpers/wait";
 import { isAlive, killAll } from "../helpers/proc";
-import { installFakeClaude, readFakeClaudeLast, readFakeClaudeVersionPid, setFakeScenario, type FakeScenario } from "../helpers/fakeClaude";
+import { installFakeClaude, readFakeClaudeAuthRuns, readFakeClaudeLast, readFakeClaudeVersionPid, setFakeScenario, type FakeScenario } from "../helpers/fakeClaude";
 import { dataDirPaths, type DataDir } from "../../src/server/dataDir";
 import { readServerInfo, writeServerInfo } from "../../src/server/lifecycle/serverInfo";
 import { startServer } from "../../src/server/serve";
@@ -18,8 +18,12 @@ import { ensureDataDir } from "../../src/server/dataDir";
 import { migrate, openDatabase } from "../../src/server/store/db";
 import { materializeShop } from "../helpers/exampleRepos";
 import { SessionBuilder } from "../helpers/sessionBuilder";
+import { ANALYZER_VERSION } from "../../src/server/analysis/prompts";
+import { insertAnalysisRun } from "../../src/server/store/analysisStore";
+import { savePartialFlow } from "../../src/server/store/partialStore";
 import { insertWorkspace } from "../../src/server/store/workspaceStore";
 import { AnalysisRunner } from "../../src/server/analysis/runner";
+import { LoginReader } from "../../src/server/analyzer/authStatus";
 import { ProbeRunner } from "../../src/server/analyzer/probe";
 import { WorkspaceRegistry } from "../../src/server/workspaces/registry";
 import { openEventStream } from "../helpers/eventStream";
@@ -369,18 +373,61 @@ describe("startServer (in process)", () => {
     }
   });
 
-  it("R182, R225: stop runs the probe step, the registry's refusal and abort, analysis, the wait for the registry, events, http, db", async () => {
+  it("2-10 R306, R314: a start drops what another analyzer version kept, and a stop ends a login read that hangs", async () => {
+    t = mk(); installFakeClaude(t, { name: "analyzer", auth: { delayMs: 60_000 } });
+    const dd = dataDirPaths(t.home);
+    ensureDataDir(dd);
+    const seed = openDatabase(dd.db);
+    const kept = (): string[] => {
+      const db = openDatabase(dd.db);
+      try { return (db.prepare("SELECT run_id FROM analysis_partials ORDER BY run_id").all() as { run_id: string }[]).map((r) => r.run_id); } finally { db.close(); }
+    };
+    let wsId: number;
+    const root = join(t.home, "ws-root");
+    mkdirSync(root);
+    const sb = new SessionBuilder({ home: t.home, cwd: root, branch: "main" });
+    sb.user("고쳐 줘");
+    const sessionId = sb.write().sessionId;
+    try {
+      migrate(seed);
+      wsId = insertWorkspace(seed, { root, name: "ws-root", registeredAt: "t" });
+      for (const [id, analyzerVersion] of [["old", "0.0.1"], ["now", ANALYZER_VERSION]] as const) {
+        insertAnalysisRun(seed, { id, workspaceId: wsId, sessionId, sessionFile: "/f", analyzerVersion, model: null, batchSize: 1, concurrency: 1, startedAt: "t" });
+        savePartialFlow(seed, { workspaceId: wsId, sessionId: `${sessionId}-${id}` }, { runId: id, flow: { flows: [], truncatedFields: [], leftOut: 0 }, files: [], texts: [], copies: [], activityCount: 1, sessionGz: new Uint8Array(1), savedAt: "t" });
+      }
+    } finally { seed.close(); }
+    expect(kept()).toEqual(["now", "old"]);
+
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    expect(kept()).toEqual(["now"]);
+    const cookie = await cookieFor(s.info.port, s.info.key);
+    const estimate = fetch(`http://127.0.0.1:${s.info.port}/api/workspaces/${wsId}/sessions/${sessionId}/estimate`, { headers: { cookie } }).then((r) => r.status, () => null);
+    expect(await waitFor(() => readFakeClaudeAuthRuns(t).length === 1, 10_000, 20)).toBe(true);
+    const { pid } = readFakeClaudeAuthRuns(t)[0]!;
+    const from = performance.now();
+    await s.stop("test");
+    expect(performance.now() - from).toBeLessThan(3000);
+    expect(await waitFor(() => !isAlive(pid), 3000, 20)).toBe(true);
+    await estimate;
+  });
+
+  it("R182, R225: stop runs the probe and login steps, the registry's refusal and abort, analysis, the wait for the registry, events, http, db", async () => {
     t = mk();
     const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
     let open!: () => void;
     const gate = new Promise<void>((r) => (open = r));
     const probeShutdown = ProbeRunner.prototype.shutdown;
+    const loginShutdown = LoginReader.prototype.shutdown;
     const registryShutdown = WorkspaceRegistry.prototype.shutdown;
     const runnerShutdown = AnalysisRunner.prototype.shutdown;
     const spies = [
       vi.spyOn(ProbeRunner.prototype, "shutdown").mockImplementation(function (this: ProbeRunner) {
         stopTrace.add("probe.shutdown");
         return probeShutdown.call(this);
+      }),
+      vi.spyOn(LoginReader.prototype, "shutdown").mockImplementation(function (this: LoginReader) {
+        stopTrace.add("login.shutdown");
+        return loginShutdown.call(this);
       }),
       vi.spyOn(WorkspaceRegistry.prototype, "shutdown").mockImplementation(function (this: WorkspaceRegistry) {
         stopTrace.add("registry.shutdown"); // the refusal and the abort happen inside this call (R225)
@@ -399,10 +446,10 @@ describe("startServer (in process)", () => {
       const stopping = s.stop("test");
       expect(await waitFor(() => stopTrace.calls.includes("runner.shutdown"), 2000, 5)).toBe(true);
       await new Promise((r) => setTimeout(r, 100));
-      expect([...stopTrace.calls]).toEqual(["probe.shutdown", "registry.shutdown", "runner.shutdown"]);
+      expect([...stopTrace.calls]).toEqual(["probe.shutdown", "login.shutdown", "registry.shutdown", "runner.shutdown"]);
       open();
       await stopping;
-      expect([...stopTrace.calls]).toEqual(["probe.shutdown", "registry.shutdown", "runner.shutdown", "registry.settled", "hub.close", "app.close", "db.close"]);
+      expect([...stopTrace.calls]).toEqual(["probe.shutdown", "login.shutdown", "registry.shutdown", "runner.shutdown", "registry.settled", "hub.close", "app.close", "db.close"]);
     } finally {
       open();
       stopTrace.on = false;

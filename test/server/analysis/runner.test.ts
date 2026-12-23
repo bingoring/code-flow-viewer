@@ -2,9 +2,9 @@ import { describe, it, expect, afterEach, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { API_FILE, makeBench, resetFake, settle, writeSession, type Bench } from "../../helpers/analysisBench";
 import { scratch } from "../../helpers/scratch";
-import { makeTestHome, type TestHome } from "../../helpers/testHome";
-import { materializeShop } from "../../helpers/exampleRepos";
+import type { TestHome } from "../../helpers/testHome";
 import { installFakeClaude, readFakeAnalyzerCalls, readFakeClaudeLast, type FakeScenario } from "../../helpers/fakeClaude";
 import { SessionBuilder } from "../../helpers/sessionBuilder";
 import { waitFor } from "../../helpers/wait";
@@ -84,8 +84,6 @@ afterEach(async () => {
   s.cleanup();
 });
 
-const API_FILE = "src/app.ts";
-
 const git = (cwd: string, env: NodeJS.ProcessEnv, ...args: string[]): string =>
   execFileSync("git", ["-C", cwd, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", ...args], {
     env: {
@@ -100,65 +98,12 @@ const git = (cwd: string, env: NodeJS.ProcessEnv, ...args: string[]): string =>
     stdio: "pipe",
   });
 
-interface Setup {
-  t: TestHome;
-  base: string;
-  shop: { web: string; api: string; worker: string };
-  dataDir: DataDir;
-  db: DatabaseSync;
-  registry: WorkspaceRegistry;
-  workspaceId: number;
-  runner: AnalysisRunner;
+async function setup(scenario: FakeScenario, opts: Partial<AnalysisRunnerDeps> = {}): Promise<Bench> {
+  const x = await makeBench(s, scenario, opts);
+  t = x.t;
+  runner = x.runner;
+  return x;
 }
-
-async function setup(scenario: FakeScenario, opts: Partial<AnalysisRunnerDeps> = {}): Promise<Setup> {
-  const home = makeTestHome();
-  t = home;
-  installFakeClaude(home, scenario);
-  const base = s.realDir("cfv-run-");
-  const shop = materializeShop(base, home.env);
-  const dataDir = dataDirPaths(home.home);
-  ensureDataDir(dataDir);
-  const db = s.db(openDatabase(dataDir.db));
-  migrate(db);
-  const registry = new WorkspaceRegistry({ db, dataDir, env: home.env });
-  const reg = await registry.register(base);
-  if (!reg.ok) throw new Error(`register failed: ${reg.error}`);
-  runner = new AnalysisRunner({
-    home: home.home,
-    sessionIndex: new SessionIndex(db),
-    db,
-    dataDir,
-    registry,
-    env: home.env,
-    claudeFallbacks: [],
-    settings: { model: () => null },
-    ...opts,
-  });
-  return { t: home, base, shop, dataDir, db, registry, workspaceId: reg.workspace.id, runner };
-}
-
-/** A session in the api copy with `reads` Read calls (one activity each). */
-function writeSession(x: Setup, reads: number, opts: { branch?: string; write?: string } = {}): string {
-  const b = new SessionBuilder({ home: x.t.home, cwd: x.shop.api, branch: opts.branch ?? "main" });
-  b.user("주문 생성 흐름을 고쳐 줘");
-  for (let i = 0; i < reads; i++) b.toolUse("Read", { file_path: join(x.shop.api, API_FILE) });
-  if (opts.write !== undefined) b.toolUse("Write", { file_path: join(x.shop.api, API_FILE), content: opts.write });
-  b.assistant("done");
-  return b.write().sessionId;
-}
-
-/** A new scenario with fresh attempt counters and call log. */
-function resetFake(x: Setup, scenario: FakeScenario): void {
-  for (const f of readdirSync(x.t.home)) {
-    if (f.startsWith(".fake-claude-attempt-") || f === ".fake-claude-calls.jsonl") rmSync(join(x.t.home, f));
-  }
-  installFakeClaude(x.t, scenario);
-}
-
-const settle = async (r: AnalysisRunner): Promise<void> => {
-  expect(await waitFor(() => !r.running, 20_000, 20)).toBe(true);
-};
 
 const pidAlive = (pid: number): boolean => {
   try {
@@ -235,7 +180,7 @@ describe("AnalysisRunner", () => {
     expect(existsSync(runDir)).toBe(false);
   });
 
-  it("R97: retries a mismatched batch once, and fails with incomplete_output on second mismatch (aborting sibling batches without marking cancelled)", async () => {
+  it("R97, R299, R300: retries a mismatched batch once, and fails with incomplete_output on the second mismatch after the other batches are done", async () => {
     // (1) one mismatch, then a good answer: the run completes and only that batch was called twice.
     const x = await setup({ name: "analyzer", steps: { "batch-1": ["mismatch", "ok"] } }, { batchSize: 2, concurrency: 2 });
     const sessionId = writeSession(x, 4);
@@ -246,20 +191,42 @@ describe("AnalysisRunner", () => {
     const startsA = readFakeAnalyzerCalls(x.t).filter((c) => c.event === "start").map((c) => `${c.key}#${c.attempt}`).sort();
     expect(startsA).toEqual(["batch-0#0", "batch-1#0", "batch-1#1", "flow#0"]);
 
-    // (2) batch 0 mismatches twice while batch 1 hangs: the run fails fast and the sibling is stopped.
-    resetFake(x, { name: "analyzer", steps: { "batch-0": ["mismatch", "mismatch"], "batch-1": ["hang"] } });
+    // (2) batch 0 mismatches twice: batch 1, slower, is still taken to its end, and then the run fails.
+    resetFake(x, { name: "analyzer", batchDelayMs: 300, steps: { "batch-0": ["mismatch", "mismatch"] } });
+    const b = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!b.ok) throw new Error(b.error);
+    await settle(x.runner);
+    const row = x.runner.get(b.run.id)!;
+    expect(row).toMatchObject({ status: "failed", failureCode: "incomplete_output", completedCalls: 2, output: null, sessionSnapshot: null, pgids: [] });
+    expect(row.failureDetail).toMatch(/^묶음 0/);
+    const calls = readFakeAnalyzerCalls(x.t);
+    expect(calls.filter((c) => c.event === "end").map((c) => `${c.key}#${c.attempt}`).sort()).toEqual(["batch-0#0", "batch-0#1", "batch-1#0", "flow#0"]);
+    expect(existsSync(join(x.dataDir.runs, b.run.id))).toBe(false);
+  });
+
+  it("R328: an API error stops the batches: none is asked again and none that is left is asked", async () => {
+    const x = await setup({ name: "analyzer", steps: { "batch-0": ["overloaded"] } }, { batchSize: 2, concurrency: 1 });
+    const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId: writeSession(x, 5) });
+    if (!r.ok) throw new Error(r.error);
+    await settle(x.runner);
+    expect(x.runner.get(r.run.id)).toMatchObject({ status: "failed", failureCode: "process_exit", failureDetail: "묶음 0 호출: API 오류(529): API Error: 529 overloaded" });
+    expect(readFakeAnalyzerCalls(x.t).filter((c) => c.event === "start").map((c) => c.key)).toEqual(["flow", "batch-0"]);
+  });
+
+  it("R300: a failure that stops the run ends the other batches at once, without marking the run cancelled", async () => {
+    const x = await setup({ name: "analyzer", steps: { "batch-0": ["usage"], "batch-1": ["hang"] } }, { batchSize: 2, concurrency: 2 });
+    const sessionId = writeSession(x, 6);
     const startedAt = Date.now();
     const b = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
     if (!b.ok) throw new Error(b.error);
     await settle(x.runner);
     expect(Date.now() - startedAt).toBeLessThan(15_000);
     const row = x.runner.get(b.run.id)!;
-    expect(row).toMatchObject({ status: "failed", failureCode: "incomplete_output", output: null, sessionSnapshot: null, pgids: [] });
-    expect(row.failureDetail).toMatch(/묶음 0/);
-    const calls = readFakeAnalyzerCalls(x.t);
-    expect(calls.filter((c) => c.key === "batch-0" && c.event === "start")).toHaveLength(2);
-    const sibling = calls.find((c) => c.key === "batch-1" && c.event === "start")!;
-    expect(await waitFor(() => !pidAlive(sibling.pid), 10_000, 50)).toBe(true);
+    expect(row).toMatchObject({ status: "failed", failureCode: "usage_limit", output: null, sessionSnapshot: null, pgids: [] });
+    const calls = readFakeAnalyzerCalls(x.t).filter((c) => c.event === "start");
+    expect(calls.map((c) => c.key)).not.toContain("batch-2");
+    const sibling = calls.find((c) => c.key === "batch-1");
+    if (sibling) expect(await waitFor(() => !pidAlive(sibling.pid), 10_000, 50)).toBe(true);
     expect(existsSync(join(x.dataDir.runs, b.run.id))).toBe(false);
   });
 
@@ -325,7 +292,7 @@ describe("AnalysisRunner", () => {
     expect(c).toEqual({
       ok: false,
       error: "confirmation_required",
-      estimate: { sessionId: large, activityCount: 3, batchSize: 1, estimatedBatches: 3, estimatedCalls: 4, confirmThreshold: 3, requiresConfirmation: true },
+      estimate: { sessionId: large, activityCount: 3, batchSize: 1, estimatedBatches: 3, estimatedCalls: 4, confirmThreshold: 3, requiresConfirmation: true, estimatedMs: null },
     });
     expect(listAnalysisRuns(x.db, x.workspaceId)).toHaveLength(before);
     expect(x.runner.running).toBe(false);
@@ -371,14 +338,20 @@ describe("AnalysisRunner", () => {
     expect(readFakeAnalyzerCalls(x.t).filter((c) => c.event === "start").map((c) => c.key)).toEqual(["flow"]);
   });
 
-  it("R97: a batch call that times out or exits is not retried (timeout / process_exit)", async () => {
-    const x = await setup({ name: "analyzer", steps: { "batch-0": ["hang"] } }, { timeouts: { batchMs: 1500 } });
+  it("R299: a batch call that runs out of time is called once more; one that exits is not", async () => {
+    const x = await setup({ name: "analyzer", steps: { "batch-0": ["hang", "hang"] } }, { timeouts: { batchMs: 1500 } });
     const sessionId = writeSession(x, 1);
     const a = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
     if (!a.ok) throw new Error(a.error);
     await settle(x.runner);
     expect(x.runner.get(a.run.id)).toMatchObject({ status: "failed", failureCode: "timeout", output: null, pgids: [] });
-    expect(readFakeAnalyzerCalls(x.t).filter((c) => c.key === "batch-0" && c.event === "start")).toHaveLength(1);
+    expect(readFakeAnalyzerCalls(x.t).filter((c) => c.key === "batch-0" && c.event === "start")).toHaveLength(2);
+
+    resetFake(x, { name: "analyzer", steps: { "batch-0": ["hang", "ok"] } });
+    const c = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!c.ok) throw new Error(c.error);
+    await settle(x.runner);
+    expect(x.runner.get(c.run.id)).toMatchObject({ status: "completed", completedCalls: 2, totalCalls: 2 });
 
     resetFake(x, { name: "analyzer", steps: { "batch-0": ["exit"] } });
     const b = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
@@ -493,7 +466,7 @@ describe("AnalysisRunner verifying stage", () => {
   const node = (repo: string, name: string) => ({ repo, kind: "function", locator: `${API_FILE}#${name}`, name, path: API_FILE, lineStart: 1, lineEnd: 1, inputs: [], outputs: [] });
 
   /** A session that wrote src/app.ts on branch "feature": the code to judge lives only in the temp worktree. */
-  function featureSetup(x: Setup, text: string): string {
+  function featureSetup(x: Bench, text: string): string {
     git(x.shop.api, x.t.env, "checkout", "-q", "-b", "feature");
     writeFileSync(join(x.shop.api, API_FILE), text);
     git(x.shop.api, x.t.env, "commit", "-q", "-am", "feature work");
@@ -672,7 +645,7 @@ describe("AnalysisRunner busy, estimate, settings and notifications", () => {
   }
 
   /** A session that wrote src/app.ts on branch "feature": the run makes a temp worktree for it. */
-  function featureSession(x: Setup): string {
+  function featureSession(x: Bench): string {
     const text = "export const onFeature = true;\n";
     git(x.shop.api, x.t.env, "checkout", "-q", "-b", "feature");
     writeFileSync(join(x.shop.api, API_FILE), text);
@@ -731,14 +704,14 @@ describe("AnalysisRunner busy, estimate, settings and notifications", () => {
     const e = await x.runner.estimate(x.workspaceId, large);
     expect(e).toEqual({
       ok: true,
-      estimate: { sessionId: large, activityCount: 3, batchSize: 1, estimatedBatches: 3, estimatedCalls: 4, confirmThreshold: 3, requiresConfirmation: true },
+      estimate: { sessionId: large, activityCount: 3, batchSize: 1, estimatedBatches: 3, estimatedCalls: 4, confirmThreshold: 3, requiresConfirmation: true, estimatedMs: null },
     });
     if (!e.ok) throw new Error(e.error);
     expect(x.runner.busyWith(x.workspaceId)).toBe(false);
     expect(await x.runner.start({ workspaceId: x.workspaceId, sessionId: large })).toEqual({ ok: false, error: "confirmation_required", estimate: e.estimate });
     expect(await x.runner.estimate(x.workspaceId, small)).toEqual({
       ok: true,
-      estimate: { sessionId: small, activityCount: 1, batchSize: 1, estimatedBatches: 1, estimatedCalls: 2, confirmThreshold: 3, requiresConfirmation: false },
+      estimate: { sessionId: small, activityCount: 1, batchSize: 1, estimatedBatches: 1, estimatedCalls: 2, confirmThreshold: 3, requiresConfirmation: false, estimatedMs: null },
     });
     expect(await x.runner.estimate(x.workspaceId, NO_SUCH)).toEqual({ ok: false, error: "session_not_found" });
     expect(await x.runner.estimate(999, small)).toEqual({ ok: false, error: "workspace_not_found" });
@@ -887,7 +860,7 @@ describe("AnalysisRunner busy, estimate, settings and notifications", () => {
   });
 
   it("R200: without a request model the stored setting is used; the request model wins; with neither there is no --model", async () => {
-    const x: Setup = await setup({ name: "analyzer" }, { settings: { model: () => getModelSetting(x.db) } });
+    const x: Bench = await setup({ name: "analyzer" }, { settings: { model: () => getModelSetting(x.db) } });
     const sessionId = writeSession(x, 1);
     const run = async (model?: string): Promise<{ row: string | null; argv: string[] }> => {
       const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId, ...(model !== undefined ? { model } : {}) });
@@ -918,7 +891,7 @@ describe("AnalysisRunner busy, estimate, settings and notifications", () => {
       runDirGone?: boolean;
     }
     const seen: Seen[] = [];
-    const x: Setup = await setup(
+    const x: Bench = await setup(
       { name: "analyzer", batchDelayMs: 200 },
       {
         batchSize: 1,
@@ -1007,6 +980,42 @@ describe("AnalysisRunner busy, estimate, settings and notifications", () => {
     } finally {
       storeTrace.on = false;
     }
+  });
+
+  it("R181: with calls that end at the same time, every progress write is still told at once, counts only grow, and the terminal one is last and alone", async () => {
+    const seen: { terminal: boolean; status: string; completed: number }[] = [];
+    const x: Bench = await setup(
+      { name: "analyzer", batchDelayMs: 50 },
+      {
+        batchSize: 1,
+        concurrency: 3,
+        notify: (e, opts) => {
+          storeTrace.lines.push(`event ${e.kind}${opts?.terminal === true ? " terminal" : ""}`);
+          if (e.kind !== "analysis") return;
+          const row = runner!.get(e.data.runId)!;
+          seen.push({ terminal: opts?.terminal === true, status: row.status, completed: row.completedCalls });
+        },
+      },
+    );
+    const sessionId = writeSession(x, 6);
+    storeTrace.lines.length = 0;
+    storeTrace.on = true;
+    try {
+      const started = await x.runner.start({ workspaceId: x.workspaceId, sessionId, confirm: true });
+      if (!started.ok) throw new Error(started.error);
+      await settle(x.runner);
+    } finally {
+      storeTrace.on = false;
+    }
+    expect(peakOverlap(readFakeAnalyzerCalls(x.t), "batch-")).toBeGreaterThanOrEqual(2);
+    const middle = storeTrace.lines.slice(3, -2);
+    expect(middle).toEqual(middle.filter((l) => l.startsWith("write ")).flatMap((w) => [w, "event analysis"]));
+    expect(storeTrace.lines.slice(-2)).toEqual(["event analysis terminal", "event status"]);
+    const counts = seen.map((e) => e.completed);
+    expect(counts).toEqual([...counts].sort((p, q) => p - q));
+    expect(new Set(counts)).toEqual(new Set([0, 1, 2, 3, 4, 5, 6, 7])); // the flow call and six batches, none skipped
+    expect(seen.map((e) => e.terminal)).toEqual(seen.map((_, i) => i === seen.length - 1));
+    expect(seen.at(-1)).toEqual({ terminal: true, status: "completed", completed: 7 });
   });
 
   it("R181: a notify that throws does not break the run; each failure is logged with its code only", async () => {

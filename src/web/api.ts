@@ -1,4 +1,11 @@
-export type JsonOutcome<T> = { kind: "ok"; value: T } | { kind: "no_session" } | { kind: "not_found" } | { kind: "error" };
+/** `at`: when the read failed, in milliseconds (R323). */
+export type JsonOutcome<T> = { kind: "ok"; value: T } | { kind: "no_session" } | { kind: "not_found" } | { kind: "error"; at: number };
+
+/** R323: when a read failed; null when it did not, is not there yet, or says what it says for good (a lost session, 404). */
+export const failedAtOf = (o: JsonOutcome<unknown> | null): number | null => (o?.kind === "error" ? o.at : null);
+
+/** R323: the time to say for reads of which some did not bring what they were to: the first failure's, else now. */
+export const triedAt = (...reads: JsonOutcome<unknown>[]): number => reads.map(failedAtOf).find((at) => at !== null) ?? Date.now();
 
 /** GET a JSON API path of this server. A network failure, an aborted request and a bad body are all "error". */
 export async function getJson<T>(path: string, signal?: AbortSignal): Promise<JsonOutcome<T>> {
@@ -6,10 +13,10 @@ export async function getJson<T>(path: string, signal?: AbortSignal): Promise<Js
     const res = await fetch(path, { credentials: "same-origin", signal });
     if (res.status === 401) return { kind: "no_session" };
     if (res.status === 404) return { kind: "not_found" };
-    if (!res.ok) return { kind: "error" };
+    if (!res.ok) return { kind: "error", at: Date.now() };
     return { kind: "ok", value: (await res.json()) as T };
   } catch {
-    return { kind: "error" };
+    return { kind: "error", at: Date.now() };
   }
 }
 

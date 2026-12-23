@@ -1,10 +1,11 @@
 import { describe, it, expect, afterEach } from "vitest";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
 import { scratch } from "../../helpers/scratch";
 import { materializeShop } from "../../helpers/exampleRepos";
-import { installFakeClaude, type FakeScenario } from "../../helpers/fakeClaude";
+import { installFakeClaude, PRIVATE_MARKER, readFakeClaudeAuthRuns, setFakeScenario, type FakeScenario } from "../../helpers/fakeClaude";
 import { SessionBuilder } from "../../helpers/sessionBuilder";
 import { waitFor } from "../../helpers/wait";
 import { HOST, KEY, login, ORIGIN, PORT } from "../../helpers/appSession";
@@ -15,6 +16,7 @@ import { migrate, openDatabase } from "../../../src/server/store/db";
 import { WorkspaceRegistry } from "../../../src/server/workspaces/registry";
 import { sessionsLister } from "../../../src/server/sessions/listSessions";
 import { SessionIndex } from "../../../src/server/sessions/sessionIndex";
+import { LoginReader } from "../../../src/server/analyzer/authStatus";
 import { AnalysisRunner, type AnalysisRunnerDeps } from "../../../src/server/analysis/runner";
 
 const s = scratch();
@@ -44,13 +46,14 @@ async function setup(scenario: FakeScenario, opts: Partial<AnalysisRunnerDeps> =
   const index = new SessionIndex(db);
   runner = new AnalysisRunner({ home: t.home, sessionIndex: index, db, dataDir: d, registry, env: t.env, claudeFallbacks: [], settings: { model: () => null }, ...opts });
   const logs: string[] = [];
+  const loginReader = new LoginReader({ env: t.env, claudeFallbacks: [] });
   const deps: AppDeps = {
     key: KEY, port: () => PORT, tokens: new OpenTokens(), sessions: new WebSessions(),
     health: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", pid: 1, port: PORT, startedAt: "s", busy: false }),
     status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 2, sessionStartEvents: 0, probeRunning: false, lastProbe: null, activeRun: null }),
     assets: new Map(), probe: { run: async () => { throw new Error("unused"); } }, onStopRequested: () => {}, log: (l) => logs.push(l),
     workspaces: { registry, log: (l) => logs.push(l), runner, sessions: sessionsLister({ home: t.home, db, registry, index }) },
-    analyses: { runner: (wrap ? wrap(runner) : runner) as AnalysisRunner, registry, log: (l) => logs.push(l), settings: opts.settings ?? { model: () => null } },
+    analyses: { runner: (wrap ? wrap(runner) : runner) as AnalysisRunner, registry, log: (l) => logs.push(l), settings: opts.settings ?? { model: () => null }, login: () => loginReader.read() },
   };
   const app = buildApp(deps);
   const { cookie } = await login(app);
@@ -84,12 +87,10 @@ describe("analysis routes", () => {
 
     // invalid_id: workspace ids and analysis ids.
     for (const id of ["0", "abc", "01", "12345678901234567"]) {
-      expect((await x.get(`/api/workspaces/${id}/analyses`)).json()).toEqual({ error: "invalid_id" });
-      expect((await x.post(`/api/workspaces/${id}/analyses`, { sessionId })).json()).toEqual({ error: "invalid_id" });
+      for (const r of [await x.get(`/api/workspaces/${id}/analyses`), await x.post(`/api/workspaces/${id}/analyses`, { sessionId })]) expect([id, r.statusCode, r.json()]).toEqual([id, 400, { error: "invalid_id" }]);
     }
     for (const id of ["1", "not-a-uuid", `${NO_SUCH}0`]) {
-      expect((await x.get(`/api/analyses/${id}`)).json()).toEqual({ error: "invalid_id" });
-      expect((await x.post(`/api/analyses/${id}/cancel`)).json()).toEqual({ error: "invalid_id" });
+      for (const r of [await x.get(`/api/analyses/${id}`), await x.post(`/api/analyses/${id}/cancel`)]) expect([id, r.statusCode, r.json()]).toEqual([id, 400, { error: "invalid_id" }]);
     }
 
     // invalid_body: bad sessionId, bad model flag, extra key, wrong types, unparsable JSON.
@@ -102,7 +103,8 @@ describe("analysis routes", () => {
     expect([bad.statusCode, bad.json()]).toEqual([400, { error: "invalid_body" }]);
 
     // 404s.
-    expect((await x.get("/api/workspaces/99/analyses")).json()).toEqual({ error: "workspace_not_found" });
+    const noList = await x.get("/api/workspaces/99/analyses");
+    expect([noList.statusCode, noList.json()]).toEqual([404, { error: "workspace_not_found" }]);
     const noWs = await x.post("/api/workspaces/99/analyses", { sessionId });
     expect([noWs.statusCode, noWs.json()]).toEqual([404, { error: "workspace_not_found" }]);
     const noSession = await x.post(url, { sessionId: NO_SUCH });
@@ -160,7 +162,7 @@ describe("analysis routes", () => {
     expect(first.statusCode).toBe(409);
     expect(first.json()).toEqual({
       error: "confirmation_required",
-      estimate: { sessionId, activityCount: 3, batchSize: 1, estimatedBatches: 3, estimatedCalls: 4, confirmThreshold: 3, requiresConfirmation: true },
+      estimate: { sessionId, activityCount: 3, batchSize: 1, estimatedBatches: 3, estimatedCalls: 4, confirmThreshold: 3, requiresConfirmation: true, estimatedMs: null },
     });
     expect((await x.get(url)).json()).toEqual({ analyses: [] });
     expect(x.runner.running).toBe(false);
@@ -185,7 +187,7 @@ describe("analysis routes", () => {
     read();
     read();
     b.write();
-    const grown = { sessionId, activityCount: 4, batchSize: 1, estimatedBatches: 4, estimatedCalls: 5, confirmThreshold: 6, requiresConfirmation: false };
+    const grown = { sessionId, activityCount: 4, batchSize: 1, estimatedBatches: 4, estimatedCalls: 5, confirmThreshold: 6, requiresConfirmation: false, estimatedMs: null };
     for (const body of [{ sessionId, confirm: false, expectedCalls: 3 }, { sessionId, confirm: true, expectedCalls: 4 }]) {
       const r = await x.post(url, body);
       expect([r.statusCode, r.json()]).toEqual([409, { error: "confirmation_required", estimate: grown }]);
@@ -255,8 +257,9 @@ describe("analysis routes", () => {
     const r = await x.get(`/api/workspaces/${x.workspaceId}/sessions/${sessionId.toUpperCase()}/estimate`);
     expect(r.statusCode).toBe(200);
     expect(r.json()).toEqual({
-      estimate: { sessionId, activityCount: 2, batchSize: expect.any(Number), estimatedBatches: expect.any(Number), estimatedCalls: expect.any(Number), confirmThreshold: expect.any(Number), requiresConfirmation: expect.any(Boolean) },
+      estimate: { sessionId, activityCount: 2, batchSize: expect.any(Number), estimatedBatches: expect.any(Number), estimatedCalls: expect.any(Number), confirmThreshold: expect.any(Number), requiresConfirmation: expect.any(Boolean), estimatedMs: null },
       model: "claude-sonnet-4-5",
+      login: { state: "signed_in", subscription: true, plan: "max" },
     });
     expect((await x.get(`/api/workspaces/${x.workspaceId}/analyses`)).json()).toEqual({ analyses: [] });
   });
@@ -275,6 +278,64 @@ describe("analysis routes", () => {
     await x.runner.shutdown();
     const stopped = await x.get(`/api/workspaces/${x.workspaceId}/sessions/${sessionId}/estimate`);
     expect([stopped.statusCode, stopped.json()]).toEqual([503, { error: "server_stopping" }]);
+  });
+  it("R308, R310: GET and POST /api/analyses/:id/resume preview and start a resume, with every refusal", async () => {
+    const x = await setup({ name: "analyzer", steps: { "batch-1": ["exit"] } }, { batchSize: 1, concurrency: 1 });
+    const sessionId = x.writeSession(2);
+    const started = await x.post(`/api/workspaces/${x.workspaceId}/analyses`, { sessionId });
+    const id = started.json().analysis.id as string;
+    expect(await waitFor(() => !x.runner.running, 15_000, 20)).toBe(true);
+    expect((await x.get(`/api/workspaces/${x.workspaceId}/analyses`)).json().analyses[0]).toMatchObject({ resume: { doneCalls: 2, remainingCalls: 1 }, resumedFrom: null, resumedCalls: 0 });
+
+    const url = `/api/analyses/${id}/resume`;
+    const p = await x.get(url);
+    expect(p.statusCode).toBe(200);
+    expect(p.json()).toEqual({
+      resume: { runId: id, doneCalls: 2, remainingCalls: 1, model: null, estimatedMs: expect.any(Number), newActivities: 0, changedFiles: [], codeVersion: expect.stringMatching(/^[0-9a-f]{64}$/) },
+      login: { state: "signed_in", subscription: true, plan: "max" },
+    });
+    const { codeVersion } = p.json().resume;
+
+    const answer = async (r: ReturnType<typeof x.get>): Promise<unknown[]> => [(await r).statusCode, (await r).json()];
+    for (const body of [undefined, {}, { codeVersion: "x" }, { codeVersion, extra: 1 }, { codeVersion: 1 }]) {
+      expect(await answer(x.post(url, body))).toEqual([400, { error: "invalid_body" }]);
+    }
+    for (const bad of ["1", "not-a-uuid"]) {
+      expect(await answer(x.get(`/api/analyses/${bad}/resume`))).toEqual([400, { error: "invalid_id" }]);
+      expect(await answer(x.post(`/api/analyses/${bad}/resume`, { codeVersion }))).toEqual([400, { error: "invalid_id" }]);
+    }
+    expect(await answer(x.get(`/api/analyses/${NO_SUCH}/resume`))).toEqual([404, { error: "analysis_not_found" }]);
+    expect(await answer(x.post(`/api/analyses/${NO_SUCH}/resume`, { codeVersion }))).toEqual([404, { error: "analysis_not_found" }]);
+    expect(await answer(x.post(url, { codeVersion: "0".repeat(64) }))).toEqual([409, { error: "resume_changed", resume: p.json().resume }]);
+
+    setFakeScenario(t, { name: "analyzer", steps: { "batch-1": ["exit", "hang"] } });
+    const ok = await x.post(url, { codeVersion });
+    expect(ok.statusCode).toBe(202);
+    const next = ok.json().analysis;
+    expect(next).toMatchObject({ status: "queued", sessionId, resumedFrom: id, resumedCalls: 2, completedCalls: 2, totalCalls: 3 });
+    expect(ok.body).not.toContain("sessionFile");
+    expect(await answer(x.post(url, { codeVersion }))).toEqual([409, { error: "analysis_running", activeRunId: next.id }]);
+    expect(await answer(x.get(url))).toEqual([409, { error: "resume_unavailable" }]);
+    await x.runner.cancel(next.id);
+    expect(await answer(x.post(url, { codeVersion }))).toEqual([409, { error: "resume_unavailable" }]);
+    await x.runner.shutdown();
+    expect(await answer(x.get(url))).toEqual([503, { error: "server_stopping" }]);
+    expect(await answer(x.post(`/api/analyses/${next.id}/resume`, { codeVersion }))).toEqual([503, { error: "server_stopping" }]);
+  });
+
+  it("R314, R316: the account behind the login is in no answer, no log and nowhere in the database", async () => {
+    const x = await setup({ name: "analyzer" }, { batchSize: 1 });
+    const sessionId = x.writeSession(1);
+    const estimate = await x.get(`/api/workspaces/${x.workspaceId}/sessions/${sessionId}/estimate`);
+    await x.post(`/api/workspaces/${x.workspaceId}/analyses`, { sessionId });
+    expect(await waitFor(() => !x.runner.running, 15_000, 20)).toBe(true);
+    expect(readFakeClaudeAuthRuns(t)).toHaveLength(1); // the fake did print the marker
+    for (const text of [estimate.body, x.logs.join("\n"), readFileSync(dataDirPaths(t.home).db, "latin1")]) expect(text).not.toContain(PRIVATE_MARKER);
+
+    setFakeScenario(t, { name: "analyzer", auth: { stdout: `{"error": "${PRIVATE_MARKER}`, exitCode: 1 } });
+    const unknown = await x.get(`/api/workspaces/${x.workspaceId}/sessions/${sessionId}/estimate`);
+    expect([unknown.statusCode, unknown.json().login]).toEqual([200, { state: "unknown" }]);
+    expect(unknown.body + x.logs.join("\n")).not.toContain(PRIVATE_MARKER);
   });
 
   it("R227: the analysis list carries flowCount, and the detail carries stoppedPhase", async () => {

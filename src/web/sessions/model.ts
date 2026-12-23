@@ -226,6 +226,23 @@ export const SESSION_AROUND: AroundTable = [
   [".day", "h2"],
 ];
 
+/**
+ * R317: the run a session's 「이어서 분석」 resumes: the one of its runs that kept results (at most one, R303; not always
+ * the newest: a new analysis may have stopped before it had any), while the newest run is a failed or cancelled one.
+ */
+export function resumableOf(runs: AnalysisRunSummary[]): AnalysisRunSummary | null {
+  const newest = runs[0];
+  if (newest === undefined || (newest.status !== "failed" && newest.status !== "cancelled")) return null;
+  return runs.find((r) => r.resume !== null) ?? null;
+}
+
+/**
+ * R317: the run that the progress screen of a stopped run offers to resume: resumableOf the session's runs, or of the run itself
+ * while they are unknown.
+ */
+export const resumeOfferedFor = (run: AnalysisRunSummary, runs: AnalysisRunSummary[] | null): string | null =>
+  run.status === "failed" || run.status === "cancelled" ? (resumableOf(runs ?? [run])?.id ?? null) : null;
+
 /** R233: the mark of each state. */
 export function markKindOf(state: RowState): MarkKind {
   switch (state.kind) {

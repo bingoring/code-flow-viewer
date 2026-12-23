@@ -12,17 +12,18 @@ import type {
   WorkspaceListResponse,
 } from "../../shared/api";
 import type { ProgressScope } from "../reload";
+import { triedAt } from "../api";
 import { readActiveRun, type Get } from "../sessions/data";
 import { afterStatusRead, mergeSessions, type SessionItem, type StatusKnowledge } from "../sessions/model";
 
 /** The flows of a completed run (R209): none to read before it completes. */
-export type FlowsLoad = { kind: "none" } | { kind: "ok"; flows: FlowListItem[] } | { kind: "failed" };
+export type FlowsLoad = { kind: "none" } | { kind: "ok"; flows: FlowListItem[] } | { kind: "failed"; at: number };
 
 export type ProgressLoad =
   | { kind: "loading" }
   | { kind: "no_session" }
   | { kind: "not_found" }
-  | { kind: "failed" }
+  | { kind: "failed"; at: number }
   | { kind: "ok"; run: AnalysisRunDetail; flows: FlowsLoad };
 
 /** One session as the workspace's session list gives it. */
@@ -41,13 +42,13 @@ export interface ProgressState {
   head: RunHead | null;
   /** R196, R197: the workspace's sessions with their runs, for the start confirm of 「다시 분석」; null until read. */
   items: SessionItem[] | null;
-  /** The last read of the workspace failed in a part (R202): what it knew stays, and the screen offers to read again. */
-  contextFailed: boolean;
+  /** When the last read of the workspace failed in a part (R202, R323): what it knew stays, and the screen offers to read again. null: it did not. */
+  contextFailedAt: number | null;
   /** R196: the status's active run, for the start confirm of 「다시 분석」. */
   status: StatusKnowledge;
 }
 
-export const INITIAL_PROGRESS: ProgressState = { load: { kind: "loading" }, head: null, items: null, contextFailed: false, status: { activeRun: null, judgeKey: 0 } };
+export const INITIAL_PROGRESS: ProgressState = { load: { kind: "loading" }, head: null, items: null, contextFailedAt: null, status: { activeRun: null, judgeKey: 0 } };
 
 /** What one read brought. `undefined`: not read, or it failed (what is known stays). */
 export interface ProgressRead {
@@ -55,7 +56,7 @@ export interface ProgressRead {
   head: RunHead | null | undefined;
   items: SessionItem[] | undefined;
   /** undefined: the workspace was not read. */
-  contextFailed: boolean | undefined;
+  contextFailedAt: number | null | undefined;
   activeRun: StatusResponse["activeRun"] | undefined;
 }
 
@@ -66,8 +67,8 @@ export interface ProgressRead {
 export async function readProgress(get: Get, runId: string, scope: ProgressScope): Promise<ProgressRead> {
   const detail = await get<AnalysisDetailResponse>(`/api/analyses/${runId}`);
   if (detail.kind !== "ok") {
-    const kind = detail.kind === "not_found" ? "not_found" : detail.kind === "no_session" ? "no_session" : "failed";
-    return { load: { kind }, head: undefined, items: undefined, contextFailed: undefined, activeRun: undefined };
+    const load: ProgressRead["load"] = detail.kind === "error" ? { kind: "failed", at: detail.at } : { kind: detail.kind };
+    return { load, head: undefined, items: undefined, contextFailedAt: undefined, activeRun: undefined };
   }
   const run = detail.value.analysis;
   const [flows, context, activeRun] = await Promise.all([
@@ -75,12 +76,12 @@ export async function readProgress(get: Get, runId: string, scope: ProgressScope
     scope.context ? readContext(get, run) : Promise.resolve(undefined),
     scope.context ? readActiveRun(get) : Promise.resolve(undefined),
   ]);
-  return { load: { kind: "ok", run, flows }, head: context?.head, items: context?.items, contextFailed: context?.failed, activeRun };
+  return { load: { kind: "ok", run, flows }, head: context?.head, items: context?.items, contextFailedAt: context?.failedAt, activeRun };
 }
 
 async function readFlows(get: Get, runId: string): Promise<FlowsLoad> {
   const r = await get<FlowListResponse>(`/api/analyses/${runId}/flows`);
-  return r.kind === "ok" ? { kind: "ok", flows: r.value.flows } : { kind: "failed" };
+  return r.kind === "ok" ? { kind: "ok", flows: r.value.flows } : { kind: "failed", at: triedAt(r) };
 }
 
 /**
@@ -88,19 +89,20 @@ async function readFlows(get: Get, runId: string): Promise<FlowsLoad> {
  * the sessions only; the analyses add the runs, which only the start confirm judges by (R196, R197). A part that fails
  * leaves what it would give unknown and says so.
  */
-async function readContext(get: Get, run: AnalysisRunDetail): Promise<{ head: RunHead | null | undefined; items: SessionItem[] | undefined; failed: boolean }> {
+async function readContext(get: Get, run: AnalysisRunDetail): Promise<{ head: RunHead | null | undefined; items: SessionItem[] | undefined; failedAt: number | null }> {
   const [list, sessions, analyses] = await Promise.all([
     get<WorkspaceListResponse>("/api/workspaces"),
     get<SessionListResponse>(`/api/workspaces/${run.workspaceId}/sessions`),
     get<AnalysisListResponse>(`/api/workspaces/${run.workspaceId}/analyses`),
   ]);
-  const failed = list.kind !== "ok" || sessions.kind !== "ok" || analyses.kind !== "ok";
-  if (list.kind !== "ok" || sessions.kind !== "ok") return { head: undefined, items: undefined, failed };
+  const ok = list.kind === "ok" && sessions.kind === "ok" && analyses.kind === "ok";
+  const failedAt = ok ? null : triedAt(list, sessions, analyses);
+  if (list.kind !== "ok" || sessions.kind !== "ok") return { head: undefined, items: undefined, failedAt };
   const workspace = list.value.workspaces.find((w) => w.id === run.workspaceId);
-  if (!workspace) return { head: null, items: undefined, failed };
+  if (!workspace) return { head: null, items: undefined, failedAt };
   const head = { workspace, session: sessions.value.sessions.find((s) => s.id === run.sessionId) ?? null };
   const items = analyses.kind === "ok" ? mergeSessions([{ workspace, sessions: sessions.value, analyses: analyses.value.analyses }]).items : undefined;
-  return { head, items, failed };
+  return { head, items, failedAt };
 }
 
 /**
@@ -118,7 +120,7 @@ export function applyProgressRead(before: ProgressState, read: ProgressRead): Pr
     load,
     head: read.head !== undefined ? read.head : before.head,
     items: read.items ?? before.items,
-    contextFailed: read.contextFailed ?? before.contextFailed,
+    contextFailedAt: read.contextFailedAt !== undefined ? read.contextFailedAt : before.contextFailedAt,
     status: afterStatusRead(before.status, read.activeRun),
   };
 }

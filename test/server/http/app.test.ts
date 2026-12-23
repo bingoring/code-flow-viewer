@@ -5,7 +5,7 @@ import { OpenTokens, WebSessions } from "../../../src/server/http/openTokens";
 import { ProbeBusyError } from "../../../src/server/analyzer/probe";
 import { HOST, KEY, login, ORIGIN, PORT } from "../../helpers/appSession";
 
-const probeResult = { startedAt: "s", finishedAt: "f", claudePath: "/c", claudeVersion: "2.1.330", outcome: "ok" as const, detail: null, durationMs: 1, toolCalls: 2 };
+const probeResult = { startedAt: "s", finishedAt: "f", claudePath: "/c", claudeVersion: "2.1.330", outcome: "ok" as const, detail: null, durationMs: 1, toolCalls: 2, login: null };
 let deps: AppDeps; let logs: string[];
 
 beforeEach(() => {

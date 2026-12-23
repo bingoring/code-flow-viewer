@@ -8,10 +8,13 @@ import { CANCEL_CLOSED, type CancelState } from "../../src/web/progress/cancel";
 import { INITIAL_PROGRESS, type FlowsLoad, type ProgressLoad, type ProgressState } from "../../src/web/progress/data";
 import { NO_STOPPED_PHASE_TEXT } from "../../src/web/progress/model";
 import { ProgressScreenView, type ProgressScreenViewProps } from "../../src/web/progress/ProgressScreen";
+import { StartConfirm, type StartConfirmProps } from "../../src/web/sessions/StartConfirm";
 import { NO_CONFIRM } from "../../src/web/sessions/startConfirmState";
 import { NO_SESSION_TEXT } from "../../src/web/format";
+import { elementsOf } from "../helpers/elements";
 import { textOf } from "../helpers/html";
 import { item, run, runDetail, session, SHOP, uuid } from "./sessionFixtures";
+import { FAILED_AT, triedHtml } from "./readFailure";
 
 const RUN = uuid(7, "a0a0");
 const NOW = Date.parse("2026-12-18T05:06:30.000Z");
@@ -37,7 +40,7 @@ function shown(r: AnalysisRunDetail, flows: FlowsLoad = { kind: "none" }, opts: 
     load: { kind: "ok", run: r, flows },
     head: known ? { workspace: SHOP, session: session(1, over) } : null,
     items: known ? [item(1, [r], over)] : null,
-    contextFailed: false,
+    contextFailedAt: null,
     status: { activeRun: null, judgeKey: 1 },
   };
 }
@@ -84,7 +87,7 @@ describe("R173, R202: the head of the progress screen", () => {
     const states: [ProgressState, string][] = [
       [INITIAL_PROGRESS, "분석 정보를 불러오는 중입니다."],
       [loadOnly({ kind: "not_found" }), ""],
-      [loadOnly({ kind: "failed" }), ""],
+      [loadOnly({ kind: "failed", at: FAILED_AT }), ""],
       [loadOnly({ kind: "no_session" }), NO_SESSION_TEXT],
       [shown(runDetail("analyzing")), "코드를 분석하고 있습니다."],
     ];
@@ -100,8 +103,8 @@ describe("R173, R202: the head of the progress screen", () => {
     expect(missing).toContain('<p role="alert">이 분석을 찾을 수 없습니다.</p>');
     expect(missing).toContain('<a href="#/">세션 목록으로</a>');
     expect(missing).not.toContain("<aside");
-    const failed = draw(loadOnly({ kind: "failed" }));
-    expect(failed).toContain('<p role="alert" class="problem">분석 정보를 불러오지 못했습니다.</p>');
+    const failed = draw(loadOnly({ kind: "failed", at: FAILED_AT }));
+    expect(failed).toContain(`<p role="alert" class="problem">분석 정보를 불러오지 못했습니다.${triedHtml("Asia/Seoul")}</p>`);
     expect(failed).toMatch(/<button type="button">분석 정보 다시 읽기<\/button>/);
   });
 });
@@ -181,8 +184,8 @@ describe("R204: the failure", () => {
   const CODES = Object.keys(FAILURE_TEXT) as FailureCode[];
   const PROBE = new Set(["auth_failed", "start_check_failed", "schema_mismatch", "process_exit"]);
 
-  it("R204: each of the nine codes: its short sentence in bold and what to do, in the problem band", () => {
-    expect(CODES).toHaveLength(9);
+  it("R204: each of the ten codes: its short sentence in bold and what to do, in the problem band", () => {
+    expect(CODES).toHaveLength(10);
     for (const code of CODES) {
       const html = draw(shown(runDetail("failed", { failureCode: code, stoppedPhase: "analyzing" })));
       const { short, next } = FAILURE_TEXT[code];
@@ -208,10 +211,11 @@ describe("R204: the failure", () => {
     expect(draw(shown(runDetail("failed", { failureCode: "auth_failed", stoppedPhase: "analyzing" })))).not.toContain("<details");
   });
 
-  it("R204, R209: a cancelled run has no failure band and no 「다시 분석」", () => {
+  it("R204, R317: a cancelled run has no failure band, and offers 「다시 분석」", () => {
     const html = draw(shown(runDetail("cancelled", { failureCode: "cancelled", stoppedPhase: "analyzing" })));
     expect(html).not.toContain('class="reason"');
-    expect(html).not.toContain("다시 분석</button>");
+    expect(asideOf(html)).toContain('<button type="button" aria-expanded="false">다시 분석</button>');
+    expect(html).not.toContain("이어서 분석");
     expect(statusOf(html)).toBe("분석을 취소했습니다.");
   });
 });
@@ -258,8 +262,14 @@ describe("R209: what can be done", () => {
     const aside = asideOf(draw(shown(runDetail("analyzing")), { cancel: { kind: "open" } }));
     expect(aside).toContain('<button class="secondary" type="button" aria-expanded="true">분석 취소</button>');
     expect(aside).toMatch(/<section class="confirm" aria-labelledby="([^"]+)"><h4 id="\1" tabindex="-1">분석을 취소할까요\?<\/h4>/);
-    expect(aside).toContain("<p>지금까지 받은 결과는 저장하지 않습니다. 다시 분석하면 처음부터 합니다.</p>");
+    expect(aside).toContain("<p>아직 마친 호출이 없어 이 분석에서 남는 결과는 없습니다.</p>");
     expect(aside).toContain('<div class="actions"><button class="danger" type="button">분석 취소</button><button class="secondary" type="button">계속 분석</button></div></section>');
+  });
+
+  it("R317: a cancel after a call is done says that its result is kept", () => {
+    const aside = asideOf(draw(shown(runDetail("analyzing", { totalCalls: 7, completedCalls: 1 })), { cancel: { kind: "open" } }));
+    expect(aside).toContain("<p>마친 호출의 결과는 남습니다. 나중에 이어서 분석할 수 있습니다.</p>");
+    expect(aside).not.toContain("남는 결과는 없습니다");
   });
 
   it("R209, R228: sending, both buttons keep their place and the focus, unpressable; a failure asks to press again", () => {
@@ -339,19 +349,93 @@ describe("R209: what can be done", () => {
   });
 
   it("R202, R209: flows that could not be read can be read again; no flows, no list", () => {
-    const failed = draw(shown(runDetail("completed", { verified: true, flowCount: 2 }), { kind: "failed" }));
-    expect(failed).toContain('<div class="run-problem"><p role="alert" class="problem">분석 정보를 불러오지 못했습니다.</p><button class="secondary" type="button">분석 정보 다시 읽기</button></div>');
+    const failed = draw(shown(runDetail("completed", { verified: true, flowCount: 2 }), { kind: "failed", at: FAILED_AT }));
+    expect(failed).toContain(`<div class="run-problem"><p role="alert" class="problem">분석 정보를 불러오지 못했습니다.${triedHtml("Asia/Seoul")}</p><button class="secondary" type="button">분석 정보 다시 읽기</button></div>`);
     const none = draw(shown(runDetail("completed", { verified: true, flowCount: 0 }), { kind: "ok", flows: [] }));
     expect(none).not.toContain("result-flows");
   });
 });
 
+describe("R317, R325: 「이어서 분석」 on the progress screen", () => {
+  const kept = { resume: { doneCalls: 3, remainingCalls: 4 } };
+  const failed = runDetail("failed", { failureCode: "usage_limit", stoppedPhase: "analyzing", ...kept });
+  const slot = (key: string, sending = false) => ({ key, sending, takeFocus: false });
+
+  it("R317: a stopped run that kept results offers it first, and 「다시 분석」 beside; the reason points at it", () => {
+    for (const r of [failed, runDetail("cancelled", { failureCode: "cancelled", stoppedPhase: "analyzing", ...kept })]) {
+      expect(asideOf(draw(shown(r)))).toContain('<div class="actions"><button type="button" aria-expanded="false">이어서 분석</button><button class="secondary" type="button" aria-expanded="false">다시 분석</button></div>');
+    }
+    expect(draw(shown(failed))).toContain("</strong>한도가 풀린 뒤 「이어서 분석」을 누르면 마친 데서 계속합니다.</div>");
+  });
+
+  it("R317: it resumes the session's run that kept results, also from the screen of a later one that kept none", () => {
+    const earlier = run(3, 1, "failed", kept);
+    const later = runDetail("failed", { failureCode: "usage_limit", stoppedPhase: "analyzing" });
+    const state: ProgressState = { ...shown(later), items: [item(1, [later, earlier], { title: TITLE })] };
+    const aside = asideOf(draw(state, { again: slot(`again#${earlier.id}`) }));
+    expect(aside).toContain('<button type="button" aria-expanded="true">이어서 분석</button><button class="secondary" type="button" aria-expanded="false">다시 분석</button>');
+    expect(aside).toContain(`>「${TITLE}」 분석을 이어서 할까요?</h4>`);
+  });
+
+  it("R317: a run that ended before a newer one that runs or completed offers none", () => {
+    for (const status of ["analyzing", "completed"] as const) {
+      const state: ProgressState = { ...shown(failed), items: [item(1, [run(9, 1, status, { verified: true, flowCount: 1 }), failed], { title: TITLE })] };
+      expect(asideOf(draw(state))).not.toContain("이어서 분석");
+    }
+  });
+
+  it("R317: without its session (its file is gone) it can still be resumed, and nothing can start over", () => {
+    const aside = asideOf(draw(shown(failed, { kind: "none" }, { context: false }), { again: slot(`again#${failed.id}`) }));
+    expect(aside).toContain('<button type="button" aria-expanded="true">이어서 분석</button>');
+    expect(aside).not.toContain("다시 분석</button>");
+    expect(aside).toContain(">분석을 이어서 할까요?</h4>");
+  });
+
+  it("R325: while a confirm sends, both buttons say they cannot be pressed", () => {
+    const aside = asideOf(draw(shown(failed), { again: slot("again", true) }));
+    expect(aside).toContain('<button type="button" aria-expanded="false" aria-disabled="true">이어서 분석</button><button class="secondary" type="button" aria-expanded="true" aria-disabled="true">다시 분석</button>');
+  });
+
+  it("R195, R318, R319: what the open confirm says goes to its own place in the slot, and 「처음부터 분석」 opens the other one", () => {
+    const said: unknown[] = [];
+    const on: ProgressScreenViewProps["on"] = {
+      ...ACTIONS,
+      toggleAgain: (...a) => said.push(["toggle", ...a]),
+      againOpened: (...a) => said.push(["opened", ...a]),
+      againBusy: (...a) => said.push(["busy", ...a]),
+      againClosed: (...a) => said.push(["closed", ...a]),
+    };
+    const confirmIn = (state: ProgressState, key: string) =>
+      elementsOf<StartConfirmProps>(<ProgressScreenView state={state} cancel={CANCEL_CLOSED} again={slot(key)} now={NOW} on={on} />, StartConfirm)[0]!.props;
+    const how = { returnFocus: true, reloadList: false };
+    const say = (p: StartConfirmProps) => {
+      said.length = 0;
+      p.onOpened();
+      p.onBusy(true);
+      p.onClose(how);
+      p.onRestart?.();
+      return [p.resume, ...said];
+    };
+    const resume = { key: `again#${failed.id}`, resume: failed.id };
+    expect(say(confirmIn(shown(failed), resume.key))).toEqual([failed.id, ["opened", resume], ["busy", resume, true], ["closed", resume, how], ["toggle", null, true]]);
+    const start = { key: "again", resume: null };
+    expect(say(confirmIn(shown(failed), "again")).slice(0, 4)).toEqual([null, ["opened", start], ["busy", start, true], ["closed", start, how]]);
+    // Without the session nothing can start over.
+    expect(confirmIn(shown(failed, { kind: "none" }, { context: false }), resume.key).onRestart).toBeNull();
+  });
+
+  it("R317: a run that took calls over says how many", () => {
+    expect(asideOf(draw(shown(runDetail("completed", { verified: true, flowCount: 1, resumedCalls: 3, resumedFrom: RUN }))))).toContain("<dt>이어받은 호출</dt><dd>3번</dd>");
+    expect(asideOf(draw(shown(runDetail("completed", { verified: true, flowCount: 1 }))))).not.toContain("이어받은 호출");
+  });
+});
+
 describe("R202, R209: the run's workspace could not be read", () => {
   const failedRun = runDetail("failed", { failureCode: "usage_limit", stoppedPhase: "analyzing" });
-  const REREAD = '<div class="run-problem"><p role="alert" class="problem">분석 정보를 불러오지 못했습니다.</p><button class="secondary" type="button">분석 정보 다시 읽기</button></div>';
+  const REREAD = `<div class="run-problem"><p role="alert" class="problem">분석 정보를 불러오지 못했습니다.${triedHtml("Asia/Seoul")}</p><button class="secondary" type="button">분석 정보 다시 읽기</button></div>`;
 
   it("R202, R209: nothing of it known, a failed run offers to read it again where 「다시 분석」 would come", () => {
-    const html = draw({ ...shown(failedRun, { kind: "none" }, { context: false }), contextFailed: true });
+    const html = draw({ ...shown(failedRun, { kind: "none" }, { context: false }), contextFailedAt: FAILED_AT });
     expect(html).toContain('<h1 tabindex="-1">분석</h1>');
     expect(html).not.toContain("다시 분석</button>");
     expect(html).toContain(REREAD);
@@ -361,7 +445,7 @@ describe("R202, R209: the run's workspace could not be read", () => {
   });
 
   it("R202, R209: the session known but not its runs (the analyses failed): the title, the lead and 「다시 분석」 stay, with the way to read again", () => {
-    const html = draw({ ...shown(failedRun), items: null, contextFailed: true });
+    const html = draw({ ...shown(failedRun), items: null, contextFailedAt: FAILED_AT });
     expect(html).toContain('<h1 tabindex="-1">분석: 주문 API에 쿠폰 할인 추가</h1>');
     expect(html).toContain('<p class="lead">');
     expect(asideOf(html)).toContain('<button type="button" aria-expanded="false">다시 분석</button>');
@@ -370,14 +454,14 @@ describe("R202, R209: the run's workspace could not be read", () => {
 
   it("R196: its runs unknown, the start confirm judges its block by the status alone", () => {
     const activeRun = { runId: uuid(8, "a0a0"), workspaceId: 1, sessionId: uuid(2) };
-    const state: ProgressState = { ...shown(failedRun), items: null, contextFailed: true, status: { activeRun, judgeKey: 2 } };
+    const state: ProgressState = { ...shown(failedRun), items: null, contextFailedAt: FAILED_AT, status: { activeRun, judgeKey: 2 } };
     const aside = asideOf(draw(state, { again: { key: "again", sending: false, takeFocus: false } }));
     expect(aside).toContain("지금은 분석을 시작할 수 없습니다.");
   });
 
   it("R202: with flows that failed too, one way to read again, not two", () => {
     const done = runDetail("completed", { verified: true, flowCount: 2 });
-    const html = draw({ ...shown(done, { kind: "failed" }), contextFailed: true });
+    const html = draw({ ...shown(done, { kind: "failed", at: FAILED_AT }), contextFailedAt: FAILED_AT });
     expect(html.split("분석 정보 다시 읽기").length - 1).toBe(1);
   });
 
@@ -392,7 +476,7 @@ describe("F7: no 「·」 on the progress screen", () => {
     const pages = [
       draw(INITIAL_PROGRESS),
       draw(loadOnly({ kind: "not_found" })),
-      draw(loadOnly({ kind: "failed" })),
+      draw(loadOnly({ kind: "failed", at: FAILED_AT })),
       draw(shown(runDetail("analyzing", { codeBasis: "current_fallback", warnings: ["w"], totalCalls: 7, completedCalls: 3 })), { cancel: { kind: "failed" } }),
       draw(shown(runDetail("failed", { failureCode: "auth_failed", stoppedPhase: "analyzing", failureDetail: "detail" })), { again: { key: "again", sending: false, takeFocus: false } }),
       draw(shown(runDetail("completed", { verified: true, flowCount: 1, summary: SUMMARY }), flows)),

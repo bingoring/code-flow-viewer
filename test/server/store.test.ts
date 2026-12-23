@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { scratch } from "../helpers/scratch";
 import { openDatabase, migrate, currentSchemaVersion } from "../../src/server/store/db";
 import { MIGRATIONS } from "../../src/server/store/migrations";
+import { getAnalysisRun, listAnalysisRunSummaries } from "../../src/server/store/analysisStore";
+import { ANALYZER_VERSION } from "../../src/server/analysis/prompts";
 import { insertSessionStartEvent, countSessionStartEvents } from "../../src/server/store/sessionStartEvents";
 
 const s = scratch();
@@ -21,8 +23,8 @@ describe("store", () => {
 
   it("applies migrations once and records them", () => {
     const db = fresh();
-    expect(migrate(db)).toBe(7);
-    expect(migrate(db)).toBe(7);
+    expect(migrate(db)).toBe(8);
+    expect(migrate(db)).toBe(8);
     expect(db.prepare("SELECT version, name FROM schema_migrations").all()).toEqual([
       { version: 1, name: "session_start_events" },
       { version: 2, name: "workspaces_repos_sessions" },
@@ -31,14 +33,15 @@ describe("store", () => {
       { version: 5, name: "link_claims" },
       { version: 6, name: "settings_and_stopped_phase" },
       { version: 7, name: "step_roles_and_triggers" },
+      { version: 8, name: "resume_and_calls" },
     ]);
-    expect(currentSchemaVersion(db)).toBe(7);
+    expect(currentSchemaVersion(db)).toBe(8);
   });
 
   it("rolls back a failing migration", () => {
     const db = fresh();
-    expect(() => migrate(db, [...MIGRATIONS, { version: 8, name: "broken", sql: "CREATE TABLE x (; " }])).toThrow();
-    expect(currentSchemaVersion(db)).toBe(7);
+    expect(() => migrate(db, [...MIGRATIONS, { version: 9, name: "broken", sql: "CREATE TABLE x (; " }])).toThrow();
+    expect(currentSchemaVersion(db)).toBe(8);
   });
 
   it("keeps the first session start event per session", () => {
@@ -52,9 +55,9 @@ describe("store", () => {
 
   it("migration 2 creates its tables and cascades repos, copies and outside copies with the workspace", () => {
     const db = fresh();
-    expect(migrate(db)).toBe(7);
+    expect(migrate(db)).toBe(8);
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
-    expect(tables.map((t) => (t as { name: string }).name)).toEqual(["activity_mappings", "analysis_runs", "debug_causes", "debug_paths", "file_states", "flow_entries", "flow_links", "flow_steps", "flows", "link_observations", "map_links", "map_nodes", "node_observations", "outside_copies", "repo_copies", "repos", "run_activities", "schema_migrations", "session_index", "session_start_events", "settings", "workspaces"]);
+    expect(tables.map((t) => (t as { name: string }).name)).toEqual(["activity_mappings", "analysis_calls", "analysis_partial_batches", "analysis_partials", "analysis_runs", "debug_causes", "debug_paths", "file_states", "flow_entries", "flow_links", "flow_steps", "flows", "link_observations", "map_links", "map_nodes", "node_observations", "outside_copies", "repo_copies", "repos", "run_activities", "schema_migrations", "session_index", "session_start_events", "settings", "workspaces"]);
     db.exec(`INSERT INTO workspaces (id, root, name, registered_at) VALUES (1, '/w', 'w', 't');
 INSERT INTO repos VALUES (1, 'k', 'k', '/w/a', 'auto');
 INSERT INTO repo_copies VALUES (1, '/w/a', 'k', 'checkout', 'main', 't');
@@ -69,9 +72,23 @@ INSERT INTO outside_copies (workspace_id, path, first_seen_at, last_seen_at) VAL
 INSERT INTO outside_copies VALUES (1, '/o/a', 't', 't');
 INSERT INTO analysis_runs (id, workspace_id, session_id, session_file, status, failure_code, warnings_json, analyzer_version, batch_size, concurrency, total_calls, completed_calls, tool_calls, pgids_json, started_at)
 VALUES ('r1', 1, 's', '/f', 'failed', 'timeout', '[]', '1', 1, 1, 0, 0, 0, '[]', 't')`);
-    expect(migrate(db)).toBe(7);
+    expect(migrate(db)).toBe(8);
     expect(db.prepare("SELECT path, repo_key FROM outside_copies").all()).toEqual([{ path: "/o/a", repo_key: null }]);
     expect(db.prepare("SELECT status, stopped_phase FROM analysis_runs").all()).toEqual([{ status: "failed", stopped_phase: null }]);
     expect(db.prepare("SELECT COUNT(*) AS n FROM settings").get()).toEqual({ n: 0 });
+  });
+  it("2-10: migration 8 keeps the old runs as they were: none was resumed, none can be", () => {
+    const db = fresh();
+    migrate(db, MIGRATIONS.filter((m) => m.version <= 7));
+    db.exec(`INSERT INTO workspaces (id, root, name, registered_at) VALUES (1, '/w', 'w', 't');
+INSERT INTO analysis_runs (id, workspace_id, session_id, session_file, status, failure_code, warnings_json, analyzer_version, batch_size, concurrency, total_calls, completed_calls, tool_calls, pgids_json, started_at, output_json, verified)
+VALUES ('done', 1, 's', '/f', 'completed', NULL, '["w"]', '${ANALYZER_VERSION}', 100, 2, 5, 5, 9, '[]', 't1', '{"flows":[]}', 1),
+  ('failed', 1, 's', '/f', 'failed', 'usage_limit', '[]', '${ANALYZER_VERSION}', 100, 2, 41, 30, 9, '[]', 't2', NULL, 0)`);
+    const before = db.prepare("SELECT * FROM analysis_runs ORDER BY id").all();
+    expect(migrate(db)).toBe(8);
+    expect(db.prepare("SELECT * FROM analysis_runs ORDER BY id").all()).toEqual(before.map((r) => ({ ...r, resumed_from: null, resumed_calls: 0 })));
+    const old = { resume: null, resumedFrom: null, resumedCalls: 0 };
+    expect(listAnalysisRunSummaries(db, 1)).toMatchObject([{ id: "failed", completedCalls: 30, ...old }, { id: "done", completedCalls: 5, ...old }]);
+    expect(getAnalysisRun(db, "done")).toMatchObject({ status: "completed", output: { flows: [] }, warnings: ["w"], ...old });
   });
 });

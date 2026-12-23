@@ -2,16 +2,16 @@
 // in the screen), so it is tested without a network. Every part keeps what it shows when a read of it fails, and says so
 // with a way to read again (frontend-components §4).
 import type { ScanResult, SettingsResponse, StatusResponse, WorkspaceListItem, WorkspaceListResponse, WorkspaceReposResponse } from "../../shared/api";
-import type { JsonOutcome } from "../api";
+import { triedAt, type JsonOutcome } from "../api";
 import type { SettingsScope } from "../reload";
 
 export type Get = <T>(path: string) => Promise<JsonOutcome<T>>;
 export type Repo = ScanResult["repos"][number];
 
-/** A part of the screen: its last value (null before one came) and whether its last read failed. */
+/** A part of the screen: its last value (null before one came), and when its last read failed (R323), or null when it did not. */
 export interface Part<T> {
   value: T | null;
-  failed: boolean;
+  failedAt: number | null;
 }
 
 export interface SettingsState {
@@ -25,7 +25,7 @@ export interface SettingsState {
   model: Part<SettingsResponse>;
 }
 
-const NOTHING = { value: null, failed: false };
+const NOTHING = { value: null, failedAt: null };
 
 export const INITIAL_SETTINGS: SettingsState = { noSession: false, workspaces: NOTHING, repos: new Map(), status: NOTHING, model: NOTHING };
 
@@ -67,8 +67,8 @@ export async function readSettings(get: Get, scope: SettingsScope, known: Readon
 /** A part after a read of it: the new value, or the old one marked failed. */
 function partAfter<T, R>(before: Part<T>, read: JsonOutcome<R> | undefined, valueOf: (r: R) => T): Part<T> {
   if (read === undefined) return before;
-  if (read.kind === "ok") return { value: valueOf(read.value), failed: false };
-  return { value: before.value, failed: true };
+  if (read.kind === "ok") return { value: valueOf(read.value), failedAt: null };
+  return { value: before.value, failedAt: triedAt(read) };
 }
 
 /**
@@ -104,11 +104,11 @@ export type RetryOf = { part: "workspaces" | "status" | "model" } | { part: "rep
 export function retryPart(state: SettingsState, of: RetryOf): SettingsState {
   if (of.part === "repos") {
     const part = state.repos.get(of.id);
-    if (!part?.failed) return state;
-    return { ...state, repos: new Map(state.repos).set(of.id, { ...part, failed: false }) };
+    if (part === undefined || part.failedAt === null) return state;
+    return { ...state, repos: new Map(state.repos).set(of.id, { ...part, failedAt: null }) };
   }
   const part = state[of.part];
-  return part.failed ? { ...state, [of.part]: { ...part, failed: false } } : state;
+  return part.failedAt !== null ? { ...state, [of.part]: { ...part, failedAt: null } } : state;
 }
 
 /** The scope a retry reads. */

@@ -16,8 +16,15 @@ export const FailureCodeSchema = z.enum([
   "start_check_failed",
   "cancelled",
   "server_restart",
+  "code_changed",
 ]);
 export type FailureCode = z.infer<typeof FailureCodeSchema>;
+
+/** R314, R315: whether the analyzer's claude is signed in. Nothing else of the account ever leaves the server. */
+export type AnalyzerLogin =
+  | { state: "signed_in"; /** A Claude subscription, not an API key or another provider. */ subscription: boolean; plan: "pro" | "max" | "team" | "enterprise" | null }
+  | { state: "signed_out" }
+  | { state: "unknown" };
 
 export interface ProbeResult {
   startedAt: string;
@@ -28,6 +35,8 @@ export interface ProbeResult {
   detail: string | null;
   durationMs: number;
   toolCalls: number;
+  /** R316: null when the probe ended before it could ask. */
+  login: AnalyzerLogin | null;
 }
 
 // Responses of the CLI routes (architecture §8).
@@ -245,6 +254,8 @@ export interface AnalysisEstimate {
   estimatedCalls: number;
   confirmThreshold: number;
   requiresConfirmation: boolean;
+  /** R302: from the times of earlier calls with the same model; null without any. */
+  estimatedMs: number | null;
 }
 
 export interface AnalysisRunSummary {
@@ -270,6 +281,12 @@ export interface AnalysisRunSummary {
   startedAt: string;
   finishedAt: string | null;
   durationMs: number | null;
+  /** R307: the calls a resume would take over and the ones it would still make; null when the run cannot be resumed. */
+  resume: { doneCalls: number; remainingCalls: number } | null;
+  /** R311: the run this one went on from. */
+  resumedFrom: string | null;
+  /** R311: the calls taken over from it; completedCalls counts them. */
+  resumedCalls: number;
 }
 
 export interface AnalysisRunDetail extends AnalysisRunSummary {
@@ -296,6 +313,37 @@ export interface StartAnalysisRequest {
 
 export interface StartAnalysisResponse {
   analysis: AnalysisRunSummary;
+}
+
+/** R309: a file of the flows that is not what it was when the flows were found. */
+export interface ChangedFile {
+  repoKey: string;
+  displayName: string;
+  path: string;
+  state: "changed" | "missing";
+}
+
+/** R308: what a resume would do, read before it starts. */
+export interface ResumePreview {
+  runId: string;
+  doneCalls: number;
+  remainingCalls: number;
+  model: string | null;
+  estimatedMs: number | null;
+  /** Session activities that came after the ones the earlier run read; the resume leaves them out. */
+  newActivities: number;
+  changedFiles: ChangedFile[];
+  /** A digest of changedFiles and what they hold now. The start sends it back (R310). */
+  codeVersion: string;
+}
+
+export interface ResumePreviewResponse {
+  resume: ResumePreview;
+  login: AnalyzerLogin;
+}
+
+export interface ResumeAnalysisRequest {
+  codeVersion: string;
 }
 
 export interface AnalysisListResponse {
@@ -506,6 +554,7 @@ export interface AnalysisEstimateResponse {
   estimate: AnalysisEstimate;
   /** The stored setting the start will use (R200). */
   model: string | null;
+  login: AnalyzerLogin;
 }
 
 // R210

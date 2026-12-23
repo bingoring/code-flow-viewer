@@ -6,8 +6,12 @@ import { applyScope, readActiveRun, readScope, readSessionFlows, readSessionList
 import { SESSION_AROUND } from "../../src/web/sessions/model";
 import { SessionFlowsView } from "../../src/web/sessions/SessionFlows";
 import { SessionListView, type SessionListViewProps } from "../../src/web/sessions/SessionListScreen";
+import { SessionFilters } from "../../src/web/sessions/SessionFilters";
+import { SessionRow, type SessionRowProps } from "../../src/web/sessions/SessionRow";
+import { elementsOf } from "../helpers/elements";
 import { textOf } from "../helpers/html";
 import { NOTES, run, session, SHOP, uuid } from "./sessionFixtures";
+import { FAILED_AT, triedHtml } from "./readFailure";
 
 const NOW = Date.parse("2026-12-17T08:04:30.000Z");
 const ACTIONS: SessionListViewProps["on"] = {
@@ -178,28 +182,28 @@ describe("R186: reading problems", () => {
       kind: "ok",
       parts: [
         { workspace: SHOP, data: { sessions: { sessions: [session(1, { title: "읽힌 세션" })], skippedFiles: 0 }, analyses: [] } },
-        { workspace: NOTES, data: null },
+        { workspace: NOTES, data: null, failedAt: FAILED_AT },
       ],
     };
     const html = draw(load);
-    expect(html).toMatch(/<div class="warn-band"><svg class="icon icon-warning"[^>]*>.*?<\/svg><p>notes-app의 세션을 불러오지 못했습니다\.<\/p><button class="secondary small long-label" type="button">notes-app 세션 다시 읽기<\/button><\/div>/);
+    expect(html).toMatch(/<div class="warn-band"><svg class="icon icon-warning"[^>]*>.*?<\/svg><p role="alert">notes-app의 세션을 불러오지 못했습니다\. <span class="tried">마지막 시도 16:05:12<\/span><\/p><button class="secondary small long-label" type="button">notes-app 세션 다시 읽기<\/button><\/div>/);
     expect(html.indexOf("warn-band")).toBeLessThan(html.indexOf("session-list"));
     expect(html).toContain(">읽힌 세션</h3>");
   });
 
   it("R186, R189: a workspace that could not be read is not said to have no sessions", () => {
-    const only: ListLoad = { kind: "ok", parts: [{ workspace: SHOP, data: null }] };
+    const only: ListLoad = { kind: "ok", parts: [{ workspace: SHOP, data: null, failedAt: FAILED_AT }] };
     expect(draw(only)).toContain("shop의 세션을 불러오지 못했습니다.");
     expect(draw(only)).not.toContain('class="empty"');
-    const two: ListLoad = { kind: "ok", parts: [{ workspace: SHOP, data: { sessions: { sessions: [], skippedFiles: 0 }, analyses: [] } }, { workspace: NOTES, data: null }] };
+    const two: ListLoad = { kind: "ok", parts: [{ workspace: SHOP, data: { sessions: { sessions: [], skippedFiles: 0 }, analyses: [] } }, { workspace: NOTES, data: null, failedAt: FAILED_AT }] };
     expect(draw(two)).not.toContain('class="empty"');
     expect(draw(two, { filter: { workspaceId: 2, query: "" } })).not.toContain('class="empty"');
     expect(draw(two, { filter: { workspaceId: 1, query: "" } })).toContain('<p class="empty-title">shop 작업 폴더에서 시작한 세션이 없습니다</p>');
   });
 
   it("R186: the list that could not be read at all says so, with 「세션 다시 읽기」", () => {
-    const html = draw({ kind: "failed" });
-    expect(html).toContain('<div class="run-problem"><p role="alert" class="problem">세션을 불러오지 못했습니다.</p><button type="button">세션 다시 읽기</button></div>');
+    const html = draw({ kind: "failed", at: FAILED_AT });
+    expect(html).toContain(`<div class="run-problem"><p role="alert" class="problem">세션을 불러오지 못했습니다.${triedHtml("Asia/Seoul")}</p><button type="button">세션 다시 읽기</button></div>`);
     expect(html).toContain('<p class="count" role="status"></p>');
   });
 
@@ -270,6 +274,38 @@ describe("R193, R195: what a row opens", () => {
     const row = rowOf(html, "분석 전");
     expect(row).toContain(`<button class="secondary small" type="button" aria-expanded="true" aria-describedby="session-1-${uuid(3)}">분석</button>`);
     expect(row).toMatch(/<div class="s-extra is-confirm"><section class="confirm" aria-labelledby="[^"]+"><h4 id="[^"]+" tabindex="-1">「분석 전」 분석을 시작할까요\?<\/h4><p>예상을 계산하는 중입니다\.<\/p>/);
+  });
+
+  it("R195, R198, R318: what a row's open confirm says goes under the slot's own key, so that the one that sends is locked", () => {
+    const load = ok([{ sessions: [session(1), session(2)], analyses: [run(8, 2, "failed", { resume: { doneCalls: 2, remainingCalls: 1 } })] }]);
+    const said: unknown[] = [];
+    const on: SessionListViewProps["on"] = { ...ACTIONS, toggleConfirm: (...a) => said.push(["toggle", ...a]), confirmOpened: (...a) => said.push(["opened", ...a]), confirmBusy: (...a) => said.push(["busy", ...a]) };
+    const rowsWith = (openConfirm: string) =>
+      elementsOf<SessionRowProps>(<SessionListView load={load} activeRun={null} judgeKey={0} filter={{ workspaceId: null, query: "" }} pages={1} openConfirm={openConfirm} openFlows={new Set()} now={NOW} on={on} />, SessionRow, [SessionFilters]).map((r) => r.props);
+    for (const [key, resume] of [[`1:${uuid(2)}`, null], [`1:${uuid(2)}#${uuid(8, "a0a0")}`, uuid(8, "a0a0")]] as const) {
+      said.length = 0;
+      const open = rowsWith(key).filter((r) => r.confirm !== null);
+      expect(open.map((r) => [r.item.id, r.confirm!.resume])).toEqual([[uuid(2), resume]]);
+      open[0]!.onConfirmOpened();
+      open[0]!.onConfirmBusy(true);
+      open[0]!.onToggleConfirm(resume, false);
+      expect(said).toEqual([["opened", key], ["busy", key, true], ["toggle", key, false]]);
+    }
+  });
+
+  it("R317, R318: a stopped row that kept results offers 「이어서 분석」 before 「다시 분석」, and opens its confirm in the same place", () => {
+    const kept = run(2, 2, "cancelled", { resume: { doneCalls: 2, remainingCalls: 1 }, startedAt: "2026-12-17T03:00:00.000Z" });
+    const rows = (newest: AnalysisRunSummary[]) => ok([{ sessions: [session(2, { title: "멈춤" })], analyses: [...newest, kept] }]);
+    const buttons = (html: string) => [...rowOf(html, "멈춤").matchAll(/aria-expanded="(true|false)"[^>]*>([^<]+)<\/button>/g)].map((m) => `${m[2]} ${m[1]}`);
+    expect(buttons(draw(rows([])))).toEqual(["이어서 분석 false", "다시 분석 false"]);
+    const open = draw(rows([]), { openConfirm: `1:${uuid(2)}#${kept.id}` });
+    expect(buttons(open)).toEqual(["이어서 분석 true", "다시 분석 false"]);
+    expect(open).toContain(">「멈춤」 분석을 이어서 할까요?</h4>");
+    expect(buttons(draw(rows([]), { openConfirm: `1:${uuid(2)}` }))).toEqual(["이어서 분석 false", "다시 분석 true"]);
+    // A later run that failed before it kept anything: the earlier one is resumed. One that runs or completed: none.
+    const later = (status: "failed" | "analyzing" | "completed") => run(3, 2, status, { verified: true, flowCount: 0, startedAt: "2026-12-17T05:00:00.000Z" });
+    expect(buttons(draw(rows([later("failed")])))).toContain("이어서 분석 false");
+    for (const status of ["analyzing", "completed"] as const) expect(buttons(draw(rows([later(status)])))).not.toContain("이어서 분석 false");
   });
 
   it("R228: the keeper's containers are the ones the list draws, each with a heading inside that can take the focus", () => {
@@ -346,8 +382,8 @@ describe("R193, R195: what a row opens", () => {
   it("R193: no replaced flows, no disclosure; reading and failing to read", () => {
     expect(renderToStaticMarkup(<SessionFlowsView state={{ kind: "ok", flows: [flow(12, "a", "latest", 1, 1)] }} onRetry={() => {}} />)).not.toContain("details");
     expect(renderToStaticMarkup(<SessionFlowsView state={{ kind: "loading" }} onRetry={() => {}} />)).toBe("<p>흐름 목록을 불러오는 중입니다.</p>");
-    expect(renderToStaticMarkup(<SessionFlowsView state={{ kind: "failed" }} onRetry={() => {}} />)).toBe(
-      '<div class="run-problem"><p role="alert">흐름 목록을 불러오지 못했습니다.</p><button class="secondary small" type="button">흐름 목록 다시 읽기</button></div>',
+    expect(renderToStaticMarkup(<SessionFlowsView state={{ kind: "failed", at: FAILED_AT }} onRetry={() => {}} />)).toBe(
+      `<div class="run-problem"><p role="alert">흐름 목록을 불러오지 못했습니다.${triedHtml()}</p><button class="secondary small" type="button">흐름 목록 다시 읽기</button></div>`,
     );
   });
 });
@@ -360,8 +396,8 @@ describe("R190, F7: no 「·」 in what the list says", () => {
     ];
     const outputs = [
       renderToStaticMarkup(<SessionFlowsView state={{ kind: "ok", flows }} onRetry={() => {}} />),
-      renderToStaticMarkup(<SessionFlowsView state={{ kind: "failed" }} onRetry={() => {}} />),
-      draw({ kind: "ok", parts: [{ workspace: SHOP, data: null }, { workspace: NOTES, data: { sessions: { sessions: [session(1)], skippedFiles: 1 }, analyses: [] } }] }),
+      renderToStaticMarkup(<SessionFlowsView state={{ kind: "failed", at: FAILED_AT }} onRetry={() => {}} />),
+      draw({ kind: "ok", parts: [{ workspace: SHOP, data: null, failedAt: FAILED_AT }, { workspace: NOTES, data: { sessions: { sessions: [session(1)], skippedFiles: 1 }, analyses: [] } }] }),
       draw({ kind: "ok", parts: [] }),
       draw(ok([{ sessions: [] }])),
       draw(ok([{ sessions: [session(1)] }]), { filter: { workspaceId: null, query: "없는 말" } }),
@@ -411,7 +447,7 @@ describe("R185, R186: reading the list", () => {
   type Calls = string[];
   const fake = (answers: Record<string, JsonOutcome<unknown>>, calls: Calls) => async <T,>(path: string): Promise<JsonOutcome<T>> => {
     calls.push(path);
-    return (answers[path] ?? { kind: "error" }) as JsonOutcome<T>;
+    return (answers[path] ?? { kind: "error", at: FAILED_AT }) as JsonOutcome<T>;
   };
   const answers = (): Record<string, JsonOutcome<unknown>> => ({
     "/api/workspaces": { kind: "ok", value: { workspaces: [SHOP, NOTES] } },
@@ -436,14 +472,14 @@ describe("R185, R186: reading the list", () => {
 
   it("R186: one workspace failing is that workspace alone; one gone meanwhile is left out; the list failing is the whole", async () => {
     const a = answers();
-    a["/api/workspaces/2/analyses"] = { kind: "error" };
+    a["/api/workspaces/2/analyses"] = { kind: "error", at: FAILED_AT };
     const one = await readSessionList(fake(a, []));
     expect(one.kind === "ok" && one.parts.map((p) => [p.workspace.id, p.data === null])).toEqual([[1, false], [2, true]]);
     const b = answers();
     b["/api/workspaces/2/sessions"] = { kind: "not_found" };
     const gone = await readSessionList(fake(b, []));
     expect(gone.kind === "ok" && gone.parts.map((p) => p.workspace.id)).toEqual([1]);
-    expect(await readSessionList(fake({ "/api/workspaces": { kind: "error" } }, []))).toEqual({ kind: "failed" });
+    expect(await readSessionList(fake({ "/api/workspaces": { kind: "error", at: FAILED_AT } }, []))).toEqual({ kind: "failed", at: FAILED_AT });
     const c = answers();
     c["/api/workspaces/1/sessions"] = { kind: "no_session" };
     expect(await readSessionList(fake(c, []))).toEqual({ kind: "no_session" });
@@ -465,7 +501,7 @@ describe("R185, R186: reading the list", () => {
 
   it("R185: a scoped read that fails asks for everything to be read again, keeping what is shown meanwhile", async () => {
     const before = await readSessionList(fake(answers(), []));
-    for (const failure of [{ kind: "error" }, { kind: "not_found" }, { kind: "no_session" }] as const) {
+    for (const failure of [{ kind: "error", at: FAILED_AT }, { kind: "not_found" }, { kind: "no_session" }] as const) {
       const a = answers();
       a["/api/workspaces/2/analyses"] = failure;
       const read = await readScope(fake(a, []), { all: false, analysesOf: new Set([1, 2]) });
@@ -480,9 +516,9 @@ describe("R185, R186: reading the list", () => {
     expect(read).toEqual({ kind: "list", load: before });
     expect(applyScope({ kind: "loading" }, read)).toEqual(before);
     const failed = await readScope(fake({}, []), { all: true });
-    expect(failed).toEqual({ kind: "list", load: { kind: "failed" } });
+    expect(failed).toEqual({ kind: "list", load: { kind: "failed", at: FAILED_AT } });
     expect(applyScope(before, failed)).toBe(before);
-    expect(applyScope({ kind: "loading" }, failed)).toEqual({ kind: "failed" });
+    expect(applyScope({ kind: "loading" }, failed)).toEqual({ kind: "failed", at: FAILED_AT });
     expect(applyScope(before, { kind: "list", load: { kind: "no_session" } })).toEqual({ kind: "no_session" });
   });
 
@@ -498,6 +534,6 @@ describe("R185, R186: reading the list", () => {
     const flows = [{ id: 1 } as FlowListItem];
     expect(await readSessionFlows(fake({ [`/api/workspaces/1/sessions/${uuid(1)}/flows`]: { kind: "ok", value: { flows } } }, calls), 1, uuid(1))).toEqual({ kind: "ok", flows });
     expect(calls).toEqual([`/api/workspaces/1/sessions/${uuid(1)}/flows`]);
-    expect(await readSessionFlows(fake({}, []), 1, uuid(1))).toEqual({ kind: "failed" });
+    expect(await readSessionFlows(fake({}, []), 1, uuid(1))).toEqual({ kind: "failed", at: FAILED_AT });
   });
 });

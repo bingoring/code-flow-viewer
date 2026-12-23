@@ -7,11 +7,15 @@ import { activity, cause, child, entry, flowGraph, group, link, shopGraph, step,
 import { textOf } from "../helpers/html";
 import { change, detail, editLine, fileEdit, hunk, sessionView } from "../helpers/sessionView";
 import { buttons, codeNames, drawContent, headings, section } from "./drawPanel";
+import { FAILED_AT, triedText } from "./readFailure";
 
 type Cause = NonNullable<FlowGraph["debug"]>["causes"][number];
 const draw = (flow: FlowGraph, stepId: number, o: Partial<DetailPanelProps> = {}) => drawContent(flow, { kind: "step", stepId }, o);
 const came = (o: Partial<SessionViewResponse> = {}): DetailPanelProps["sessionView"] => ({ kind: "ok", value: sessionView(o) });
-const FAILED = "세션 기록을 불러오지 못했습니다.";
+const SENTENCE = "세션 기록을 불러오지 못했습니다.";
+/** R323: a read that failed says when it was tried. */
+const FAILED_THEN = `${SENTENCE} ${triedText()}`;
+const FAILED = FAILED_THEN;
 const RETRY = "다시 시도";
 const NOT_CHECKED = "코드가 바뀌었는지 확인하지 못함";
 
@@ -229,7 +233,7 @@ describe("R150: verdict of a step", () => {
     ["a file that could not be compared", files("unknown"), ` , ${NOT_CHECKED}`],
     ["a file the answer does not have", files("same", "src/other.ts"), ` , ${NOT_CHECKED}`],
     ["an answer that did not come yet", null, ""],
-    ["a request that failed", { kind: "error" }, ` , ${NOT_CHECKED}`],
+    ["a request that failed", { kind: "error", at: FAILED_AT }, ` , ${NOT_CHECKED}`],
   ])("R151: the code status of %s", (_, codeStatus, text) => {
     expect(top(one, 1, { codeStatus })).toBe(`확인됨 , 분석기가 채운 단계${text}`);
   });
@@ -295,7 +299,7 @@ describe("R160: causes and edits", () => {
     ["a line before an edit nobody found", { kind: "unresolved", repoKey: "api", path: "src/a.ts", beforeLine: 12 }, "edit_not_found", "src/a.ts 수정 전 12번 줄 확인 안 됨 수정 기록에 없음"],
     ["a line before an edit outside the copy", { kind: "unresolved", repoKey: "api", path: "../x.ts", beforeLine: 12 }, "path_outside_copy", "../x.ts 수정 전 12번 줄 확인 안 됨 파일 경로가 레포 밖"],
   ])("R160: %s is told with its verdict", (_, line, reason, text) => {
-    for (const view of [null, came(), { kind: "error" } as const]) expect(causesOf(one(line, reason), { sessionView: view })).toContain(`비교 오류 ${text}`);
+    for (const view of [null, came(), { kind: "error", at: FAILED_AT } as const]) expect(causesOf(one(line, reason), { sessionView: view })).toContain(`비교 오류 ${text}`);
   });
 
   it("R160: the file of a line before an edit is known from the edit, and the diff stands under the text of its cause", () => {
@@ -353,8 +357,9 @@ describe("R130: session view in the step panel", () => {
     expect(headings(draw(flow, 1))).not.toContain("원인과 수정");
   });
 
-  it.each(["error", "no_session", "not_found"] as const)("R130: when it failed (%s) the sentence and the button stand in the place of the edits and of the times", (kind) => {
-    const html = draw(flow, 2, { sessionView: { kind } });
+  it.each([{ kind: "error", at: FAILED_AT }, { kind: "no_session" }, { kind: "not_found" }] as const)("R130: when it failed ($kind) the sentence and the button stand in the place of the edits and of the times", (sessionView) => {
+    const html = draw(flow, 2, { sessionView });
+    const FAILED = sessionView.kind === "error" ? FAILED_THEN : SENTENCE;
     expect(textOf(section(html, "원인과 수정"))).toBe(`${CAUSE} ${FAILED} ${RETRY}`);
     // The end of the panel comes after the last section.
     expect(textOf(section(html, "세션이 본 순서").split('<p class="panel-note">')[0]!)).toBe(`세션이 본 순서 2 읽기 작업 3 검색 작업 추정 ${FAILED} ${RETRY}`);
@@ -367,22 +372,22 @@ describe("R130: session view in the step panel", () => {
     const text = textOf(section(draw(two, 2, { sessionView: came({ edits: [fileEdit(1, [change(12)])] }) }), "원인과 수정"));
     expect(text).toMatch(new RegExp(`^원인과 수정 첫째 수정한 파일의 수정 전 12번 줄 확인됨 ${LOST} 둘째 src/a.ts 수정 전 12번 줄 확인됨 src/a.ts `));
     expect(text.split(LOST)).toHaveLength(2);
-    for (const sessionView of [null, { kind: "error" } as const]) expect(draw(flow, 2, { sessionView })).not.toContain(LOST);
+    for (const sessionView of [null, { kind: "error", at: FAILED_AT } as const]) expect(draw(flow, 2, { sessionView })).not.toContain(LOST);
   });
 
   it("R130: when it failed a step without a cause says so too: whether it was edited is not known", () => {
-    const html = draw(flow, 1, { sessionView: { kind: "error" } });
+    const html = draw(flow, 1, { sessionView: { kind: "error", at: FAILED_AT } });
     expect(textOf(section(html, "원인과 수정"))).toBe(`원인과 수정 ${FAILED} ${RETRY}`);
     expect(headings(html)).not.toContain("세션이 본 순서");
     expect(draw(flow, 1, { sessionView: came() })).not.toContain(FAILED);
   });
 
   it("R130: a group without an activity of its own shows nothing of the session view, so its panel does not mind the failure", () => {
-    expect(draw(shopGraph(), 4, { sessionView: { kind: "error" } })).not.toContain(FAILED);
+    expect(draw(shopGraph(), 4, { sessionView: { kind: "error", at: FAILED_AT } })).not.toContain(FAILED);
   });
 
   it("R130: a group with an activity of its own says in the place of the times that the session view failed", () => {
-    expect(textOf(section(draw(seenGroup, 2, { sessionView: { kind: "error" } }), "세션이 본 순서"))).toBe(`세션이 본 순서 1 필터 묶음 읽기 추정 ${FAILED} ${RETRY}`);
+    expect(textOf(section(draw(seenGroup, 2, { sessionView: { kind: "error", at: FAILED_AT } }), "세션이 본 순서"))).toBe(`세션이 본 순서 1 필터 묶음 읽기 추정 ${FAILED} ${RETRY}`);
   });
 });
 
@@ -419,7 +424,7 @@ describe("R257: the code of a step below its edits", () => {
     expect(folded(edited({}, []))).toBe(false); // undone
     expect(folded(edited({ noDiff: "other_tool" }, null))).toBe(false);
     expect(folded(edited({ path: "src/b.ts" }), [cause(2, editLine(0, 12))])).toBe(false);
-    expect(folded({ sessionView: { kind: "error" } })).toBe(false);
+    expect(folded({ sessionView: { kind: "error", at: FAILED_AT } })).toBe(false);
     expect(folded({ sessionView: came() })).toBe(false);
   });
 });

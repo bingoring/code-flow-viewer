@@ -9,6 +9,7 @@ import { Icon } from "../flow/icons";
 import { FocusKeeper, useFocusKeeper } from "../focusKeeper";
 import { ELAPSED_TICK_MS, NO_SESSION_TEXT } from "../format";
 import { isRunningStatus } from "../progress/model";
+import { ReadFailed } from "../ReadFailed";
 import { mergeSessionListScopes, ReloadQueue, reloadPlanOf, serverEventOf, type SessionListScope } from "../reload";
 import { useReread, useServerEvent } from "../serverEvents";
 import { applyScope, readActiveRun, readScope, type ListLoad } from "./data";
@@ -37,7 +38,7 @@ import { RunningBand } from "./RunningBand";
 import { SessionDay } from "./SessionDay";
 import { SessionFilters, type SessionFilter } from "./SessionFilters";
 import { sessionHeadingId, SessionRow } from "./SessionRow";
-import { confirmSlotReducer, NO_CONFIRM } from "./startConfirmState";
+import { confirmKeyOf, confirmSlotReducer, NO_CONFIRM, openConfirmOf } from "./startConfirmState";
 import { listMemory, useListPlace } from "./useListPlace";
 
 export type { SessionFilter } from "./SessionFilters";
@@ -212,11 +213,11 @@ export interface SessionListViewProps {
   filter: SessionFilter;
   /** How many pages of PAGE_SIZE are shown (R188). */
   pages: number;
-  /** The row whose start confirm is open: one at a time (R195). */
+  /** The key of the open confirm (confirmKeyOf a row): one at a time (R195, R318). */
   openConfirm: string | null;
   /** The open confirm is still to take the focus (it was opened by its button and has not mounted yet). */
   confirmTakesFocus?: boolean;
-  /** The open confirm is sending (R198): no row's 「분석」 or 「다시 분석」 can open or close one meanwhile. */
+  /** The open confirm is sending (R198): no row's button can open or close one meanwhile. */
   confirmSending?: boolean;
   openFlows: ReadonlySet<string>;
   now: number;
@@ -246,7 +247,7 @@ export function SessionListView(props: SessionListViewProps) {
   const parts = load.kind === "ok" ? load.parts : [];
   const workspaces = parts.map((p) => p.workspace);
   const { items, skippedFiles } = mergeSessions(parts.flatMap((p) => (p.data ? [{ workspace: p.workspace, ...p.data }] : [])));
-  const failedWorkspaces = parts.filter((p) => p.data === null).map((p) => p.workspace);
+  const failedParts = parts.filter((p) => p.data === null);
 
   // A chosen workspace that is gone counts as none.
   const chosen = workspaces.find((w) => w.id === filter.workspaceId) ?? null;
@@ -257,7 +258,7 @@ export function SessionListView(props: SessionListViewProps) {
   const blocker = blockerOf(items, activeRun);
   const words = filter.query.normalize("NFC").trim();
   // R186, R189: a workspace in the filter's scope that could not be read may have sessions; it is named above instead.
-  const unreadInScope = failedWorkspaces.some((w) => chosen === null || w.id === chosen.id);
+  const unreadInScope = failedParts.some((p) => chosen === null || p.workspace.id === chosen.id);
 
   const status =
     load.kind === "loading"
@@ -282,10 +283,12 @@ export function SessionListView(props: SessionListViewProps) {
 
       <RunningBand running={runningRun(items)} />
 
-      {failedWorkspaces.map((w) => (
+      {failedParts.map(({ workspace: w, failedAt }) => (
         <div className="warn-band" key={w.id}>
           <Icon name="warning" />
-          <p>{workspaceFailedText(w.name)}</p>
+          <p role="alert">
+            <ReadFailed text={workspaceFailedText(w.name)} at={failedAt} timeZone={timeZone} />
+          </p>
           <button className="secondary small long-label" type="button" onClick={on.reload}>
             {workspaceRetryText(w.name)}
           </button>
@@ -299,7 +302,7 @@ export function SessionListView(props: SessionListViewProps) {
       {load.kind === "failed" && (
         <div className="run-problem">
           <p role="alert" className="problem">
-            세션을 불러오지 못했습니다.
+            <ReadFailed text="세션을 불러오지 못했습니다." at={load.at} timeZone={timeZone} />
           </p>
           <button type="button" onClick={on.reload}>
             세션 다시 읽기
@@ -337,7 +340,7 @@ export function SessionListView(props: SessionListViewProps) {
             <SessionDay key={g.key} group={g} headingId={`session-day-${g.key}`}>
               {g.items.map((item) => {
                 const key = rowKeyOf(item);
-                const confirmOpen = openConfirm === key;
+                const confirm = openConfirmOf(openConfirm, key);
                 return (
                   <SessionRow
                     key={key}
@@ -346,15 +349,15 @@ export function SessionListView(props: SessionListViewProps) {
                     previousFlows={latestVerifiedFlows(item)}
                     blockedBy={blocker}
                     judgeKey={judgeKey}
-                    confirmOpen={confirmOpen}
-                    confirmTakesFocus={confirmOpen && confirmTakesFocus}
+                    confirm={confirm}
+                    confirmTakesFocus={confirm !== null && confirmTakesFocus}
                     confirmSending={confirmSending}
                     flowsOpen={openFlows.has(key)}
                     now={now}
                     timeZone={timeZone}
-                    onToggleConfirm={(open) => on.toggleConfirm(key, open)}
-                    onConfirmOpened={() => on.confirmOpened(key)}
-                    onConfirmBusy={(busy) => on.confirmBusy(key, busy)}
+                    onToggleConfirm={(resume, open) => on.toggleConfirm(confirmKeyOf(key, resume), open)}
+                    onConfirmOpened={() => confirm && on.confirmOpened(confirm.key)}
+                    onConfirmBusy={(busy) => confirm && on.confirmBusy(confirm.key, busy)}
                     onToggleFlows={() => on.toggleFlows(key)}
                     onReloadList={on.reload}
                     onRunning={on.running}

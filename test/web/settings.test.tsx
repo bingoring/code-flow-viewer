@@ -18,6 +18,7 @@ import { CARD_IDLE, WorkspaceCardView, type CardLocal, type WorkspaceCardViewPro
 import { textOf } from "../helpers/html";
 import { NOTES, SHOP } from "./sessionFixtures";
 import { API, DOCS, PASSED, STATUS, WEB } from "./settingsFixtures";
+import { FAILED_AT } from "./readFailure";
 
 const TZ = "Asia/Seoul";
 const noop = () => {};
@@ -59,7 +60,7 @@ const card = (over: Partial<WorkspaceCardViewProps> = {}, local: Partial<CardLoc
   renderToStaticMarkup(
     <WorkspaceCardView
       workspace={SHOP}
-      repos={{ value: [WEB, API, DOCS], failed: false }}
+      repos={{ value: [WEB, API, DOCS], failedAt: null }}
       activeRun={null}
       local={{ ...CARD_IDLE, ...local }}
       timeZone={TZ}
@@ -82,7 +83,7 @@ describe("R215: a workspace card", () => {
   });
 
   it("R215: a workspace never scanned says so in its meta", () => {
-    expect(textOf(card({ workspace: NOTES, repos: { value: [], failed: false } }))).toContain("레포 1개 , 아직 찾지 않음 , 분석 0개");
+    expect(textOf(card({ workspace: NOTES, repos: { value: [], failedAt: null } }))).toContain("레포 1개 , 아직 찾지 않음 , 분석 0개");
   });
 
   it("R215: the repos as a table with a caption off the screen and three column heads", () => {
@@ -121,12 +122,12 @@ describe("R215: a workspace card", () => {
 
   it("R215: the repos while they load, when there are none, and when they could not be read", () => {
     expect(textOf(card({ repos: undefined }))).toContain("레포를 불러오는 중입니다.");
-    expect(textOf(card({ repos: { value: [], failed: false } }))).toContain("이 작업 폴더에서 찾은 레포가 없습니다.");
-    const failed = card({ repos: { value: null, failed: true } });
+    expect(textOf(card({ repos: { value: [], failedAt: null } }))).toContain("이 작업 폴더에서 찾은 레포가 없습니다.");
+    const failed = card({ repos: { value: null, failedAt: FAILED_AT } });
     expect(failed).not.toContain("<table");
-    expect(failed).toMatch(/<div class="warn-band"><svg[^]*<\/svg><p role="alert">shop의 레포를 불러오지 못했습니다\.<\/p><button class="secondary small long-label" type="button">shop 레포 다시 읽기<\/button><\/div>/);
+    expect(failed).toMatch(/<div class="warn-band"><svg[^]*<\/svg><p role="alert">shop의 레포를 불러오지 못했습니다\. <span class="tried">마지막 시도 16:05:12<\/span><\/p><button class="secondary small long-label" type="button">shop 레포 다시 읽기<\/button><\/div>/);
     // What was read stays drawn under the band.
-    const kept = card({ repos: { value: [WEB], failed: true } });
+    const kept = card({ repos: { value: [WEB], failedAt: FAILED_AT } });
     expect(kept).toContain("shop의 레포를 불러오지 못했습니다.");
     expect(kept).toContain("<table");
   });
@@ -224,7 +225,7 @@ describe("R218: deleting a workspace", () => {
     expect(html).toContain('<p role="alert">레포를 찾는 중이라 지우지 못했습니다.</p>');
   });
 
-  it("R218: a deletion refused by a run in progress says so while the blocked shape cannot be drawn, which replaces it once it can", () => {
+  it("R218, R324: a deletion refused by a run in progress says so once, in the shape it is drawn in; the next change of shape takes it away", () => {
     const sending = deleteConfirmReducer(OPEN, { type: "send" });
     const running = deleteConfirmReducer(sending, { type: "answer", answer: { kind: "running" }, seen: { analyses: 4, flows: 9 } });
     const alert = `<p role="alert">${DELETE_RUNNING_TEXT}</p>`;
@@ -232,8 +233,14 @@ describe("R218: deleting a workspace", () => {
     const unknown = confirm({ state: running, blockedRunId: null });
     expect(unknown).toContain(alert);
     expect(unknown).toContain("notes-app 지우기</button>");
-    // The status names the run: the blocked shape instead of the sentence.
-    const blocked = confirm({ state: running, blockedRunId: "a0a00000-0000-4000-8000-000000000007" });
+    // The status named the run before the answer came: the blocked shape says what happened to the press.
+    const known = confirm({ state: running, blockedRunId: "a0a00000-0000-4000-8000-000000000007" });
+    expect(known).toContain(alert);
+    expect(known).not.toContain("지금은 지울 수 없습니다.");
+    expect(known).toContain("진행 보기");
+    // The status names it after: the shape changes, and says why it cannot delete now.
+    const read = deleteConfirmReducer(running, { type: "block_changed" });
+    const blocked = confirm({ state: read, blockedRunId: "a0a00000-0000-4000-8000-000000000007" });
     expect(blocked).not.toContain(DELETE_RUNNING_TEXT);
     expect(textOf(blocked)).toContain("이 작업 폴더의 세션을 분석하고 있어 지금은 지울 수 없습니다.");
     // The next send clears it.
@@ -241,7 +248,7 @@ describe("R218: deleting a workspace", () => {
     // Through the card: the status's activeRun is null (the run is starting) or not of this workspace, then names it.
     expect(card({ activeRun: null }, { confirm: running })).toContain(alert);
     expect(card({ activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 2, sessionId: "s" } }, { confirm: running })).toContain(alert);
-    const named = card({ activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 1, sessionId: "s" } }, { confirm: running });
+    const named = card({ activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 1, sessionId: "s" } }, { confirm: read });
     expect(named).not.toContain(DELETE_RUNNING_TEXT);
     expect(textOf(named)).toContain("이 작업 폴더의 세션을 분석하고 있어 지금은 지울 수 없습니다.");
   });
@@ -252,7 +259,7 @@ describe("R218: deleting a workspace", () => {
 const model = (saved: string | null | undefined, local: Partial<ModelSettingLocal> = {}) =>
   renderToStaticMarkup(
     <ModelSettingView
-      model={saved === undefined ? { value: null, failed: false } : { value: { model: saved }, failed: false }}
+      model={saved === undefined ? { value: null, failedAt: null } : { value: { model: saved }, failedAt: null }}
       local={{ ...NO_MODEL_LOCAL, ...local }}
       onSelect={noop}
       onDraft={noop}
@@ -302,8 +309,8 @@ describe("R219: the analysis model", () => {
 
   it("R219: while it loads, and when it could not be read", () => {
     expect(model(undefined)).toContain('<select id="model" aria-describedby="model-hint" aria-busy="true"><option value="" selected="">불러오는 중</option></select>');
-    const failed = renderToStaticMarkup(<ModelSettingView model={{ value: null, failed: true }} local={NO_MODEL_LOCAL} onSelect={noop} onDraft={noop} onSave={noop} onRetry={noop} />);
-    expect(failed).toMatch(/<div class="warn-band"><svg[^]*<\/svg><p role="alert">분석 모델 설정을 불러오지 못했습니다\.<\/p><button class="secondary small" type="button">분석 모델 다시 읽기<\/button><\/div>/);
+    const failed = renderToStaticMarkup(<ModelSettingView model={{ value: null, failedAt: FAILED_AT }} local={NO_MODEL_LOCAL} onSelect={noop} onDraft={noop} onSave={noop} onRetry={noop} />);
+    expect(failed).toMatch(/<div class="warn-band"><svg[^]*<\/svg><p role="alert">분석 모델 설정을 불러오지 못했습니다\. <span class="tried">마지막 시도 [\d:]{8}<\/span><\/p><button class="secondary small" type="button">분석 모델 다시 읽기<\/button><\/div>/);
     expect(failed).not.toContain("<select");
   });
 });
@@ -334,7 +341,18 @@ describe("R220: the analyzer probe", () => {
     const html = probe({ last: PASSED });
     expect(html).toMatch(/<div role="status" class="probe-result"><svg[^]*<\/svg><div><p>점검을 통과했습니다\.<\/p><p class="probe-meta">/);
     expect(textOf(html)).toContain("점검을 통과했습니다. Claude Code 2.4.1 , 12월 18일 09:12에 점검 , 4.2초 걸림");
+    // 2-10 R316: with how the analyzer is signed in, once a probe has read it.
+    expect(html).not.toContain("분석기 로그인:");
+    expect(probe({ last: { ...PASSED, login: { state: "signed_in", subscription: true, plan: "pro" } } })).toContain('<p class="hint">분석기 로그인: Claude 구독(Pro)</p>');
     noDot(html);
+  });
+
+  it("R316: a probe that failed says how the analyzer is signed in too, but not beside a sign-in that failed", () => {
+    const login = { state: "signed_in", subscription: true, plan: "pro" } as const;
+    const LOGIN = '<p class="hint">분석기 로그인: Claude 구독(Pro)</p>';
+    expect(probe({ received: { ...PASSED, outcome: "usage_limit", detail: null, login } })).toContain(`</div>${LOGIN}`);
+    expect(probe({ received: { ...PASSED, outcome: "usage_limit", detail: null, login: null } })).not.toContain("분석기 로그인");
+    expect(probe({ received: { ...PASSED, outcome: "auth_failed", detail: null, login } })).not.toContain("분석기 로그인:");
   });
 
   it("R220, R204: a probe that failed: the short sentence and what to do, then what the analyzer left", () => {
@@ -368,19 +386,19 @@ describe("R220: the analyzer probe", () => {
 
 describe("R221: the server", () => {
   it("R221: its facts as a list of terms; the run in progress as a link", () => {
-    const html = renderToStaticMarkup(<ServerSection status={{ value: STATUS, failed: false }} timeZone={TZ} onRetry={noop} />);
+    const html = renderToStaticMarkup(<ServerSection status={{ value: STATUS, failedAt: null }} timeZone={TZ} onRetry={noop} />);
     expect(html).toContain(
       '<dl class="server"><dt>버전</dt><dd>0.6.0</dd><dt>시작 시각</dt><dd>12월 18일 08:55</dd><dt>데이터 폴더</dt><dd class="mono">/home/dev/.code-flow-viewer</dd><dt>데이터 형식 버전</dt><dd>6</dd><dt>훅이 남긴 세션 시작 기록</dt><dd>31개</dd><dt>지금 분석</dt><dd>없음</dd></dl>',
     );
-    const running = renderToStaticMarkup(<ServerSection status={{ value: { ...STATUS, activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 1, sessionId: "s" } }, failed: false }} timeZone={TZ} onRetry={noop} />);
+    const running = renderToStaticMarkup(<ServerSection status={{ value: { ...STATUS, activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 1, sessionId: "s" } }, failedAt: null }} timeZone={TZ} onRetry={noop} />);
     expect(running).toContain('<dt>지금 분석</dt><dd><a href="#/analyses/a0a00000-0000-4000-8000-000000000007">진행 보기</a></dd>');
   });
 
   it("R221: while it loads, when it could not be read, and what was read kept under a failure", () => {
-    expect(textOf(renderToStaticMarkup(<ServerSection status={{ value: null, failed: false }} onRetry={noop} />))).toBe("서버 상태를 불러오는 중입니다.");
-    const failed = renderToStaticMarkup(<ServerSection status={{ value: null, failed: true }} onRetry={noop} />);
-    expect(failed).toMatch(/<p role="alert">서버 상태를 불러오지 못했습니다\.<\/p><button class="secondary small" type="button">서버 상태 다시 읽기<\/button>/);
-    const kept = renderToStaticMarkup(<ServerSection status={{ value: STATUS, failed: true }} timeZone={TZ} onRetry={noop} />);
+    expect(textOf(renderToStaticMarkup(<ServerSection status={{ value: null, failedAt: null }} onRetry={noop} />))).toBe("서버 상태를 불러오는 중입니다.");
+    const failed = renderToStaticMarkup(<ServerSection status={{ value: null, failedAt: FAILED_AT }} onRetry={noop} />);
+    expect(failed).toMatch(/<p role="alert">서버 상태를 불러오지 못했습니다\. <span class="tried">마지막 시도 [\d:]{8}<\/span><\/p><button class="secondary small" type="button">서버 상태 다시 읽기<\/button>/);
+    const kept = renderToStaticMarkup(<ServerSection status={{ value: STATUS, failedAt: FAILED_AT }} timeZone={TZ} onRetry={noop} />);
     expect(kept).toContain("서버 상태를 불러오지 못했습니다.");
     expect(kept).toContain('<dl class="server">');
   });
@@ -390,13 +408,13 @@ describe("R221: the server", () => {
 
 const LOADED: SettingsState = {
   noSession: false,
-  workspaces: { value: [SHOP, NOTES], failed: false },
+  workspaces: { value: [SHOP, NOTES], failedAt: null },
   repos: new Map([
-    [1, { value: [WEB, API, DOCS], failed: false }],
-    [2, { value: [], failed: false }],
+    [1, { value: [WEB, API, DOCS], failedAt: null }],
+    [2, { value: [], failedAt: null }],
   ]),
-  status: { value: STATUS, failed: false },
-  model: { value: { model: null }, failed: false },
+  status: { value: STATUS, failedAt: null },
+  model: { value: { model: null }, failedAt: null },
 };
 const screen = (over: Partial<SettingsViewProps> = {}) =>
   renderToStaticMarkup(
@@ -433,12 +451,12 @@ describe("R214-R221: the settings screen", () => {
   it("R185, R214: the workspaces while they load, when there are none, and when they could not be read (frontend-components §4)", () => {
     expect(textOf(screen({ state: INITIAL_SETTINGS }))).toContain("작업 폴더를 불러오는 중입니다.");
     expect(textOf(screen({ state: INITIAL_SETTINGS }))).toContain("서버 상태를 불러오는 중입니다.");
-    expect(textOf(screen({ state: { ...LOADED, workspaces: { value: [], failed: false } } }))).toContain("아직 등록한 작업 폴더가 없습니다. 레포들이 들어 있는 폴더를 위에 적어 등록하세요.");
-    const failed = screen({ state: { ...LOADED, workspaces: { value: null, failed: true } } });
-    expect(failed).toMatch(/<p role="alert">작업 폴더를 불러오지 못했습니다\.<\/p><button class="secondary small" type="button">작업 폴더 다시 읽기<\/button>/);
+    expect(textOf(screen({ state: { ...LOADED, workspaces: { value: [], failedAt: null } } }))).toContain("아직 등록한 작업 폴더가 없습니다. 레포들이 들어 있는 폴더를 위에 적어 등록하세요.");
+    const failed = screen({ state: { ...LOADED, workspaces: { value: null, failedAt: FAILED_AT } } });
+    expect(failed).toMatch(/<p role="alert">작업 폴더를 불러오지 못했습니다\. <span class="tried">마지막 시도 16:05:12<\/span><\/p><button class="secondary small" type="button">작업 폴더 다시 읽기<\/button>/);
     // The form stays: a workspace can be registered while the list cannot be read.
     expect(failed).toContain('<input id="ws-root"');
-    const kept = screen({ state: { ...LOADED, workspaces: { value: [SHOP], failed: true } } });
+    const kept = screen({ state: { ...LOADED, workspaces: { value: [SHOP], failedAt: FAILED_AT } } });
     expect(kept).toContain("작업 폴더를 불러오지 못했습니다.");
     expect(kept.match(/<section class="ws"/g)).toHaveLength(1);
   });

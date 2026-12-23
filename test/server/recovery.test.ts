@@ -266,3 +266,50 @@ it("R224: a .git file pointing at an unregistered submodule-shaped path does not
     t.cleanup();
   }
 });
+
+it("R326: a .git file that names the .git folder of an unregistered repo does not make recovery run git there", async () => {
+  const t = makeTestHome();
+  try {
+    const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
+    const db = s.db(openDatabase(d.db)); migrate(db);
+    const base = s.realDir("cfv-rcs-");
+    const registered = join(base, "own"); makeGitRepo(registered, { "a.txt": "a" }, { env: t.env });
+    const stranger = join(base, "stranger"); makeGitRepo(stranger, { "b.txt": "b" }, { env: t.env });
+    registerCopies(db, base, [registered]);
+    // A worktree of each: only the registered one is unregistered from its repo.
+    const mine = lockedWorktree(d, registered, "run1-0", t.env);
+    const theirs = lockedWorktree(d, stranger, "run2-0", t.env);
+    const before = gitOut(stranger, t.env, "worktree", "list", "--porcelain");
+
+    const lines: string[] = [];
+    await recoverOnStart(d, db, (l) => lines.push(l), undefined, t.env);
+    expect([existsSync(mine), existsSync(theirs)]).toEqual([false, false]); // folders under worktrees/ are always removed
+    expect(gitOut(registered, t.env, "worktree", "list", "--porcelain")).not.toContain("run1-0");
+    expect(gitOut(stranger, t.env, "worktree", "list", "--porcelain")).toBe(before);
+    expect(lines).toEqual(["recovery left the worktree registration of an unregistered repo"]);
+  } finally {
+    t.cleanup();
+  }
+});
+
+it("R326: a worktree is cleaned through a registered copy that is itself a worktree of the repo", async () => {
+  const t = makeTestHome();
+  try {
+    const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
+    const db = s.db(openDatabase(d.db)); migrate(db);
+    const base = s.realDir("cfv-rcs-");
+    const main = join(base, "main"); makeGitRepo(main, { "a.txt": "a" }, { env: t.env });
+    const copy = join(base, "copy");
+    gitOut(main, t.env, "worktree", "add", "-q", "--detach", copy, "HEAD");
+    registerCopies(db, base, [copy]);
+    const wt = lockedWorktree(d, main, "run1-0", t.env);
+
+    const lines: string[] = [];
+    await recoverOnStart(d, db, (l) => lines.push(l), undefined, t.env);
+    expect(existsSync(wt)).toBe(false);
+    const listed = gitOut(main, t.env, "worktree", "list", "--porcelain");
+    expect([listed.includes("run1-0"), listed.includes(copy), lines]).toEqual([false, true, []]);
+  } finally {
+    t.cleanup();
+  }
+});

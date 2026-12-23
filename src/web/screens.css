@@ -394,6 +394,22 @@ h1 {
   margin-block-start: 3px;
 }
 
+/* R319: the files that changed, under the warning that counts them (its icon and gap in front). */
+.confirm .changed-files {
+  margin-block-start: var(--s1);
+  padding-inline-start: calc(16px + var(--s2));
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.confirm .note {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+
 .confirm .actions {
   margin-block-start: var(--s4);
 }

@@ -15,6 +15,8 @@ export interface VerifyCausesArgs {
   reader: CodeReader;
   /** "repoKey\0path" of paths that failed R108 (sanitize output). */
   pathIssues: Set<string>;
+  /** R327: whether a file holds something else than when the flows were found. */
+  changed: (repoKey: string, path: string) => Promise<boolean>;
 }
 
 const fail = (reason: ReasonCode): Verdict => ({ confirmed: false, reason });
@@ -32,7 +34,7 @@ function hunkHasOldLine(h: Hunk, line: number): boolean {
 }
 
 export async function verifyCauses(args: VerifyCausesArgs): Promise<VerifiedFlow["debug"]> {
-  const { flow, session, repos, reader, pathIssues } = args;
+  const { flow, session, repos, reader, pathIssues, changed } = args;
   const debug = flow.debug;
   if (debug === undefined) return null;
 
@@ -52,7 +54,13 @@ export async function verifyCauses(args: VerifyCausesArgs): Promise<VerifiedFlow
         continue;
       }
       const read = await reader.read(c.line.repo, path);
-      const verdict: Verdict = !read.ok ? fail(read.reason) : c.line.line >= 1 && c.line.line <= read.lines.length ? { confirmed: true } : fail("line_out_of_range");
+      const verdict: Verdict = !read.ok
+        ? fail(read.reason)
+        : c.line.line < 1 || c.line.line > read.lines.length
+          ? fail("line_out_of_range")
+          : (await changed(c.line.repo, path))
+            ? fail("file_changed") // R327: only the number is checked, and it may be another line now
+            : { confirmed: true };
       causes.push({ ...base, line, verdict });
       continue;
     }

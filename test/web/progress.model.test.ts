@@ -239,7 +239,7 @@ describe("R207: the copy warning", () => {
 });
 
 describe("R209, R228, WCAG 2.4.3: where the focus goes", () => {
-  const view = (over: Partial<FocusView> = {}): FocusView => ({ load: "ok", running: true, cancel: CANCEL_CLOSED, reread: false, again: false, ...over });
+  const view = (over: Partial<FocusView> = {}): FocusView => ({ load: "ok", running: true, cancel: CANCEL_CLOSED, reread: false, again: false, resume: false, ...over });
 
   it("R209: opening the confirm moves the focus to its title; closing it by the user gives it back to 「분석 취소」", () => {
     expect(focusAfter(view(), view({ cancel: { kind: "open" } }), false)).toBe("cancel_title");
@@ -287,13 +287,13 @@ describe("R209, R192: a completed run with no flows to show", () => {
     for (const status of ["analyzing", "failed", "cancelled"] as const) expect(completedNoteOf(runDetail(status))).toBeNull();
   });
 
-  it("R209: 「다시 분석」 is offered for a failed run and for a completed one with no flows to show; not for one running, cancelled or with flows", () => {
+  it("R209: 「다시 분석」 is offered for a failed or cancelled run and for a completed one with no flows to show; not for one running or with flows", () => {
     const offered = (r: AnalysisRunDetail) => againOfferedFor(r);
     expect(offered(runDetail("failed", { failureCode: "usage_limit" }))).toBe(true);
     expect(offered(runDetail("completed", { verified: true, flowCount: 0 }))).toBe(true);
     expect(offered(runDetail("completed", { verified: false }))).toBe(true);
     expect(offered(runDetail("completed", { verified: true, flowCount: 2 }))).toBe(false);
-    expect(offered(runDetail("cancelled"))).toBe(false);
+    expect(offered(runDetail("cancelled"))).toBe(true);
     expect(offered(runDetail("analyzing"))).toBe(false);
   });
 });

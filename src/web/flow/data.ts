@@ -12,7 +12,7 @@ import type { getJson, JsonOutcome } from "../api";
 type Get = typeof getJson;
 
 export type FlowLoad =
-  | { kind: "no_session" | "not_found" | "error" }
+  | Exclude<JsonOutcome<never>, { kind: "ok" }>
   | {
       kind: "ok";
       graph: FlowGraphResponse;
@@ -40,7 +40,7 @@ function readLatest(get: Get, { flow }: FlowGraphResponse, run: JsonOutcome<Anal
 /** W1 steps 2, 3, 5, 6: the flow first, then its run, with code-status and session-view started beside it. */
 export async function loadFlow(get: Get, flowId: number, signal?: AbortSignal): Promise<FlowLoad> {
   const flow = await get<FlowGraphResponse>(`/api/flows/${flowId}`, signal);
-  if (flow.kind !== "ok") return { kind: flow.kind };
+  if (flow.kind !== "ok") return flow;
   const graph = flow.value;
   const codeStatus = readCodeStatus(get, flowId, signal);
   const sessionView = readSessionView(get, flowId, signal);

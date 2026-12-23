@@ -9,6 +9,7 @@ import type {
   AnalysisListResponse,
   AnalysisRunSummary,
   FlowListResponse,
+  ResumePreviewResponse,
   SessionListResponse,
   StatusResponse,
   WorkspaceListResponse,
@@ -62,6 +63,7 @@ describe("demo sessions", () => {
     expect(new Set(Object.values(sessions)).size).toBe(Object.keys(sessions).length);
     const latest = async (id: string) => stateOf((await runsOf(id))[0]!);
     expect(await latest(sessions.failed)).toEqual({ status: "failed", failureCode: "auth_failed", verified: false, flowCount: 0 });
+    expect(await latest(sessions.stopped)).toEqual({ status: "failed", failureCode: "usage_limit", verified: false, flowCount: 0 });
     expect(await latest(sessions.cancelled)).toEqual({ status: "cancelled", failureCode: "cancelled", verified: false, flowCount: 0 });
     expect(await latest(sessions.unverified)).toEqual({ status: "completed", failureCode: null, verified: false, flowCount: 0 });
     expect(await latest(sessions.noFlows)).toEqual({ status: "completed", failureCode: null, verified: true, flowCount: 0 });
@@ -69,6 +71,15 @@ describe("demo sessions", () => {
     expect((await latest(sessions.flows)).flowCount).toBeGreaterThan(0);
     expect(await runsOf(sessions.notAnalyzed)).toEqual([]);
     expect(await runsOf(sessions.readProblem)).toEqual([]);
+  });
+
+  it("2-10 R307, R308: the stopped run can be resumed: one call left, and a file of its flow changed since", async () => {
+    const [run] = await runsOf(demo().sessions.stopped);
+    expect(run!.resume).toEqual({ doneCalls: 3, remainingCalls: 1 });
+    const { resume, login } = await demo().get<ResumePreviewResponse>(`/api/analyses/${run!.id}/resume`);
+    expect(resume).toMatchObject({ doneCalls: 3, remainingCalls: 1, newActivities: 0, changedFiles: [{ path: "src/orders/service.ts", state: "changed" }] });
+    expect(login).toEqual({ state: "signed_in", subscription: true, plan: "max" });
+    for (const other of ["failed", "cancelled", "flows", "running"] as const) expect((await runsOf(demo().sessions[other])).map((r) => r.resume)).not.toContainEqual(expect.anything());
   });
 
   it("R192, R194, R227: the running run is the server's active run, slowed in its batch call, and its session keeps the flows of the run before", async () => {

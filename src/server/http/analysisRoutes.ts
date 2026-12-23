@@ -1,4 +1,4 @@
-import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type {
   AnalysisDetailResponse,
@@ -6,14 +6,16 @@ import type {
   AnalysisRunDetail,
   AnalysisEstimateResponse,
   AnalysisRunSummary,
+  AnalyzerLogin,
   CancelAnalysisResponse,
+  ResumePreviewResponse,
   StartAnalysisResponse,
 } from "../../shared/api";
 import type { AnalysisRunner } from "../analysis/runner";
 import { MODEL_PATTERN } from "../../shared/labels";
-import { errorCode } from "../cli/errors";
 import type { AnalysisRunRow } from "../store/analysisStore";
-import { RegistryStoppedError, type WorkspaceRegistry } from "../workspaces/registry";
+import type { WorkspaceRegistry } from "../workspaces/registry";
+import { bodyErrors, guardedBy, UUID_RE, uuidOf, workspaceIdOf } from "./routeHelpers";
 
 export interface AnalysisRouteDeps {
   runner: AnalysisRunner;
@@ -21,11 +23,9 @@ export interface AnalysisRouteDeps {
   log: (line: string) => void;
   /** R199: the stored model setting the estimate reports. */
   settings: { model: () => string | null };
+  /** R316: whether the analyzer is signed in; never rejects. */
+  login: () => Promise<AnalyzerLogin>;
 }
-
-const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-const UUID_RE = new RegExp(`^${UUID}$`, "i");
-const WORKSPACE_ID = /^[1-9][0-9]{0,15}$/;
 
 // R104: strict body; sessionId is a UUID (lowercased, as session ids are stored) and model is a plain flag-safe name.
 // R198: expectedCalls is the estimate the confirm showed.
@@ -38,14 +38,11 @@ const StartBody = z
   })
   .strict();
 
-// Same two parser errors as the workspace routes (2-2 R77); others go to the app's error handler.
-const BODY_PARSE_ERRORS = new Set(["FST_ERR_CTP_INVALID_JSON_BODY", "FST_ERR_CTP_EMPTY_JSON_BODY"]);
-const bodyErrors = {
-  errorHandler: (error: FastifyError, _request: FastifyRequest, reply: FastifyReply) => {
-    if (BODY_PARSE_ERRORS.has(error.code)) return reply.code(400).send({ error: "invalid_body" });
-    throw error;
-  },
-};
+/** R310: codeVersion is the one of the preview the confirm showed. */
+const ResumeBody = z.object({ codeVersion: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
+
+/** The session's file can vanish between listing and scanning. */
+const isGone = (err: unknown): boolean => (err as NodeJS.ErrnoException | null)?.code === "ENOENT";
 
 /** R104: never exposes sessionFile, pgids, the session snapshot or the raw output. */
 export function toSummary(r: AnalysisRunRow): AnalysisRunSummary {
@@ -70,8 +67,13 @@ export function toSummary(r: AnalysisRunRow): AnalysisRunSummary {
     startedAt: r.startedAt,
     finishedAt: r.finishedAt,
     durationMs: r.durationMs,
+    resume: r.resume,
+    resumedFrom: r.resumedFrom,
+    resumedCalls: r.resumedCalls,
   };
 }
+
+const RESUME_STATUS = { analysis_not_found: 404, resume_unavailable: 409, server_stopping: 503 } as const;
 
 const lengthOf = (v: unknown): number => (Array.isArray(v) ? v.length : 0);
 
@@ -97,37 +99,9 @@ export function toDetail(r: AnalysisRunRow): AnalysisRunDetail {
 
 /** R99, R103, R104. */
 export function registerAnalysisRoutes(app: FastifyInstance, deps: AnalysisRouteDeps): void {
-  const { runner, registry, log, settings } = deps;
+  const { runner, registry, log, settings, login } = deps;
 
-  // R104 + 2-2 R78: an unexpected error is a fixed 500; the log has only the path and the error code.
-  const guarded =
-    (fn: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown> | unknown) =>
-    async (request: FastifyRequest, reply: FastifyReply) => {
-      try {
-        return await fn(request, reply);
-      } catch (err) {
-        log(`api error ${request.url.split("?")[0]} ${errorCode(err)}`);
-        return reply.code(500).send({ error: "internal_error" });
-      }
-    };
-
-  const workspaceIdOf = (request: FastifyRequest, reply: FastifyReply): number | null => {
-    const raw = (request.params as { id: string }).id;
-    if (!WORKSPACE_ID.test(raw)) {
-      void reply.code(400).send({ error: "invalid_id" });
-      return null;
-    }
-    return Number(raw);
-  };
-  const analysisIdOf = (request: FastifyRequest, reply: FastifyReply): string | null => {
-    const raw = (request.params as { id: string }).id;
-    if (!UUID_RE.test(raw)) {
-      void reply.code(400).send({ error: "invalid_id" });
-      return null;
-    }
-    // Run ids are stored lowercase (randomUUID).
-    return raw.toLowerCase();
-  };
+  const guarded = guardedBy(log);
 
   app.get("/api/workspaces/:id/analyses", guarded(async (request, reply) => {
     const id = workspaceIdOf(request, reply);
@@ -147,8 +121,7 @@ export function registerAnalysisRoutes(app: FastifyInstance, deps: AnalysisRoute
     try {
       r = await runner.start({ workspaceId: id, ...body.data });
     } catch (err) {
-      // The session file can vanish between listing and scanning.
-      if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") return reply.code(404).send({ error: "session_not_found" });
+      if (isGone(err)) return reply.code(404).send({ error: "session_not_found" });
       throw err;
     }
     if (r.ok) {
@@ -172,23 +145,23 @@ export function registerAnalysisRoutes(app: FastifyInstance, deps: AnalysisRoute
   app.get("/api/workspaces/:id/sessions/:sessionId/estimate", guarded(async (request, reply) => {
     const id = workspaceIdOf(request, reply);
     if (id === null) return reply;
-    const rawSession = (request.params as { sessionId: string }).sessionId;
-    if (!UUID_RE.test(rawSession)) return reply.code(400).send({ error: "invalid_id" });
+    const sessionId = uuidOf(request, reply, "sessionId");
+    if (sessionId === null) return reply;
+    const signedIn = login(); // R316: asked while the session is read
     let r;
     try {
-      r = await runner.estimate(id, rawSession.toLowerCase());
+      r = await runner.estimate(id, sessionId);
     } catch (err) {
-      if (err instanceof RegistryStoppedError) return reply.code(503).send({ error: "server_stopping" });
-      if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") return reply.code(404).send({ error: "session_not_found" });
+      if (isGone(err)) return reply.code(404).send({ error: "session_not_found" });
       throw err;
     }
     if (!r.ok) return reply.code(r.error === "server_stopping" ? 503 : 404).send({ error: r.error });
-    const res: AnalysisEstimateResponse = { estimate: r.estimate, model: settings.model() };
+    const res: AnalysisEstimateResponse = { estimate: r.estimate, model: settings.model(), login: await signedIn };
     return res;
   }));
 
   app.get("/api/analyses/:id", guarded(async (request, reply) => {
-    const id = analysisIdOf(request, reply);
+    const id = uuidOf(request, reply);
     if (id === null) return reply;
     const row = runner.get(id);
     if (!row) return reply.code(404).send({ error: "analysis_not_found" });
@@ -196,8 +169,40 @@ export function registerAnalysisRoutes(app: FastifyInstance, deps: AnalysisRoute
     return res;
   }));
 
+  // R308: what going on from an ended run would do; writes nothing.
+  app.get("/api/analyses/:id/resume", guarded(async (request, reply) => {
+    const id = uuidOf(request, reply);
+    if (id === null) return reply;
+    const signedIn = login();
+    const r = await runner.previewResume(id);
+    if (!r.ok) return reply.code(RESUME_STATUS[r.error]).send({ error: r.error });
+    const res: ResumePreviewResponse = { resume: r.preview, login: await signedIn };
+    return res;
+  }));
+
+  // R310.
+  app.post("/api/analyses/:id/resume", bodyErrors, guarded(async (request, reply) => {
+    const id = uuidOf(request, reply);
+    if (id === null) return reply;
+    const body = ResumeBody.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: "invalid_body" });
+    const r = await runner.resume(id, body.data.codeVersion);
+    if (r.ok) {
+      const res: StartAnalysisResponse = { analysis: toSummary(r.run) };
+      return reply.code(202).send(res);
+    }
+    switch (r.error) {
+      case "analysis_running":
+        return reply.code(409).send({ error: r.error, activeRunId: r.activeRunId });
+      case "resume_changed":
+        return reply.code(409).send({ error: r.error, resume: r.preview });
+      default:
+        return reply.code(RESUME_STATUS[r.error]).send({ error: r.error });
+    }
+  }));
+
   app.post("/api/analyses/:id/cancel", bodyErrors, guarded(async (request, reply) => {
-    const id = analysisIdOf(request, reply);
+    const id = uuidOf(request, reply);
     if (id === null) return reply;
     const r = await runner.cancel(id);
     if (!r.ok) return reply.code(r.error === "analysis_not_found" ? 404 : 409).send({ error: r.error });

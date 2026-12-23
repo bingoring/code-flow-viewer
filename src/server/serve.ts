@@ -2,7 +2,9 @@ import { randomBytes, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { allowlistedEnv } from "./env";
 import { dataDirPaths, ensureDataDir } from "./dataDir";
+import { ANALYZER_VERSION } from "./analysis/prompts";
 import { AnalysisRunner } from "./analysis/runner";
+import { LoginReader } from "./analyzer/authStatus";
 import { ProbeRunner } from "./analyzer/probe";
 import { buildApp, type App } from "./http/app";
 import { createEventHub } from "./http/events";
@@ -12,6 +14,7 @@ import { ingestInbox } from "./inbox";
 import { recoverOnStart } from "./lifecycle/recovery";
 import { removeServerInfoIfOwned, writeServerInfo, type ServerInfo } from "./lifecycle/serverInfo";
 import { currentSchemaVersion, migrate, openDatabase } from "./store/db";
+import { deletePartialsOfOtherVersions } from "./store/partialStore";
 import { countSessionStartEvents } from "./store/sessionStartEvents";
 import { getModelSetting } from "./store/settingsStore";
 import { errorCode } from "./cli/errors";
@@ -55,6 +58,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     migrate(db);
     const reported = new Set<string>(); // R42: unprocessable inbox files are logged once per name
     await recoverOnStart(d, db, log, reported, opts.env);
+    deletePartialsOfOtherVersions(db, ANALYZER_VERSION); // R306
     const assets = loadWebAssets(opts.webDir);
 
     // R178-R182: the screens' event streams. publish is synchronous and never throws.
@@ -83,7 +87,8 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
       settings: { model: () => getModelSetting(db) },
       notify: events.publish,
     });
-    const probe = new ProbeRunner({ runsDir: d.runs, env: allowlistedEnv(opts.env), notify: events.publish });
+    const login = new LoginReader({ env: opts.env });
+    const probe = new ProbeRunner({ runsDir: d.runs, env: allowlistedEnv(opts.env), notify: events.publish, login: () => login.read() });
     let port = 0;
     let stopping: Promise<void> | null = null;
     let finish!: () => void;
@@ -102,6 +107,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
         };
         // R182: probe -> workspaces (refuse and abort now) -> analysis -> workspaces (wait) -> events -> http -> db.
         await step("probe", () => probe.shutdown()); // cancel the running probe and refuse later ones
+        await step("login", () => login.shutdown());
         // R225: the registry refuses new work and aborts its git at once, before the analysis step, so a start
         // waiting on the outside-copy refresh ends now; the wait for its scans and refreshes comes after.
         let workspacesDone: Promise<void> = Promise.resolve();
@@ -158,7 +164,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
       onStopRequested: () => void stop("stop request"),
       log,
       workspaces: { registry, log, runner: analysisRunner, sessions: sessionsLister({ home: opts.home, db, registry, index: sessionIndex }) },
-      analyses: { runner: analysisRunner, registry, log, settings: { model: () => getModelSetting(db) } },
+      analyses: { runner: analysisRunner, registry, log, settings: { model: () => getModelSetting(db) }, login: () => login.read() },
       settings: { db, log, notify: events.publish },
       flows: { db, log, env: opts.env },
       events,

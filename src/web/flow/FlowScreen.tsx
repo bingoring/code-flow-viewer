@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, u
 import type { FlowGraph } from "../../shared/api";
 import { getJson } from "../api";
 import { NO_SESSION_TEXT } from "../format";
+import { ReadFailed } from "../ReadFailed";
 import { APP_TITLE, documentTitleOf } from "../route";
 import { NO_EXTRAS, openFlow, snippetReader, type FlowExtras, type FlowLoad, type FlowPart, type FlowReader } from "./data";
 import { DetailPanel } from "./DetailPanel";
@@ -89,7 +90,7 @@ export function FlowScreenView({ state, extras, onRetry, onRetryPart, mainRef, h
       )}
       {state.kind === "error" && (
         <>
-          <p role="alert" className="problem">흐름을 불러오지 못했습니다.</p>
+          <p role="alert" className="problem"><ReadFailed text="흐름을 불러오지 못했습니다." at={state.at} /></p>
           <button type="button" onClick={onRetry}>다시 시도</button>
           <p><a href="#/">세션 목록</a></p>
         </>

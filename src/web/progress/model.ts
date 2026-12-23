@@ -177,8 +177,8 @@ export function completedNoteOf(run: AnalysisRunSummary): string | null {
   return run.flowCount === 0 ? NO_FLOWS_NOTE : null;
 }
 
-/** R209: the runs whose progress screen offers 「다시 분석」: a failed one, and a completed one with no flows to show. */
-export const againOfferedFor = (run: AnalysisRunSummary): boolean => run.status === "failed" || completedNoteOf(run) !== null;
+/** R209, R317: the runs whose progress screen offers 「다시 분석」: a failed or cancelled one, and a completed one with no flows to show. */
+export const againOfferedFor = (run: AnalysisRunSummary): boolean => run.status === "failed" || run.status === "cancelled" || completedNoteOf(run) !== null;
 
 // ---- the head and the facts (R202, R208) ----
 
@@ -211,6 +211,8 @@ export function factsOf(run: AnalysisRunDetail, opts: { now: number; timeZone?: 
   } else if (run.durationMs !== null) {
     facts.push({ term: "걸린 시간", value: formatDuration(run.durationMs), mono: false });
   }
+  // R320: the calls it did not make itself.
+  if (run.resumedCalls > 0) facts.push({ term: "이어받은 호출", value: `${run.resumedCalls}번`, mono: false });
   if (run.status === "completed" && run.summary !== null) facts.push({ term: "분석한 작업", value: `${run.summary.activityCount}개`, mono: false });
   if (run.claudeVersion !== null) facts.push({ term: "Claude Code", value: run.claudeVersion, mono: false });
   return facts;
@@ -250,8 +252,10 @@ export interface FocusView {
   cancel: CancelState;
   /** 「분석 정보 다시 읽기」 beside a shown run: its flows or its workspace could not be read. */
   reread: boolean;
-  /** 「다시 분석」 (and the start confirm it opens) is there: a failed run whose session is known. */
+  /** 「다시 분석」 (and the start confirm it opens) is there: a stopped run whose session is known. */
   again: boolean;
+  /** 「이어서 분석」 is there (R317). */
+  resume: boolean;
 }
 
 export type FocusTarget = "heading" | "status" | "cancel_title" | "cancel_trigger";
@@ -261,7 +265,7 @@ export type FocusTarget = "heading" | "status" | "cancel_title" | "cancel_trigge
  * title; the user closing it gives it back to 「분석 취소」. Otherwise it moves only when the change took away the control
  * that had it (`focusLost`, WCAG 2.4.3): to the h1 when what the screen shows is not a run (or was not one: 「분석 정보 다시
  * 읽기」 went), and to the status sentence when a control beside the run went (it ended, the cancel was answered, R209,
- * or 「분석 정보 다시 읽기」 or 「다시 분석」 went with a read).
+ * or 「분석 정보 다시 읽기」, 「다시 분석」 or 「이어서 분석」 went with a read).
  */
 export function focusAfter(before: FocusView, after: FocusView, focusLost: boolean): FocusTarget | null {
   const confirmShown = (v: FocusView): boolean => v.load === "ok" && v.running && cancelOpen(v.cancel);

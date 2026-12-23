@@ -71,6 +71,9 @@ export function run(n: number, sessionN: number, status: AnalysisRunStatus, over
     startedAt: "2026-12-17T08:00:00.000Z",
     finishedAt: ended ? "2026-12-17T08:10:00.000Z" : null,
     durationMs: ended ? 600_000 : null,
+    resume: null,
+    resumedFrom: null,
+    resumedCalls: 0,
     ...over,
   };
 }

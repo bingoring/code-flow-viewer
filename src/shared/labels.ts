@@ -1,4 +1,4 @@
-import type { FailureCode, ScanResult } from "./api";
+import type { AnalyzerLogin, FailureCode, ScanResult } from "./api";
 import type { ActivityKind, LinkKind, NodeKind, TriggerKind } from "./analyzerSchema";
 
 // Korean names of the kinds shown on the flow screen (2-5 domain-entities §2.6).
@@ -58,6 +58,7 @@ export const FAILURE_TEXT: Record<FailureCode, { short: string; next: string | n
   start_check_failed: { short: "분석기를 시작하지 못했습니다.", next: "설정에서 분석기 점검을 실행해 원인을 확인하세요." },
   cancelled: { short: "분석을 취소했습니다.", next: null },
   server_restart: { short: "서버가 다시 시작되어 분석이 멈췄습니다.", next: "다시 분석하세요." },
+  code_changed: { short: "이어서 분석하기 전에 코드가 더 바뀌었습니다.", next: "다시 분석하세요." },
 };
 
 /**
@@ -76,10 +77,41 @@ export const PROBE_NEXT_TEXT: Record<FailureCode, string | null> = {
   start_check_failed: null,
   cancelled: null,
   server_restart: "다시 점검하세요.",
+  code_changed: null,
+};
+
+const RESUME_NEXT = "「이어서 분석」을 누르면 마친 데서 계속합니다.";
+/** R317: R204's next step of a run that kept its results: it points at 「이어서 분석」, not at starting over. */
+export const RESUME_NEXT_TEXT: Record<FailureCode, string | null> = {
+  auth_failed: `터미널에서 claude를 실행해 로그인하세요. 그 뒤에 ${RESUME_NEXT}`,
+  usage_limit: `한도가 풀린 뒤 ${RESUME_NEXT}`,
+  timeout: RESUME_NEXT,
+  schema_mismatch: `${RESUME_NEXT} 되풀이되면 분석기 점검을 실행하세요.`,
+  incomplete_output: RESUME_NEXT,
+  process_exit: `${RESUME_NEXT} 되풀이되면 분석기 점검을 실행하세요.`,
+  start_check_failed: FAILURE_TEXT.start_check_failed.next,
+  cancelled: null,
+  server_restart: RESUME_NEXT,
+  code_changed: "「이어서 분석」을 다시 눌러 바뀐 파일을 확인하세요.",
 };
 
 /** R204: codes that add the link to the analyzer probe in settings. */
 export const PROBE_LINK_CODES: ReadonlySet<FailureCode> = new Set<FailureCode>(["auth_failed", "start_check_failed", "schema_mismatch", "process_exit"]);
+
+const PLAN_LABELS: Record<NonNullable<Extract<AnalyzerLogin, { state: "signed_in" }>["plan"]>, string> = { pro: "Pro", max: "Max", team: "Team", enterprise: "Enterprise" };
+
+/** R315: how the analyzer is signed in; never who. */
+export function loginText(login: AnalyzerLogin): string {
+  switch (login.state) {
+    case "signed_in":
+      if (!login.subscription) return "분석기 로그인: Claude 구독이 아닌 방식";
+      return login.plan === null ? "분석기 로그인: Claude 구독" : `분석기 로그인: Claude 구독(${PLAN_LABELS[login.plan]})`;
+    case "signed_out":
+      return "분석기가 로그인되어 있지 않습니다. 터미널에서 claude를 열어 로그인하세요.";
+    case "unknown":
+      return "분석기 로그인을 확인하지 못했습니다.";
+  }
+}
 
 /** R217: why a folder was not taken as a repo. */
 export const SKIP_REASON_TEXT: Record<ScanResult["skipped"][number]["reason"], string> = {

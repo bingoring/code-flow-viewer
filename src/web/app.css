@@ -535,6 +535,14 @@ select[aria-invalid="true"] {
   line-height: 1.4;
 }
 
+/* R323: when a read that failed was last tried, after its sentence. Its place in the line does not move as the time changes. */
+.tried {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
 .problem {
   color: var(--problem);
 }
