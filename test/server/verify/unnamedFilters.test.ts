@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { CodeReader } from "../../../src/server/verify/codeReader";
@@ -290,5 +290,32 @@ describe("the links out of an unnamed filter (R338)", () => {
     const check = await w.node("function", "src/helpers.ts#check", "src/helpers.ts", 4, 6);
     expect(filter.verdict).toEqual({ confirmed: true });
     expect((await w.link("call", filter, check, { path: INDEX, line: at + 5 })).result).toBe("evidence_outside_from");
+  });
+});
+
+describe("examples/shop (R340)", () => {
+  const SHOP = join(__dirname, "..", "..", "..", "examples", "shop", "example-api");
+  const code = (path: string): string[] => readFileSync(join(SHOP, path), "utf8").trimEnd().split("\n");
+  const APP = "src/app.ts";
+  const paths = [APP, "src/routes/orders.ts", "src/routes/subscriptions.ts", "src/routes/admin.ts", "src/routes/reports.ts"];
+  const files: Files = Object.fromEntries(paths.map((p) => [p, code(p)]));
+
+  it.each<[string, string, string, number, Record<string, string>]>([
+    ["POST /orders/:id/pay", "src/routes/orders.ts", "router.post('/:id/pay'", 4, { [`${APP}#app.use#1`]: OK, [`${APP}#app.use#2`]: OK, [`${APP}#app.use#3`]: MISPLACED, [`${APP}#app.use#4`]: NONE, "src/routes/subscriptions.ts#router.use#1": MISPLACED }],
+    ["POST /subscriptions/renew", "src/routes/subscriptions.ts", "router.post('/renew'", 4, { [`${APP}#app.use#1`]: OK, [`${APP}#app.use#2`]: OK, [`${APP}#app.use#3`]: MISPLACED, [`${APP}#app.use#4`]: NONE, "src/routes/subscriptions.ts#router.use#1": OK }],
+  ])("%s passes the unnamed filters above it, and no other", async (locator, path, needle, length, expected) => {
+    const w = world(files);
+    const start = files[path]!.findIndex((l) => l.startsWith(needle)) + 1;
+    const from = await w.node("endpoint", locator, path, start, start + length - 1);
+    expect(from.verdict).toEqual({ confirmed: true });
+    const got: Record<string, string> = {};
+    for (const filter of Object.keys(expected)) {
+      const [file, symbol] = [filter.slice(0, filter.indexOf("#")), filter.slice(filter.indexOf("#") + 1)];
+      const n = Number(symbol.slice(symbol.lastIndexOf("#") + 1));
+      const line = files[file]!.flatMap((l, i) => (/\.use\(\(/.test(l) ? [i + 1] : []))[n - 1]!;
+      const to = await w.node("filter", filter, file, line, line + 2);
+      got[filter] = `${to.verdict.confirmed ? "confirmed" : to.verdict.reason} / ${(await w.link("register", from, to, { path: file, line })).result}`;
+    }
+    expect(got).toEqual(expected);
   });
 });

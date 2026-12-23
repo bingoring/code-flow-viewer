@@ -1,6 +1,6 @@
 // R94: analyzer prompts. The analyzer only reads (Read, Grep, Glob) and answers through StructuredOutput.
 
-export const ANALYZER_VERSION = "2.9.0-v1";
+export const ANALYZER_VERSION = "2.11.0-v1";
 
 const COMMON_RULES = [
   "You are a read-only code analyzer. Your only tools are Read, Grep and Glob, plus StructuredOutput for the final answer.",
@@ -18,7 +18,7 @@ const LOCATOR_EXAMPLES = [
   "  - queue_action: action:paymentRequested",
   "  - cron: cron:expireCarts",
   "  - screen: screen:/checkout (a route) or screen:CheckoutPage (a component name)",
-  "  - function and filter: src/middleware/auth.ts#requireUser",
+  "  - function and filter: src/middleware/auth.ts#requireUser, and src/routes/index.ts#router.use#2 for a filter without a name (counted as the rule for filters says)",
   "  - send: send:action:paymentRequested@src/orders/service.ts#OrderService.pay or send:http:POST /orders/:id/pay@src/pages/checkout.tsx#submitPayment",
   "  - db_query: src/a.ts#Repo.find@db:orders",
   "  - external_call: src/gateway.ts#PaymentGateway.charge@http:pay.example.com",
@@ -44,11 +44,11 @@ export function buildFlowPrompt(runDir: string, workspaceRoot: string): string {
     "- When a worker takes every queue message at one shared place (an HTTP endpoint that a queue daemon posts to, or a loop that polls the queue) and then calls the handler found by the action name, make no node for that shared place: the flow starts at the queue_action of that action. For a failure in such an action use the basis message with symptom.messageAction, not error_request with the path of the shared place.",
     "- locator grammar by kind (one example each). The file part of a locator must equal node.path; never put a line number in a locator:",
     ...LOCATOR_EXAMPLES,
-    "- A handler without a name (for example an arrow function passed straight to a router) is stood in for by the start point that registers it. A send inside such a handler writes that start point's locator in the symbol part, for example send:action:paymentRequested@src/routes/orders.ts#POST /orders/:id/pay.",
+    "- A handler without a name (for example an arrow function passed straight to a router) is stood in for by the start point that registers it. An unnamed filter has its own node, as the rule for filters says. A send inside such a handler writes that start point's locator in the symbol part, for example send:action:paymentRequested@src/routes/orders.ts#POST /orders/:id/pay.",
     "- Do not make steps from test code (test files and test(...), it(...), describe(...) blocks). A failing test may be used only as the source of debug.symptom.",
     "- A server function that a screen calls directly, such as a Next.js server action, is a `function` node, and the place that calls it is a `call` link with an evidence line.",
     "- When a start point registers a named handler, in the same file or in another one, put that handler in its own node and connect them with a `register` link. The handler is a `function` node, or a `db_query` or `external_call` node when it runs the query or the call itself.",
-    "- A db_query or external_call node is the whole function that runs the query or the call, with the line range of that function: make no second `function` node for it, and connect the step that calls it with a `call` link. When it uses several tables, write the one that matters most to the flow. A query written directly in an unnamed handler is no node.",
+    "- A db_query or external_call node is the whole function that runs the query or the call, with the line range of that function: make no second `function` node for it, and connect the step that calls it with a `call` link. When it uses several tables, write the one that matters most to the flow. A query written directly in an unnamed handler or filter is no node.",
     "- Write names letter for letter as the code has them: db:orderItems for an ORM identifier, not the SQL table name; action:PaymentRequested when the registration says QueueAction.PaymentRequested.",
     "- Write an endpoint path, also in http link keys, as a client requests it: leave out regular-expression marks that a router allows, such as a `$` at the end, so the link key is the same on both sides.",
     "- links: from and to are node step refs of the same flow; kind is call, register, contain or boundary. The link graph must have no cycle. Evidence lines by kind:",
@@ -61,6 +61,10 @@ export function buildFlowPrompt(runDir: string, workspaceRoot: string): string {
     "  - Follow one sender per start point, the one that fits the user's instruction and the symptom. Go back at most three times. Skip senders in test code and in type definitions.",
     "- Add the filters (middleware, guards) that run before the handler of every endpoint in the flow, each as a `filter` node with a `register` link from the endpoint: those its registration line names, those its router takes with `.use(` above that line, and those the app or a parent router takes with `.use(` above the line that mounts the endpoint's router, or in that line. Open the file that creates the app and follow the mounts down to the endpoint's file to find the last kind; for them the evidence line is the `.use(` line in that file.",
     "  - Take only filters whose code is in a readable repo. Leave out middleware of a library (body parsers, sessions, request loggers), error handlers, and everything registered below the line that mounts the router.",
+    "  - A filter written straight into `.use(`, such as `router.use(async (req, res, next) => { ... })`, has no name. Never leave it out: it may turn requests away. Its path is the file with that `.use(` line, lineStart is the `.use(` line, lineEnd the line that closes that call, and the evidence line of its `register` link is the `.use(` line too. Its name says in your own words what it does.",
+    "  - The symbol of such a filter is `<variable>.use#<n>`: `router.use#2` is the second `router.use(` call of that file, from the top, whose first argument is a function without a name. Count each variable on its own (the app of a class is `this.app.use#1`). Count every such call, also one that handles errors and one below the mount, but no `.use(` that takes a name, a path or a call first, such as `router.use(requireUser)`, `router.use('/admin', ...)` or `router.use(cors())`. The number is a count, not a line number.",
+    "  - Make no node for an unnamed function with four parameters (it handles errors), for one with a path in front, or for one below the line that mounts the endpoint's router.",
+    "  - A send inside an unnamed filter writes the symbol of that filter, for example send:http:POST /audit@src/routes/index.ts#router.use#2, and a call or a send in it is linked from that filter.",
     "  - When an endpoint has two or more filters, put them all in one `group` step whose ownerRef is the endpoint step, as child steps in the order they run.",
     "- Four optional fields hold your own words, for a reader who does not know this code: role and notes of a node, why of a link, trigger of an entry. They are the exception to the rule against judgment: here you explain what you understood. They are shown as unchecked, so write only what the code you read supports.",
     "  - Say why or what for, never what the code already says, and never copy code or names from it. Leave a field out when you have nothing to add. About 30 characters each, 40 at most, in the language the user instructions use.",

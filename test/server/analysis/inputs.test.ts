@@ -108,7 +108,7 @@ describe("analysis inputs", () => {
   });
 
   it("R94/R97: prompts restrict the analyzer to reading, name the input files, and keep out-of-copy files out of batch targets", () => {
-    expect(ANALYZER_VERSION).toBe("2.9.0-v1");
+    expect(ANALYZER_VERSION).toBe("2.11.0-v1");
     const p = buildFlowPrompt("/run/x", "/work");
     for (const w of ["Read", "Grep", "Glob", "StructuredOutput", "repos.json", "activities-summary.jsonl", "/run/x"]) expect(p).toContain(w);
     const b = buildBatchPrompt("/run/x", 2, 7);
@@ -135,7 +135,7 @@ describe("analysis inputs", () => {
       "Never add a step or a link for a caller you did not find in code",
     ]) expect(p).toContain(part);
     // Its examples are not about examples/shop: an analysis of that would only copy them.
-    for (const word of ["정산", "새벽", "settle", "night"]) expect(p).not.toContain(word);
+    for (const word of ["정산", "새벽", "settle", "night", "403", "404", "503", "origin", "x-request-id", "paused"]) expect(p).not.toContain(word);
     const batch = buildBatchPrompt("/run/x", 1, 1);
     for (const field of ["trigger", "why of a link", "role and notes"]) expect(batch).not.toContain(field);
   });
@@ -207,6 +207,22 @@ describe("analysis inputs", () => {
     expect(line("lineStart is")).toContain("for a component screen, the line with the component name");
     expect(line("lineStart is")).toContain("a file-name registration, below, counts as registering code");
     expect(line("as a client requests it")).toContain("a `$` at the end");
+  });
+
+  it("R339: the flow prompt asks for the filters without a name too, and says how to count, place and name them", () => {
+    const p = buildFlowPrompt("/run/x", "/work");
+    const line = (part: string): string => p.split("\n").find((l) => l.includes(part)) ?? `no line with: ${part}`;
+    expect(line("function and filter:")).toContain("src/routes/index.ts#router.use#2");
+    const unnamed = line("written straight into `.use(`");
+    for (const part of ["Never leave it out", "may turn requests away", "lineStart is the `.use(` line", "lineEnd the line that closes that call", "evidence line", "in your own words"]) expect(unnamed).toContain(part);
+    const count = line("The symbol of such a filter");
+    for (const part of ["`router.use#2` is the second", "from the top", "first argument is a function without a name", "each variable on its own", "`this.app.use#1`", "handles errors", "below the mount", "a name, a path or a call first", "not a line number"]) expect(count).toContain(part);
+    const none = line("Make no node for");
+    for (const part of ["four parameters", "with a path in front", "below the line that mounts"]) expect(none).toContain(part);
+    expect(line("inside an unnamed filter")).toContain("send:http:POST /audit@src/routes/index.ts#router.use#2");
+    expect(line("A handler without a name")).toContain("An unnamed filter has its own node");
+    expect(line("A query written directly in an unnamed handler")).toContain("or filter is no node");
+    expect(buildBatchPrompt("/run/x", 1, 1)).not.toContain(".use#");
   });
 
   it("2-7: the flow prompt asks for the filters of the route, its router, its parents and the app, as one group", () => {
