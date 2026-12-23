@@ -1,7 +1,7 @@
 ---
 build-spec: 2-11-unnamed-filters
 stage: 02-construction/2-11-unnamed-filters
-status: READY
+status: IMPLEMENTED
 depth: standard
 updated: 2026-12-23
 ---
@@ -64,8 +64,8 @@ updated: 2026-12-23
 - [x] 지시문과 `ANALYZER_VERSION`(R339)
 - [x] 예제 앱(R340)
 - [x] 저장된 분석 다시 판정
-- [ ] 독립 리뷰
-- [ ] 실제 분석 두 번
+- [x] 독립 리뷰
+- [x] 실제 분석 두 번
 - [x] domain-model §5.1, §5.3, §5.5, §5.7
 
 ## §5. 검증
@@ -74,9 +74,9 @@ updated: 2026-12-23
 - [x] 조건을 하나씩 지웠을 때 테스트가 실패한다
 - [x] 저장된 분석 7회를 지금 검증기와 새 검증기로 판정해 판정이 하나도 다르지 않다
 - [x] 빠진 필터 5개를 손으로 적으면 「확인됨」이고, 번호를 틀리게 적으면 떨어진다
-- [ ] 실제 분석 두 번에서 새로 「확인됨」이 된 필터와 연결을 모두 코드와 대조한다
-- [ ] `sh scripts/check`
-- [ ] PR 브랜치에 base merge 커밋 없음
+- [x] 실제 분석 두 번에서 새로 「확인됨」이 된 필터와 연결을 모두 코드와 대조한다
+- [x] `sh scripts/check`
+- [x] PR 브랜치에 base merge 커밋 없음
 
 ## §6. NFR
 
