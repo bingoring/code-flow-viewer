@@ -84,7 +84,7 @@ export function variableOf(scan: Scan, name: string): Variable | null {
   if (at === undefined || declared.length > 1 || given.some((i) => i !== at)) return null;
   const { tokens, parent } = scan;
   let value = at + 1;
-  while (tokens[value]?.line === tokens[at]!.line && !["=", ";", "{"].some((m) => isMark(tokens[value], m))) value++;
-  const named = isMark(tokens[value], "=") && isWord(tokens[value + 1]) && isMark(tokens[value + 2], ";") && tokens[value + 2]!.line === tokens[at]!.line;
+  while (tokens[value]?.line === tokens[at]!.line && !isMark(tokens[value], "=") && !isMark(tokens[value], ";")) value++;
+  const named = isMark(tokens[value], "=") && isWord(tokens[value + 1]) && isMark(tokens[value + 2], ";");
   return { block: parent[at]!, exported: isWord(tokens[at - 2], "export"), other: named ? tokens[value + 1]!.text : undefined };
 }

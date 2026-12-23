@@ -100,11 +100,17 @@ describe("a filter with a name in the file of the start point (R341, R342)", () 
     ["is taken by the app around the router", ["adminApp.use(requireUser);", ...GAP, "adminApp.shop.get('/:id', (req, res) => {", "  res.json({});", "});"]],
     ["is taken by what a call gives a part of", ["server.use(requireUser);", ...GAP, "server.area('/admin').get('/:id', (req, res) => {", "  res.json({});", "});"]],
     ["stands in a comment", [...HEAD, "/*", FILTER, "*/", ...GAP, ...ROUTE]],
+    ["stands at the end of a comment, with a statement behind it", [...HEAD, "/*", "router.use(requireUser); */ router.get('/all', list);", ...GAP, ...ROUTE]],
     ["stands in a template string", [...HEAD, "const text = `", FILTER, "`;", ...GAP, ...ROUTE]],
     ["stands in a template string with a value on its line", [...HEAD, "const text = `", "router.use(requireUser); ${router}", "`;", ...GAP, ...ROUTE]],
     ["stands below the route", [...HEAD, ...ROUTE, ...GAP, FILTER]],
   ])("is out of place when it %s", async (_, lines) => {
     expect(await own(lines)).toBe(MISPLACED);
+  });
+
+  it("is missing when it stands in a comment above another filter", async () => {
+    // That one is in place, so its text is searched.
+    expect(await own([...HEAD, "/*", FILTER, "*/", "router.use(audit);", ...GAP, ...ROUTE])).toBe("string_missing");
   });
 
   it("is out of place in a file that is not read for sure", async () => {
@@ -125,6 +131,10 @@ describe("a filter with a name in the file of the start point (R341, R342)", () 
     ["a path in front of the route path", [...HEAD, "router.use('/:id', requireUser);", ...GAP, ...ROUTE]],
     ["other filters in a list", [...HEAD, "router.use([audit, requireUser]);", ...GAP, ...ROUTE]],
     ["the app of a class", ["class S {", "  start() {", "    this.app.use(requireUser);", ...GAP, "    this.app.get('/:id', (req, res) => {", "      res.json({});", "    });", "  }", "}"]],
+    ["an app of another name or of another object that is replaced in a class", ["class S {", "  start() {", "    this.app.use(requireUser);", "    app = express();", "    other.app = express();", ...GAP, "    this.app.get('/:id', (req, res) => {", "      res.json({});", "    });", "  }", "}"]],
+    ["a member of the same name that is replaced", ["export function Build(router) {", `  ${FILTER}`, "  this.router = Router();", ...GAP, ...DEEP, "}"]],
+    ["a router that gets its value above", ["let router;", "router = Router();", FILTER, ...GAP, ...ROUTE]],
+    ["a router that is replaced below", ["let router = Router();", FILTER, ...GAP, ...ROUTE, "router = Router();"]],
     ["the routes of one path", [...HEAD, FILTER, ...GAP, "router.route('/:id').get((req, res) => {", "  res.json({});", "});"]],
     ["a route with a type", [...HEAD, FILTER, ...GAP, "router.get<{ id: string }>('/:id', (req, res) => {", "  res.json({});", "});"]],
   ])("is confirmed with %s", async (_, lines) => {
@@ -190,6 +200,10 @@ describe("a filter with a name above the mount of the router (R341, R343)", () =
     expect(await mounted([IMPORT, ...body])).toBe(OK);
   });
 
+  it("is missing in a template string above another filter", async () => {
+    expect(await mounted([IMPORT, "const text = `", USE, "`", "app.use(log);", MOUNT])).toBe("string_missing");
+  });
+
   it("needs the route on the router itself, also when the filter stands in the mount", async () => {
     const inside = ["import { Router } from 'express';", "const router = Router();", "router.internal.get('/:id', async (req, res) => {", "  res.json({});", "});", "export default router;"];
     for (const app of [[IMPORT, USE, MOUNT], [IMPORT, "app.use('/orders', requireUser, orders);"]]) {
@@ -236,6 +250,10 @@ describe.each(FILTERS)("the routers between a filter %s and the endpoint (R344, 
     ["replaced from an object", ["let router = Router();", ...ROUTE, "({ router } = build());", EXPORT]],
     ["replaced in a function", ["let router = Router();", ...ROUTE, "export function reset() {", "  router = Router();", "}", EXPORT]],
     ["given another name and replaced", ["let base = Router();", "const router = base;", ...ROUTE, "base = Router();", "export default base;"]],
+    ["a variable without a value, before another one gets it", ["const main = Router();", "let router; last = main;", ...ROUTE, "export default main;"]],
+    ["a variable without a value or a semicolon", ["const main = Router();", "let router", "last = main;", ...ROUTE, "export default main;"]],
+    ["a variable without a value, before another name", ["const main = Router();", "let router; main;", ...ROUTE, "export default main;"]],
+    ["made from the exported one on the next line", ["const main = Router();", "const router = main", "  .area('/shop');", ...ROUTE, "export default main;"]],
     ["made twice", ["var router = Router();", ...ROUTE, "admin.use(router);", "var router = Router();", EXPORT]],
   ])("the router of the endpoint is %s", async (__, orders) => {
     expect(await direct(...orders)).toBe(MISPLACED);
@@ -261,8 +279,17 @@ describe.each(FILTERS)("the routers between a filter %s and the endpoint (R344, 
     expect(await direct("export const base = Router();", "const router = base;", ...ROUTE, "export default base;")).toBe(OK);
     expect(await direct("const router: Router = Router({ mergeParams: true });", "function log(router) {", "  print(router);", "}", ...ROUTE, "handlers.router = router;", EXPORT)).toBe(OK);
     expect(await direct("const router = Router()", "log('a')", ...ROUTE, EXPORT)).toBe(OK);
+    expect(await direct("const base = Router();", "const router =", "  base;", ...ROUTE, "export default base;")).toBe(OK);
+    for (const word of ["let", "var"]) expect([word, await direct(`${word} router = Router();`, ...ROUTE, EXPORT)]).toEqual([word, OK]);
     expect(await through(IN, ...HEAD, "if (debug) {", "  router.use(audit);", "}", "router.use('/orders', orders);", EXPORT)).toBe(OK);
     expect(await through(IN, "const base = Router();", "const router = base;", "router.use(orders);", "export { base as default };")).toBe(OK);
+  });
+
+  it("follows an exported name, and not a variable of that name", async () => {
+    const app = ["import { orders } from './routes/orders';", use, MOUNT];
+    const named = (...lines: string[]): Promise<string> => judge({ [APP]: app, [ORDERS]: [...HEAD, ...lines] }, claim);
+    expect(await named("const orders = new Map();", ...ROUTE, "export { router as orders };")).toBe(OK);
+    expect(await named("export const orders = Router();", ...ROUTE)).toBe(MISPLACED);
   });
 
   it("many mounts below the filter are read in linear time", async () => {
