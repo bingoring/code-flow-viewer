@@ -234,13 +234,14 @@ describe("verifyNode", () => {
     expect(await run(claim("api", "function", "src/orders/service.ts#OrderService.pa", "src/orders/service.ts", 5, 7))).toEqual(no("symbol_missing"));
   });
 
-  it("R116: send nodes need every string on one line", async () => {
+  it("R116: send nodes need every string on one line, or in one call (R290)", async () => {
     expect(await run(claim("api", "send", "send:action:paymentRequested@src/orders/service.ts#OrderService.pay", "src/orders/service.ts", 5, 7))).toEqual(ok(null));
     expect(await run(claim("web", "send", "send:http:POST /orders/:id/pay@src/pages/checkout.tsx#submitPayment", "src/pages/checkout.tsx", 4, 7))).toEqual(ok(null));
     // a wrong action name fails
     expect(await run(claim("api", "send", "send:action:refundIssued@src/orders/service.ts#OrderService.pay", "src/orders/service.ts", 5, 7))).toEqual(no("not_in_registration"));
-    // method and path on different lines never pass
-    expect(await run(claim("worker", "send", "send:http:POST /charge@src/gateway.ts#PaymentGateway.charge", "src/gateway.ts", 5, 10))).toEqual(no("not_in_registration"));
+    // 2-10: `fetch('…/charge', {` with `method: 'POST'` on the next line; another method is not there.
+    expect(await run(claim("worker", "send", "send:http:POST /charge@src/gateway.ts#PaymentGateway.charge", "src/gateway.ts", 5, 10))).toEqual(ok(null));
+    expect(await run(claim("worker", "send", "send:http:PUT /charge@src/gateway.ts#PaymentGateway.charge", "src/gateway.ts", 5, 10))).toEqual(no("not_in_registration"));
   });
 
   it("R116: an empty search list never passes", async () => {

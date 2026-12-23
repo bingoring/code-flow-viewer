@@ -1,9 +1,12 @@
 import type { NodeKind } from "../../shared/analyzerSchema";
 import { containsNeedle, isParam, parseLocator, registrationStrings, type Needle, type ParsedLocator } from "../../shared/locator";
 import type { Verdict } from "../../shared/verdicts";
+import { matchesAllRoute } from "./allRoutes";
+import { bodyEnd } from "./bodyEnd";
 import type { CodeReader } from "./codeReader";
 import { methodCalls, receiverOf } from "./codeText";
 import { stripDot } from "./sanitize";
+import { sendsOverLines } from "./sendCalls";
 
 // R115, R116: judges where a flow step claims to live against the real code copy.
 
@@ -202,6 +205,15 @@ function matchesActionFile(action: string, filePath: string, statement: string, 
 /** R116 (2-7): a `$` right before a closing quote ends a route string as a regular-expression mark (`"/pay$"`). */
 const ROUTE_END_MARK = /\$(?=["'`])/g;
 
+/**
+ * R297: the lines of a query or an outside call. When the range starts at the function that makes it, the lines below the
+ * end of that function are left out.
+ */
+function ownLines(path: string, lines: string[], range: string[], lineStart: number, name: Needle[]): string[] {
+  const end = allIn(range[0]!, name) ? bodyEnd(path, lines, lineStart) : null;
+  return end === null ? range : range.slice(0, end - lineStart + 1);
+}
+
 /** R116: the location verdict of one node plus the end of its registration statement. */
 export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, pathIssues: Set<string>): Promise<NodeVerdict> {
   const node = step.node;
@@ -232,8 +244,9 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
       return allIn(range[0]!, registrationStrings(p, "receive")) ? { verdict: OK, registrationEnd: null } : fail("symbol_missing");
     case "db_query": {
       const table = p.target.startsWith("db:") ? p.target.slice(3) : "";
-      const text = range.join("\n");
-      const needles = [...registrationStrings(p, "receive"), ...(table.length > 0 ? [{ text: table, kind: "name" as const }] : [])];
+      const name = registrationStrings(p, "receive");
+      const text = ownLines(path, lines, range, lineStart, name).join("\n");
+      const needles = [...name, ...(table.length > 0 ? [{ text: table, kind: "name" as const }] : [])];
       return allIn(text, needles) && table.length > 0 ? { verdict: OK, registrationEnd: null } : fail("symbol_missing");
     }
     case "external_call":
@@ -241,7 +254,9 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
     case "send": {
       const needles = registrationStrings(p, "send");
       if (needles.length === 0) return fail("string_missing"); // R114: an empty list never passes
-      return range.some((l) => allIn(l, needles)) ? { verdict: OK, registrationEnd: null } : fail("not_in_registration");
+      // R290: the path and the method of one call may stand on two lines.
+      const sends = range.some((l) => allIn(l, needles)) || sendsOverLines(path, searched, lineStart, lineEnd, needles).length > 0;
+      return sends ? { verdict: OK, registrationEnd: null } : fail("not_in_registration");
     }
     case "screen": {
       if (p.component !== null) {
@@ -262,7 +277,7 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
       const statement = p.kind === "endpoint" ? written.replace(ROUTE_END_MARK, "") : written;
       const registered =
         allIn(statement, registrationStrings(p, "receive")) ||
-        (p.kind === "endpoint" && (matchesCallPath(p, statement) || matchesEndpointFile(p, path, statement, range))) ||
+        (p.kind === "endpoint" && (matchesCallPath(p, statement) || matchesEndpointFile(p, path, statement, range) || matchesAllRoute(path, lines, lineStart, p.path))) ||
         (p.kind === "queue_action" && matchesActionFile(p.action, path, statement, searched));
       return registered ? { verdict: OK, registrationEnd } : fail("not_in_registration", registrationEnd);
     }
