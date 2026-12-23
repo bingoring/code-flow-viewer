@@ -679,6 +679,26 @@ describe("the analyzer's own words (2-9)", () => {
     expect(now).toMatchObject({ nodes: ["yes", "file_changed"], links: ["file_changed"] });
   });
 
+  it("R327: the link to an unnamed filter in a changed file says so, not that the filter is misplaced", async () => {
+    const bench = copy();
+    writeFileSync(join(bench.root, "src/a.ts"), 'import { orders } from "./b";\nconst app = express();\napp.use((req, res, next) => next());\napp.use("/orders", orders);\n');
+    writeFileSync(join(bench.root, "src/b.ts"), 'export const orders = Router();\norders.get("/:id", (req, res) => res.json({}));\n');
+    const node = (kind: "endpoint" | "filter", locator: string, path: string, line: number) => ({ repo: "app", kind, locator, name: "n", path, lineStart: line, lineEnd: line, inputs: [], outputs: [] });
+    const flows = [
+      flow({
+        steps: [{ ref: "e", node: node("endpoint", "GET /orders/:id", "src/b.ts", 2) }, { ref: "f", node: node("filter", "src/a.ts#app.use#1", "src/a.ts", 3) }],
+        links: [{ from: "e", to: "f", kind: "register", evidence: [{ repo: "app", path: "src/a.ts", line: 3 }] }],
+      }),
+    ];
+    const file = readFileSync(join(bench.root, "src/a.ts"), "utf8");
+    const [was, now] = await thenAndNow(flows, bench, (write) => write("src/a.ts", `${file}// more\n`));
+    expect(was).toMatchObject({ nodes: ["yes", "yes"], links: ["yes"] });
+    expect(now).toMatchObject({ nodes: ["yes", "file_changed"], links: ["file_changed"] });
+    writeFileSync(join(bench.root, "src/a.ts"), file);
+    const [, moved] = await thenAndNow(flows, bench, (write) => write("src/a.ts", file.replace(/(app\.use\(\(.*\n)(.*\n)/, "$1").concat('app.use("/orders", orders);\napp.use((req, res, next) => next());\n').replace(/app\.use\(\(.*\n/, "\n")));
+    expect(moved).toMatchObject({ nodes: ["yes", "symbol_missing"], links: ["registration_misplaced"] });
+  });
+
   it("R327: a send that is gone is not said to be in the function any more", async () => {
     const bench = copy();
     writeFileSync(join(bench.root, "src/a.ts"), 'function pay() {\n  check();\n  queue.send("paid");\n}\n');

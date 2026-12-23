@@ -173,6 +173,8 @@ stage: 2-3-analysis-run
 
 > 2-10 계약 확장: 호출의 시간 제한을 흐름 30분, 묶음 15분으로 늘리고 묶음은 시간이 넘어도 한 번 다시 부른다. 묶음 하나가 형식에 맞지 않아도 나머지는 마친다. API 오류는 형식 오류(R83)로 보지 않는다. 마친 호출의 결과를 저장해 멈춘 분석을 이어서 할 수 있다([2-10](2-10-trial-follow-ups.md), [규칙 R298~R316, R328](2-10-trial-follow-ups/business-rules.md)).
 
+> 2-11 계약 확장: 흐름 호출의 지시에 이름 없는 필터를 적는 방법을 더하고 `ANALYZER_VERSION`을 `2.11.0-v1`로 올렸다([2-11](2-11-unnamed-filters.md), [규칙 R339](2-11-unnamed-filters/business-rules.md)).
+
 ## 진행 기록
 
 - 2026-12-14 스테이지 시작, 스테이지 문서와 초안 PR #19 (2406d2e) / 다음: 계획 중 실험 및 Build Spec

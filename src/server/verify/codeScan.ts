@@ -44,6 +44,10 @@ const PAIRS: Record<string, string> = { ")": "(", "]": "[", "}": "{" };
 /** A `/` after one of these starts a regular expression; after anything else it divides or closes a JSX tag. */
 const BEFORE_REGEX = new Set(["(", ",", "=", ":", "[", "!", "&", "|", "?", "{", ";", "=>", "+", "-", "*", "%", "~", "^", "&&", "||", "??", "==", "===", "!=", "!=="]);
 const WORD_BEFORE_REGEX = new Set(["return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "else", "do", "await", "yield"]);
+/** `if (a) /b/.test(c)`: behind the bracket of one of these a statement starts, so a `/` does not divide. */
+const HEAD_BEFORE_REGEX = new Set(["if", "while", "for", "with"]);
+/** Before one of these words: `a.with(b) / c` calls a method. */
+const MEMBER = new Set([".", "?.", "#"]);
 const MAX_REGEX = 1000;
 const MAX_TEMPLATE_DEPTH = 20;
 
@@ -206,7 +210,11 @@ export function scanText(text: string, language: Language, firstLine = 1): Scan 
     }
     if (c === "/" && language === "js") {
       const before = tokens.at(-1);
-      const starts = before === undefined || (before.kind === "word" ? WORD_BEFORE_REGEX.has(before.text) : before.kind !== "string" && BEFORE_REGEX.has(before.text));
+      const head = before?.kind === "close" && before.text === ")" ? pair[tokens.length - 1]! - 1 : -1;
+      const starts =
+        before === undefined ||
+        (before.kind === "word" ? WORD_BEFORE_REGEX.has(before.text) : before.kind !== "string" && BEFORE_REGEX.has(before.text)) ||
+        (tokens[head]?.kind === "word" && HEAD_BEFORE_REGEX.has(tokens[head]!.text) && !(tokens[head - 1]?.kind === "mark" && MEMBER.has(tokens[head - 1]!.text)));
       const next = starts ? closeRegex(text, i) : i;
       if (next !== i) {
         i = next;
@@ -262,6 +270,9 @@ export function scanFile(path: string, lines: string[]): Scan | null {
   return scan?.balanced === true ? scan : null;
 }
 
+/** The tokens of a JS or TS file whose brackets all have their pair; null for any other file. */
+export const scanJs = (path: string, lines: string[]): Scan | null => (languageOf(stripDot(path)) === "js" ? scanFile(path, lines) : null);
+
 /** The index of the first token on a line or below it; the number of tokens when there is none. */
 export function firstTokenAt(tokens: Token[], line: number): number {
   let low = 0;
@@ -278,18 +289,29 @@ export function isMark(token: Token | undefined, text: string): boolean {
   return token !== undefined && token.kind !== "string" && token.kind !== "word" && token.text === text;
 }
 
+export function isWord(token: Token | undefined, text?: string): boolean {
+  return token?.kind === "word" && (text === undefined || token.text === text);
+}
+
 /** The most tokens of type arguments that are read; a `<` that compares would be followed to the end of the file. */
 const MAX_TYPES = 500;
+
+/** Signs of an expression: a `<` before one of them compares. */
+const NO_TYPE = new Set([";", "?", "&&", "||"]);
 
 /** Index after the type arguments that start at `i` (`<Note, { a: b }>`), or `i` when none do. */
 export function afterTypes(tokens: Token[], i: number): number {
   if (!isMark(tokens[i], "<")) return i;
   let depth = 0;
+  let brackets = 0;
   const last = Math.min(tokens.length, i + MAX_TYPES);
   for (let j = i; j < last; j++) {
+    if (tokens[j]!.kind === "open") brackets++;
+    else if (tokens[j]!.kind === "close" && --brackets < 0) return i;
+    if (brackets > 0) continue; // `{ a: string; b: string }`
     if (isMark(tokens[j], "<")) depth++;
     else if (isMark(tokens[j], ">") && --depth === 0) return j + 1;
-    else if (isMark(tokens[j], ";")) return i;
+    else if (tokens[j]!.kind === "mark" && NO_TYPE.has(tokens[j]!.text)) return i;
   }
   return i;
 }

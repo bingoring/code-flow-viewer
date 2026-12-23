@@ -154,6 +154,13 @@ export function nodeKey(repoKey: string, kind: NodeKind, locator: string): strin
   return `${repoKey}\u0000${kind}\u0000${normalizeLocator(kind, locator)}`;
 }
 
+const UNNAMED_FILTER = /^(?:this\.)?[A-Za-z_$][\w$]*\.use#[1-9]\d*$/;
+
+/** R329 (2-11): the symbol of a filter without a name, the n-th unnamed function that a variable takes: `router.use#2`. */
+export function isUnnamedFilter(symbol: string): boolean {
+  return UNNAMED_FILTER.test(symbol);
+}
+
 export function lastName(symbol: string): string {
   const i = symbol.lastIndexOf(".");
   const name = symbol.slice(i + 1);

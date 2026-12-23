@@ -1,6 +1,8 @@
 import { posix } from "node:path";
 import type { CodeReader } from "./codeReader";
+import { scanJs } from "./codeScan";
 import { callArguments, indentOf, isOpaquePath, staysInBlock, USE_CALL } from "./codeText";
+import { runsBefore } from "./useOrder";
 
 // R118 (2-7): the filters that the app or a parent router takes in another file than the endpoint. Two questions are asked
 // of that file, and they are answered with different care.
@@ -445,6 +447,29 @@ function filterName(arg: string): string {
   return whole ? head.split(".").pop()! : "";
 }
 
+/** The statements of the file that mount the endpoint's router; none unless they are the only way from there to its file. */
+async function findMounts(search: MountSearch, file: RouterFile): Promise<{ use: UseStatement; arg: number }[]> {
+  const mounts: { use: UseStatement; arg: number }[] = [];
+  const mountLines = new Set<number>();
+  for (const use of file.uses) {
+    const arg = await search.mountArgument(file, use);
+    if (arg === -1) continue;
+    mounts.push({ use, arg });
+    for (let line = use.line; line <= use.lastLine; line++) mountLines.add(line);
+  }
+  return mounts.length > 0 && (await search.onlyMountedAt(file, mountLines)) ? mounts : [];
+}
+
+/** Nothing is found when a search passes its limit. */
+async function withinLimit<T>(search: () => Promise<T>, none: T): Promise<T> {
+  try {
+    return await search();
+  } catch (err) {
+    if (err instanceof SearchLimit) return none;
+    throw err;
+  }
+}
+
 /**
  * The lines among `near` (1-based) of the file `path` whose `.use(` runs before the endpoint, each with the names of the
  * filters it takes. A request may come through any place of the file that names a module reaching the endpoint's file, so
@@ -453,21 +478,14 @@ function filterName(arg: string): string {
  * that mount only.
  */
 export async function mountedFilters(reader: CodeReader, goal: MountGoal, path: string, near: number[]): Promise<Map<number, string>> {
-  const found = new Map<number, string>();
-  const search = searchFor(reader, goal, path);
-  try {
+  return withinLimit(async () => {
+    const found = new Map<number, string>();
+    const search = searchFor(reader, goal, path);
     const file = await search.file(path);
     const claimed = file?.uses.filter((u) => near.includes(u.line)) ?? [];
     if (!file || claimed.length === 0) return found;
-    const mounts: { use: UseStatement; arg: number }[] = [];
-    const mountLines = new Set<number>();
-    for (const use of file.uses) {
-      const arg = await search.mountArgument(file, use);
-      if (arg === -1) continue;
-      mounts.push({ use, arg });
-      for (let line = use.line; line <= use.lastLine; line++) mountLines.add(line);
-    }
-    if (mounts.length === 0 || !(await search.onlyMountedAt(file, mountLines))) return found;
+    const mounts = await findMounts(search, file);
+    if (mounts.length === 0) return found;
     const lastMount = mounts[mounts.length - 1]!.use.line;
     for (const use of claimed) {
       const own = mounts.find((m) => m.use === use);
@@ -485,8 +503,26 @@ export async function mountedFilters(reader: CodeReader, goal: MountGoal, path: 
       if (covers && first !== undefined && !isString(first) && !isOpaquePath(first)) found.set(use.line, filterName(first));
     }
     return found;
-  } catch (err) {
-    if (err instanceof SearchLimit) return new Map();
-    throw err;
-  }
+  }, new Map());
+}
+
+/**
+ * Whether the lines that are searched hold every word of the code. They lack some where a text or a pattern looks like a
+ * comment, and a mount may be among them.
+ */
+function readsWhole({ path, lines, code }: RouterFile): boolean {
+  return scanJs(path, lines)?.tokens.every((t) => t.kind !== "word" || code[t.line - 1]!.includes(t.text)) ?? false;
+}
+
+/**
+ * R336 (2-11): whether a filter without a name, the statement `use` of the file `path`, runs before all the mounts there. A
+ * statement that is itself a mount does not run before itself.
+ */
+export async function coversEndpoint(reader: CodeReader, goal: MountGoal, path: string, use: Pick<UseStatement, "line" | "receiver">): Promise<boolean> {
+  return withinLimit(async () => {
+    const search = searchFor(reader, goal, path);
+    const file = await search.file(path);
+    const mounts = file && readsWhole(file) ? await findMounts(search, file) : [];
+    return mounts.length > 0 && mounts.every((m) => runsBefore(path, file!.lines, use, { line: m.use.line, end: m.use.lastLine }));
+  }, false);
 }

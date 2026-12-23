@@ -225,6 +225,7 @@ type PayBoundaryLine = (sendLine: number, lastLine: number) => number;
 function shopFlow(shop: Shop, beforeLine: number, opts: { payBoundaryLine?: PayBoundaryLine } = {}): AnalyzerFlow {
   const read = (repo: string, rel: string): string => readFileSync(join(repo, rel), "utf8");
   const checkout = read(shop.web, "src/pages/checkout.tsx");
+  const app = read(shop.api, "src/app.ts");
   const orders = read(shop.api, "src/routes/orders.ts");
   const subs = read(shop.api, "src/routes/subscriptions.ts");
   const auth = read(shop.api, "src/middleware/auth.ts");
@@ -242,6 +243,7 @@ function shopFlow(shop: Shop, beforeLine: number, opts: { payBoundaryLine?: PayB
   const ev = (repo: string, path: string, line: number) => [{ repo, path, line }];
 
   const checkoutPath = "src/pages/checkout.tsx";
+  const appPath = "src/app.ts";
   const ordersPath = "src/routes/orders.ts";
   const subsPath = "src/routes/subscriptions.ts";
   const orderSvcPath = "src/orders/service.ts";
@@ -251,15 +253,24 @@ function shopFlow(shop: Shop, beforeLine: number, opts: { payBoundaryLine?: PayB
   const subSend = lineOf(subSvc, "queue.send({ action: 'paymentRequested'");
   const payBoundary = opts.payBoundaryLine?.(orderSend, orderSvc.trimEnd().split("\n").length) ?? orderSend;
 
+  /** The two filters without a name that the app takes above its mounts: the n-th `app.use((` of app.ts, to its `});`. */
+  const unnamed = (n: 1 | 2): [number, number] => {
+    const lines = app.split("\n");
+    const start = lines.flatMap((l, i) => (l.startsWith("app.use((") ? [i] : []))[n - 1]!;
+    return [start + 1, lines.indexOf("});", start) + 1];
+  };
+
   const step = (ref: string, n: AnalyzerNode, extra: Pick<AnalyzerStep, "child" | "isError"> = {}): AnalyzerStep => ({ ref, node: n, ...extra });
   const steps: AnalyzerStep[] = [
     step("screen", node(shop.web, "screen", "screen:/checkout", "Checkout page", checkoutPath, blockOf(checkout, "export default function CheckoutPage"))),
     step("sendWeb", node(shop.web, "send", `send:http:POST /orders/:id/pay@${checkoutPath}#submitPayment`, "send http POST /orders/:id/pay", checkoutPath, blockOf(checkout, "async function submitPayment"))),
     step("epPay", node(shop.api, "endpoint", "POST /orders/:id/pay", "POST /orders/:id/pay", ordersPath, blockOf(orders, "router.post('/:id/pay'", "});"))),
     { ref: "filters", group: { name: "필터", ownerRef: "epPay" } },
-    step("requireUser", node(shop.api, "filter", "src/middleware/auth.ts#requireUser", "requireUser", "src/middleware/auth.ts", blockOf(auth, "export function requireUser")), { child: { groupRef: "filters", order: 0 } }),
-    step("rateLimit", node(shop.api, "filter", "src/middleware/rateLimit.ts#rateLimit", "rateLimit", "src/middleware/rateLimit.ts", blockOf(rate, "export function rateLimit")), { child: { groupRef: "filters", order: 1 } }),
-    step("requireAdmin", node(shop.api, "filter", "src/middleware/auth.ts#requireAdmin", "requireAdmin", "src/middleware/auth.ts", blockOf(auth, "export function requireAdmin")), { child: { groupRef: "filters", order: 2 } }),
+    step("siteCheck", node(shop.api, "filter", `${appPath}#app.use#1`, "다른 사이트의 요청 막기", appPath, unnamed(1)), { child: { groupRef: "filters", order: 0 } }),
+    step("requestId", node(shop.api, "filter", `${appPath}#app.use#2`, "요청 번호 붙이기", appPath, unnamed(2)), { child: { groupRef: "filters", order: 1 } }),
+    step("requireUser", node(shop.api, "filter", "src/middleware/auth.ts#requireUser", "requireUser", "src/middleware/auth.ts", blockOf(auth, "export function requireUser")), { child: { groupRef: "filters", order: 2 } }),
+    step("rateLimit", node(shop.api, "filter", "src/middleware/rateLimit.ts#rateLimit", "rateLimit", "src/middleware/rateLimit.ts", blockOf(rate, "export function rateLimit")), { child: { groupRef: "filters", order: 3 } }),
+    step("requireAdmin", node(shop.api, "filter", "src/middleware/auth.ts#requireAdmin", "requireAdmin", "src/middleware/auth.ts", blockOf(auth, "export function requireAdmin")), { child: { groupRef: "filters", order: 4 } }),
     step("orderPay", node(shop.api, "function", `${orderSvcPath}#OrderService.pay`, "OrderService.pay", orderSvcPath, blockOf(orderSvc, "async pay("))),
     step("sendPay", node(shop.api, "send", `send:action:paymentRequested@${orderSvcPath}#OrderService.pay`, "send action paymentRequested", orderSvcPath, one(orderSend))),
     step("action", node(shop.worker, "queue_action", "action:paymentRequested", "action paymentRequested", "src/actions/index.ts", one(lineOf(index, "export const actions")))),
@@ -274,6 +285,8 @@ function shopFlow(shop: Shop, beforeLine: number, opts: { payBoundaryLine?: PayB
   const links = [
     link("screen", "sendWeb", "call", ev(shop.web, checkoutPath, lineOf(checkout, "submitPayment(orderId)"))),
     link("sendWeb", "epPay", "boundary", ev(shop.web, checkoutPath, lineOf(checkout, "method: 'POST'")), { type: "http", value: "POST /orders/:id/pay" }),
+    link("epPay", "siteCheck", "register", ev(shop.api, appPath, unnamed(1)[0])),
+    link("epPay", "requestId", "register", ev(shop.api, appPath, unnamed(2)[0])),
     link("epPay", "requireUser", "register", ev(shop.api, ordersPath, payLine)),
     link("epPay", "rateLimit", "register", ev(shop.api, ordersPath, payLine)),
     // requireAdmin is not in the payment endpoint's registration statement: its link is the one unconfirmed link.

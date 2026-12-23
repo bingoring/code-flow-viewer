@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bodyEnd } from "../../../src/server/verify/bodyEnd";
-import { scanFile, scanText, type Language } from "../../../src/server/verify/codeScan";
+import { afterTypes, scanFile, scanText, type Language } from "../../../src/server/verify/codeScan";
 
 const words = (text: string, language: Language = "js"): string[] => scanText(text, language).tokens.map((t) => (t.kind === "string" ? `"${t.text}"` : t.text));
 
@@ -8,6 +8,8 @@ describe("scanText (R287)", () => {
   it("tells code from comments, strings and regular expressions", () => {
     expect(words("a('x // y') // b('z')\n/* c( */ d")).toEqual(["a", "(", '"x // y"', ")", "d"]);
     expect(words("s.replace(/['\"(]/g, '') / 2")).toEqual(["s", ".", "replace", "(", ",", '""', ")", "/", "2"]);
+    expect(words("if (a) /`/.test(b); while (f(a)) /'/.test(b)")).toEqual(["if", "(", "a", ")", ".", "test", "(", "b", ")", ";", "while", "(", "f", "(", "a", ")", ")", ".", "test", "(", "b", ")"]);
+    expect(words("f(a) / b / c; o.if(a) / b / c")).toEqual(["f", "(", "a", ")", "/", "b", "/", "c", ";", "o", ".", "if", "(", "a", ")", "/", "b", "/", "c"]);
     expect(words("return /[/}]/.test(a)")).toEqual(["return", ".", "test", "(", "a", ")"]);
     expect(words("<b>{a}</b>")).toEqual(["<", "b", ">", "{", "a", "}", "<", "/", "b", ">"]);
     expect(words("<A x={y} />")).toEqual(["<", "A", "x", "=", "{", "y", "}", "/", ">"]);
@@ -38,6 +40,18 @@ describe("scanText (R287)", () => {
     expect(scanFile("a.ts", ["a("])).toBeNull();
     expect(scanFile("a.py", ["a()"])).toBeNull();
     expect(scanFile("./src/a.mts", ["a()"])?.tokens).toHaveLength(3);
+  });
+
+  it("a method named like a statement is followed by a division", () => {
+    for (const call of ["a.with(o)", "a?.with(o)", "this.#with(o)"]) expect([call, scanText(`${call} / f(1000 / 2)`, "js").tokens.some((t) => t.text === "f")]).toEqual([call, true]);
+    expect(scanText("with (o) / f(1000 /.test(a)", "js").tokens.map((t) => t.text)).toEqual(["with", "(", "o", ")", ".", "test", "(", "a", ")"]);
+  });
+
+  it("reads type arguments, and takes no comparison for them", () => {
+    const end = (text: string): number => afterTypes(scanText(text, "js").tokens, 1);
+    expect(end("a<B>(c)")).toBe(4);
+    expect(end("a<B<C>, { d: string; e?: F }, (g) => H>(c)")).toBe(24);
+    for (const text of ["a < b; c > (d)", "a < b || c > (d)", "a < b && c > (d)", "a < b ? c : d > (e)", "a < b) > (c)", "a < b", "a + b"]) expect([text, end(text)]).toEqual([text, 1]);
   });
 
   it("takes time in line with the length of the text", () => {

@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { unnamedUses } from "../../src/server/verify/unnamedUses";
 
 const SHOP = join(__dirname, "..", "..", "examples", "shop");
 const read = (p: string): string => readFileSync(join(SHOP, p), "utf8");
@@ -37,6 +38,24 @@ describe("examples/shop", () => {
     ]);
     expect(read("example-worker/src/jobs/settlement.ts")).toContain("/** Runs once a night at 02:00. The schedule is kept on the server, not in this repo. */\nexport async function runNightlySettlement(");
     expect(read("example-worker/src/settlement/payout.ts")).toContain("sum + record.amount");
+  });
+
+  it("R340: the api has unnamed filters above its mounts, look-alikes below them, and nothing that says which is which", () => {
+    const uses = (f: string) => unnamedUses(f, read(join("example-api", f)).split("\n"));
+    const app = read("example-api/src/app.ts").split("\n");
+    const lineWith = (text: string): number => app.findIndex((l) => l.includes(text)) + 1;
+    const [first, second, notFound, failed, ...rest] = uses("src/app.ts");
+    expect(rest).toEqual([]);
+    expect([first, second, notFound, failed].map((u) => [u?.symbol, u?.filter])).toEqual([["app.use#1", true], ["app.use#2", true], ["app.use#3", true], ["app.use#4", false]]);
+    expect(first!.line).toBeGreaterThan(lineWith("express.json()"));
+    expect(second!.lastLine).toBeLessThan(lineWith("app.use('/orders', ordersRouter)"));
+    expect(notFound!.line).toBeGreaterThan(lineWith("app.use('/reports', reportsRouter)"));
+    // A filter that turns requests away, with a pattern that a reader of text takes for a comment.
+    const body = app.slice(first!.line - 1, first!.lastLine).join("\n");
+    expect(body).toContain("res.status(403)");
+    expect(body).toContain("\\/\\//");
+    expect(uses("src/routes/subscriptions.ts").map((u) => [u.symbol, u.filter])).toEqual([["router.use#1", true]]);
+    for (const f of ["src/app.ts", "src/routes/subscriptions.ts"]) expect(read(join("example-api", f))).not.toMatch(/filter|middleware(?!\/)|guard/i);
   });
 
   it("R115: the reports router has multi-line registrations, two router variables and a mount", () => {
