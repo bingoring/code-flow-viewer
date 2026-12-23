@@ -453,9 +453,9 @@ describe("R312, R315, R319, R320: what the confirm says", () => {
     expect(at(null)).toBe("이 모델로 분석한 기록이 없어 걸리는 시간은 어림하지 못했습니다.");
   });
 
-  it("R319: over 10 minutes, or over the threshold of calls, it says that stopping loses nothing", () => {
-    const LONG = "오래 걸리는 분석입니다. 사용 한도에 걸려 멈춰도 마친 결과는 남고, 이어서 분석할 수 있습니다.";
-    const says = (view: ConfirmView) => draw(ready(view)).includes(LONG);
+  it("R319: over 10 minutes, or over the threshold of calls, it says that a stop on the way loses nothing", () => {
+    const KEPT = "도중에 사용 한도에 걸려도 마친 결과는 남습니다. 나중에 이어서 분석할 수 있습니다.";
+    const says = (view: ConfirmView) => draw(ready(view)).includes(KEPT);
     expect(says({ ...VIEW, estimate: estimate({ estimatedMs: 10 * 60_000 }) })).toBe(false);
     expect(says({ ...VIEW, estimate: estimate({ estimatedMs: 10 * 60_000 + 1 }) })).toBe(true);
     expect(says(OVER)).toBe(true);

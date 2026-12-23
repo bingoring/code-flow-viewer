@@ -28,8 +28,7 @@ import {
   estimateText,
   escapeAction,
   focusAfter,
-  isLong,
-  LONG_TEXT,
+  KEPT_TEXT,
   newActivitiesText,
   NOT_FOUND_TEXT,
   overThresholdText,
@@ -38,6 +37,7 @@ import {
   RESTART_BUTTON,
   restartOffered,
   RESUME_BUTTON,
+  saysKept,
   RESUME_CHANGED_TEXT,
   resumeRequestOf,
   resumeText,
@@ -343,7 +343,7 @@ function WhatItDoes({ view, previousFlows }: { view: ConfirmView; previousFlows:
       {time !== null && <p>{time}</p>}
       {previousFlows !== null && <p>{replaceText(previousFlows)}</p>}
       {view.kind === "start" && view.estimate.requiresConfirmation && <Warning>{overThresholdText(view.estimate)}</Warning>}
-      {isLong(view) && <p>{LONG_TEXT}</p>}
+      {saysKept(view) && <p>{KEPT_TEXT}</p>}
       {view.kind === "resume" && <LeftOut resume={view.resume} />}
       {time !== null && <Login login={view.login} />}
     </>

@@ -342,10 +342,10 @@ export function timeText(view: ConfirmView): string | null {
 }
 
 const LONG_MS = 10 * 60_000;
-/** R319: an analysis over 10 minutes, or over the threshold of calls, says that stopping loses nothing. */
-export const isLong = (view: ConfirmView): boolean =>
+/** R319: an analysis over 10 minutes, or over the threshold of calls, says that a stop on the way loses nothing. */
+export const saysKept = (view: ConfirmView): boolean =>
   view.kind === "start" ? view.estimate.requiresConfirmation || (view.estimate.estimatedMs ?? 0) > LONG_MS : (view.resume.estimatedMs ?? 0) > LONG_MS;
-export const LONG_TEXT = "오래 걸리는 분석입니다. 사용 한도에 걸려 멈춰도 마친 결과는 남고, 이어서 분석할 수 있습니다.";
+export const KEPT_TEXT = "도중에 사용 한도에 걸려도 마친 결과는 남습니다. 나중에 이어서 분석할 수 있습니다.";
 
 /** R319 */
 export const newActivitiesText = (n: number): string => `앞 분석 뒤에 이어진 작업 ${n}개는 들어가지 않습니다. 함께 분석하려면 처음부터 분석하세요.`;
