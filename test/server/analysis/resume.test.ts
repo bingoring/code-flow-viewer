@@ -219,7 +219,7 @@ describe("resuming an analysis", () => {
     const moved = {
       cause: [{ verdict: "unconfirmed", reason: "file_changed" }],
       trigger: [null],
-      warned: ["흐름을 찾은 뒤 코드가 바뀐 단계의 줄 설명 1개를 뺐습니다."],
+      warned: ["흐름을 찾은 뒤 바뀐 파일의 줄 설명 1개를 뺐습니다."],
     };
     const sessionId = writeSession(x, 3);
 

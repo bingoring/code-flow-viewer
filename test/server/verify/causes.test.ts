@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mapFileEditToRepo } from "../../../src/server/analysis/inputs";
 import { CodeReader } from "../../../src/server/verify/codeReader";
 import { verifyCauses } from "../../../src/server/verify/causes";
-import type { Place } from "../../../src/server/verify/places";
 import type { SanitizedFlow } from "../../../src/server/verify/sanitize";
 import type { FileEdit, Hunk } from "../../../src/shared/api";
 import { scratch } from "../../helpers/scratch";
@@ -41,7 +40,7 @@ function env() {
   return { root, base, repos, reader: new CodeReader(new Map([["app", root]])) };
 }
 
-const nothingChanged = async (_: Place): Promise<boolean> => false;
+const nothingChanged = async (_repoKey: string, _path: string): Promise<boolean> => false;
 async function run(flow: SanitizedFlow, fileEdits: FileEdit[] = [], pathIssues = new Set<string>(), changed = nothingChanged) {
   const { repos, reader } = cur!;
   return verifyCauses({ flow, session: { fileEdits }, repos, reader, pathIssues, changed });
@@ -92,16 +91,13 @@ describe("verifyCauses state shape (R121)", () => {
       { confirmed: false, reason: "file_unreadable" },
     ]);
   });
-  it("R327: a line that is not the one it was when the flows were found is not confirmed", async () => {
+  it("R327: a line of a file that changed since the flows were found is not confirmed: its number may be another line now", async () => {
     const e = await setup();
     writeFileSync(join(e.root, "src", "b.ts"), "l1\n");
     const edits = [edit(join(e.root, "src/a.ts"), [hunk([" a"], 2)])];
-    const asked: Place[] = [];
-    const out = await run(flowOf([state(2, "src/a.ts"), state(1, "src/b.ts"), state(1, "src/nope.ts"), before(2)]), edits, new Set(), async (p) => (asked.push(p), p.path !== "src/b.ts"));
-    // The place reaches from the top of the file: the same text at the same number can be another line.
-    expect(asked).toEqual([{ repoKey: "app", path: "src/a.ts", from: 1, to: 2 }, { repoKey: "app", path: "src/b.ts", from: 1, to: 1 }]);
+    const out = await run(flowOf([state(2, "./src/a.ts"), state(1, "src/b.ts"), state(1, "src/nope.ts"), state(9), before(2)]), edits, new Set(), async (repo, path) => repo === "app" && path !== "src/b.ts");
     // A line of a session edit is looked for in the session, which is stored.
-    expect(out!.causes.map((c) => c.verdict)).toEqual([{ confirmed: false, reason: "file_changed" }, { confirmed: true }, { confirmed: false, reason: "file_missing" }, { confirmed: true }]);
+    expect(out!.causes.map((c) => c.verdict)).toEqual([{ confirmed: false, reason: "file_changed" }, { confirmed: true }, { confirmed: false, reason: "file_missing" }, { confirmed: false, reason: "line_out_of_range" }, { confirmed: true }]);
   });
   it("R121: a flow without debug has nothing to judge", async () => {
     await setup();

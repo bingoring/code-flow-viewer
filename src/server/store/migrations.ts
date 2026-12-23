@@ -207,7 +207,7 @@ ALTER TABLE flow_entries ADD COLUMN trigger_json TEXT;`,
 CREATE INDEX analysis_calls_by_run ON analysis_calls (run_id);
 CREATE TABLE analysis_partials (
   run_id TEXT PRIMARY KEY REFERENCES analysis_runs(id) ON DELETE CASCADE, activity_count INTEGER NOT NULL, saved_at TEXT NOT NULL,
-  copies_json TEXT NOT NULL, files_json TEXT NOT NULL, places_json TEXT NOT NULL, flow_json TEXT NOT NULL, session_gz BLOB NOT NULL) STRICT;
+  copies_json TEXT NOT NULL, files_json TEXT NOT NULL, texts_json TEXT NOT NULL, flow_json TEXT NOT NULL, session_gz BLOB NOT NULL) STRICT;
 CREATE TABLE analysis_partial_batches (
   run_id TEXT NOT NULL REFERENCES analysis_partials(run_id) ON DELETE CASCADE ON UPDATE CASCADE,
   batch_index INTEGER NOT NULL, result_json TEXT NOT NULL, PRIMARY KEY (run_id, batch_index)) STRICT;

@@ -2,7 +2,6 @@ import type { FileEdit, Hunk, SessionRead } from "../../shared/api";
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
 import { mapFileEditToRepo, type RunInputRepo } from "../analysis/inputs";
 import type { CodeReader } from "./codeReader";
-import { linePlace, type Place } from "./places";
 import { stripDot, type SanitizedFlow } from "./sanitize";
 import type { CauseLine, VerifiedFlow } from "./types";
 
@@ -16,8 +15,8 @@ export interface VerifyCausesArgs {
   reader: CodeReader;
   /** "repoKey\0path" of paths that failed R108 (sanitize output). */
   pathIssues: Set<string>;
-  /** R327: whether the lines hold something else than when the flows were found. */
-  changed: (place: Place) => Promise<boolean>;
+  /** R327: whether a file holds something else than when the flows were found. */
+  changed: (repoKey: string, path: string) => Promise<boolean>;
 }
 
 const fail = (reason: ReasonCode): Verdict => ({ confirmed: false, reason });
@@ -59,7 +58,7 @@ export async function verifyCauses(args: VerifyCausesArgs): Promise<VerifiedFlow
         ? fail(read.reason)
         : c.line.line < 1 || c.line.line > read.lines.length
           ? fail("line_out_of_range")
-          : (await changed(linePlace(c.line)))
+          : (await changed(c.line.repo, path))
             ? fail("file_changed") // R327: only the number is checked, and it may be another line now
             : { confirmed: true };
       causes.push({ ...base, line, verdict });

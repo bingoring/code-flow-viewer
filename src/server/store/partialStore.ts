@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ActivityBatchOutput, FlowCallOutput, TruncatedField } from "../../shared/analyzerSchema";
 import type { RepoCodeState } from "../../shared/api";
-import type { PlaceText } from "../verify/places";
+import type { FileText } from "../verify/fileTexts";
 
 // R303-R306, R311: the results of the calls that ended well, kept until the session's analysis is complete.
 
@@ -30,8 +30,8 @@ export interface PartialFlow {
   runId: string;
   flow: StoredFlow;
   files: StoredFile[];
-  /** R327: what the lines the flows name held. */
-  places: PlaceText[];
+  /** R327: what those files held, as the verifier reads them. */
+  texts: FileText[];
   /** The copies the files were read in. */
   copies: RepoCodeState[];
   activityCount: number;
@@ -41,7 +41,7 @@ export interface PartialFlow {
 }
 
 /** Everything but the session, which is large. */
-export type PartialHead = Pick<PartialFlow, "flow" | "files" | "places" | "copies" | "activityCount"> & { batches: Map<number, StoredBatch> };
+export type PartialHead = Pick<PartialFlow, "flow" | "files" | "texts" | "copies" | "activityCount"> & { batches: Map<number, StoredBatch> };
 
 export function inTransaction<T>(db: DatabaseSync, fn: () => T): T {
   db.exec("BEGIN");
@@ -68,13 +68,13 @@ export function deletePartialsOfSession(db: DatabaseSync, workspaceId: number, s
 export function savePartialFlow(db: DatabaseSync, session: { workspaceId: number; sessionId: string }, p: PartialFlow): void {
   inTransaction(db, () => {
     deletePartialsOfSession(db, session.workspaceId, session.sessionId);
-    db.prepare("INSERT INTO analysis_partials (run_id, activity_count, saved_at, copies_json, files_json, places_json, flow_json, session_gz) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
+    db.prepare("INSERT INTO analysis_partials (run_id, activity_count, saved_at, copies_json, files_json, texts_json, flow_json, session_gz) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
       p.runId,
       p.activityCount,
       p.savedAt,
       JSON.stringify(p.copies),
       JSON.stringify(p.files),
-      JSON.stringify(p.places),
+      JSON.stringify(p.texts),
       JSON.stringify(p.flow),
       p.sessionGz,
     );
@@ -87,8 +87,8 @@ export function savePartialBatch(db: DatabaseSync, runId: string, batchIndex: nu
 }
 
 export function loadPartialHead(db: DatabaseSync, runId: string): PartialHead | null {
-  const r = db.prepare("SELECT activity_count, copies_json, files_json, places_json, flow_json FROM analysis_partials WHERE run_id = ?").get(runId) as
-    | { activity_count: number; copies_json: string; files_json: string; places_json: string; flow_json: string }
+  const r = db.prepare("SELECT activity_count, copies_json, files_json, texts_json, flow_json FROM analysis_partials WHERE run_id = ?").get(runId) as
+    | { activity_count: number; copies_json: string; files_json: string; texts_json: string; flow_json: string }
     | undefined;
   if (!r) return null;
   const batches = db.prepare("SELECT batch_index, result_json FROM analysis_partial_batches WHERE run_id = ? ORDER BY batch_index").all(runId) as {
@@ -99,7 +99,7 @@ export function loadPartialHead(db: DatabaseSync, runId: string): PartialHead | 
     activityCount: r.activity_count,
     copies: JSON.parse(r.copies_json) as RepoCodeState[],
     files: JSON.parse(r.files_json) as StoredFile[],
-    places: JSON.parse(r.places_json) as PlaceText[],
+    texts: JSON.parse(r.texts_json) as FileText[],
     flow: JSON.parse(r.flow_json) as StoredFlow,
     batches: new Map(batches.map((b) => [b.batch_index, JSON.parse(b.result_json) as StoredBatch])),
   };

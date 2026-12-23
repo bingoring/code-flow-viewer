@@ -5,7 +5,8 @@ import { insertAnalysisRun, updateAnalysisPhase } from "../../../src/server/stor
 import { migrate, openDatabase } from "../../../src/server/store/db";
 import { loadFlowGraph, saveVerifiedRun } from "../../../src/server/store/mapStore";
 import { insertWorkspace } from "../../../src/server/store/workspaceStore";
-import { readPlaces, type PlaceText } from "../../../src/server/verify/places";
+import { flowFiles } from "../../../src/server/analysis/resumeFiles";
+import { readFileTexts, type FileText } from "../../../src/server/verify/fileTexts";
 import { verifyRun } from "../../../src/server/verify/verifier";
 import type { Flows } from "../../../src/server/analysis/merge";
 import type { FileEdit, Hunk, RepoCodeState, SessionRead } from "../../../src/shared/api";
@@ -60,12 +61,12 @@ function session(fileEdits: FileEdit[] = [], activities: { seq: number }[] = [])
 }
 
 const live = new AbortController().signal;
-const run = async (flows: Flows, repos: RepoCodeState[], sess = session(), signal = live, activities: unknown[] = [], places?: PlaceText[]) =>
+const run = async (flows: Flows, repos: RepoCodeState[], sess = session(), signal = live, activities: unknown[] = [], texts?: FileText[]) =>
   verifyRun({
     output: { flows, activities: activities as never, truncatedFields: [] },
     session: sess,
     repos,
-    places: places ?? (await readPlaces(flows, new Map(repos.map((r) => [r.repoKey, r.copyPath])))),
+    texts: texts ?? (await readFileTexts(flowFiles(flows), new Map(repos.map((r) => [r.repoKey, r.copyPath])))),
     signal,
   });
 
@@ -583,79 +584,90 @@ describe("the analyzer's own words (2-9)", () => {
     expect(out.fileStates.find((f) => f.path === "src/b.ts")).toMatchObject({ state: "ok" });
   });
 
-  it("R327: a step is confirmed only while its lines hold what they held when the flows were found; its notes go with them", async () => {
-    const { root, repos } = copy();
-    const file = join(root, "src", "a.ts");
-    const trigger = (line: number) => ({ kind: "schedule" as const, name: "nightly", line: { repo: "app", path: "src/a.ts", line } });
-    const cause = (line: number) => ({ step: "s1", line: { repo: "app", path: "src/a.ts", line }, name: "c", activitySeqs: [] });
-    const flows = [
-      flow({
-        steps: [told(step("s1", "alpha", 1), { notes: [{ line: 1, text: "in alpha" }] }), told(step("s2", "gamma", 3), { notes: [{ line: 3, text: "in gamma" }] })],
-        links: [],
-        entries: [{ step: "s1", basis: "none", trigger: trigger(1) }, { step: "s2", basis: "none", trigger: trigger(3) }],
-        debug: { symptom: { source: "s", errorType: "e", message: "m" }, errorStep: "s1", causes: [cause(1), cause(3)] },
-      }),
-    ];
-    const places = await readPlaces(flows, new Map([["app", root]]));
+  /** Judges the flows in the code they were found in, then in what `after` leaves. */
+  async function thenAndNow(flows: Flows, bench: ReturnType<typeof copy>, after: (write: (path: string, text: string) => void) => void) {
+    const { root, repos } = bench;
+    const roots = new Map([["app", root]]);
+    const texts = await readFileTexts(flowFiles(flows), roots);
     const seen = async () => {
-      const out = await run(flows, repos, session(), live, [], places);
+      const out = await run(flows, repos, session(), live, [], texts);
+      const why = (v: VerifiedRun["nodes"][number]["verdict"]): string => (v.confirmed ? "yes" : v.reason);
       const f = out.flows[0]!;
       return {
-        nodes: out.nodes.map((n) => [n.verdict, n.notes.map((t) => t.text)]),
-        triggers: f.entries.map((e) => e.trigger!.line?.line ?? null),
-        causes: f.debug!.causes.map((c) => c.verdict),
+        nodes: out.nodes.map((n) => why(n.verdict)),
+        links: out.links.map((l) => why(l.verdict)),
+        notes: out.nodes.map((n) => n.notes.length),
+        triggers: f.entries.map((e) => e.trigger?.line?.path ?? null),
+        causes: (f.debug?.causes ?? []).map((c) => why(c.verdict)),
         warnings: out.warnings,
       };
     };
-    const yes = { confirmed: true };
-    const no = { confirmed: false, reason: "file_changed" };
-    expect(await seen()).toEqual({ nodes: [[yes, ["in alpha"]], [yes, ["in gamma"]]], triggers: [1, 3], causes: [yes, yes], warnings: [] });
-    // Line 2 is no step's: both steps stay, and what has only a line number below it does not.
-    writeFileSync(file, "export function alpha() { beta(); }\nexport function beta(x) {}\nexport function gamma() {}\n");
-    expect(await seen()).toEqual({ nodes: [[yes, ["in alpha"]], [yes, ["in gamma"]]], triggers: [1, null], causes: [yes, no], warnings: ["외부 트리거의 코드 줄 1개를 뺐습니다."] });
-    // The name is still on the line, so nothing else would tell.
-    writeFileSync(file, "export function alpha() { beta(); }\nexport function beta() {}\nexport const other = () => gamma();\n");
-    expect(await seen()).toEqual({
-      nodes: [[yes, ["in alpha"]], [no, []]],
-      triggers: [1, null],
-      causes: [yes, no],
-      warnings: ["흐름을 찾은 뒤 코드가 바뀐 단계의 줄 설명 1개를 뺐습니다.", "외부 트리거의 코드 줄 1개를 뺐습니다."],
+    const before = await seen();
+    after((path, text) => writeFileSync(join(root, path), text));
+    return [before, await seen()] as const;
+  }
+
+  it("R327: nothing is confirmed in a file that changed after the flows were found, and its notes and trigger lines go", async () => {
+    const bench = copy();
+    const trigger = (path: string) => ({ kind: "schedule" as const, name: "nightly", line: { repo: "app", path, line: 1 } });
+    const cause = (path: string) => ({ step: "s1", line: { repo: "app", path, line: 1 }, name: "c", activitySeqs: [] });
+    const flows = [
+      flow({
+        steps: [told(step("s1", "alpha", 1), { notes: [{ line: 1, text: "in a" }] }), told(step("s2", "b", 1, 1, "src/b.ts"), { notes: [{ line: 1, text: "in b" }] }), step("s3", "nobody", 2)],
+        entries: [{ step: "s1", basis: "none", trigger: trigger("src/a.ts") }, { step: "s2", basis: "none", trigger: trigger("src/b.ts") }, { step: "s3", basis: "none" }],
+        debug: { symptom: { source: "s", errorType: "e", message: "m" }, errorStep: "s1", causes: [cause("src/a.ts"), cause("src/b.ts")] },
+      }),
+    ];
+    const [before, now] = await thenAndNow(flows, bench, (write) => write("src/a.ts", `${readFileSync(join(bench.root, "src/a.ts"), "utf8")}// below everything\n`));
+    expect(before).toEqual({ nodes: ["yes", "yes", "symbol_missing"], links: [], notes: [1, 1, 0], triggers: ["src/a.ts", "src/b.ts", null], causes: ["yes", "yes"], warnings: [] });
+    expect(now).toEqual({
+      nodes: ["file_changed", "yes", "symbol_missing"], // what does not fit the code has its own reason
+      links: [],
+      notes: [0, 1, 0],
+      triggers: [null, "src/b.ts", null],
+      causes: ["file_changed", "yes"],
+      warnings: ["흐름을 찾은 뒤 바뀐 파일의 줄 설명 1개를 뺐습니다.", "외부 트리거의 코드 줄 1개를 뺐습니다."],
     });
-    writeFileSync(file, "\n"); // another reason comes first: the place is not there any more
-    expect((await seen()).nodes).toEqual([[{ confirmed: false, reason: "symbol_missing" }, []], [{ confirmed: false, reason: "line_out_of_range" }, []]]);
   });
 
-  it("R327: no link is confirmed from lines that changed, also when its strings or its line numbers still fit", async () => {
-    const { root, repos } = copy();
-    const file = join(root, "src", "a.ts");
-    const fn = (ref: string, name: string, from: number, to: number): Step => step(ref, name, from, to);
+  // Each change leaves the names, the strings and the line numbers of the flow in place.
+  const save = "\nfunction submit(o) {\n  save(o);\n}\n";
+  it.each([
+    ["the import leads to another file", `import { save } from "./b";${save}`, `import { save } from "./c";${save}`],
+    ["the lines are in a comment", `//${save}//\n`, `/*${save}*/\n`],
+    ["another function has the same lines", `function submit(o) {${save}}\n`, `function other(o) {${save}}\n`],
+    ["another function calls it", `//${save}`, "//\nfunction submitted(o) { submit();\n  save(o);\n}\n"],
+  ])("R327: no link is confirmed when %s", async (_, before, after) => {
+    const bench = copy();
+    writeFileSync(join(bench.root, "src/a.ts"), before);
+    writeFileSync(join(bench.root, "src/b.ts"), "export function save() {}\n");
+    const flows = [flow({ steps: [step("a", "submit", 2, 4), step("b", "save", 1, 1, "src/b.ts")], links: [{ from: "a", to: "b", kind: "call", evidence: [{ repo: "app", path: "src/a.ts", line: 3 }] }] })];
+    const [was, now] = await thenAndNow(flows, bench, (write) => write("src/a.ts", after));
+    expect(was).toMatchObject({ nodes: ["yes", "yes"], links: ["yes"] });
+    expect(now).toMatchObject({ nodes: ["file_changed", "yes"], links: ["from_unconfirmed"] });
+  });
+
+  it("R327: a send that is gone is not said to be in the function any more", async () => {
+    const bench = copy();
+    writeFileSync(join(bench.root, "src/a.ts"), 'function pay() {\n  check();\n  queue.send("paid");\n}\n');
     const send: Step = { ref: "q", node: { repo: "app", kind: "send", locator: "send:action:paid@src/a.ts#pay", name: "send", path: "src/a.ts", lineStart: 3, lineEnd: 3, inputs: [], outputs: [] } };
-    const judge = async (before: string, after: string, over: Partial<Flow> & { steps: Step[] }) => {
-      writeFileSync(file, before);
-      const flows = [flow(over)];
-      const places = await readPlaces(flows, new Map([["app", root]]));
-      const verdicts = async () => {
-        const out = await run(flows, repos, session(), live, [], places);
-        return { nodes: out.nodes.map((n) => n.verdict.confirmed), links: out.links.map((l) => l.verdict) };
-      };
-      const first = await verdicts();
-      writeFileSync(file, after);
-      return [first, await verdicts()];
-    };
-    const gone = { confirmed: false, reason: "from_unconfirmed" };
+    const flows = [flow({ steps: [step("p", "pay", 1, 4), send], links: [{ from: "p", to: "q", kind: "contain", evidence: [] }] })];
+    const [was, now] = await thenAndNow(flows, bench, (write) => write("src/a.ts", "function pay() {\n  check();\n  done();\n}\n"));
+    expect(was).toMatchObject({ nodes: ["yes", "yes"], links: ["yes"] });
+    expect(now).toMatchObject({ nodes: ["file_changed", "not_in_registration"], links: ["from_unconfirmed"] });
+  });
 
-    // The send is gone from pay(): a contain link looks at line numbers only (R118).
-    const contained = { steps: [fn("p", "pay", 1, 4), send], links: [{ from: "p", to: "q", kind: "contain" as const, evidence: [] }] };
-    expect(await judge('function pay() {\n  check();\n  queue.send("paid");\n}\n', "function pay() {\n  check();\n  done();\n}\n", contained)).toEqual([
-      { nodes: [true, true], links: [{ confirmed: true }] },
-      { nodes: [false, false], links: [gone] },
-    ]);
-
-    // Another function took the lines of save(), and it is the one that calls notify().
-    const called = { steps: [fn("a", "save", 1, 3), fn("b", "notify", 4, 4)], links: [{ from: "a", to: "b", kind: "call" as const, evidence: [{ repo: "app", path: "src/a.ts", line: 2 }] }] };
-    expect(await judge("function save(o) {\n  notify(o);\n}\nfunction notify(o) {}\n", "function submit(o) { save(o);\n  notify(o);\n}\nfunction notify(o) {}\nfunction save(o) {}\n", called)).toEqual([
-      { nodes: [true, true], links: [{ confirmed: true }] },
-      { nodes: [false, true], links: [gone] },
-    ]);
+  it("R327: a filter that another file adds is not confirmed when that file changed", async () => {
+    const bench = copy();
+    const app = (from: string): string => `import { auth } from "${from}";\nimport orders from "./b";\napp.use(auth);\napp.use("/orders", orders);\n`;
+    writeFileSync(join(bench.root, "src/a.ts"), app("./c"));
+    writeFileSync(join(bench.root, "src/b.ts"), 'const router = express.Router();\nrouter.post("/pay", (req, res) => {\n  res.end();\n});\nexport default router;\n');
+    writeFileSync(join(bench.root, "src/c.ts"), "export function auth() {}\n");
+    const endpoint: Step = { ref: "e", node: { repo: "app", kind: "endpoint", locator: "POST /orders/pay", name: "pay", path: "src/b.ts", lineStart: 2, lineEnd: 4, inputs: [], outputs: [] } };
+    const filter: Step = { ref: "f", node: { repo: "app", kind: "filter", locator: "src/c.ts#auth", name: "auth", path: "src/c.ts", lineStart: 1, lineEnd: 1, inputs: [], outputs: [] } };
+    const flows = [flow({ steps: [endpoint, filter], links: [{ from: "e", to: "f", kind: "register", evidence: [{ repo: "app", path: "src/a.ts", line: 3 }] }] })];
+    const [was, now] = await thenAndNow(flows, bench, (write) => write("src/a.ts", app("./d")));
+    expect(was).toMatchObject({ nodes: ["yes", "yes"], links: ["yes"] });
+    expect(now).toMatchObject({ nodes: ["yes", "yes"], links: ["file_changed"] });
   });
 });
