@@ -168,6 +168,7 @@ describe("a filter with a name in the file of the start point (R341, R342)", () 
     ["a count that goes down", "i--"],
     ["an element", "const page = <a>b</a>"],
     ["an empty element", "const page = <App />"],
+    ["an element that holds another one", "const page = <a><b /></a>"],
     ["a return", "if (!on) return"],
   ])("is confirmed without semicolons below %s", async (_, line) => {
     expect(await own(["function build(router) {", line, "router.use(requireUser)", "log('a')", "log('b')", "log('c')", line, "", "router.get('/:id', (req, res) => {", "  res.json({})", "})", "}"])).toBe(OK);
@@ -181,7 +182,7 @@ describe("a filter with a name in the file of the start point (R341, R342)", () 
   );
 
   it("is confirmed for a route that a method of the app's own registers", async () => {
-    expect(await own([...HEAD, FILTER, ...GAP, "router.addRoute('GET', '/:id', (req, res) => {", "  res.json(cache.get('a'));", "});"], { startMark: "router.addRoute(" })).toBe(OK);
+    expect(await own([...HEAD, FILTER, ...GAP, "router.addRoute('GET', '/:id', (req, res) => {", "  res.json(cache.get('a'), log.write('b', 1), stats.all);", "});"], { startMark: "router.addRoute(" })).toBe(OK);
   });
 
   it("is confirmed for a route in front of a member on its line", async () => {
@@ -189,7 +190,7 @@ describe("a filter with a name in the file of the start point (R341, R342)", () 
   });
 
   it("is out of place when a word or a sign above it decides whether it runs", async () => {
-    for (const line of ["if (on) !", "on && !", "if (on)", "on ?? ", "while (on)", "with (a)", "if (on) log(); else", "a = await", "a = void", "a = typeof", "a instanceof", "if (on) a >", "if (on) <any>", "const a = b >>", "if (on) a < b && c >", "a = yield", "if (on) throw", "if (on) delete", "for await (const a of b)", "on && +"]) expect([line, await own([...HEAD, line, FILTER, ...GAP, ...ROUTE])]).toEqual([line, MISPLACED]);
+    for (const line of ["if (on) !", "on && !", "if (on)", "on ?? ", "while (on)", "with (a)", "if (on) log(); else", "a = await", "a = void", "a = typeof", "a instanceof", "if (on) a >", "if (on) <any>", "const a = b >>", "if (on) a < b && c >", "a = yield", "if (on) throw", "do", "a = new", "a = b in", "on &&+", "if (on) delete", "for await (const a of b)", "on && +"]) expect([line, await own([...HEAD, line, FILTER, ...GAP, ...ROUTE])]).toEqual([line, MISPLACED]);
   });
 
   it.each<[string, string[]]>([
