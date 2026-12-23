@@ -5,6 +5,7 @@ import type { ServerEvent } from "../../shared/api";
 export const EVENT_STREAM_LIMIT = 16; // R180
 export const HEARTBEAT_MS = 25_000; // R179
 export const ANALYSIS_COALESCE_MS = 500; // R181
+export const STREAM_BACKLOG_BYTES = 64 * 1024; // R321: an event is about 200 bytes, so a stream that is read never gets there
 
 const RETRY = "retry: 3000\n\n"; // R178: the browser waits 3 s before it reconnects
 const HEARTBEAT = ": \n\n"; // R179: a comment line
@@ -57,7 +58,17 @@ export function createEventHub(opts: { now?: () => number; setTimer?: typeof set
     s.heartbeat = null;
   };
 
-  // R179: false when the stream is gone or its write failed; the stream is then dropped.
+  /** The response goes down with the stream; publish never throws. */
+  const cut = (s: Stream): void => {
+    drop(s);
+    try {
+      s.stream.destroy();
+    } catch {
+      // gone already
+    }
+  };
+
+  // R179: false when the stream is gone, its write failed or its reader fell behind (R321); the stream is then dropped.
   const write = (s: Stream, text: string): boolean => {
     const { stream } = s;
     if (s.gone || stream.destroyed || stream.writableEnded) {
@@ -66,16 +77,16 @@ export function createEventHub(opts: { now?: () => number; setTimer?: typeof set
     }
     try {
       stream.write(text);
-      return true;
     } catch {
-      drop(s);
-      try {
-        stream.destroy(); // the response goes down with it
-      } catch {
-        // publish never throws
-      }
+      cut(s);
       return false;
     }
+    // R321: what waits on both sides of the stream (PassThrough) for a client that does not read. The browser connects again and reads everything (R185).
+    if (stream.readableLength + stream.writableLength > STREAM_BACKLOG_BYTES) {
+      cut(s);
+      return false;
+    }
+    return true;
   };
 
   const end = (s: Stream): void => {

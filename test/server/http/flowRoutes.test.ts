@@ -161,7 +161,8 @@ describe("flow reading routes", () => {
     }
     const no = await x.get(`/api/analyses/${NO_SUCH}/flows`);
     expect([no.statusCode, no.json()]).toEqual([404, { error: "analysis_not_found" }]);
-    expect((await x.get("/api/analyses/nope/flows")).json()).toEqual({ error: "invalid_id" });
+    const bad = await x.get("/api/analyses/nope/flows");
+    expect([bad.statusCode, bad.json()]).toEqual([400, { error: "invalid_id" }]);
   });
 
   it("R125: the flow graph carries groups, cause lines, activities (sessionSeen) and server-computed verdicts", async () => {

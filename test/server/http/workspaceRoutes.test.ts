@@ -8,7 +8,11 @@ import { HOST, KEY, login, ORIGIN, PORT } from "../../helpers/appSession";
 import { buildApp, type AppDeps } from "../../../src/server/http/app";
 import { OpenTokens, WebSessions } from "../../../src/server/http/openTokens";
 import { dataDirPaths, ensureDataDir } from "../../../src/server/dataDir";
+import { insertAnalysisRun } from "../../../src/server/store/analysisStore";
 import { migrate, openDatabase } from "../../../src/server/store/db";
+import { saveVerifiedRun } from "../../../src/server/store/mapStore";
+import { insertWorkspace } from "../../../src/server/store/workspaceStore";
+import type { CodeState, SessionRead } from "../../../src/shared/api";
 import { ScanTimeoutError, WorkspaceRegistry } from "../../../src/server/workspaces/registry";
 import { sessionsLister } from "../../../src/server/sessions/listSessions";
 import { SessionIndex } from "../../../src/server/sessions/sessionIndex";
@@ -53,6 +57,19 @@ async function setup(registryOverride?: (real: WorkspaceRegistry) => unknown, ru
   const del = (url: string, payload?: unknown, headers: Record<string, string> = {}) =>
     app.inject({ method: "DELETE", url, payload: payload as object, headers: { ...HOST, cookie, origin: ORIGIN, ...headers } });
   return { app, post, get, del, registry, db, logs, base: s.realDir("cfv-routes-") };
+}
+
+/** A completed run of a session with `flows` flows. */
+function seedRun(db: DatabaseSync, workspaceId: number, id: string, flows: number): void {
+  const sessionId = "11111111-1111-4111-8111-111111111111";
+  insertAnalysisRun(db, { id, workspaceId, sessionId, sessionFile: "/f.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: "2026-12-10T00:00:01Z" });
+  const flow = (index: number) => ({ index, title: `흐름 ${index}`, sessionTaskIndex: null, steps: [], links: [], entries: [], debug: null });
+  const sessionSnapshot = { summary: { id: sessionId }, instructions: [], activities: [], fileEdits: [], info: {} } as unknown as SessionRead;
+  saveVerifiedRun(db, {
+    runId: id, workspaceId, sessionId,
+    verified: { nodes: [], links: [], flows: Array.from({ length: flows }, (_, i) => flow(i)), activities: [], fileStates: [], warnings: [] },
+    complete: { sessionSnapshot, output: { flows: [] }, finishedAt: "2026-12-10T00:00:09Z", durationMs: 1 },
+  });
 }
 
 describe("workspace routes", () => {
@@ -198,7 +215,10 @@ describe("workspace routes", () => {
 
   it("R210: DELETE answers 400 invalid_id and invalid_body (no body, negative, unknown key, wrong type)", async () => {
     const x = await withShop();
-    for (const id of ["0", "abc", "01"]) expect((await x.del(`/api/workspaces/${id}`, { expectedAnalyses: 0 })).json()).toEqual({ error: "invalid_id" });
+    for (const id of ["0", "abc", "01"]) {
+      const r = await x.del(`/api/workspaces/${id}`, { expectedAnalyses: 0 });
+      expect([id, r.statusCode, r.json()]).toEqual([id, 400, { error: "invalid_id" }]);
+    }
     for (const body of [undefined, {}, { expectedAnalyses: -1 }, { expectedAnalyses: 1.5 }, { expectedAnalyses: "0" }, { expectedAnalyses: 0, extra: 1 }]) {
       const r = await x.del("/api/workspaces/1", body);
       expect([JSON.stringify(body), r.statusCode, r.json()]).toEqual([JSON.stringify(body), 400, { error: "invalid_body" }]);
@@ -226,7 +246,8 @@ describe("workspace routes", () => {
     // Starting (no active run yet): the id is null.
     const y = await setup(undefined, { busyWith: () => true, activeRun: () => null });
     await y.post("/api/workspaces", { path: root });
-    expect((await y.del("/api/workspaces/1", { expectedAnalyses: 0 })).json()).toEqual({ error: "analysis_running", activeRunId: null });
+    const starting = await y.del("/api/workspaces/1", { expectedAnalyses: 0 });
+    expect([starting.statusCode, starting.json()]).toEqual([409, { error: "analysis_running", activeRunId: null }]);
   });
 
   it("R210: DELETE is 409 analyses_changed with the counts when the expected count differs", async () => {
@@ -295,7 +316,8 @@ describe("workspace routes", () => {
       const r = await x.post("/api/workspaces/1/default-copy", body);
       expect([r.statusCode, r.json()]).toEqual([400, { error: "invalid_body" }]);
     }
-    expect((await x.post("/api/workspaces/abc/default-copy", { repoKey: repo.key, path: null })).json()).toEqual({ error: "invalid_id" });
+    const badId = await x.post("/api/workspaces/abc/default-copy", { repoKey: repo.key, path: null });
+    expect([badId.statusCode, badId.json()]).toEqual([400, { error: "invalid_id" }]);
     const nc = await x.post("/api/workspaces/1/default-copy", { repoKey: repo.key, path: "/no/such/copy" });
     expect([nc.statusCode, nc.json()]).toEqual([400, { error: "copy_not_found" }]);
   });
@@ -320,5 +342,22 @@ describe("workspace routes", () => {
   it("R227: the workspace list carries analysisCount and flowCount", async () => {
     const x = await withShop();
     expect((await x.get("/api/workspaces")).json().workspaces[0]).toMatchObject({ analysisCount: 0, flowCount: 0 });
+  });
+
+  it("R210, R227: with analyses and flows, the list, the refusal of a stale count and the deletion say how many there are", async () => {
+    const x = await withShop();
+    // Two runs: one with two flows, one that found none; and a run of another workspace, which is not counted.
+    const other = insertWorkspace(x.db, { root: "/other", name: "other", registeredAt: "2026-12-10T00:00:00Z" });
+    seedRun(x.db, 1, "run-1", 2);
+    seedRun(x.db, 1, "run-2", 0);
+    seedRun(x.db, other, "run-3", 1);
+    const list = (await x.get("/api/workspaces")).json().workspaces;
+    expect(list.map((w: { id: number; analysisCount: number; flowCount: number }) => [w.id, w.analysisCount, w.flowCount])).toEqual(expect.arrayContaining([[1, 2, 2], [other, 1, 1]]));
+
+    const stale = await x.del("/api/workspaces/1", { expectedAnalyses: 0 });
+    expect([stale.statusCode, stale.json()]).toEqual([409, { error: "analyses_changed", analyses: 2, flows: 2 }]);
+    const done = await x.del("/api/workspaces/1", { expectedAnalyses: 2 });
+    expect([done.statusCode, done.json()]).toEqual([200, { deleted: { analyses: 2, flows: 2 } }]);
+    expect((await x.get("/api/workspaces")).json().workspaces).toMatchObject([{ id: other, analysisCount: 1, flowCount: 1 }]);
   });
 });

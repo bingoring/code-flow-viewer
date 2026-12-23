@@ -60,7 +60,10 @@ describe("settings routes", () => {
       expect([JSON.stringify(body), r.statusCode, r.json()]).toEqual([JSON.stringify(body), 400, { error: "invalid_body" }]);
     }
     const json = { "content-type": "application/json" };
-    for (const payload of ["{bad", ""]) expect((await x.post(payload, json)).json()).toEqual({ error: "invalid_body" });
+    for (const payload of ["{bad", ""]) {
+      const r = await x.post(payload, json);
+      expect([payload, r.statusCode, r.json()]).toEqual([payload, 400, { error: "invalid_body" }]);
+    }
     expect(getModelSetting(x.db)).toBeNull();
     expect(x.events).toEqual([]);
   });

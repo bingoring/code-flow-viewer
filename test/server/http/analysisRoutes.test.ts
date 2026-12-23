@@ -87,12 +87,10 @@ describe("analysis routes", () => {
 
     // invalid_id: workspace ids and analysis ids.
     for (const id of ["0", "abc", "01", "12345678901234567"]) {
-      expect((await x.get(`/api/workspaces/${id}/analyses`)).json()).toEqual({ error: "invalid_id" });
-      expect((await x.post(`/api/workspaces/${id}/analyses`, { sessionId })).json()).toEqual({ error: "invalid_id" });
+      for (const r of [await x.get(`/api/workspaces/${id}/analyses`), await x.post(`/api/workspaces/${id}/analyses`, { sessionId })]) expect([id, r.statusCode, r.json()]).toEqual([id, 400, { error: "invalid_id" }]);
     }
     for (const id of ["1", "not-a-uuid", `${NO_SUCH}0`]) {
-      expect((await x.get(`/api/analyses/${id}`)).json()).toEqual({ error: "invalid_id" });
-      expect((await x.post(`/api/analyses/${id}/cancel`)).json()).toEqual({ error: "invalid_id" });
+      for (const r of [await x.get(`/api/analyses/${id}`), await x.post(`/api/analyses/${id}/cancel`)]) expect([id, r.statusCode, r.json()]).toEqual([id, 400, { error: "invalid_id" }]);
     }
 
     // invalid_body: bad sessionId, bad model flag, extra key, wrong types, unparsable JSON.
@@ -105,7 +103,8 @@ describe("analysis routes", () => {
     expect([bad.statusCode, bad.json()]).toEqual([400, { error: "invalid_body" }]);
 
     // 404s.
-    expect((await x.get("/api/workspaces/99/analyses")).json()).toEqual({ error: "workspace_not_found" });
+    const noList = await x.get("/api/workspaces/99/analyses");
+    expect([noList.statusCode, noList.json()]).toEqual([404, { error: "workspace_not_found" }]);
     const noWs = await x.post("/api/workspaces/99/analyses", { sessionId });
     expect([noWs.statusCode, noWs.json()]).toEqual([404, { error: "workspace_not_found" }]);
     const noSession = await x.post(url, { sessionId: NO_SUCH });

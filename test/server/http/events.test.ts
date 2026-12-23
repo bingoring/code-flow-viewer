@@ -1,9 +1,9 @@
-import type { AddressInfo } from "node:net";
+import { connect, type AddressInfo } from "node:net";
 import type { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ServerEvent } from "../../../src/shared/api";
 import { buildApp, type App, type AppDeps } from "../../../src/server/http/app";
-import { ANALYSIS_COALESCE_MS, createEventHub, EVENT_STREAM_LIMIT, HEARTBEAT_MS, type EventHub } from "../../../src/server/http/events";
+import { ANALYSIS_COALESCE_MS, createEventHub, EVENT_STREAM_LIMIT, HEARTBEAT_MS, STREAM_BACKLOG_BYTES, type EventHub } from "../../../src/server/http/events";
 import { OpenTokens, WebSessions } from "../../../src/server/http/openTokens";
 import { KEY } from "../../helpers/appSession";
 import { openEventStream, type EventStreamClient } from "../../helpers/eventStream";
@@ -154,6 +154,63 @@ describe("EventHub (R179, R181)", () => {
     h.close();
   });
 
+  it("R181: two runs in one window each hold their own latest event, and send it at their own pace", () => {
+    vi.useFakeTimers();
+    const hub = createEventHub();
+    const h = opened(hub);
+    take(h.stream);
+    const a = [1, 2, 3].map((n) => run("ra", `a-${n}`));
+    const b = [1, 2, 3].map((n) => run("rb", `b-${n}`));
+    hub.publish(a[0]!); // t = 0
+    vi.advanceTimersByTime(200);
+    hub.publish(b[0]!); // t = 200
+    expect(take(h.stream)).toBe(block(a[0]!) + block(b[0]!));
+    vi.advanceTimersByTime(100);
+    for (const e of [a[1]!, b[1]!, a[2]!, b[2]!]) hub.publish(e); // t = 300
+    expect(take(h.stream)).toBe("");
+    vi.advanceTimersByTime(200); // t = 500: the window of ra
+    expect(take(h.stream)).toBe(block(a[2]!));
+    vi.advanceTimersByTime(200); // t = 700: the window of rb
+    expect(take(h.stream)).toBe(block(b[2]!));
+
+    // One run ends while both hold an event: only its own is dropped.
+    hub.publish(a[0]!);
+    hub.publish(b[0]!);
+    hub.publish(a[1]!, { terminal: true });
+    expect(take(h.stream)).toBe(block(a[1]!));
+    vi.advanceTimersByTime(ANALYSIS_COALESCE_MS);
+    expect(take(h.stream)).toBe(block(b[0]!));
+    h.close();
+  });
+
+  it("R321: a stream nobody reads is cut once 64 KiB wait in it; the others go on, and one that is read never gets there", async () => {
+    vi.useFakeTimers();
+    const hub = createEventHub();
+    const stuck = opened(hub);
+    const read = opened(hub);
+    const e: ServerEvent = { kind: "workspace", data: { workspaceId: 1 } };
+    const size = Buffer.byteLength(block(e));
+    const fits = Math.floor((STREAM_BACKLOG_BYTES - RETRY.length) / size);
+    let got = take(read.stream);
+    for (let i = 0; i < fits; i++) {
+      hub.publish(e);
+      got += take(read.stream);
+    }
+    expect([hub.size, stuck.stream.destroyed]).toEqual([2, false]);
+    hub.publish(e);
+    got += take(read.stream);
+    expect([hub.size, stuck.stream.destroyed]).toEqual([1, true]);
+    // Ten times the limit has no effect on the one that is read.
+    for (let i = 0; i < 10 * fits; i++) {
+      hub.publish(e);
+      got += take(read.stream);
+    }
+    expect(got).toBe(RETRY + block(e).repeat(11 * fits + 1));
+    expect(hub.size).toBe(1);
+    expect(vi.getTimerCount()).toBe(1); // the heartbeat of the one left
+    read.close();
+  });
+
   it("R180, R182: close ends every stream, clears held events and timers, and refuses new streams and events", () => {
     vi.useFakeTimers();
     const hub = createEventHub();
@@ -249,6 +306,30 @@ describe("GET /api/events (R178, R179, R180)", () => {
     expect(await waitFor(() => hub.size === 0 && app!.inFlight() === 0, 2000, 5)).toBe(true);
     // Later events go nowhere and do not throw.
     expect(() => hub.publish({ kind: "status", data: {} })).not.toThrow();
+  });
+
+  it("R321: a client that stops reading is disconnected and gives its place back; the server keeps no more than its share", async () => {
+    const deps = await start();
+    const socket = connect(port, "127.0.0.1");
+    clients.push(socket);
+    socket.on("error", () => {});
+    socket.write(`GET /api/events HTTP/1.1\r\nhost: 127.0.0.1:${port}\r\ncookie: ${cookieOf(deps)}\r\n\r\n`);
+    expect(await waitFor(() => hub.size === 1, 2000, 5)).toBe(true);
+    socket.pause();
+    // The socket buffers of the machine take the first part, so this goes on until they are full.
+    const e: ServerEvent = { kind: "workspace", data: { workspaceId: 1 } };
+    let sent = 0;
+    while (hub.size === 1 && sent < 400_000) {
+      for (let i = 0; i < 500; i++, sent++) hub.publish(e);
+      await new Promise((r) => setImmediate(r));
+    }
+    expect(hub.size).toBe(0);
+    expect(await waitFor(() => app!.inFlight() === 0, 2000, 5)).toBe(true);
+    // The place is free, and a client that comes back gets its events.
+    const back = await get(cookieOf(deps));
+    expect(await waitFor(() => back.text() === RETRY, 2000, 5)).toBe(true);
+    hub.publish(e);
+    expect(await waitFor(() => back.text() === RETRY + block(e), 2000, 5)).toBe(true);
   });
 
   it("R180: 16 streams at most (the 17th is 503 too_many_streams); after close every stream ends and new ones are 503 server_stopping", async () => {

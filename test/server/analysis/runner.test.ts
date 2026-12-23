@@ -973,6 +973,42 @@ describe("AnalysisRunner busy, estimate, settings and notifications", () => {
     }
   });
 
+  it("R181: with calls that end at the same time, every progress write is still told at once, counts only grow, and the terminal one is last and alone", async () => {
+    const seen: { terminal: boolean; status: string; completed: number }[] = [];
+    const x: Bench = await setup(
+      { name: "analyzer", batchDelayMs: 50 },
+      {
+        batchSize: 1,
+        concurrency: 3,
+        notify: (e, opts) => {
+          storeTrace.lines.push(`event ${e.kind}${opts?.terminal === true ? " terminal" : ""}`);
+          if (e.kind !== "analysis") return;
+          const row = runner!.get(e.data.runId)!;
+          seen.push({ terminal: opts?.terminal === true, status: row.status, completed: row.completedCalls });
+        },
+      },
+    );
+    const sessionId = writeSession(x, 6);
+    storeTrace.lines.length = 0;
+    storeTrace.on = true;
+    try {
+      const started = await x.runner.start({ workspaceId: x.workspaceId, sessionId, confirm: true });
+      if (!started.ok) throw new Error(started.error);
+      await settle(x.runner);
+    } finally {
+      storeTrace.on = false;
+    }
+    expect(peakOverlap(readFakeAnalyzerCalls(x.t), "batch-")).toBeGreaterThanOrEqual(2);
+    const middle = storeTrace.lines.slice(3, -2);
+    expect(middle).toEqual(middle.filter((l) => l.startsWith("write ")).flatMap((w) => [w, "event analysis"]));
+    expect(storeTrace.lines.slice(-2)).toEqual(["event analysis terminal", "event status"]);
+    const counts = seen.map((e) => e.completed);
+    expect(counts).toEqual([...counts].sort((p, q) => p - q));
+    expect(new Set(counts)).toEqual(new Set([0, 1, 2, 3, 4, 5, 6, 7])); // the flow call and six batches, none skipped
+    expect(seen.map((e) => e.terminal)).toEqual(seen.map((_, i) => i === seen.length - 1));
+    expect(seen.at(-1)).toEqual({ terminal: true, status: "completed", completed: 7 });
+  });
+
   it("R181: a notify that throws does not break the run; each failure is logged with its code only", async () => {
     const logs: string[] = [];
     const x = await setup(
