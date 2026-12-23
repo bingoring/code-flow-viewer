@@ -1,5 +1,5 @@
 import { containsNeedle, METHODS, needleIndex, type Needle } from "../../shared/locator";
-import { argumentsOf, firstTokenAt, isMark, languageOf, readAnnotation, scanFile, scanSure, scanText, type Language, type Scan } from "./codeScan";
+import { argumentsOf, firstTokenAt, isMark, languageOf, readAnnotation, scanFile, scanSure, scanText, type Scan } from "./codeScan";
 import { stripDot } from "./sanitize";
 
 // 2-10: sends whose path and method are not on one line. R290-R292 a call over several lines, R293 an annotation.
@@ -23,21 +23,27 @@ const URL_KEYS = new Set(["url", "uri"]);
 const ROUTE_PARAM = /\/:[A-Za-z_]/;
 
 // R291: a route is registered, mocked or checked in the shapes a request is sent (`api.post("/orders", save)`), so a call
-// counts only when its names say that it sends. The names are compared word by word: `httpClient` is `http` and `client`.
+// counts only when every word of its names is one of these. `httpClient` is `http` and `client`; `clientRoutes` is not known.
 
 /** Calls that do nothing but send. */
 const SENDS = new Set(["fetch", "$fetch", "ofetch", "ajax", "request", "axios"]);
-/** The first word of a function of the project that sends: `callApi`, `requestJson`; or its last: `authFetch`. */
-const SEND_VERBS = new Set(["fetch", "request", "send", "call", "ajax", "http", "api", "async", "do"]);
-const NO_SEND_WORDS = new Set(["build", "builder", "create", "make", "mock", "stub", "spy", "match", "matcher", "log", "logger", "key", "id", "name", "option", "options", "config", "permission", "guard", "handler", "route", "router", "spec", "schema", "type", "url", "path", "later", "queue", "mail", "email", "event", "message"]);
-/** Variables that are HTTP clients, and those that may be a router or a mock just as well. */
-const CLIENT_WORDS = new Set(["axios", "client", "fetch", "fetcher", "ajax", "request", "superagent", "ky", "got", "jquery"]);
-const MAYBE_CLIENT_WORDS = new Set(["api", "http"]);
-const NO_CLIENT_WORDS = new Set(["mock", "stub", "fake", "spy", "nock", "server", "router", "route", "app", "redis", "cache", "storage", "store", "db"]);
+/** Words of a variable that is an HTTP client. */
+const CLIENT_WORDS = new Set(["axios", "client", "fetch", "fetcher", "ajax", "request", "superagent", "ky", "got"]);
+/** Words of a variable that may be a router or a mock just as well. */
+const MAYBE_CLIENT_WORDS = new Set(["api", "http", "https", "rest"]);
+/** Words of a function of the project that sends, `callApi` or `requestJson`: one of the first, and any of the second. */
+const SEND_WORDS = new Set(["fetch", "request", "send", "call", "ajax", "axios", "http", "api"]);
+const SEND_DETAILS = new Set(["do", "json", "body", "form"]);
+/** Words that say nothing: `httpV2`, `axiosInstance`. */
+const EMPTY_WORD = /^(?:v?\d+|instance)$/;
+/** Names of clients that their words do not tell. */
+const CLIENTS = new Set(["$", "jQuery", "$http"]);
+/** What a chain may begin with: `this.http.post(`, `window.fetch(`. */
+const SELF = new Set(["this", "self", "window", "globalThis"]);
+const XHR = new Set(["xhr", "req", "request"]);
 /** What reads the answer of a call: `api.post(…).then(…)`. */
-const READS_ANSWER = new Set(["then", "catch", "finally", "subscribe", "pipe", "toPromise", "execute", "enqueue", "done", "fail"]);
-/** Modules that register or mock routes with a call that looks like a request. */
-const TAKES_REQUESTS = /^(?:msw|nock|fetch-mock|express|hono|fastify|koa|@koa\/router|koa-router|elysia|restify|polka|itty-router)(?:\/|$)/;
+const READS_ANSWER = new Set(["then", "catch", "finally", "subscribe", "pipe", "toPromise", "execute", "enqueue"]);
+
 /** The most tokens of type arguments that are read. */
 const MAX_TYPES = 500;
 
@@ -59,100 +65,47 @@ function calleeOf({ tokens }: Scan, open: number): number | null {
   return i;
 }
 
-/** The variable or member a call is made on: `http` in `this.http.post(`. */
-function ownerOf({ tokens }: Scan, callee: number): string {
-  return isMark(tokens[callee - 1], ".") ? (tokens[callee - 2]?.text ?? "") : "";
-}
-
-/** The index where the chain that ends in the name at `callee` begins: `this` in `this.http.post`. */
-function chainStart({ tokens, pair }: Scan, callee: number): number {
-  let i = callee;
-  while (isMark(tokens[i - 1], ".") || isMark(tokens[i - 1], "?.")) {
-    let j = i - 2;
-    while (tokens[j]?.kind === "close" && pair[j] !== -1) j = pair[j]! - 1;
-    if (tokens[j]?.kind !== "word") return j + 1;
-    i = j;
+/** The names a call is made on, `this` and `http` for `this.http.post(`, and where they begin; null when one is no plain name. */
+function ownersOf({ tokens }: Scan, callee: number): { start: number; owners: string[] } | null {
+  const owners: string[] = [];
+  let start = callee;
+  while (isMark(tokens[start - 1], ".") || isMark(tokens[start - 1], "?.")) {
+    const owner = tokens[start - 2]; // none when the text begins in the middle of a chain
+    if (owner?.kind !== "word") return null;
+    owners.unshift(owner.text);
+    start -= 2;
   }
-  return i;
+  return { start, owners };
 }
 
 const wordsOf = (name: string): string[] => name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 0);
 
-interface FileFacts {
-  /** The names of the parameters of every function. */
-  parameters: Set<string>;
-  /** Whether it imports a module that registers or mocks routes. */
-  takesRequests: boolean;
-}
-
-/** What `usesAnswer` asks about a whole text; found once per text. */
-const facts = new WeakMap<Scan, FileFacts>();
-
-function factsOf(scan: Scan): FileFacts {
-  let known = facts.get(scan);
-  if (known === undefined) {
-    const { tokens } = scan;
-    const isImport = (i: number): boolean => tokens[i - 1]?.text === "from" || tokens[i - 2]?.text === "require";
-    known = { parameters: parametersOf(scan), takesRequests: tokens.some((t, i) => t.kind === "string" && TAKES_REQUESTS.test(t.text) && isImport(i)) };
-    facts.set(scan, known);
-  }
-  return known;
-}
-
-function parametersOf({ tokens, pair, parent }: Scan): Set<string> {
-  const out = new Set<string>();
-  for (const [i, t] of tokens.entries()) {
-    if (t.kind !== "word") continue;
-    if (isMark(tokens[i + 1], "=>") || isMark(tokens[i + 1], "->")) out.add(t.text);
-    // `{ api }`, a parameter that is taken apart.
-    const open = isMark(tokens[parent[i]!], "{") ? parent[parent[i]!]! : parent[i]!;
-    if (!isMark(tokens[open], "(") || pair[open] === -1 || !(tokens[i - 1]!.kind === "open" || isMark(tokens[i - 1], ",") || tokens[i - 1]!.kind === "word")) continue;
-    if (["if", "for", "while", "switch", "with"].includes(tokens[open - 1]?.text ?? "")) continue;
-    const after = tokens[pair[open]! + 1];
-    if (["{", "=>", "->", ":", "="].some((m) => isMark(after, m))) out.add(t.text);
-  }
-  return out;
-}
-
-/** Whether a function is written anywhere in the arguments of a call, but for the entries of an object: `wrap((req) => …)`. */
-function takesFunction({ tokens, pair }: Scan, open: number, language: Language): boolean {
-  for (let i = open + 1; i < pair[open]!; i++) {
-    const t = tokens[i]!;
-    if (isMark(t, "{")) {
-      if (language !== "js") return true; // a lambda of Kotlin
-      i = pair[i]!;
-    } else if (isMark(t, "=>") || isMark(t, "->") || t.text === "function" || (isMark(t, ":") && isMark(tokens[i + 1], ":"))) return true;
-  }
-  return false;
-}
-
-/** What the names of a call say: it sends, it sends when its answer is used, or nothing. */
-function namesSay({ tokens }: Scan, callee: number, named: boolean, language: Language): "sends" | "may send" | null {
-  const name = tokens[callee]!.text;
-  const owner = isMark(tokens[callee - 1], ".") || isMark(tokens[callee - 1], "?.") ? (tokens[callee - 2]!.kind === "word" ? tokens[callee - 2]!.text : ")") : "";
-  const ownerWords = wordsOf(owner);
-  if (ownerWords.some((w) => NO_CLIENT_WORDS.has(w))) return null;
-  if (named) {
-    if (owner.startsWith("$") || ownerWords.some((w) => CLIENT_WORDS.has(w))) return "sends";
-    // Java and Kotlin keep the answer of a router too (`val routes = api.post("/orders", save)`).
-    return language === "js" && ownerWords.some((w) => MAYBE_CLIENT_WORDS.has(w)) ? "may send" : null;
-  }
-  if (SENDS.has(name) || (name === "open" && ownerWords.some((w) => w === "xhr" || w === "request" || w === "req"))) return "sends";
+/** Whether a name is made of known words only, and at least one of `needed`. */
+function isMadeOf(name: string, needed: Set<string>, others: Set<string>): boolean {
   const words = wordsOf(name);
-  return (SEND_VERBS.has(words[0] ?? "") || words.at(-1) === "fetch") && !words.some((w) => NO_SEND_WORDS.has(w)) ? "may send" : null;
+  return words.some((w) => needed.has(w)) && words.every((w) => needed.has(w) || others.has(w) || EMPTY_WORD.test(w));
 }
 
-/** R291: whether the answer of a call is used in a way that a registration is not. */
-function usesAnswer(scan: Scan, callee: number, open: number, language: Language): boolean {
+const isClient = (name: string): boolean => CLIENTS.has(name) || isMadeOf(name, CLIENT_WORDS, MAYBE_CLIENT_WORDS);
+const isHttp = (name: string): boolean => isClient(name) || isMadeOf(name, MAYBE_CLIENT_WORDS, CLIENT_WORDS);
+
+/** R291: whether the names of a call, and where they do not suffice the use of its answer, say that it sends. */
+function isSend(scan: Scan, callee: number, open: number, named: boolean): boolean {
   const { tokens, pair } = scan;
-  const start = chainStart(scan, callee);
+  const chain = ownersOf(scan, callee);
+  if (chain === null) return false;
+  const { start, owners } = chain;
   const before = tokens[start - 1];
-  if (before?.text === "await" || before?.text === "yield") return true;
-  if (isMark(tokens[pair[open]! + 1], ".") && READS_ANSWER.has(tokens[pair[open]! + 2]?.text ?? "")) return true;
-  // `return api.post("/orders", save)` may give back a router or a mock.
-  if (before?.text !== "return" && !isMark(before, "=>") && !isMark(before, "->") && !(language !== "js" && isMark(before, "="))) return false;
-  const { parameters, takesRequests } = factsOf(scan);
-  return !takesFunction(scan, open, language) && !parameters.has(tokens[start]!.text) && !takesRequests;
+  if (isMark(before, "@") || before?.text === "new") return false;
+  const name = tokens[callee]!.text;
+  const owner = owners.at(-1);
+  const known = owners.filter((o) => !SELF.has(o));
+  if (name === "open") return known.length === 1 && XHR.has(known[0]!);
+  if (!known.every(isHttp)) return false;
+  if (named ? owner !== undefined && isClient(owner) : SENDS.has(name)) return true;
+  if (named ? known.length === 0 : !isMadeOf(name, SEND_WORDS, SEND_DETAILS)) return false;
+  const after = tokens[pair[open]! + 2]?.text ?? "";
+  return before?.text === "await" || before?.text === "yield" || (isMark(tokens[pair[open]! + 1], ".") && READS_ANSWER.has(after));
 }
 
 /** The address an argument makes: its strings put together with `+`, `${}` for every name and call; null for anything else. */
@@ -195,7 +148,7 @@ function entriesOf(scan: Scan, open: number): { key: string | null; start: numbe
 }
 
 /** R290, R291: the lines of the call around the string at `at` when that call sends to `path` with `method`, else null. */
-function sendAround(scan: Scan, at: number, method: string, path: Needle, language: Language): SendLines | null {
+function sendAround(scan: Scan, at: number, method: string, path: Needle): SendLines | null {
   const { tokens, pair, parent } = scan;
   let open = parent[at]!;
   let object = -1;
@@ -207,20 +160,20 @@ function sendAround(scan: Scan, at: number, method: string, path: Needle, langua
   }
   if (!isMark(tokens[open], "(") || pair[open] === -1) return null;
   const callee = calleeOf(scan, open);
-  if (callee === null || isMark(tokens[callee - 1], "@") || ROUTE_PARAM.test(tokens[at]!.text)) return null;
+  if (callee === null || ROUTE_PARAM.test(tokens[at]!.text)) return null;
   const name = tokens[callee]!.text;
   const named = METHODS.has(name.toUpperCase());
-  const said = namesSay(scan, callee, named, language);
-  if (said === null || (said === "may send" && !usesAnswer(scan, callee, open, language))) return null;
+  if (!isSend(scan, callee, open, named)) return null;
   const args = argumentsOf(scan, open);
   const isObject = (a: Range): boolean => isMark(tokens[a.start], "{") && pair[a.start] === a.end - 1;
+  const isMethod = (a: Range): boolean => a.end === a.start + 1 && tokens[a.start]!.kind === "string" && METHODS.has(tokens[a.start]!.text);
 
   // The string is where the call is sent to.
   let address: string | null;
   if (object === -1) {
     const own = args.slice(0, named ? 1 : 2).findIndex((a) => at >= a.start && at < a.end);
-    // Behind an address there is only data; `open("POST", "/orders")` has a method there.
-    if (own === -1 || (own === 1 && addressOf(scan, args[0]!)?.includes("/") === true)) return null;
+    // `open("POST", "/orders")`; behind anything else there is only data.
+    if (own === -1 || (own === 1 && !isMethod(args[0]!))) return null;
     address = addressOf(scan, args[own]!);
   } else {
     // `hooks.post({ url: "/orders" })`: of a call by its method the object may be the data, but for these two.
@@ -236,7 +189,7 @@ function sendAround(scan: Scan, at: number, method: string, path: Needle, langua
   if (named) return name.toUpperCase() === method ? lines(tokens[callee]!.line) : null;
   const given: number[] = [];
   for (const a of args) {
-    if (a.end === a.start + 1 && tokens[a.start]!.kind === "string" && METHODS.has(tokens[a.start]!.text)) given.push(a.start);
+    if (isMethod(a)) given.push(a.start);
     if (!isObject(a)) continue;
     for (const e of entriesOf(scan, a.start)) {
       const single = e.end === e.start + 1;
@@ -271,13 +224,12 @@ export function sendsOverLines(file: string, lines: string[], lineStart: number,
   const bare = stripDot(file);
   const scan = scanSure(bare, lines) ?? scanLines(bare, lines, lineStart, lineEnd);
   if (scan === null) return [];
-  const language = languageOf(bare) ?? "js"; // a `.vue` file
   const out: SendLines[] = [];
   const last = firstTokenAt(scan.tokens, lineEnd + 1);
   for (let i = firstTokenAt(scan.tokens, lineStart); i < last; i++) {
     const t = scan.tokens[i]!;
     if (t.kind !== "string" || scan.parent[i] === -1 || !containsNeedle(t.text, path)) continue;
-    const call = sendAround(scan, i, method, path, language);
+    const call = sendAround(scan, i, method, path);
     if (call !== null && call.from >= lineStart && call.to <= lineEnd) out.push(call);
   }
   return out;

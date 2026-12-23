@@ -112,27 +112,18 @@ function startsInside(node: VerifiedNode, outer: VerifiedNode): boolean {
   return sameFile(outer, node.repoKey, node.path) && node.lineStart >= outer.lineStart && node.lineStart <= outer.lineEnd;
 }
 
-const DEFAULT_EXPORT = /^\s*(?:export\s+default|module\.exports)\b/;
-/** `router.post(`, `@Post(`, `paid: async (m) => {`, `"paid": handle,`, `case "paid":`. */
-const CALL_OR_ENTRY = /^\s*(?:@|case\s|(?!import\b)[\w$.]+\s*(?:<[^(]*>)?\(|[\w$]+\s*:|(["'])[^"']+\1\s*:)/;
-const DEFINITION = /^\s*(?:(?:export|async|suspend|public|private|protected|static|final|override)\s+)*(?:function|class|fun)\b/;
-/** A variable that holds no plain value; the first group is its name. */
-const VARIABLE = /^\s*(?:export\s+)?(?:const|let|var)\s+([\w$]+)[^=]*=\s*(?!["'`\d{[])/;
+/** `router.post(`, `on(`, `@Post(`: a line that registers, not one that asks (`if (action !== "paid") {`). */
+const REGISTERS = /^\s*(?:@|(?!(?:import|if|for|while|switch|catch|return|await)\b)[\w$.]+\s*(?:<[^(]*>)?\()/;
 
 /**
- * R297: whether the function or registration of a node begins on its first line. A page or an endpoint that its file's path
- * names (R116) may start at the top of the file, where an import or a constant ends long before the function.
+ * R297: whether a node is what begins on its first line. A function is (R116 found its name there). A start point is only
+ * when its registration is that line: its range may begin at an import, a constant or a type, and a page has more functions.
  */
 function beginsAtCode(from: VerifiedNode, firstLine: string): boolean {
-  if (from.kind === "send") return false; // its range may start at any statement
-  if (!START_KINDS.includes(from.kind)) return true; // R116 found its name there
-  if (DEFAULT_EXPORT.test(firstLine)) return true;
-  const names = locatorStrings(from, "receive").filter((n) => n.kind !== "path");
-  const isNamed = (text: string): boolean => names.some((n) => containsNeedle(text, n)) || (from.kind === "endpoint" && /\.all\b/.test(text));
-  if (CALL_OR_ENTRY.test(firstLine) || DEFINITION.test(firstLine)) return isNamed(firstLine);
-  // `export const POST = withUser(async (req) => {`, but not `const QUEUE = "sendMail";`.
-  const variable = VARIABLE.exec(firstLine);
-  return variable !== null && isNamed(variable[1]!);
+  if (from.kind === "send" || from.kind === "screen") return false; // a send may start at any statement
+  if (!START_KINDS.includes(from.kind)) return true;
+  if (!REGISTERS.test(firstLine)) return false;
+  return locatorStrings(from, "receive").some((n) => n.kind !== "path" && containsNeedle(firstLine, n)) || (from.kind === "endpoint" && /\.all\b/.test(firstLine));
 }
 
 /**

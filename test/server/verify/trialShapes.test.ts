@@ -269,33 +269,52 @@ describe("R290-R292: a send that is written over several lines", () => {
       "an object that is not the request": ["  await request(", "    app,", "    { url: '/orders/1/notes', ", "      method: 'POST' },", "  );"],
       "a path that is no address": ["  await callApi({", "    path: '/orders/1/notes',", "    method: 'POST',", "  });"],
       "a window": ["  window.open(", PATH, "    'POST',", "  );"],
+      "a method that opens something": ["  request.dialog.open(", "    'POST',", PATH, "  );"],
+      "routes for clients": ["  clientRoutes.post(", PATH, "    createNote,", "  );"],
+      "routes that are awaited": ["  await apiRoutes.post(", PATH, "    createNote,", "  );"],
+      "handlers of requests": ["  requestHandlers.post(", PATH, "    createNote,", "  );"],
+      "mocks": ["  fetchMocks.post(", PATH, "    { status: 200 },", "  );"],
+      "a client of a mock": ["  mocks.client.post(", PATH, "    { status: 200 },", "  );"],
+      "a client of the domain": ["  this.orderClient.post(", PATH, "    text,", "  );"],
+      "a log of requests": ["  log.request(", "    'POST',", PATH, "    201,", "  );"],
+      "logs that are sent": ["  await sendLogs({", "    url: '/orders/1/notes',", "    method: 'POST',", "  });"],
+      "handlers that are called": ["  await callHandlers(", "    'POST',", PATH, "    text,", "  );"],
+      "an api that is returned": ["  return api.post(", PATH, "    createNote,", "  );"],
+      "an api that a function gives back": ["  const add = () =>", "    api.post(", PATH, "      createNote,", "    );"],
+      "an api whose answer is no answer": ["  api.post(", PATH, "    createNote,", "  ).name('add');"],
+      "an object that is made": ["  await new request(", PATH, "    'POST',", "  );"],
+      "a function of the class": ["  await this.post(", PATH, "    text,", "  );"],
+      "an address behind a name": ["  await request(", "    app,", PATH, "    'POST',", "  );"],
+      "a request behind an address": ["  await request('/webhooks', {", "    url: '/orders/1/notes',", "    method: 'POST',", "  });"],
+      "a second object": ["  await request({ retries: 1 }, {", "    url: '/orders/1/notes',", "    method: 'POST',", "  });"],
+      "a client that a call gives": ["  mocks().client.post(", PATH, "    { status: 200 },", "  );"],
+      "the data of a client": ["  await client.post({", "    url: '/orders/1/notes',", "  });"],
     })) expect([why, await sendOf(call)]).toEqual([why, "not_in_registration"]);
     for (const [why, call] of Object.entries({
       "it waits": ["  const saved = await api.post(", PATH, "    text,", "  );"],
-      "it returns": ["  return this.http.post<Note>(", PATH, "    text,", "  );"],
-      "a function gives it back": ["  const add = (text) =>", "    api.post<Note>(", PATH, "      text,", "    );"],
+      "it waits for a member": ["  const saved = await this.http.post<Note>(", PATH, "    text,", "  );"],
+      "a client gives it back": ["  const add = (text) =>", "    this.apiClient.post<Note>(", PATH, "      text,", "    );"],
+      "it yields": ["  const saved = yield api.post(", PATH, "    text,", "  );"],
       "it goes on": ["  api.post(", PATH, "    text,", "  ).then(done);"],
       "a callback inside the options": ["  await api.post(", PATH, "    text,", "    { onUploadProgress: (e) => show(e) },", "  );"],
       "a library that only sends": ["  $.post(", PATH, "    { text },", "    function (saved) { show(saved); },", "  );"],
-      "a client": ["  this.orderClient.post(", PATH, "    text,", "  );"],
+      "an instance": ["  axiosInstance.post(", PATH, "    text,", "  );"],
       "a client of a plugin": ["  this.$http.post(", PATH, "    text,", "  );"],
       "a function of the project": ["  const saved = await callJson<Note>(", PATH, "    'POST',", "  );"],
-      "a fetch of the project": ["  return authFetch(", PATH, "    { method: 'POST' },", "  );"],
+      "a fetch of the project": ["  await apiFetch(", PATH, "    { method: 'POST' },", "  );"],
       "a list in the data": ["  await api.post(", PATH, "    notes.map((n) => n.id),", "  );"],
+      "a request in an object": ["  $.post({", "    url: '/orders/1/notes',", "  });"],
       "fetch": ["  fetch(", PATH, "    { method: 'POST' },", "  );"],
     })) expect([why, await sendOf(call)]).toEqual([why, "ok"]);
   });
 
-  it("does not take `http` and `api` for clients in a file that registers or mocks routes", async () => {
-    const at = async (first: string, call: string): Promise<string> => {
-      const lines = [first, "export const make = (value) =>", `  ${call}(`, "    '/orders',", "    value,", "  );"];
-      return said(await repo({ [FILE]: lines }).node("send", `send:http:POST /orders@${FILE}#make`, FILE, 2, 6));
-    };
-    for (const first of ["import { http } from 'msw';", "import { Hono } from 'hono';", "const express = require('express');", "import Router from '@koa/router';"]) {
-      expect([first, await at(first, "http.post"), await at(first, "api.post")]).toEqual([first, "not_in_registration", "not_in_registration"]);
-      expect([first, await at(first, "axios.post")]).toEqual([first, "ok"]);
-    }
-    expect(await at("import { http } from './http';", "http.post")).toBe("ok");
+  it("reads a range that begins in the middle of a chain", async () => {
+    const at = async (file: string, lines: string[], start: number, end: number): Promise<string> => said(await repo({ [file]: lines }).node("send", `send:http:POST /orders@${file}#save`, file, start, end));
+    // Neither file is read as a whole: a template, and an apostrophe in JSX text.
+    const vue = ["<script>", "export default { methods: { async save() {", "  await this.$http", "    .post(", "      '/orders', this.form);", "} } };", "</script>"];
+    const jsx = ["const Hint = () => <p>Don't</p>;", "async function save(form) {", "  await axios", "    .post(", "      '/orders', form);", "}"];
+    expect([await at("src/A.vue", vue, 3, 5), await at("src/A.vue", vue, 4, 5)]).toEqual(["ok", "not_in_registration"]);
+    expect([await at("src/a.tsx", jsx, 3, 5), await at("src/a.tsx", jsx, 4, 5)]).toEqual(["ok", "not_in_registration"]);
   });
 
   it("takes only a call that is inside the range", async () => {
@@ -305,7 +324,7 @@ describe("R290-R292: a send that is written over several lines", () => {
   });
 
   it("reads many calls and large tables in time in line with their length", async () => {
-    const calls = Array.from({ length: 8000 }, (_, i) => `function a${i}(b) { return api.post("/orders", b); }`);
+    const calls = Array.from({ length: 8000 }, (_, i) => `function a${i}(b) { return client.post("/orders", b); }`);
     const table = ["register({", ...Array.from({ length: 16_000 }, (_, i) => `  k${i}: "/orders",`), "});"];
     for (const lines of [calls, table]) {
       const start = performance.now();
@@ -322,9 +341,9 @@ describe("R290-R292: a send that is written over several lines", () => {
     expect(await kotlin(["  return api.post(", PATH_2, "    { ctx -> create(ctx) }", "  )"])).toBe("not_in_registration");
     expect(await kotlin(["  api.post(", PATH_2, "    createNote", "  )"])).toBe("not_in_registration");
     expect(await kotlin(["  val routes = api.post(", PATH_2, "    createNote", "  )"])).toBe("not_in_registration");
-    expect(await kotlin(["  return callApi(", PATH_2, '    "POST",', "    { ctx -> create(ctx) }", "  )"])).toBe("not_in_registration");
     expect(await kotlin(["  val saved = client.post(", PATH_2, "    text", "  )"])).toBe("ok");
-    expect(await kotlin(["  val saved = callApi(", PATH_2, '    "POST"', "  )"])).toBe("ok");
+    expect(await kotlin(["  val saved = api.post(", PATH_2, "    text", "  ).execute()"])).toBe("ok");
+    expect(await kotlin(["  val saved = clientRoutes.post(", PATH_2, "    text", "  )"])).toBe("not_in_registration");
     expect(await kotlin(["  client.post(", PATH_2, "  ) {", "    setBody(text)", "  }"])).toBe("ok");
     expect(await sendOf(["  Note saved = client.post(", PATH_2, "    text", "  );"], "POST /orders/:id/notes", "src/Api.java")).toBe("ok");
     expect(await sendOf(["  return route().POST(", PATH_2, "    createHandler).build();"], "POST /orders/:id/notes", "src/Api.java")).toBe("not_in_registration");
@@ -646,50 +665,34 @@ describe("R297: lines after the end of a function are not its lines", () => {
     }
   });
 
-  it("keeps the range of a start point whose first line only holds its name", async () => {
-    const at = async (kind: NodeKind, locator: string, lines: string[], line: number, file = "src/start.tsx"): Promise<string[]> => {
-      const r = repo({ [file]: lines, "src/load.ts": ["export function load() {", "}"] });
-      const from = await r.node(kind, locator, file, 1, lines.length);
-      return [said(from), said(await r.judge("call", from, await r.node("function", "src/load.ts#load", "src/load.ts", 1, 2), [file, line]))];
-    };
-    const page = ["export default function View() {", "  load();", "  return null;", "}"];
-    expect(await at("queue_action", "action:sendMail", ["const QUEUE = 'sendMail';", "consumer.subscribe(QUEUE, async (m) => {", "  await load(m);", "});"], 3)).toEqual(["ok", "ok"]);
-    expect(await at("socket_event", "socket:chat", ["const EVENT = 'chat';", "io.on(EVENT, async (m) => {", "  await load(m);", "});"], 3)).toEqual(["ok", "ok"]);
-    expect(await at("cron", "cron:cleanup", ["export const name = 'cleanup';", "export const run = async () => {", "  await load();", "};"], 3)).toEqual(["ok", "ok"]);
-    expect(await at("screen", "screen:Cart", ["type Cart = { id: string };", ...page], 3)).toEqual(["ok", "ok"]);
-    expect(await at("screen", "screen:Cart", ["const title = 'Cart';", ...page], 3)).toEqual(["ok", "ok"]);
-  });
-
-  it("ends a start point in every way it begins", async () => {
+  it("ends a start point only where its registration is the first line", async () => {
     const below = ["", "", "function other() {", "  load();", "}"];
-    const at = async (kind: NodeKind, locator: string, lines: string[]): Promise<string[]> => {
-      const r = repo({ "src/start.ts": [...lines, ...below], "src/load.ts": ["export function load() {", "}"] });
-      const from = await r.node(kind, locator, "src/start.ts", 1, lines.length + 5);
-      return [said(from), said(await r.judge("call", from, await r.node("function", "src/load.ts#load", "src/load.ts", 1, 2), ["src/start.ts", lines.length + 4]))];
+    const at = async (kind: NodeKind, locator: string, lines: string[], file = "src/start.ts"): Promise<string[]> => {
+      const r = repo({ [file]: [...lines, ...below], "src/load.ts": ["export function load() {", "}"] });
+      const from = await r.node(kind, locator, file, 1, lines.length + 5);
+      return [said(from), said(await r.judge("call", from, await r.node("function", "src/load.ts#load", "src/load.ts", 1, 2), [file, lines.length + 4]))];
     };
-    for (const [kind, locator, lines] of [
-      ["endpoint", "POST /orders", ["router.post('/orders', async (req, res) => {", "  res.end();", "});"]],
-      ["endpoint", "POST /orders", ["router.all('/orders', async (req, res) => {", "  res.end();", "});"]],
-      ["endpoint", "POST /orders", ["@Post('/orders')", "async create(order) {", "  return order;", "}"]],
-      ["queue_action", "action:paid", ["const paid = async (m) => {", "  await check(m);", "};"]],
-      ["screen", "screen:Cart", ["export const Cart = observer(() => {", "  return null;", "});"]],
-      ["screen", "screen:Cart", ["export class Cart extends Page {", "  open() {}", "}"]],
-    ] as const) expect([lines[0], await at(kind, locator, [...lines])]).toEqual([lines[0], ["ok", "evidence_outside_from"]]);
-  });
-
-  it("ends a page and a worker that begin on the first line", async () => {
-    const below = ["function other() {", "  load();", "}"];
-    const r = repo({
-      "src/pages/orders.tsx": ["export default function Orders() {", "  return null;", "}", "", "", ...below],
-      "src/worker.ts": ["on('paid', async (m) => {", "  await check(m);", "});", "", "", ...below],
-      "src/load.ts": ["export function load() {", "}"],
-    });
-    const load = await r.node("function", "src/load.ts#load", "src/load.ts", 1, 2);
-    const screen = await r.node("screen", "screen:/orders", "src/pages/orders.tsx", 1, 8);
-    const action = await r.node("queue_action", "action:paid", "src/worker.ts", 1, 8);
-    expect([said(screen), said(action)]).toEqual(["ok", "ok"]);
-    expect(said(await r.judge("call", screen, load, ["src/pages/orders.tsx", 7]))).toBe("evidence_outside_from");
-    expect(said(await r.judge("call", action, load, ["src/worker.ts", 7]))).toBe("evidence_outside_from");
+    const page = ["export default function View() {", "  return null;", "}"];
+    for (const [verdict, kind, locator, lines] of [
+      ["evidence_outside_from", "endpoint", "POST /orders", ["router.post('/orders', async (req, res) => {", "  res.end();", "});"]],
+      ["evidence_outside_from", "endpoint", "POST /orders", ["router.all('/orders', async (req, res) => {", "  res.end();", "});"]],
+      ["evidence_outside_from", "endpoint", "POST /orders", ["@Post('/orders')", "async create(order) {", "  return order;", "}"]],
+      ["evidence_outside_from", "queue_action", "action:paid", ["on('paid', async (m) => {", "  await check(m);", "});"]],
+      // The range begins above the code that runs.
+      ["ok", "queue_action", "action:sendMail", ["const QUEUE = 'sendMail';", "consumer.subscribe(QUEUE, async (m) => {", "  await check(m);", "});"]],
+      ["ok", "queue_action", "action:sendMail", ["const sendMail = new Queue('sendMail', {", "  retries: 3,", "});"]],
+      ["ok", "queue_action", "action:paid", ["queue.define('paid', { retries: 3 })", "worker.on('paid', async (m) => {", "  await check(m);", "});"]],
+      ["ok", "queue_action", "action:paid", ["if (m.action !== 'paid') {", "  return;", "}"]],
+      ["ok", "socket_event", "socket:chat", ["const EVENT = 'chat';", "io.on(EVENT, async (m) => {", "  await check(m);", "});"]],
+      ["ok", "cron", "cron:cleanup", ["export const name = 'cleanup';", "export const run = async () => {", "  await check();", "};"]],
+      // A page has more functions than the one of its name.
+      ["ok", "screen", "screen:Cart", ["type Cart = { id: string };", ...page]],
+      ["ok", "screen", "screen:Cart", ['export const Cart = "Cart";', ...page]],
+      ["ok", "screen", "screen:Cart", ["export default function Cart() {", "  return <CartList />;", "}"]],
+      ["ok", "screen", "screen:Cart", ["export const Cart = observer(() => {", "  return null;", "});"]],
+    ] as const) expect([lines[0], await at(kind, locator, [...lines])]).toEqual([lines[0], ["ok", verdict]]);
+    expect(await at("endpoint", "POST /api/orders", ["setup({", "  limit: 3,", "});", "export default async function handler(req, res) {", "  if (req.method === 'POST') await check(req);", "}"], "src/pages/api/orders.ts")).toEqual(["ok", "ok"]);
+    expect(await at("screen", "screen:Cart", ["@Composable fun Cart() {", "  CartList()", "}"], "src/Cart.kt")).toEqual(["ok", "ok"]);
   });
 
   it("leaves a query alone whose range starts at a statement", async () => {
