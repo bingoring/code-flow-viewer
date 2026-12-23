@@ -28,14 +28,14 @@ const ROUTE_PARAM = /\/:[A-Za-z_]/;
 /** Calls that do nothing but send. */
 const SENDS = new Set(["fetch", "$fetch", "ofetch", "ajax", "request", "axios"]);
 /** Words of a variable that is an HTTP client. */
-const CLIENT_WORDS = new Set(["axios", "client", "fetch", "fetcher", "ajax", "request", "superagent", "ky", "got"]);
+const CLIENT_WORDS = new Set(["axios", "fetch", "fetcher", "ajax", "request", "superagent", "ky", "got"]);
 /** Words of a variable that may be a router or a mock just as well. */
 const MAYBE_CLIENT_WORDS = new Set(["api", "http", "https", "rest"]);
 /** Words of a function of the project that sends, `callApi` or `requestJson`: one of the first, and any of the second. */
 const SEND_WORDS = new Set(["fetch", "request", "send", "call", "ajax", "axios", "http", "api"]);
 const SEND_DETAILS = new Set(["do", "json", "body", "form"]);
-/** Words that say nothing: `apiV1`, `axiosInstance`. */
-const EMPTY_WORD = /^(?:v?\d+|instance)$/;
+/** Words that say nothing: `apiV1`, `axiosInstance`, `httpClient`. A `client` alone may be one of a cache or a mock. */
+const EMPTY_WORD = /^(?:v?\d+|instance|client)$/;
 /** Names of clients that their words do not tell. */
 const CLIENTS = new Set(["$", "jQuery", "$http"]);
 /** What a chain may begin with: `this.http.post(`, `window.fetch(`. */

@@ -170,12 +170,12 @@ describe("R290-R292: a send that is written over several lines", () => {
   it("confirms the method where a call takes it", async () => {
     // The path holds a call of its own and the callee has a type argument.
     expect(await sendOf(["  const saved = await request<Note>(", "    `/api/orders/${encodeURIComponent(id)}/notes`,", '    "POST",', "    { text },", "  );"])).toBe("ok");
-    expect(await sendOf(["  return client.post<Note, { text: string }>(", "    `/orders/${id}/notes`,", "    { text },", "  );"])).toBe("ok");
+    expect(await sendOf(["  return axios.post<Note, { text: string }>(", "    `/orders/${id}/notes`,", "    { text },", "  );"])).toBe("ok");
     expect(await sendOf(["  return fetch(`/orders/${id}/notes`, {", "    method: 'post',", "    body: JSON.stringify({ text }),", "  });"])).toBe("ok");
     expect(await sendOf(["  return axios({", "    method: 'POST',", "    url: '/orders/' + id + '/notes',", "    data: { text },", "  });"])).toBe("ok");
     expect(await sendOf(["  $.ajax({", "    url: BASE + `/orders/${id}/notes`,", "    type: 'POST',", "  });"])).toBe("ok");
     expect(await sendOf(["  xhr.open(", "    'POST',", "    `/orders/${id}/notes`,", "  );"])).toBe("ok");
-    expect(await sendOf(["  val call = client.request(", '    "/orders/42/notes",', '    "POST"', "  );"], "POST /orders/:id/notes", "src/Api.kt")).toBe("ok");
+    expect(await sendOf(["  val call = http.request(", '    "/orders/42/notes",', '    "POST"', "  );"], "POST /orders/:id/notes", "src/Api.kt")).toBe("ok");
   });
 
   it("does not take a method from anywhere else", async () => {
@@ -193,7 +193,7 @@ describe("R290-R292: a send that is written over several lines", () => {
       "a method given twice, once as a variable": ["  await request(", path, "    \"POST\",", "    { method },", "  );"],
       "a method given twice, once at run time": ["  await request(", path, "    \"POST\",", "    { method: isNew ? 'POST' : 'PUT' },", "  );"],
       "two methods": ["  await request(", path, "    \"POST\",", "    { method: 'PUT' },", "  );"],
-      "the callee's own method": ["  await client.put(", path, "    { method: 'post' },", "  );"],
+      "the callee's own method": ["  await axios.put(", path, "    { method: 'post' },", "  );"],
       "a string with more in it": ["  await request(", path, "    \"POST it\",", "  );"],
       "a call that does not end in the file": ["  await request(", path, "    \"POST\","],
     })) expect([why, await sendOf(call)]).toEqual([why, "not_in_registration"]);
@@ -201,8 +201,8 @@ describe("R290-R292: a send that is written over several lines", () => {
 
   it("does not take a path that is not what the call is sent to", async () => {
     for (const [why, call] of Object.entries({
-      "body data": ["  await client.post(", "    url,", "    { back: `/orders/${id}/notes` },", "  );"],
-      "a later argument": ["  await client.post(", "    url,", "    `/orders/${id}/notes`,", "  );"],
+      "body data": ["  await axios.post(", "    url,", "    { back: `/orders/${id}/notes` },", "  );"],
+      "a later argument": ["  await axios.post(", "    url,", "    `/orders/${id}/notes`,", "  );"],
       "a third argument": ["  await request(", "    url,", "    \"POST\",", "    `/orders/${id}/notes`,", "  );"],
       "a comparison": ["  await request(", "    here === '/orders/1/notes',", "    \"POST\",", "  );"],
       "a longer path": ["  await request(", "    `/orders/${id}/notes/draft`,", "    \"POST\",", "  );"],
@@ -273,9 +273,9 @@ describe("R290-R292: a send that is written over several lines", () => {
       "routes for clients": ["  clientRoutes.post(", PATH, "    createNote,", "  );"],
       "routes that are awaited": ["  await apiRoutes.post(", PATH, "    createNote,", "  );"],
       "handlers of requests": ["  requestHandlers.post(", PATH, "    createNote,", "  );"],
-      "a word that is not English": ["  가짜client.post(", PATH, "    { status: 200 },", "  );"],
+      "a word that is not English": ["  가짜axios.post(", PATH, "    { status: 200 },", "  );"],
       "mocks": ["  fetchMocks.post(", PATH, "    { status: 200 },", "  );"],
-      "a client of a mock": ["  mocks.client.post(", PATH, "    { status: 200 },", "  );"],
+      "a client of a mock": ["  mocks.axios.post(", PATH, "    { status: 200 },", "  );"],
       "a client of the domain": ["  this.orderClient.post(", PATH, "    text,", "  );"],
       "a log of requests": ["  log.request(", "    'POST',", PATH, "    201,", "  );"],
       "logs that are sent": ["  await sendLogs({", "    url: '/orders/1/notes',", "    method: 'POST',", "  });"],
@@ -288,18 +288,21 @@ describe("R290-R292: a send that is written over several lines", () => {
       "an address behind a name": ["  await request(", "    app,", PATH, "    'POST',", "  );"],
       "a request behind an address": ["  await request('/webhooks', {", "    url: '/orders/1/notes',", "    method: 'POST',", "  });"],
       "a second object": ["  await request({ retries: 1 }, {", "    url: '/orders/1/notes',", "    method: 'POST',", "  });"],
-      "a client that a call gives": ["  mocks().client.post(", PATH, "    { status: 200 },", "  );"],
-      "the data of a client": ["  await client.post({", "    url: '/orders/1/notes',", "  });"],
+      "a client that a call gives": ["  mocks().axios.post(", PATH, "    { status: 200 },", "  );"],
+      "a client by its bare name": ["  await client.post(", PATH, "    text,", "  );"],
+      "a client that may be set up as a mock": ["  when(apiClient.post(", PATH, "    text,", "  )).thenReturn(saved);"],
+      "the data of a client": ["  await axios.post({", "    url: '/orders/1/notes',", "  });"],
     })) expect([why, await sendOf(call)]).toEqual([why, "not_in_registration"]);
     for (const [why, call] of Object.entries({
       "it waits": ["  const saved = await api.post(", PATH, "    text,", "  );"],
       "it waits for a member": ["  const saved = await this.http.post<Note>(", PATH, "    text,", "  );"],
-      "a client gives it back": ["  const add = (text) =>", "    this.apiClient.post<Note>(", PATH, "      text,", "    );"],
+      "a client gives it back": ["  const add = (text) =>", "    this.axios.post<Note>(", PATH, "      text,", "    );"],
       "it yields": ["  const saved = yield api.post(", PATH, "    text,", "  );"],
       "it goes on": ["  api.post(", PATH, "    text,", "  ).then(done);"],
       "a callback inside the options": ["  await api.post(", PATH, "    text,", "    { onUploadProgress: (e) => show(e) },", "  );"],
       "a library that only sends": ["  $.post(", PATH, "    { text },", "    function (saved) { show(saved); },", "  );"],
       "an instance": ["  axiosInstance.post(", PATH, "    text,", "  );"],
+      "a client that is waited for": ["  await this.httpClient.post(", PATH, "    text,", "  );"],
       "a client of a plugin": ["  this.$http.post(", PATH, "    text,", "  );"],
       "a function of the project": ["  const saved = await requestJson<Note>(", PATH, "    'POST',", "  );"],
       "a fetch of the project": ["  await apiFetch(", PATH, "    { method: 'POST' },", "  );"],
@@ -325,7 +328,7 @@ describe("R290-R292: a send that is written over several lines", () => {
   });
 
   it("reads many calls and large tables in time in line with their length", async () => {
-    const calls = Array.from({ length: 8000 }, (_, i) => `function a${i}(b) { return client.post("/orders", b); }`);
+    const calls = Array.from({ length: 8000 }, (_, i) => `function a${i}(b) { return axios.post("/orders", b); }`);
     const table = ["register({", ...Array.from({ length: 16_000 }, (_, i) => `  k${i}: "/orders",`), "});"];
     for (const lines of [calls, table]) {
       const start = performance.now();
@@ -342,11 +345,11 @@ describe("R290-R292: a send that is written over several lines", () => {
     expect(await kotlin(["  return api.post(", PATH_2, "    { ctx -> create(ctx) }", "  )"])).toBe("not_in_registration");
     expect(await kotlin(["  api.post(", PATH_2, "    createNote", "  )"])).toBe("not_in_registration");
     expect(await kotlin(["  val routes = api.post(", PATH_2, "    createNote", "  )"])).toBe("not_in_registration");
-    expect(await kotlin(["  val saved = client.post(", PATH_2, "    text", "  )"])).toBe("ok");
+    expect(await kotlin(["  val saved = client.post(", PATH_2, "    text", "  )"])).toBe("not_in_registration");
+    expect(await kotlin(["  coEvery { apiClient.post(", PATH_2, "    any()", "  ) } returns saved"])).toBe("not_in_registration");
     expect(await kotlin(["  val saved = api.post(", PATH_2, "    text", "  ).execute()"])).toBe("ok");
     expect(await kotlin(["  val saved = clientRoutes.post(", PATH_2, "    text", "  )"])).toBe("not_in_registration");
-    expect(await kotlin(["  client.post(", PATH_2, "  ) {", "    setBody(text)", "  }"])).toBe("ok");
-    expect(await sendOf(["  Note saved = client.post(", PATH_2, "    text", "  );"], "POST /orders/:id/notes", "src/Api.java")).toBe("ok");
+    expect(await sendOf(["  Note saved = apiClient.post(", PATH_2, "    text", "  ).execute();"], "POST /orders/:id/notes", "src/Api.java")).toBe("ok");
     expect(await sendOf(["  return route().POST(", PATH_2, "    createHandler).build();"], "POST /orders/:id/notes", "src/Api.java")).toBe("not_in_registration");
     expect(await sendOf(["  MappingBuilder m = WireMock.post(", PATH_2, "  ).willReturn(ok());"], "POST /orders/:id/notes", "src/Api.java")).toBe("not_in_registration");
     expect(await sendOf(["  api.post(", PATH_2, "    ctx -> create(ctx)", "  );"], "POST /orders/:id/notes", "src/Api.java")).toBe("not_in_registration");
@@ -406,7 +409,7 @@ describe("R290-R292: a send that is written over several lines", () => {
   });
 
   it("keeps the line the older rule finds", async () => {
-    const lines = ["export async function addNote(id, text) {", "  return client.post(`/orders/${id}/notes`, {", "    text,", "  });", "}", 'router.post("/orders/:id/notes", addNote);'];
+    const lines = ["export async function addNote(id, text) {", "  return axios.post(`/orders/${id}/notes`, {", "    text,", "  });", "}", 'router.post("/orders/:id/notes", addNote);'];
     const r = repo({ [FILE]: lines });
     const from = await r.node("send", `send:http:POST /orders/:id/notes@${FILE}#addNote`, FILE, 1, 5);
     const to = await r.node("endpoint", "POST /orders/:id/notes", FILE, 6);
