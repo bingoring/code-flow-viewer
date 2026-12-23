@@ -255,7 +255,7 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
       const needles = registrationStrings(p, "send");
       if (needles.length === 0) return fail("string_missing"); // R114: an empty list never passes
       // R290: the path and the method of one call may stand on two lines.
-      const sends = range.some((l) => allIn(l, needles)) || sendsOverLines(path, searched, lineStart, lineEnd, needles).length > 0;
+      const sends = range.some((l) => allIn(l, needles)) || sendsOverLines(path, lines, lineStart, lineEnd, needles).length > 0;
       return sends ? { verdict: OK, registrationEnd: null } : fail("not_in_registration");
     }
     case "screen": {

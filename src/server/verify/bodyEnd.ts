@@ -66,7 +66,8 @@ export function bodyEnd(file: string, lines: string[], lineStart: number): numbe
     }
     if (t.kind === "string") continue;
     if (t.kind === "open") {
-      if (t.text === "{") body = true;
+      // `): { ok: true }` and `Promise<{ ok: true }>` are types, which an overload has too.
+      if (t.text === "{" && types === 0 && ![":", "|", "&"].some((m) => isMark(tokens[i - 1], m))) body = true;
       list = false;
       depth++;
     } else if (t.kind === "close") {

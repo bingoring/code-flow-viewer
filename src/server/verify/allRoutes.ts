@@ -30,12 +30,43 @@ function routePieces(route: string): string[] | null {
   return pieces.map((p) => (PARAM.test(p) ? ":" : p));
 }
 
-/** The strings that are the whole first argument of a call, or the entries of a list that is. */
-function firstPaths(scan: Scan, open: number): string[] {
-  const first = argumentsOf(scan, open)[0];
-  if (first === undefined) return [];
-  const entries = isMark(scan.tokens[first.start], "[") && scan.pair[first.start] === first.end - 1 ? argumentsOf(scan, first.start) : [first];
-  return entries.filter((e) => e.end === e.start + 1 && scan.tokens[e.start]!.kind === "string").map((e) => scan.tokens[e.start]!.text);
+/**
+ * The paths a call registers: strings that are its whole first or second argument (the first may be a name: Koa), the
+ * entries of a list that is, or the `url` or `path` of an object (Fastify).
+ */
+function pathsOf(scan: Scan, open: number): string[] {
+  const { tokens, pair } = scan;
+  return argumentsOf(scan, open)
+    .slice(0, 2)
+    .flatMap((a) => {
+      if (pair[a.start] !== a.end - 1 || a.end - 1 === a.start) return [a];
+      if (isMark(tokens[a.start], "[")) return argumentsOf(scan, a.start);
+      if (!isMark(tokens[a.start], "{")) return [];
+      return argumentsOf(scan, a.start)
+        .filter((e) => (tokens[e.start]!.text === "url" || tokens[e.start]!.text === "path") && isMark(tokens[e.start + 1], ":"))
+        .map((e) => ({ start: e.start + 2, end: e.end }));
+    })
+    .filter((e) => e.end === e.start + 1 && tokens[e.start]!.kind === "string")
+    .map((e) => tokens[e.start]!.text);
+}
+
+/** Names of calls that register a route, besides the methods. */
+const REGISTERS = new Set(["all", "route", "del", "register", "add", "on"]);
+
+/** Variables that hold an app or a router. */
+const ROUTER_NAME = /^(?:app|api|server|fastify|router|routes?)$|(?:Router|App|Api|Server|Routes?)$/;
+
+/** Whether the arguments below the path hold a handler: a function, or for a variable named like a router any name. */
+function hasHandler({ tokens, pair }: Scan, router: string, rest: { start: number; end: number }[]): boolean {
+  const isFunction = ({ start, end }: { start: number; end: number }): boolean => {
+    for (let i = start; i < end; i++) {
+      if (tokens[i]!.kind === "open") i = pair[i]!;
+      else if (isMark(tokens[i], "=>") || tokens[i]!.text === "function") return true;
+    }
+    return false;
+  };
+  if (rest.some(isFunction)) return true;
+  return ROUTER_NAME.test(router.replace("this.", "")) && rest.some((a) => tokens[a.start]!.kind === "word" || isMark(tokens[a.start], "["));
 }
 
 /** Whether the pieces of a route are the last ones of a path; a parameter stands against a parameter. */
@@ -62,7 +93,7 @@ function hasBetterRoute(scan: Scan, router: string, pieces: string[], path: stri
     if (call === null || call.router !== router) continue;
     // `router.get(…).post(…)`: every call of the chain is one of the router.
     for (let { name, open } = call; ; ) {
-      if ((METHODS.has(name.toUpperCase()) || name === "route" || name === "all") && firstPaths(scan, open).some((p) => isBetter(name, p))) return true;
+      if ((METHODS.has(name.toUpperCase()) || REGISTERS.has(name)) && pathsOf(scan, open).some((p) => isBetter(name, p))) return true;
       const close = scan.pair[open]!;
       const next = scan.tokens[close + 2];
       const nextOpen = afterTypes(scan.tokens, close + 3);
@@ -86,7 +117,7 @@ export function matchesAllRoute(file: string, lines: string[], lineStart: number
   const args = argumentsOf(scan, call.open);
   const first = args[0];
   // Without a handler it registers nothing, and the string must be the whole argument.
-  if (args.length < 2 || first === undefined || first.end !== first.start + 1 || scan.tokens[first.start]!.kind !== "string") return false;
+  if (first === undefined || !hasHandler(scan, call.router, args.slice(1)) || first.end !== first.start + 1 || scan.tokens[first.start]!.kind !== "string") return false;
   const pieces = routePieces(scan.tokens[first.start]!.text);
   if (pieces === null || pieces.every((p) => p === ":")) return false;
   const claimed = path.split("/").filter((p) => p.length > 0);

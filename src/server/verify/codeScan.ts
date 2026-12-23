@@ -3,7 +3,7 @@ import { stripDot } from "./sanitize";
 // R287: splits code into tokens for the checks that must tell code from strings and comments (2-10). It is no parser:
 // where it cannot be sure it says so, and the caller keeps the older rule.
 
-export type Language = "js" | "jvm";
+export type Language = "js" | "java" | "kotlin";
 
 export interface Token {
   /** `open` and `close` are brackets, `mark` is every other sign. */
@@ -29,10 +29,11 @@ export interface Scan {
 }
 
 const JS_FILE = /\.(?:[jt]sx?|[mc][jt]s)$/i;
-const JVM_FILE = /\.(?:java|kts?)$/i;
+const JAVA_FILE = /\.java$/i;
+const KOTLIN_FILE = /\.kts?$/i;
 
 export function languageOf(path: string): Language | null {
-  return JS_FILE.test(path) ? "js" : JVM_FILE.test(path) ? "jvm" : null;
+  return JS_FILE.test(path) ? "js" : JAVA_FILE.test(path) ? "java" : KOTLIN_FILE.test(path) ? "kotlin" : null;
 }
 
 const WORD = /[\p{L}\p{N}_$]+/uy;
@@ -57,33 +58,45 @@ function closeQuote(text: string, i: number): number {
   return -1;
 }
 
-/** Index after the comment at `i`; `i` when none starts there, -1 when it does not close. */
-function closeComment(text: string, i: number): number {
+/** Index after the comment at `i`; `i` when none starts there, -1 when it does not close. Kotlin's hold others inside. */
+function closeComment(text: string, i: number, language: Language): number {
   if (text[i] !== "/") return i;
   if (text[i + 1] === "/") {
     const end = text.indexOf("\n", i);
     return end === -1 ? text.length : end;
   }
   if (text[i + 1] !== "*") return i;
-  const end = text.indexOf("*/", i + 2);
+  let end = text.indexOf("*/", i + 2);
+  if (language === "kotlin") {
+    let inner = text.indexOf("/*", i + 2);
+    while (end !== -1 && inner !== -1 && inner < end) {
+      end = text.indexOf("*/", end + 2);
+      inner = text.indexOf("/*", inner + 2);
+    }
+  }
   return end === -1 ? -1 : end + 2;
 }
 
-/** The template string that starts at `i`: the index after it, or -1, and its text without what `${…}` holds. */
-function readTemplate(text: string, i: number, depth = 0): { end: number; value: string } {
+/**
+ * The string with `${…}` in it that starts at `i`, a template or one of Kotlin: the index after it, or -1, and its text
+ * without what `${…}` holds.
+ */
+function readTemplate(text: string, i: number, language: Language, depth = 0): { end: number; value: string } {
   const none = { end: -1, value: "" };
   if (depth > MAX_TEMPLATE_DEPTH) return none;
+  const quote = text[i]!;
   let value = "";
   let j = i + 1;
   while (j < text.length) {
     const c = text[j]!;
-    if (c === "`") return { end: j + 1, value };
+    if (c === quote) return { end: j + 1, value };
+    if (c === "\n" && quote !== "`") return none;
     if (c === "\\") {
       value += text.slice(j, j + 2);
       j += 2;
     } else if (c === "$" && text[j + 1] === "{") {
       value += "${}";
-      j = closeExpression(text, j + 2, depth);
+      j = closeExpression(text, j + 2, language, depth);
       if (j === -1) return none;
     } else {
       value += c;
@@ -94,15 +107,15 @@ function readTemplate(text: string, i: number, depth = 0): { end: number; value:
 }
 
 /** Index after the `}` that closes the `${` whose content starts at `i`, or -1. */
-function closeExpression(text: string, i: number, depth: number): number {
+function closeExpression(text: string, i: number, language: Language, depth: number): number {
   let open = 1;
   for (let j = i; j < text.length; ) {
     const c = text[j]!;
     let next = j + 1;
-    if (c === "`") next = readTemplate(text, j, depth + 1).end;
+    if (c === (language === "kotlin" ? '"' : "`")) next = readTemplate(text, j, language, depth + 1).end;
     else if (c === '"' || c === "'") next = closeQuote(text, j);
     else if (c === "/") {
-      const after = closeComment(text, j);
+      const after = closeComment(text, j, language);
       if (after !== j) next = after;
     } else if (c === "{") open++;
     else if (c === "}" && --open === 0) return j + 1;
@@ -160,7 +173,7 @@ export function scanText(text: string, language: Language, firstLine = 1): Scan 
       i++;
       continue;
     }
-    const afterComment = closeComment(text, i);
+    const afterComment = closeComment(text, i, language);
     if (afterComment === -1) return UNSURE;
     if (afterComment !== i) {
       i = skip(i, afterComment);
@@ -169,17 +182,18 @@ export function scanText(text: string, language: Language, firstLine = 1): Scan 
     if (c === '"' || c === "'" || c === "`") {
       let next: number;
       let value: string;
-      if (c === "`" && language === "js") ({ end: next, value } = readTemplate(text, i));
-      else if (language === "jvm" && text.startsWith('"""', i)) {
+      if (c === "`" && language === "js") ({ end: next, value } = readTemplate(text, i, language));
+      else if (language !== "js" && text.startsWith('"""', i)) {
         const close = text.indexOf('"""', i + 3);
         next = close === -1 ? -1 : close + 3;
         value = text.slice(i + 3, close);
-      } else {
+      } else if (c === '"' && language === "kotlin") ({ end: next, value } = readTemplate(text, i, language));
+      else {
         next = closeQuote(text, i);
         value = text.slice(i + 1, next - 1);
       }
       if (next === -1) return UNSURE;
-      push(c === "`" && language === "jvm" ? "word" : "string", value, i, next);
+      push(c === "`" && language !== "js" ? "word" : "string", value, i, next);
       i = skip(i, next);
       continue;
     }
@@ -230,8 +244,8 @@ export function scanText(text: string, language: Language, firstLine = 1): Scan 
 /** The tokens of whole files by their array of lines, which a CodeReader makes once per file. */
 const files = new WeakMap<string[], Scan>();
 
-/** The tokens of a file, or null when its language is not read or the tokens are not sure. */
-export function scanFile(path: string, lines: string[]): Scan | null {
+/** The tokens of a file, or null when its language is not read or the tokens are not sure. Its brackets may not all pair. */
+export function scanSure(path: string, lines: string[]): Scan | null {
   const language = languageOf(stripDot(path));
   if (language === null) return null;
   let scan = files.get(lines);
@@ -239,7 +253,13 @@ export function scanFile(path: string, lines: string[]): Scan | null {
     scan = scanText(lines.join("\n"), language);
     files.set(lines, scan);
   }
-  return scan.sure && scan.balanced ? scan : null;
+  return scan.sure ? scan : null;
+}
+
+/** The same for a check that needs every bracket to have its pair. */
+export function scanFile(path: string, lines: string[]): Scan | null {
+  const scan = scanSure(path, lines);
+  return scan?.balanced === true ? scan : null;
 }
 
 /** The index of the first token on a line or below it; the number of tokens when there is none. */
@@ -258,11 +278,15 @@ export function isMark(token: Token | undefined, text: string): boolean {
   return token !== undefined && token.kind !== "string" && token.kind !== "word" && token.text === text;
 }
 
+/** The most tokens of type arguments that are read; a `<` that compares would be followed to the end of the file. */
+const MAX_TYPES = 500;
+
 /** Index after the type arguments that start at `i` (`<Note, { a: b }>`), or `i` when none do. */
 export function afterTypes(tokens: Token[], i: number): number {
   if (!isMark(tokens[i], "<")) return i;
   let depth = 0;
-  for (let j = i; j < tokens.length; j++) {
+  const last = Math.min(tokens.length, i + MAX_TYPES);
+  for (let j = i; j < last; j++) {
     if (isMark(tokens[j], "<")) depth++;
     else if (isMark(tokens[j], ">") && --depth === 0) return j + 1;
     else if (isMark(tokens[j], ";")) return i;

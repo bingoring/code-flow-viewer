@@ -1,6 +1,6 @@
 import type { LinkKey, LinkKind, NodeKind } from "../../shared/analyzerSchema";
 import { HANDLER_KINDS, usesNoEvidence } from "../../shared/evidence";
-import { isParam, lastName, needleIndex, normalizeLocator, parseLocator, registrationStrings, type Needle } from "../../shared/locator";
+import { containsNeedle, isParam, lastName, needleIndex, normalizeLocator, parseLocator, registrationStrings, type Needle } from "../../shared/locator";
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
 import { bodyEnd } from "./bodyEnd";
 import type { CodeReader } from "./codeReader";
@@ -113,13 +113,27 @@ function startsInside(node: VerifiedNode, outer: VerifiedNode): boolean {
 }
 
 /**
+ * R297: whether the function or registration of a node begins on its first line. A page or an endpoint that its file's path
+ * names (R116) may start at the top of the file, where an import or a constant ends long before the function.
+ */
+function beginsAtCode(from: VerifiedNode, firstLine: string): boolean {
+  if (from.kind === "send") return false; // its range may start at any statement
+  if (!START_KINDS.includes(from.kind)) return true; // R116 found its name there
+  if (/^\s*import\b/.test(firstLine)) return false;
+  if (/^\s*(?:export\s+default|module\.exports)\b/.test(firstLine)) return true;
+  const names = locatorStrings(from, "receive").filter((n) => n.kind !== "path");
+  return names.some((n) => containsNeedle(firstLine, n)) || (from.kind === "endpoint" && /\.all\b/.test(firstLine));
+}
+
+/**
  * The from range: the node's range without its registration statement. It is empty (end before start) when that
  * statement closes itself, because the lines after it are not the start point's body. R297: nor are the lines below the
- * end of the function or registration, except for a send, whose range may start at any statement.
+ * end of the function or registration that begins on the first line.
  */
 function fromRange(from: VerifiedNode, originalLines: string[]): { start: number; end: number } {
   const { lineStart, registrationEnd } = from;
-  const lineEnd = Math.min(from.lineEnd, (from.kind === "send" ? null : bodyEnd(from.path, originalLines, lineStart)) ?? from.lineEnd);
+  const end = beginsAtCode(from, originalLines[lineStart - 1] ?? "") ? bodyEnd(from.path, originalLines, lineStart) : null;
+  const lineEnd = Math.min(from.lineEnd, end ?? from.lineEnd);
   if (registrationEnd === null) return { start: lineStart, end: lineEnd };
   return { start: registrationEnd + 1, end: closesStatement(originalLines, lineStart, registrationEnd) ? registrationEnd : lineEnd };
 }
@@ -249,9 +263,9 @@ async function mountedFilterSearch(from: VerifiedNode, to: VerifiedNode, path: s
 }
 
 /** R292: the nearest line of a call that sends over several lines, for a boundary whose strings are not on one line. */
-function sendLineNear(from: VerifiedNode, lines: string[], originalLines: string[], claimed: number): number | undefined {
+function sendLineNear(from: VerifiedNode, originalLines: string[], claimed: number): number | undefined {
   const { start, end } = fromRange(from, originalLines);
-  const calls = sendsOverLines(from.path, lines, start, end, locatorStrings(from, "send"));
+  const calls = sendsOverLines(from.path, originalLines, start, end, locatorStrings(from, "send"));
   return NEAR_OFFSETS.map((d) => claimed + d).find((j) => calls.some((c) => j >= c.from && j <= c.to));
 }
 
@@ -269,7 +283,7 @@ async function templateSearch(from: VerifiedNode, to: VerifiedNode, path: string
   const needles = symbolName(to);
   return {
     placeOk: (j) => j >= template.start && j <= template.end,
-    textAt: (j) => (needles.every((n) => usesName(template, j, n.text)) ? template.code[j - 1]! : ""),
+    textAt: (j) => needles.map((n) => (usesName(template, j, n.text) ? n.text : "")).join(" "),
     needles,
   };
 }
@@ -335,7 +349,7 @@ export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: Verifi
         : callSearch(from, to, lines, read.lines));
   let near = findNearLine(lines, claim.line, search.placeOk, search.textAt, search.needles);
   if ("fail" in near && near.fail === "string" && row === "boundary") {
-    const line = sendLineNear(from, lines, read.lines, claim.line);
+    const line = sendLineNear(from, read.lines, claim.line);
     if (line !== undefined) near = { line };
   }
   if ("fail" in near) return fail(near.fail === "place" ? placeFail : "string_missing");

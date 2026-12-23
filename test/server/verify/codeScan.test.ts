@@ -20,8 +20,8 @@ describe("scanText (R287)", () => {
   });
 
   it("reads the strings of Java and Kotlin", () => {
-    expect(words('val a = """\n "{ \n"""; b(\'{\', "\\"")', "jvm")).toEqual(["val", "a", "=", '"\n "{ \n"', ";", "b", "(", '"{"', ",", '"\\""', ")"]);
-    expect(words("fun `it's fine`() {}", "jvm")).toEqual(["fun", "it's fine", "(", ")", "{", "}"]);
+    expect(words('val a = """\n "{ \n"""; b(\'{\', "\\"")', "kotlin")).toEqual(["val", "a", "=", '"\n "{ \n"', ";", "b", "(", '"{"', ",", '"\\""', ")"]);
+    expect(words("fun `it's fine`() {}", "kotlin")).toEqual(["fun", "it's fine", "(", ")", "{", "}"]);
   });
 
   it("numbers lines, also after text over several lines", () => {
@@ -94,6 +94,9 @@ describe("bodyEnd (R296)", () => {
     expect(end(["function a(x: string);", "function a(x) {", "}"])).toBeNull();
     expect(end(["@POST(\"/a\")", "suspend fun a(", "  @Body b: B", "): C", "", "fun next() {", "}"], [], "src/A.kt")).toBeNull();
     expect(end(["interface A {", "  fun a(): B", "  fun b() {", "  }", "}"].slice(1), [], "src/A.kt")).toBeNull();
+    expect(end(["function a(x: string): { ok: true }", "function a(x) {", "}"])).toBeNull();
+    expect(end(["function a(x: string): Promise<{ ok: true }>;", "function a(x) {", "}"])).toBeNull();
+    expect(end(["function a(x: string): B | { ok: true }", "function a(x) {", "}"])).toBeNull();
     expect(end(["export", "function a() {", "}"])).toBeNull();
     expect(end(["name: 'A',", "data() {", "},"])).toBeNull();
     expect(end(["router.post('/a', check, save);"])).toBeNull();
@@ -103,6 +106,7 @@ describe("bodyEnd (R296)", () => {
   it("does not know the end when the brackets and the lines disagree", () => {
     expect(end(["a() {", "}", "  b();"])).toBeNull();
     expect(end(["function a() {", "  b();", "}"], ["  c();"])).toBeNull();
+    expect(end(["const a = () => {", "}"], ["} // of another block"])).toBeNull();
     expect(end(["function a() {", "  return <p>Don't</p>;", "}"], undefined, "src/a.tsx")).toBeNull();
     expect(end(["function a() {", "}"], ["b(;"])).toBeNull();
     expect(end(["def a():", "  b()"], undefined, "a.py")).toBeNull();

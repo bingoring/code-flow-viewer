@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { isMark, scanText, type Scan } from "./codeScan";
 import { stripDot } from "./sanitize";
 
 // R294, R295 (2-10): a `.vue` file whose script is another file. Only what the template evaluates is code here: the
@@ -10,9 +11,9 @@ export interface SplitTemplate {
   /** The first and last line of the template block. */
   start: number;
   end: number;
-  /** The lines of the file with everything blanked that the template does not evaluate. */
-  code: string[];
-  /** The names the template makes itself: variables of `v-for` and of slots. */
+  /** For a line the names its expressions use as values of their own: no member, no object key, no filter. */
+  uses: Map<number, Set<string>>;
+  /** The names the template makes itself: variables of `v-for`, of slots and of functions written in it. */
   own: Set<string>;
 }
 
@@ -31,37 +32,47 @@ function withoutComments(text: string): string | null {
   return out + text.slice(i);
 }
 
-/** An expression with its strings blanked. */
-function withoutStrings(code: string): string {
-  let out = "";
-  for (let i = 0; i < code.length; ) {
-    const c = code[i]!;
-    if (c !== '"' && c !== "'" && c !== "`") {
-      out += c;
-      i++;
-      continue;
-    }
-    let j = i + 1;
-    while (j < code.length && code[j] !== c) j += code[j] === "\\" ? 2 : 1;
-    const end = Math.min(j + 1, code.length);
-    out += blank(code.slice(i, end));
-    i = end;
-  }
-  return out;
-}
-
 const NAMES = /[A-Za-z_$][\w$]*/g;
 const SLOT = /^(?:#|v-slot\b|slot-scope$|scope$)/;
 const FOR_WORD = /\s(?:in|of)\s/;
+const ENTITY = /&#?\w+;/;
 
-/** Reads the markup of `text` between two offsets: the evaluated code at its own offsets, and the names of the template. */
-function readMarkup(text: string, from: number, to: number): { code: string; own: Set<string> } | null {
+/** The names between two brackets, or the one name at `i`. */
+function namesAt({ tokens, pair }: Scan, i: number): string[] {
+  const end = tokens[i]?.kind === "open" ? pair[i]! : i + 1;
+  return tokens.slice(i, end).filter((t) => t.kind === "word").map((t) => t.text);
+}
+
+/** Adds what an expression uses to `uses` and the names it makes itself (parameters, variables) to `own`. */
+function readExpression(code: string, line: number, uses: Map<number, Set<string>>, own: Set<string>): void {
+  // Written with entities it is another text than it seems, and what cannot be read for sure uses nothing.
+  const scan = ENTITY.test(code) ? null : scanText(code, "js", line);
+  if (scan === null || !scan.sure || !scan.balanced) return;
+  const { tokens, pair } = scan;
+  for (const [i, t] of tokens.entries()) {
+    const before = tokens[i - 1];
+    if (isMark(t, "=>")) for (const n of namesAt(scan, before?.kind === "close" ? pair[i - 1]! : i - 1)) own.add(n);
+    if (t.kind !== "word") continue;
+    if (t.text === "function") for (const n of namesAt(scan, isMark(tokens[i + 1], "(") ? i + 1 : i + 2)) own.add(n);
+    else if (t.text === "const" || t.text === "let" || t.text === "var") for (const n of namesAt(scan, i + 1)) own.add(n);
+    // A member, a filter (`x | name`), an object key, an object of its own, a name that is set.
+    if ([".", "?.", "|"].some((m) => isMark(before, m)) || [":", ".", "?.", "="].some((m) => isMark(tokens[i + 1], m))) continue;
+    const names = uses.get(t.line);
+    if (names === undefined) uses.set(t.line, new Set([t.text]));
+    else names.add(t.text);
+  }
+}
+
+/** Reads the markup of `text` between two offsets, the first of them on line 1 or below; null when it is not certain. */
+function readMarkup(text: string, from: number, to: number): Pick<SplitTemplate, "uses" | "own"> | null {
   const own = new Set<string>();
-  const pieces: string[] = [];
-  let done = from;
-  const keep = (start: number, end: number): void => {
-    pieces.push(blank(text.slice(done, start)), withoutStrings(text.slice(start, end)));
-    done = end;
+  const uses = new Map<number, Set<string>>();
+  let line = 1;
+  let counted = 0;
+  const read = (start: number, end: number): void => {
+    for (let k = text.indexOf("\n", counted); k !== -1 && k < start; k = text.indexOf("\n", k + 1)) line++;
+    counted = start;
+    readExpression(text.slice(start, end), line, uses, own);
   };
   const isSpace = (i: number): boolean => /\s/.test(text[i]!);
   let i = from;
@@ -69,7 +80,7 @@ function readMarkup(text: string, from: number, to: number): { code: string; own
     if (text.startsWith("{{", i)) {
       const end = text.indexOf("}}", i + 2);
       if (end === -1 || end > to) return null;
-      keep(i + 2, end);
+      read(i + 2, end);
       i = end + 2;
       continue;
     }
@@ -88,6 +99,7 @@ function readMarkup(text: string, from: number, to: number): { code: string; own
       while (i < to && !isSpace(i) && text[i] !== "=" && text[i] !== ">" && !text.startsWith("/>", i)) i++;
       if (i === nameStart) return null; // a `=` without a name
       const name = text.slice(nameStart, i);
+      if (name === "v-pre") return null; // what is inside is shown as it is written
       let j = i;
       while (j < to && isSpace(j)) j++;
       if (text[j] !== "=") continue;
@@ -112,12 +124,11 @@ function readMarkup(text: string, from: number, to: number): { code: string; own
         const word = FOR_WORD.exec(value);
         if (word === null) return null;
         for (const [n] of value.slice(0, word.index).matchAll(NAMES)) own.add(n);
-        keep(start + word.index + word[0].length, end);
-      } else if (/^(?:@|:|v-)/.test(name)) keep(start, end);
+        read(start + word.index + word[0].length, end);
+      } else if (/^(?:@|:|v-)/.test(name)) read(start, end);
     }
   }
-  pieces.push(blank(text.slice(done)));
-  return { code: blank(text.slice(0, from)) + pieces.join(""), own };
+  return { uses, own };
 }
 
 /** R294: the template of a `.vue` file with one script tag that names another file; null for any other file. */
@@ -136,7 +147,7 @@ export function splitTemplate(lines: string[]): SplitTemplate | null {
   const read = readMarkup(text, from, to);
   if (read === null) return null;
   const lineOf = (offset: number): number => text.slice(0, offset).split("\n").length;
-  return { script, start: lineOf(from), end: lineOf(to), code: read.code.split("\n"), own: read.own };
+  return { script, start: lineOf(from), end: lineOf(to), ...read };
 }
 
 /** R294: whether the `src` written in one file is the other file, letter for letter. */
@@ -145,9 +156,7 @@ export function pointsTo(vuePath: string, script: string, file: string): boolean
   return posix.normalize(posix.join(posix.dirname(stripDot(vuePath)), script)) === stripDot(file);
 }
 
-/** R295: whether a line of the template uses the name as a value of its own: no member, no object key, no filter (`x | name`). */
+/** R295: whether a line of the template uses the name as a value of its own. */
 export function usesName(template: SplitTemplate, line: number, name: string): boolean {
-  if (template.own.has(name)) return false;
-  const n = name.replace(/\$/g, "\\$");
-  return new RegExp(`(?<![\\w$.])(?<!(?<!\\|)\\|\\s*)${n}(?![\\w$])(?!\\s*[:.])`).test(template.code[line - 1] ?? "");
+  return !template.own.has(name) && template.uses.get(line)?.has(name) === true;
 }
