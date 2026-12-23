@@ -268,6 +268,15 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
       return null;
     };
 
+    /** R328: the API refused or could not be reached: nothing was answered, so the answer is not one of a wrong shape. */
+    const apiError = (r: Record<string, unknown>): string | null => {
+      if (r.is_error !== true) return null;
+      const status = typeof r.api_error_status === "number" ? r.api_error_status : lastApiStatus;
+      const text = typeof r.result === "string" ? r.result.slice(0, 200) : "";
+      if (status === null && r.terminal_reason !== "api_error" && !text.startsWith("API Error")) return null;
+      return `API 오류${status === null ? "" : `(${status})`}${text === "" ? "" : `: ${text}`}`;
+    };
+
     child.on("close", (code, signal) => {
       if (finished) return;
       const r = result;
@@ -288,7 +297,8 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
       } else if (r !== null && !sawInit) {
         finish(fail("start_check_failed", "시작 메시지(system/init)를 받지 못했습니다."));
       } else if (r !== null) {
-        finish(fail("schema_mismatch", `${String(r.subtype)} ${text}`.trim()));
+        const api = apiError(r);
+        finish(api !== null ? fail("process_exit", api) : fail("schema_mismatch", `${String(r.subtype)} ${text}`.trim()));
       } else {
         const how = code !== null ? `끝 코드 ${code}` : `신호 ${signal}`;
         finish(fail("process_exit", withTail(how, stderrTail.toString("utf8").trim())));

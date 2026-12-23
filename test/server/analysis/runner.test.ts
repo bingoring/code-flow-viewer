@@ -204,6 +204,15 @@ describe("AnalysisRunner", () => {
     expect(existsSync(join(x.dataDir.runs, b.run.id))).toBe(false);
   });
 
+  it("R328: an API error stops the batches: none is asked again and none that is left is asked", async () => {
+    const x = await setup({ name: "analyzer", steps: { "batch-0": ["overloaded"] } }, { batchSize: 2, concurrency: 1 });
+    const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId: writeSession(x, 5) });
+    if (!r.ok) throw new Error(r.error);
+    await settle(x.runner);
+    expect(x.runner.get(r.run.id)).toMatchObject({ status: "failed", failureCode: "process_exit", failureDetail: "묶음 0 호출: API 오류(529): API Error: 529 overloaded" });
+    expect(readFakeAnalyzerCalls(x.t).filter((c) => c.event === "start").map((c) => c.key)).toEqual(["flow", "batch-0"]);
+  });
+
   it("R300: a failure that stops the run ends the other batches at once, without marking the run cancelled", async () => {
     const x = await setup({ name: "analyzer", steps: { "batch-0": ["usage"], "batch-1": ["hang"] } }, { batchSize: 2, concurrency: 2 });
     const sessionId = writeSession(x, 6);

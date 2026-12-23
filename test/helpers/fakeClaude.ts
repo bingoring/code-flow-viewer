@@ -14,7 +14,7 @@ export type FakeScenario = {
   stdout?: string;
   exitCode?: number;
   /** With name "analyzer": what each call does by key ("flow", "batch-<k>") and attempt number (default "ok"). */
-  steps?: Record<string, ("ok" | "mismatch" | "hang" | "auth" | "usage" | "bad" | "exit")[]>;
+  steps?: Record<string, ("ok" | "mismatch" | "hang" | "auth" | "usage" | "overloaded" | "bad" | "exit")[]>;
   /** With name "analyzer": the flow call's `flows` answer (default []). */
   flows?: unknown[];
   /** With name "analyzer": each batch call waits this long before answering. */

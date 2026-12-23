@@ -39,13 +39,14 @@ describe("ProbeRunner (R32)", () => {
     expect(await probe(async () => signedOut).run()).toMatchObject({ outcome: "ok", login: signedOut });
 
     setFakeScenario(t, { name: "hang" });
-    const p = probe(() => new Promise(() => {}));
+    let asked = 0;
+    const p = probe(() => (asked++, new Promise(() => {})));
     const pending = p.run();
-    expect(await waitFor(() => readFakeClaudeLast(t)?.stdin === PROBE_PROMPT, 5000)).toBe(true);
+    expect(await waitFor(() => asked === 1, 5000, 5)).toBe(true);
     p.cancel();
     expect(await pending).toMatchObject({ outcome: "cancelled", login: null });
 
-    let asked = 0;
+    asked = 0;
     setFakeScenario(t, { name: "success", version: "1.0.0" });
     expect(await probe(async () => (asked++, signedOut)).run()).toMatchObject({ outcome: "start_check_failed", login: null });
     expect(asked).toBe(0);

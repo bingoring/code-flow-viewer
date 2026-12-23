@@ -60,7 +60,7 @@ export function captureClaude(
     signal?.addEventListener("abort", onAbort, { once: true });
     child.stdout.setEncoding("utf8");
     child.stdout.on("data", (d: string) => {
-      if (out.length < opts.maxChars) out += d;
+      out += d.slice(0, opts.maxChars - out.length);
     });
     child.on("error", () => finish(null, false));
     child.on("close", (code) => finish({ stdout: out, code }, false));

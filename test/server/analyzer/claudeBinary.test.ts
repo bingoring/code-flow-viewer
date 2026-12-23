@@ -5,7 +5,7 @@ import { makeTestHome, type TestHome } from "../../helpers/testHome";
 import { installFakeClaude, readFakeClaudeVersionPid } from "../../helpers/fakeClaude";
 import { waitFor } from "../../helpers/wait";
 import { isAlive, killAll } from "../../helpers/proc";
-import { findClaude, claudeVersion, isVersionAtLeast, DEFAULT_CLAUDE_FALLBACKS } from "../../../src/server/analyzer/claudeBinary";
+import { captureClaude, findClaude, claudeVersion, isVersionAtLeast, DEFAULT_CLAUDE_FALLBACKS } from "../../../src/server/analyzer/claudeBinary";
 
 let t: TestHome;
 afterEach(async () => {
@@ -39,6 +39,13 @@ it("R82: escalates to SIGKILL when claude --version ignores SIGTERM", async () =
 });
 
 describe("claudeBinary", () => {
+  it("R314: keeps no more of what a command prints than it was told to", async () => {
+    t = makeTestHome();
+    const print = (n: number) => captureClaude(process.execPath, ["-e", `process.stdout.write("x".repeat(${n}))`], {}, { timeoutMs: 10_000, maxChars: 1000 });
+    expect(await print(200_000)).toEqual({ stdout: "x".repeat(1000), code: 0 });
+    expect(await print(999)).toEqual({ stdout: "x".repeat(999), code: 0 });
+  });
+
   it("finds claude on PATH first, then <HOME>/.local/bin (R24)", () => {
     t = makeTestHome(); const fake = installFakeClaude(t);
     expect(findClaude({ PATH: t.env.PATH, HOME: t.home }, [])).toBe(fake);
