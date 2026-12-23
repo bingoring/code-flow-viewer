@@ -144,14 +144,14 @@ describe("demo normal", () => {
 
   it("R157: every step has input and output values", () => {
     const nodes = run().graph.flow.steps.flatMap((s) => (s.node ? [{ ref: s.ref, values: [s.node.inputs.length, s.node.outputs.length] }] : []));
-    expect(nodes).toHaveLength(15);
+    expect(nodes).toHaveLength(17);
     expect(nodes.filter((n) => n.values.includes(0))).toEqual([]);
   });
 
   it("R272: the analyzer's words are on most steps and links, and its lines are lines of their steps", () => {
     const { flow } = run().graph;
     expect(flow.steps.filter((s) => s.node?.role === null).map((s) => s.ref)).toEqual(["sendPay", "sendSub"]);
-    expect(flow.links.filter((l) => l.why !== null)).toHaveLength(9);
+    expect(flow.links.filter((l) => l.why !== null)).toHaveLength(11);
     expect(flow.steps.flatMap((s) => (s.node ? s.node.notes.map((n) => [s.ref, n.line >= s.node!.lineStart && n.line <= s.node!.lineEnd]) : []))).toEqual([["epPay", true], ["handler", true], ["parse", true]]);
     expect(run().analysis.warnings).toEqual([]);
   });
@@ -209,7 +209,7 @@ describe("demo normal", () => {
     const status = await codeStatus(run());
     expect([status.comparedWithDefault, status.files.filter((f) => f.state !== "same")]).toEqual([false, []]);
     const { confirmedSteps, countedSteps } = run().graph.verdicts;
-    expect([run().graph.flow.codeBasis, run().analysis.warnings, confirmedSteps, countedSteps]).toEqual(["session_copy", [], 11, 12]);
+    expect([run().graph.flow.codeBasis, run().analysis.warnings, confirmedSteps, countedSteps]).toEqual(["session_copy", [], 13, 14]);
   });
 });
 

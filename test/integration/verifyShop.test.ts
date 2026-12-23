@@ -45,13 +45,13 @@ function views(graph: FlowGraphResponse) {
 }
 
 const ALL_REFS = [
-  "screen", "sendWeb", "epPay", "filters", "requireUser", "rateLimit", "requireAdmin", "orderPay", "sendPay",
+  "screen", "sendWeb", "epPay", "filters", "siteCheck", "requestId", "requireUser", "rateLimit", "requireAdmin", "orderPay", "sendPay",
   "action", "handler", "charge", "parse", "epSub", "subRenew", "sendSub",
 ].sort();
 
 // Steps reachable from the payment entry (the main path). The group step is in the scope but not counted.
-const MAIN_SCOPE = ["screen", "sendWeb", "epPay", "filters", "requireUser", "rateLimit", "requireAdmin", "orderPay", "sendPay", "action", "handler", "charge", "parse"].sort();
-const COUNTED_MAIN = MAIN_SCOPE.length - 1; // 12 steps without the group
+const MAIN_SCOPE = ["screen", "sendWeb", "epPay", "filters", "siteCheck", "requestId", "requireUser", "rateLimit", "requireAdmin", "orderPay", "sendPay", "action", "handler", "charge", "parse"].sort();
+const COUNTED_MAIN = MAIN_SCOPE.length - 1; // 14 steps without the group
 const OTHER_ONLY = ["epSub", "subRenew", "sendSub"];
 
 function expectCompleted(run: ShopRun): FlowGraph {
@@ -74,6 +74,8 @@ describe("R128: the shop scenario through the whole path", () => {
       screen: "screen:/checkout",
       sendWeb: "send:http:POST /orders/:id/pay@src/pages/checkout.tsx#submitPayment",
       epPay: "POST /orders/:id/pay",
+      siteCheck: "src/app.ts#app.use#1",
+      requestId: "src/app.ts#app.use#2",
       requireUser: "src/middleware/auth.ts#requireUser",
       rateLimit: "src/middleware/rateLimit.ts#rateLimit",
       requireAdmin: "src/middleware/auth.ts#requireAdmin",
@@ -88,12 +90,12 @@ describe("R128: the shop scenario through the whole path", () => {
       sendSub: "send:action:paymentRequested@src/subscriptions/service.ts#SubscriptionService.renew",
     });
     expect(v.stepOf("filters").group).toMatchObject({ name: "필터", ownerStepId: v.stepOf("epPay").id });
-    expect(["requireUser", "rateLimit", "requireAdmin"].map((r) => v.stepOf(r).child)).toEqual([0, 1, 2].map((order) => ({ groupStepId: v.stepOf("filters").id, order })));
+    expect(["siteCheck", "requestId", "requireUser", "rateLimit", "requireAdmin"].map((r) => v.stepOf(r).child)).toEqual([0, 1, 2, 3, 4].map((order) => ({ groupStepId: v.stepOf("filters").id, order })));
     expect(v.stepOf("parse").isError).toBe(true);
     const edges = flow.links.map((l) => `${v.refOf.get(l.fromStepId)}>${v.refOf.get(l.toStepId)}:${l.kind}`).sort();
     expect(edges).toEqual(
       [
-        "screen>sendWeb:call", "sendWeb>epPay:boundary", "epPay>requireUser:register", "epPay>rateLimit:register",
+        "screen>sendWeb:call", "sendWeb>epPay:boundary", "epPay>siteCheck:register", "epPay>requestId:register", "epPay>requireUser:register", "epPay>rateLimit:register",
         "epPay>requireAdmin:register", "epPay>orderPay:call", "orderPay>sendPay:contain", "sendPay>action:boundary",
         "action>handler:register", "handler>charge:call", "charge>parse:call", "epSub>subRenew:call",
         "subRenew>sendSub:contain", "sendSub>action:boundary",
@@ -106,6 +108,9 @@ describe("R128: the shop scenario through the whole path", () => {
     expect(flow.steps.filter((x) => x.node && !x.node.verdict.confirmed).map((x) => x.ref)).toEqual([]);
     expect(flow.links.filter((l) => !l.verdict.confirmed).map((l) => `${v.refOf.get(l.fromStepId)}>${v.refOf.get(l.toStepId)}`)).toEqual(["epPay>requireAdmin"]);
     expect(v.linkOf("epPay", "requireAdmin").verdict).toEqual({ confirmed: false, reason: "string_missing" });
+    // R340: the filters without a name of the app that mounts the router
+    expect(v.linkOf("epPay", "siteCheck").verdict).toEqual({ confirmed: true });
+    expect(v.linkOf("epPay", "requestId").verdict).toEqual({ confirmed: true });
     expect(v.linkOf("epPay", "requireUser").verdict).toEqual({ confirmed: true });
     expect(v.linkOf("epPay", "rateLimit").verdict).toEqual({ confirmed: true });
 
@@ -134,7 +139,7 @@ describe("R128: the shop scenario through the whole path", () => {
     expect(act(1)).toMatchObject({ kind: "external", stepId: null, verdict: null });
     expect(act(2)).toMatchObject({ kind: "read", stepId: v.stepOf("parse").id, verdict: "match" });
     expect(v.stepOf("parse").sessionSeen).toBe(true);
-    const unseen = ["screen", "sendWeb", "epPay", "requireUser", "rateLimit", "requireAdmin", "orderPay", "sendPay", "epSub", "subRenew", "sendSub"];
+    const unseen = ["screen", "sendWeb", "epPay", "siteCheck", "requestId", "requireUser", "rateLimit", "requireAdmin", "orderPay", "sendPay", "epSub", "subRenew", "sendSub"];
     expect(unseen.filter((r) => v.stepOf(r).sessionSeen)).toEqual([]);
 
     // 5: the cause line is the line before the edit, matched to the gateway-response.ts edit of the stored snapshot
@@ -198,7 +203,7 @@ describe("R128: the shop scenario through the whole path", () => {
 
     expect(v.verdicts.scope).toBe("main");
     expect(v.verdictRefs(false)).toEqual(["action", "filters", "requireAdmin"]);
-    expect(v.verdictRefs(true)).toEqual(["charge", "epPay", "handler", "orderPay", "parse", "rateLimit", "requireUser", "screen", "sendPay", "sendWeb"]);
+    expect(v.verdictRefs(true)).toEqual(["charge", "epPay", "handler", "orderPay", "parse", "rateLimit", "requestId", "requireUser", "screen", "sendPay", "sendWeb", "siteCheck"]);
     expect([v.verdicts.confirmedSteps, v.verdicts.countedSteps]).toEqual([COUNTED_MAIN - 2, COUNTED_MAIN]);
     expect(run.list.flows[0]).toMatchObject({ confirmedSteps: COUNTED_MAIN - 2, countedSteps: COUNTED_MAIN });
     expect(flow.entries.find((e) => e.stepId === v.stepOf("screen").id)).toMatchObject({ role: "main", basisVerdict: "accepted" });

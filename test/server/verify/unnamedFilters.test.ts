@@ -276,6 +276,8 @@ describe("the links out of an unnamed filter (R338)", () => {
       expect(filter.verdict).toEqual({ confirmed: true });
       expect((await w.link("call", filter, load, { path: INDEX, line: first + 1 })).result).toBe("confirmed");
       expect((await w.link("contain", filter, send)).result).toBe("confirmed");
+      // The flow prompt asks for `contain`: a send has no name that a call could be found by.
+      expect((await w.link("call", filter, send, { path: INDEX, line: first + 2 })).result).toBe("string_missing");
       expect((await w.link("contain", filter, elsewhere)).result).toBe("evidence_outside_from");
       expect((await w.link("call", filter, check, { path: INDEX, line: first + 7 })).result).toBe("evidence_outside_from");
     }
@@ -303,6 +305,10 @@ describe("examples/shop (R340)", () => {
   it.each<[string, string, string, number, Record<string, string>]>([
     ["POST /orders/:id/pay", "src/routes/orders.ts", "router.post('/:id/pay'", 4, { [`${APP}#app.use#1`]: OK, [`${APP}#app.use#2`]: OK, [`${APP}#app.use#3`]: MISPLACED, [`${APP}#app.use#4`]: NONE, "src/routes/subscriptions.ts#router.use#1": MISPLACED }],
     ["POST /subscriptions/renew", "src/routes/subscriptions.ts", "router.post('/renew'", 4, { [`${APP}#app.use#1`]: OK, [`${APP}#app.use#2`]: OK, [`${APP}#app.use#3`]: MISPLACED, [`${APP}#app.use#4`]: NONE, "src/routes/subscriptions.ts#router.use#1": OK }],
+    ["DELETE /orders/:id", "src/routes/orders.ts", "router.delete('/:id'", 4, { [`${APP}#app.use#1`]: OK, [`${APP}#app.use#2`]: OK, [`${APP}#app.use#3`]: MISPLACED, "src/routes/subscriptions.ts#router.use#1": MISPLACED }],
+    ["GET /admin/stats", "src/routes/admin.ts", "router.get('/stats'", 3, { [`${APP}#app.use#1`]: OK, [`${APP}#app.use#2`]: OK, [`${APP}#app.use#3`]: MISPLACED, "src/routes/subscriptions.ts#router.use#1": MISPLACED }],
+    ["GET /reports/daily/:day", "src/routes/reports.ts", "r.get(", 6, { [`${APP}#app.use#1`]: OK, [`${APP}#app.use#2`]: OK, [`${APP}#app.use#3`]: MISPLACED, "src/routes/subscriptions.ts#router.use#1": MISPLACED }],
+    ["POST /reports/:id/export", "src/routes/reports.ts", "r.post<", 6, { [`${APP}#app.use#1`]: OK, [`${APP}#app.use#2`]: OK, [`${APP}#app.use#3`]: MISPLACED, "src/routes/subscriptions.ts#router.use#1": MISPLACED }],
   ])("%s passes the unnamed filters above it, and no other", async (locator, path, needle, length, expected) => {
     const w = world(files);
     const start = files[path]!.findIndex((l) => l.startsWith(needle)) + 1;

@@ -213,15 +213,17 @@ describe("analysis inputs", () => {
     const p = buildFlowPrompt("/run/x", "/work");
     const line = (part: string): string => p.split("\n").find((l) => l.includes(part)) ?? `no line with: ${part}`;
     expect(line("function and filter:")).toContain("src/routes/index.ts#router.use#2");
-    const unnamed = line("written straight into `.use(`");
-    for (const part of ["Never leave it out", "may turn requests away", "lineStart is the `.use(` line", "lineEnd the line that closes that call", "evidence line", "in your own words"]) expect(unnamed).toContain(part);
+    const unnamed = line("is a filter of its own");
+    for (const part of ["A function without a name that is the first argument of `.use(`", "Never leave it out", "may turn requests away", "lineStart is the `.use(` line", "lineEnd the line that closes that call", "evidence line", "in your own words", "the one exception to writing names"]) expect(unnamed).toContain(part);
     const count = line("The symbol of such a filter");
-    for (const part of ["`router.use#2` is the second", "from the top", "first argument is a function without a name", "each variable on its own", "`this.app.use#1`", "handles errors", "below the mount", "a name, a path or a call first", "not a line number"]) expect(count).toContain(part);
-    const none = line("Make no node for");
-    for (const part of ["four parameters", "with a path in front", "below the line that mounts"]) expect(none).toContain(part);
-    expect(line("inside an unnamed filter")).toContain("send:http:POST /audit@src/routes/index.ts#router.use#2");
-    expect(line("A handler without a name")).toContain("An unnamed filter has its own node");
-    expect(line("A query written directly in an unnamed handler")).toContain("or filter is no node");
+    for (const part of ["`router.use#2` is the second", "from the top", "first argument is a function without a name", "each variable on its own", "`this.app.use#1`", "handles errors", "below the mount", "a name, a path or a call first", "whose symbol is `audit`", "in brackets or with a type cast", "chained to another call", "`.bind(this)`", "not a line number"]) expect(count).toContain(part);
+    const none = line("Make no node for an unnamed function");
+    for (const part of ["after a name, a path or a call", "wrapped in a call", "four parameters", "mounts the endpoint's router or a router above it", "in that very statement"]) expect(none).toContain(part);
+    const inside = line("A send inside an unnamed filter");
+    for (const part of ["send:http:POST /audit@src/routes/index.ts#router.use#2", "linked from that filter with `contain`", "linked from it with `call`"]) expect(inside).toContain(part);
+    expect(line("to a send inside it is `contain`")).toContain("a filter");
+    expect(line("A handler without a name")).toContain("An unnamed filter written into `.use(` has its own node");
+    expect(line("written directly in an unnamed handler or filter")).toContain("A query or an outside call");
     expect(buildBatchPrompt("/run/x", 1, 1)).not.toContain(".use#");
   });
 

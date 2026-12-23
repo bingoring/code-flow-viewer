@@ -491,12 +491,13 @@ type Line = { repo: string; path: string; line: number };
 
 **버그:** 결제 버튼을 누르면 가끔 결제가 실패한다. 에러 추적 도구에 워커의 `parseGatewayResponse`에서 난 에러가 쌓였고, 에러에는 요청 경로 `/orders/42/pay`가 남아 있다. Claude Code 세션이 에러를 조회하고, 워커 코드를 `sed -n`으로 읽고, 수정 도구로 `parseGatewayResponse`를 고쳤다. 수정은 세션이 작업한 워커 사본에 있고 아직 커밋하지 않았다.
 
-1. **흐름 단계 (주 경로):** `screen:/checkout` → `send:http:POST /orders/:id/pay@src/pages/checkout.tsx#submitPayment` → `POST /orders/:id/pay` → `OrderService.pay` → `send:action:paymentRequested@src/orders/service.ts#OrderService.pay` → `action:paymentRequested` → `handlePaymentRequested` → `PaymentGateway.charge@http:pay.example.com` → `parseGatewayResponse`(에러 단계). 엔드포인트 뒤에는 필터 묶음 [`requireUser`, `rateLimit`]이 있고, 묶음의 주인은 엔드포인트 단계다.
+1. **흐름 단계 (주 경로):** `screen:/checkout` → `send:http:POST /orders/:id/pay@src/pages/checkout.tsx#submitPayment` → `POST /orders/:id/pay` → `OrderService.pay` → `send:action:paymentRequested@src/orders/service.ts#OrderService.pay` → `action:paymentRequested` → `handlePaymentRequested` → `PaymentGateway.charge@http:pay.example.com` → `parseGatewayResponse`(에러 단계). 엔드포인트 뒤에는 필터 묶음 [`app.use#1`, `app.use#2`, `requireUser`, `rateLimit`]이 있고, 묶음의 주인은 엔드포인트 단계다.
 2. **연결과 찾을 문자열:**
    - 진입(`screen:/checkout`): 파일 기반 라우팅이라 등록 줄이 없다. 화면 파일 경로 `src/pages/checkout.tsx`가 라우트 경로 `/checkout`과 맞으므로 위치 판정은 「확인됨」이다.
    - 화면 → 보내기: 호출. 화면 컴포넌트의 줄 범위 안에서 `submitPayment`를 찾는다.
    - 보내기 → 엔드포인트: 경계(http). 보내는 쪽은 `submitPayment` 범위 안의 `` fetch(`/orders/${id}/pay`, { method: 'POST' }) `` 줄에서 `/pay`와 `post`를 찾는다. 받는 쪽은 엔드포인트의 등록 문장 `router.post('/:id/pay', requireUser, rateLimit, async (req, res) => {`에서 같은 문자열을 찾는다.
    - 엔드포인트 → `requireUser`, `rateLimit`: 등록. 엔드포인트의 등록 문장에서 필터 이름과 `post`, `/pay`를 찾는다.
+   - 엔드포인트 → `src/app.ts#app.use#1`, `#app.use#2`: 등록. `src/app.ts`에 이름 없이 바로 적은 필터 둘이다(2-11 계약 확장). 근거 줄이 그 `.use(` 줄이고, 두 문장 모두 `app.use('/orders', ordersRouter)`보다 앞에서 끝나는지 본다.
    - 엔드포인트 → `OrderService.pay`: 호출. 엔드포인트 관찰 범위(핸들러) 안에서 `pay`를 찾는다.
    - `OrderService.pay` → 보내기: 포함. 보내기 노드의 심볼 경로가 `OrderService.pay`이고 전송 줄이 그 범위 안에 있다.
    - 보내기 → `action:paymentRequested`: 경계(action). 보내는 쪽은 `OrderService.pay` 범위 안의 전송 줄에서, 받는 쪽은 `action:paymentRequested`의 등록 문장(워커 액션 표의 항목)에서 `paymentRequested`를 찾는다.

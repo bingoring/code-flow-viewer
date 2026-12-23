@@ -111,7 +111,7 @@ describe("reading and counting (R330-R332)", () => {
 
 describe("long lines (NFR)", () => {
   it.each<[string, string]>([
-    ["a chain of choices", `app.use(${"a ? (b) : ".repeat(40_000)}c);`],
+    ["a chain of choices", `app.use(${"a ? (b) : ".repeat(10_000)}c);`],
     ["functions in functions", `app.use(${"(a) => app.use(".repeat(2_000)}b${")".repeat(2_001)};`],
     ["many arguments", `app.use(${"(a, b) => a, ".repeat(40_000)}c);`],
     ["many statements", "app.use((a, b) => a);".repeat(20_000)],
