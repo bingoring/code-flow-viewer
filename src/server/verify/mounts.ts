@@ -1,9 +1,10 @@
 import { posix } from "node:path";
 import type { CodeReader } from "./codeReader";
-import { scanJs } from "./codeScan";
+import { firstTokenAt, scanJs, scanText, type Scan, type Token } from "./codeScan";
 import { callArguments, isOpaquePath, USE_CALL } from "./codeText";
+import { exportsAs } from "./exports";
 import { beginsUse, runsBefore, standsBesideDeclaration } from "./useOrder";
-import { variableOf, type Variable } from "./variables";
+import { means, variableOf, type Variable } from "./variables";
 
 // R118 (2-7): the filters that the app or a parent router takes in another file than the endpoint. Two questions are asked
 // of that file, and they are answered with different care.
@@ -35,6 +36,11 @@ interface ModuleRef {
   name: string | null;
 }
 
+/** A module that a file binds to a name, and the line where the statement begins. */
+interface Import extends ModuleRef {
+  line: number;
+}
+
 /** A `<receiver>.use(` statement that fills its lines, and its first and last line. */
 interface UseStatement {
   line: number;
@@ -51,10 +57,12 @@ interface RouterFile {
   /** The other relative modules it names, as written: all but type imports, whether or not it uses them. */
   modules: string[];
   /** Local name -> the modules it is bound to, more than one when the file binds the name again. */
-  imports: Map<string, ModuleRef[]>;
+  imports: Map<string, Import[]>;
   /** The lines (1-based) of the import statements that were read whole. */
   importLines: Set<number>;
   uses: UseStatement[];
+  /** What `readsWhole` said, once it is asked. */
+  whole?: boolean;
 }
 
 /** Where the code of a line ends (its length, or the start of a `// …`), and whether a comment opens in it that goes on below. */
@@ -139,11 +147,11 @@ function clauseBindings(clause: string): [string, string | null][] {
 function readImports(code: string[]): Pick<RouterFile, "imports" | "importLines"> {
   const imports: RouterFile["imports"] = new Map();
   const importLines = new Set<number>();
-  const bind = (local: string, ref: ModuleRef): void => void imports.set(local, [...(imports.get(local) ?? []), ref]);
+  const bind = (local: string, ref: Import): void => void imports.set(local, [...(imports.get(local) ?? []), ref]);
   for (let i = 0; i < code.length; i++) {
     const required = REQUIRE_BINDING.exec(code[i]!);
     if (required !== null) {
-      bind(required[1]!, { spec: required[3]!, name: null });
+      bind(required[1]!, { spec: required[3]!, name: null, line: i + 1 });
       importLines.add(i + 1);
       continue;
     }
@@ -153,7 +161,7 @@ function readImports(code: string[]): Pick<RouterFile, "imports" | "importLines"
     while (end < last && !FROM_MODULE.test(code[end]!) && (end === i || !IMPORT_START.test(code[end]!))) end++;
     const m = IMPORT_FROM.exec(code.slice(i, end + 1).join("\n"));
     if (m === null) continue;
-    for (const [local, name] of clauseBindings(m[1]!)) bind(local, { spec: m[3]!, name });
+    for (const [local, name] of clauseBindings(m[1]!)) bind(local, { spec: m[3]!, name, line: i + 1 });
     for (; i < end; i++) importLines.add(i + 1);
     importLines.add(end + 1);
   }
@@ -190,21 +198,25 @@ function routerOf(file: RouterFile, name: string): string | null {
   return other !== undefined && variableIn(file, other)?.block === block ? other : name;
 }
 
-const MAIN_EXPORT = new RegExp(String.raw`^(?:export\s+default\s+|export\s*=\s*|(?:exports\s*=\s*)?module\.exports\s*=\s*|exports\.default\s*=\s*)(${NAME})${LINE_END}`);
-const EXPORT_LIST = new RegExp(String.raw`^export\s*\{([^{}]*)\}${LINE_END}`);
-
-/** The variables a line exports: the local name and the name it is exported under, `default` for the main export. */
-function exportsOf(line: string): [string, string][] {
-  const main = MAIN_EXPORT.exec(line)?.[1];
-  return main !== undefined ? [[main, "default"]] : namedList(EXPORT_LIST.exec(line)?.[1] ?? "");
+/**
+ * R344: the router that a file exports under a name (null: the default export); null when it exports no single variable, or
+ * one that is not declared beside the export: a function may have its own variable of that name.
+ */
+function exportedRouter(file: RouterFile, name: string | null): string | null {
+  const scan = scanJs(file.path, file.lines);
+  const exported = scan === null ? [] : exportsAs(scan, name ?? "default");
+  const variable = exported[0]?.variable ?? null;
+  if (variable === null) return null;
+  const block = variableIn(file, variable)?.block;
+  return exported.every((e) => e.variable === variable && e.block === block) ? routerOf(file, variable) : null;
 }
 
-/** The router that a file exports under a name (null: the default export); null when it exports no single variable. */
-function exportedRouter(file: RouterFile, name: string | null): string | null {
-  const exported = new Set<string>();
-  if (name !== null && variableIn(file, name)?.exported) exported.add(name);
-  for (const line of file.code) for (const [local, as] of exportsOf(line)) if (as === (name ?? "default")) exported.add(local);
-  return exported.size === 1 ? routerOf(file, [...exported][0]!) : null;
+/** R344: whether a name in the statement `use` means the module that an import of the file binds to it. */
+function isBound({ path, lines }: RouterFile, use: UseStatement, name: string, { line }: Import): boolean {
+  const scan = scanJs(path, lines);
+  const at = scan === null ? -1 : firstTokenAt(scan.tokens, line);
+  // A text may have a line that looks like an import: no token begins there.
+  return scan !== null && scan.tokens[at]?.line === line && means(scan, name, at, firstTokenAt(scan.tokens, use.line));
 }
 
 const TS_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts"];
@@ -296,11 +308,11 @@ class MountSearch {
     return moduleCandidates(fromPath, spec).includes(this.goal.path);
   }
 
-  /** The module an argument of `.use(` names: an imported name or a `require("…")`. */
-  private refOf(file: RouterFile, arg: string): ModuleRef | null {
+  /** The module an argument of the `.use(` statement names: an imported name or a `require("…")`. */
+  private refOf(file: RouterFile, use: UseStatement, arg: string): ModuleRef | null {
     if (BARE_NAME.test(arg)) {
       const refs = file.imports.get(arg) ?? [];
-      return refs.length === 1 ? refs[0]! : null;
+      return refs.length === 1 && isBound(file, use, arg, refs[0]!) ? refs[0]! : null;
     }
     const required = REQUIRE_ARGUMENT.exec(arg);
     return required === null ? null : { spec: required[2]!, name: null };
@@ -331,7 +343,7 @@ class MountSearch {
         if (this.registersGoal(file, router)) return true;
         for (const use of file.uses.filter((u) => routerOf(file, u.receiver) === router && standsBesideDeclaration(file.path, file.lines, u.line, u.receiver))) {
           for (const arg of use.args) {
-            const ref = this.refOf(file, arg);
+            const ref = this.refOf(file, use, arg);
             if (ref !== null) next.push({ from: file.path, ref });
           }
         }
@@ -349,7 +361,7 @@ class MountSearch {
   /** The index of the argument that mounts the endpoint's router, or -1. */
   async mountArgument(file: RouterFile, use: UseStatement): Promise<number> {
     for (const [i, arg] of use.args.entries()) {
-      const ref = this.refOf(file, arg);
+      const ref = this.refOf(file, use, arg);
       if (ref !== null && (await this.leadsToGoal(file.path, ref))) return i;
     }
     return -1;
@@ -439,7 +451,7 @@ interface Mount {
   arg: number;
 }
 
-/** The statements of the file that mount the endpoint's router; none unless they are the only way from there to its file. */
+/** The statements of the file that mount the endpoint's router; none unless the file is read whole and they are the only way from there to its file. */
 async function findMounts(search: MountSearch, file: RouterFile): Promise<Mount[]> {
   if (!readsWhole(file)) return [];
   const mounts: Mount[] = [];
@@ -498,11 +510,18 @@ export async function mountedFilters(reader: CodeReader, goal: MountGoal, path: 
 }
 
 /**
- * Whether the lines that are searched hold every word of the code. They lack some where a text or a pattern looks like a
- * comment, and a mount may be among them.
+ * Whether the lines that are searched hold all of the code: without their comments they still read as the same tokens. They
+ * lack some where a text or a pattern looks like a comment, and a mount may be among them.
  */
-function readsWhole({ path, lines, code }: RouterFile): boolean {
-  return scanJs(path, lines)?.tokens.every((t) => t.kind !== "word" || code[t.line - 1]!.includes(t.text)) ?? false;
+function readsWhole(file: RouterFile): boolean {
+  return (file.whole ??= sameTokens(scanJs(file.path, file.lines), scanText(file.code.join("\n"), "js")));
+}
+
+/** Whether two texts have the same words and signs on the same lines. What their strings hold is not compared. */
+function sameTokens(a: Scan | null, b: Scan): boolean {
+  const signs = (scan: Scan | null): Token[] => scan?.tokens.filter((t) => t.kind !== "string") ?? [];
+  const [all, others] = [signs(a), signs(b)];
+  return all.length > 0 && all.length === others.length && all.every((t, i) => t.text === others[i]!.text && t.line === others[i]!.line);
 }
 
 /**

@@ -7,25 +7,38 @@ import { isReplaced, variableOf } from "./variables";
 
 /** `if (a)`, `while (a)`: the statement behind the bracket hangs on it. */
 const HEADS = new Set(["if", "while", "for", "with"]);
-/** Words that a statement does not end with. */
-const LEADING = new Set(["else", "do", "return", "throw", "case", "default", "await", "yield", "void", "typeof", "delete", "new", "in", "of", "instanceof", "extends"]);
+/** Words that a statement does not end with. A `return` does when the line ends there. */
+const LEADING = new Set(["else", "do", "throw", "case", "default", "await", "yield", "void", "typeof", "delete", "new", "in", "of", "instanceof", "extends"]);
 
 /** Whether a statement of a block begins at `i`, and nothing decides whether it runs. */
-function beginsStatement({ tokens, pair }: Scan, i: number): boolean {
+function beginsStatement(scan: Scan, i: number): boolean {
+  const { tokens, pair } = scan;
   const before = tokens[i - 1];
+  if (tokens[i]?.behindRegex === true) return true;
   if (before === undefined || before.kind === "string" || isMark(before, "{") || isMark(before, "}") || isMark(before, "]") || isMark(before, ";")) return true;
-  if (before.kind === "word") return !LEADING.has(before.text);
+  if (before.kind === "word") return !LEADING.has(before.text) || isMark(tokens[i - 2], ".");
+  // Without a semicolon: `a!` and `a++` end where `a` does.
+  if (isMark(before, "!")) return beginsStatement(scan, i - 1);
+  if (before.tight && ["+", "-"].some((m) => isMark(before, m) && isMark(tokens[i - 2], m))) return beginsStatement(scan, i - 2);
+  // `let a: Map<string, Order>`: what is compared to stands on the line of the sign.
+  if (isMark(before, ">")) return before.line < tokens[i]!.line;
   if (!isMark(before, ")")) return false;
   const head = pair[i - 1]! - 1;
   return !HEADS.has(tokens[head]?.text ?? "") && !(isWord(tokens[head], "await") && isWord(tokens[head - 1], "for"));
 }
 
-/** Calls whose result stands for the same router: `router.route("/a").get(…)`, `router.get(…).name("a")`. */
-const SAME_ROUTER = new Set(["use", "route", "all", "get", "post", "put", "patch", "delete", "head", "options"]);
+/** Calls whose result stands for the same router: `router.route("/a").get(…)`, `router.get(…).name("a")`, `socket.on(…).on(…)`. */
+const SAME_ROUTER = new Set(["use", "on", "route", "all", "get", "post", "put", "patch", "delete", "head", "options"]);
+
+/** Whether the bracket at `open` holds one argument: `app.get("name")` reads a setting, and what it gives is no router. */
+function holdsOne({ tokens, pair, parent }: Scan, open: number): boolean {
+  for (let i = open + 1; i < pair[open]!; i++) if (parent[i] === open && isMark(tokens[i], ",")) return false;
+  return true;
+}
 
 /**
  * The variable whose method the statement on `line` calls, and where it starts. null for a member of the variable, for what
- * a call gives, and for a statement that ends above `end`: what stands there is another one.
+ * a call gives, and when another method is called behind the statement up to the line `end`: that one may be what is meant.
  */
 function callOn(scan: Scan, line: number, end: number): { receiver: string; start: number } | null {
   const { tokens, pair } = scan;
@@ -36,17 +49,21 @@ function callOn(scan: Scan, line: number, end: number): { receiver: string; star
   const open = afterTypes(tokens, dot + 2);
   if (!isMark(tokens[dot], ".") || !isWord(tokens[dot + 1]) || !isMark(tokens[open], "(")) return null;
   let close = pair[open]!;
-  if (isMark(tokens[close + 1], ".") && !SAME_ROUTER.has(tokens[dot + 1]!.text)) return null;
+  const method = tokens[dot + 1]!.text;
+  if (isMark(tokens[close + 1], ".") && (!SAME_ROUTER.has(method) || (method === "get" && holdsOne(scan, open)))) return null;
   while (isMark(tokens[close + 1], ".")) {
     const next = afterTypes(tokens, close + 3);
     if (!isMark(tokens[next], "(")) break;
     close = pair[next]!;
   }
-  if (tokens[close]!.line < end) return null;
+  const last = Math.max(tokens[close]!.line, end);
+  for (let i = close + 1; i < tokens.length && tokens[i]!.line <= last; i++) {
+    if (isWord(tokens[i]) && isMark(tokens[i - 1], ".") && isMark(tokens[afterTypes(tokens, i + 1)], "(")) return null;
+  }
   return { receiver: inThis ? `this.${tokens[start + 2]!.text}` : tokens[start]!.text, start };
 }
 
-/** A statement that a `.use(` may run before: its first line, and the last line that is known to belong to it. */
+/** A statement that a `.use(` may run before: its first line, and the last line that it may reach. */
 interface Later {
   line: number;
   end: number;
@@ -82,8 +99,9 @@ export function beginsUse(path: string, lines: string[], use: Use): boolean {
  */
 export function standsBesideDeclaration(path: string, lines: string[], line: number, name: string): boolean {
   const scan = scanJs(path, lines);
-  const variable = scan === null ? null : variableOf(scan, name);
-  if (scan === null || variable === null) return false;
+  if (scan === null) return false;
+  const variable = variableOf(scan, name);
+  if (variable === null) return false;
   const start = firstTokenAt(scan.tokens, line);
   return scan.parent[start] === variable.block && beginsStatement(scan, start);
 }

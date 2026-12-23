@@ -390,7 +390,9 @@ describe("odd input (R118, 2-7)", () => {
     const odd = [`const x:${gap}z`, `const y = z${gap}z`, `const y = z;${gap}z`, `export default x${gap}z`, `export { x }${gap}z`, `const q = require('./q'${gap}z`, `const q = require('./q')${gap}z`, `import x${gap}z`, `;${gap}z`, `app.use(${gap}`, `x${gap}// z`, `x.y(${"a,".repeat(100_000)}`];
     const judged = async (...tail: string[]): Promise<string> => {
       const start = performance.now();
-      const r = await result({ [APP]: [...odd, ...tail, "app.use(requireUser);", "app.use(require('./routes/orders'));"], [ORDERS]: [...odd, ...tail, ...ordersFile()] });
+      // R344 (2-12): a second default export that is no single name would hide the router.
+      const inOrders = odd.filter((l) => !l.startsWith("export default"));
+      const r = await result({ [APP]: [...odd, ...tail, "app.use(requireUser);", "app.use(require('./routes/orders'));"], [ORDERS]: [...inOrders, ...tail, ...ordersFile()] });
       expect(performance.now() - start).toBeLessThan(1000);
       return r;
     };

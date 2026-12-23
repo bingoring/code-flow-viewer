@@ -14,6 +14,8 @@ export interface Token {
   line: number;
   /** Nothing stands between this token and the one before. */
   tight: boolean;
+  /** Set when a regular expression, which is no token, stands between this token and the one before. */
+  behindRegex?: true;
 }
 
 export interface Scan {
@@ -158,8 +160,10 @@ export function scanText(text: string, language: Language, firstLine = 1): Scan 
   let balanced = true;
   let line = firstLine;
   let end = -1;
+  let regex = false;
   const push = (kind: Token["kind"], value: string, at: number, next: number): void => {
-    tokens.push({ kind, text: value, line, tight: at === end });
+    tokens.push({ kind, text: value, line, tight: at === end, ...(regex && { behindRegex: true }) });
+    regex = false;
     pair.push(-1);
     parent.push(open.at(-1) ?? -1);
     end = next;
@@ -218,6 +222,7 @@ export function scanText(text: string, language: Language, firstLine = 1): Scan 
       const next = starts ? closeRegex(text, i) : i;
       if (next !== i) {
         i = next;
+        regex = true;
         continue;
       }
     }

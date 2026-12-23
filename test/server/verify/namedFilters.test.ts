@@ -88,13 +88,23 @@ describe("a filter with a name in the file of the start point (R341, R342)", () 
     expect(await own(lines)).toBe(MISPLACED);
   });
 
-  it.each<[string, string[]]>([
+  it.each<[string, string[], Claim?]>([
     ["hangs on a condition without brackets or indentation", [...HEAD, "if (process.env.DEBUG)", FILTER, ...GAP, ...ROUTE]],
     ["stands in a condition without indentation", [...HEAD, "if (process.env.DEBUG) {", FILTER, "}", ...GAP, ...ROUTE]],
     ["hangs on an operator without indentation", [...HEAD, "process.env.DEBUG &&", FILTER, ...GAP, ...ROUTE]],
     ["hangs on an else", [...HEAD, "if (quiet) skip();", "else", FILTER, ...GAP, ...ROUTE]],
     ["stands in another function without indentation", [...HEAD, "function setup(router) {", FILTER, "}", ...GAP, ...ROUTE]],
     ["is taken by a router that is replaced", ["let router = Router();", FILTER, "admin.listen(router);", "router = Router();", ...GAP, ...ROUTE]],
+    ["is taken by a router that an operator replaces", ["let router = Router();", FILTER, "router &&= Router();", ...GAP, ...ROUTE]],
+    ["is taken by a router that is replaced in brackets", ["let router = Router();", FILTER, "(router) = Router();", ...GAP, ...ROUTE]],
+    ["is taken by a router that gets the rest of a list", ["let router = Router();", FILTER, "[...router] = build();", ...GAP, ...ROUTE]],
+    ["is taken by a router that a function around it replaces", ["function build() {", "if (on) {", "var router = Router();", FILTER, "const again = () => {", "router = Router();", "};", "again();", ...ROUTE, "}", "}"]],
+    ["is taken by a router that is replaced as another type", ["let router = Router();", FILTER, "(router as any) = Router();", ...GAP, ...ROUTE]],
+    ["is taken by a router that is made again with a type", ["var router: Router = Router();", FILTER, "var router: Router = Router();", ...GAP, ...ROUTE]],
+    ["is taken by the router of another route on the line", [...HEAD, FILTER, ...GAP, "router.get('/all', list); admin.get('/:id', async (req, res) => {", "  res.json({});", "});"]],
+    ["is taken by the router of another route above it", [...HEAD, FILTER, ...GAP, "router.get('/all', list)", "admin.get('/:id', async (req, res) => {", "  res.json({})", "})"], { startMark: "'/all'" }],
+    ["is taken by the app that a setting is read from", ["app.use(requireUser);", ...GAP, "app.get('shop').get('/:id', (req, res) => {", "  res.json({});", "});"]],
+    ["is taken by a router that is replaced with a type mark", ["let router: Router | undefined = Router();", FILTER, "router! = Router();", ...GAP, ...ROUTE]],
     ["is taken by a router that is replaced from a list", ["let router = Router();", FILTER, "[router] = [Router()];", ...GAP, ...ROUTE]],
     ["is taken by an app that is replaced in a class", ["class S {", "  start() {", "    this.app.use(requireUser);", "    this.app = express();", ...GAP, "    this.app.get('/:id', (req, res) => {", "      res.json({});", "    });", "  }", "}"]],
     ["is taken by the app around the router", ["adminApp.use(requireUser);", ...GAP, "adminApp.shop.get('/:id', (req, res) => {", "  res.json({});", "});"]],
@@ -104,8 +114,8 @@ describe("a filter with a name in the file of the start point (R341, R342)", () 
     ["stands in a template string", [...HEAD, "const text = `", FILTER, "`;", ...GAP, ...ROUTE]],
     ["stands in a template string with a value on its line", [...HEAD, "const text = `", "router.use(requireUser); ${router}", "`;", ...GAP, ...ROUTE]],
     ["stands below the route", [...HEAD, ...ROUTE, ...GAP, FILTER]],
-  ])("is out of place when it %s", async (_, lines) => {
-    expect(await own(lines)).toBe(MISPLACED);
+  ])("is out of place when it %s", async (_, lines, claim) => {
+    expect(await own(lines, claim)).toBe(MISPLACED);
   });
 
   it("is missing when it stands in a comment above another filter", async () => {
@@ -142,6 +152,43 @@ describe("a filter with a name in the file of the start point (R341, R342)", () 
     expect(await own(lines, { mark, startMark: lines.some((l) => l.includes("get((req")) ? ".get((" : lines.some((l) => l.includes("get<")) ? ".get<" : ".get('/:id'" })).toBe(OK);
   });
 
+  it.each<[string, string]>([
+    ["a member with the name of a keyword", "const helmet = require('helmet').default"],
+    ["a pattern", "const ID = /^[a-z]+$/i"],
+    ["a value that is never null", "const db = getDb()!"],
+    ["a count", "count++"],
+    ["a type", "let cache: Map<string, Order>"],
+    ["a return", "if (!on) return"],
+  ])("is confirmed without semicolons below %s", async (_, line) => {
+    expect(await own(["function build(router) {", line, "router.use(requireUser)", "log('a')", "log('b')", "log('c')", line, "", "router.get('/:id', (req, res) => {", "  res.json({})", "})", "}"])).toBe(OK);
+  });
+
+  it("is out of place when a word or a sign above it decides whether it runs", async () => {
+    for (const line of ["if (on) !", "on && !", "if (on)", "on ?? "]) expect([line, await own([...HEAD, line, FILTER, ...GAP, ...ROUTE])]).toEqual([line, MISPLACED]);
+  });
+
+  it.each<[string, string[]]>([
+    ["a function has its own", ["exports.open = function () {", "var router = Router();", "return router;", "};"]],
+    ["a function gets its own", ["function open(router = Router()) {", "return router;", "}"]],
+    ["a function gives its own a value", ["function open(router) {", "router = router || Router();", "return router;", "}"]],
+    ["it is the key of a list", ["names[router] = 'orders';", "names['a'][router] = 1;"]],
+  ])("is confirmed when below it %s", async (_, lines) => {
+    expect(await own([...HEAD, FILTER, ...lines, ...GAP, ...ROUTE])).toBe(OK);
+    expect(await judge({ [APP]: ["import orders from './routes/orders';", "app.use(requireUser);", "app.use('/orders', orders);"], [ORDERS]: [...HEAD, ...lines.filter((l) => !l.startsWith("var ")), ...ROUTE, "export default router;"] })).toBe(OK);
+  });
+
+  it("is confirmed for an event of a socket that listens to more of them on the line", async () => {
+    const path = "src/socket.ts";
+    const claim: Claim = { file: path, start: path, startMark: "'order.updated'", kind: "socket_event", locator: "socket:order.updated" };
+    expect(await judge({ [path]: ["socket.use(requireUser);", ...GAP, "socket.on('order.updated', () => log()).on('order.closed', () => log());"] }, claim)).toBe(OK);
+  });
+
+  it("is confirmed when the range of a route on one line is too wide", async () => {
+    const claim = { startMark: "'/:id', showOrder" };
+    expect(await own([...HEAD, "router.use(requireUser)", ...GAP, "router.get('/:id', showOrder)", "", "export default router"], claim)).toBe(OK);
+    expect(await own([...HEAD, FILTER, ...GAP, "router.get('/:id', showOrder); // detail", "", "function showOrder(req, res) {", "}"], claim)).toBe(OK);
+  });
+
   it.each<[string, string[]]>([
     ["of a part of the app", ["adminApp.shop.get('/:id', requireUser, (req, res) => {", "  res.json({});", "});"]],
     ["in a condition", ["if (open) {", "  router.get('/:id', requireUser, (req, res) => {", "    res.json({});", "  });", "}"]],
@@ -162,7 +209,22 @@ describe("a filter with a name in the file of the start point (R341, R342)", () 
     const path = "src/socket.ts";
     const claim: Claim = { file: path, mark: "requireUser", start: path, startMark: ".on('order.updated'", kind: "socket_event", locator: "socket:order.updated" };
     expect(await judge({ [path]: ["io.use(requireUser);", ...GAP, "io.of('/admin').on('order.updated', (socket) => {", "  socket.emit('x');", "});"] }, claim)).toBe(MISPLACED);
-    expect(await judge({ [path]: ["io.use(requireUser);", ...GAP, "io.on('order.updated', (socket) => {", "  socket.emit('x');", "});"] }, claim)).toBe(OK);
+    const connection: Claim = { ...claim, startMark: "io.on('connection'", locator: "socket:connection" };
+    expect(await judge({ [path]: ["const io = new Server(http);", "io.use(requireUser);", ...GAP, "io.on('connection', (socket) => {", "  socket.emit('x');", "});"] }, connection)).toBe(OK);
+    expect(await judge({ [path]: ["app.set('io', io);", "app.use(requireUser);", ...GAP, "app.get('io').on('connection', (socket) => {", "  socket.emit('x');", "});"] }, { ...connection, startMark: ".on('connection'" })).toBe(MISPLACED);
+  });
+
+  it.each<[string, string[]]>([
+    ["that is made in the file", ["const io = new Server(http);", "io.use(requireUser);"]],
+    ["that is given with its type", ["export function listen(io: Server) {", "io.use(requireUser);"]],
+    ["that takes connections", ["io.use(requireUser);", "io.on('connection', (socket) => join(socket));"]],
+  ])("an event that another server sends does not pass the filters of a server %s", async (_, above) => {
+    const path = "src/socket.ts";
+    const lines = [...above, ...GAP, "io.on('order.updated', (id) => {", "  cache.delete(id);", "});", ...(above[0]!.endsWith("{") ? ["}"] : [])];
+    const claim: Claim = { file: path, start: path, startMark: ".on('order.updated'", kind: "socket_event", locator: "socket:order.updated" };
+    expect(await judge({ [path]: lines }, claim)).toBe(MISPLACED);
+    const unnamed = lines.map((l) => l.replace("requireUser", "(socket, next) => next()"));
+    expect(await judge({ [path]: unnamed }, { ...claim, mark: "next()", filter: `${path}#io.use#1` })).toBe(MISPLACED);
   });
 });
 
@@ -179,12 +241,21 @@ describe("a filter with a name above the mount of the router (R341, R343)", () =
     ["in a condition without brackets or indentation", ["if (process.env.DEBUG)", USE, MOUNT]],
     ["in a condition without indentation", ["if (process.env.DEBUG) {", USE, "}", MOUNT]],
     ["in another branch of a switch", ["switch (mode) {", "case 'a':", USE, "break;", "default:", MOUNT, "}"]],
+    ["when a function has its own router of the imported name", ["export function build(app) {", "const orders = Router();", USE, MOUNT, "}"]],
+    ["when a function gets a router of the imported name", ["export function build(app, orders) {", USE, MOUNT, "}"]],
+    ["when a function takes the imported name out of its argument", ["export function build(app, { routes: [orders] }: Parts): void {", USE, MOUNT, "}"]],
+    ["when a loop gives the imported name", ["for (const orders of versions) {", USE, MOUNT, "}"]],
+    ["when a function above declares the imported name", ["function build(app) {", "const { orders = null } = parts;", "if (orders) {", USE, MOUNT, "}", "}"]],
+    ["when an arrow function gets the imported name", ["parts.forEach(orders => {", USE, MOUNT, "});"]],
     ["when the app is replaced below it", ["let app = express();", USE, "admin.listen(app);", "app = express();", MOUNT]],
+    ["when an operator replaces the app below it", ["let app = express();", USE, "admin.listen(app);", "app &&= express();", MOUNT]],
     ["with one of two mounts on a new app", ["let app = express();", USE, MOUNT, "app = express();", "app.use('/v1/orders', orders);"]],
     ["in a template string", ["const text = `", USE, "`;", MOUNT]],
     ["with the mount in a template string", [USE, "const text = `", MOUNT, "`;"]],
     ["with a mount above it that seems to stand in a comment", ["const banner = `", "/* shop", "`;", "app.use('/public', orders);", "const end = `", "*/", "`;", USE, MOUNT]],
     ["with a mount above it behind what seems to be a comment", ["const name = text.replace(/'/g, 'a //b'); app.use('/public', orders);", USE, MOUNT]],
+    ["with a mount above it behind a line that has the same words", ["app.use(shop.orders.replace(/'/g, 'a //b')); app.use('/public', orders);", USE, MOUNT]],
+    ["with a mount above it behind a text that has the same words", ["app.get('/app/use/orders', text.replace(/'/g, 'a //b')); app.use('/public', orders);", USE, MOUNT]],
     ["in a file that is not read for sure", [USE, MOUNT, "const a = 'open;"]],
   ])("is out of place %s", async (_, body) => {
     expect(await mounted([IMPORT, ...body])).toBe(MISPLACED);
@@ -196,6 +267,9 @@ describe("a filter with a name above the mount of the router (R341, R343)", () =
     ["a line with less indentation between", ["export function build(app) {", `  ${USE}`, "const text = `", "at the edge`;", `  ${MOUNT}`, "}"]],
     ["a mount with less indentation", ["export function build(app) {", `    ${USE}`, `  ${MOUNT}`, "}"]],
     ["the app of a class", ["class S {", "  start() {", "    this.app.use(requireUser);", "    this.app.use('/orders', orders);", "  }", "}"]],
+    ["comments around it", ["/**", " * app.use('/public', orders);", " */", "/* first */ const app = express(); // app.use(orders)", `${USE} // the user`, "// app.use('/public', orders);", MOUNT]],
+    ["the mount inside a loop and a condition below the import", ["if (on) {", "for (const path of paths) {", USE, MOUNT, "}", "}"]],
+    ["a text over several lines that looks like a comment", ["const help = `", "// how to use it", "see the // docs", "`;", USE, MOUNT]],
   ])("is confirmed with %s", async (_, body) => {
     expect(await mounted([IMPORT, ...body])).toBe(OK);
   });
@@ -246,6 +320,7 @@ describe.each(FILTERS)("the routers between a filter %s and the endpoint (R344, 
 
   it.each<[string, string[]]>([
     ["replaced below the route", ["let router = Router();", ...ROUTE, "admin.use(router);", "router = Router();", EXPORT]],
+    ["replaced by an operator", ["let router = Router();", ...ROUTE, "admin.use(router);", "router &&= Router();", EXPORT]],
     ["replaced from a list", ["let router = Router();", ...ROUTE, "[router] = [Router()];", EXPORT]],
     ["replaced from an object", ["let router = Router();", ...ROUTE, "({ router } = build());", EXPORT]],
     ["replaced in a function", ["let router = Router();", ...ROUTE, "export function reset() {", "  router = Router();", "}", EXPORT]],
@@ -259,6 +334,26 @@ describe.each(FILTERS)("the routers between a filter %s and the endpoint (R344, 
     expect(await direct(...orders)).toBe(MISPLACED);
   });
 
+  /** A function with a router of its own, in a file that exports another one of that name. */
+  const OPEN = ["export function open() {", "  const router = Router();", ...DEEP, "  return router;", "}"];
+  it.each<[string, string[]]>([
+    ["a part of a value", ["const { router } = createApi();", ...OPEN, EXPORT]],
+    ["an entry of a list", ["const [router] = createApi();", ...OPEN, EXPORT]],
+    ["an import", ["import { router } from './base';", ...OPEN, EXPORT]],
+    ["a function", ["function router(req, res) {}", ...OPEN, "module.exports = router;"]],
+    ["one of many variables", ["let log, router;", "router = createApi();", ...OPEN, EXPORT]],
+    ["one of many variables with a type", ["const log = 1, router: Router = createApi();", ...OPEN, EXPORT]],
+    ["of another module, with a namespace", ["export * from './public';", "export namespace internal {", "export const router = Router();", ...ROUTE, "}"]],
+    ["made by a call below", [...HEAD, ...ROUTE, "module.exports = router;", "module.exports = createPublic();"]],
+    ["another module on a condition", [...HEAD, ...ROUTE, "module.exports = router;", "if (process.env.V2) module.exports = require('./v2');"]],
+    ["made by a call, next to a text", [...HEAD, ...ROUTE, "const help = `", EXPORT, "`;", "export default createPublic();"]],
+    ["the value of a call on the next line", [...HEAD, ...ROUTE, "module.exports = router", "  .area('/shop')"]],
+  ])("the exported router is %s", async (__, orders) => {
+    expect(await direct(...orders)).toBe(MISPLACED);
+    const app = ["import { router as orders } from './routes/orders';", use, MOUNT];
+    if (orders[0]!.startsWith("export *")) expect(await judge({ [APP]: app, [ORDERS]: orders }, claim)).toBe(MISPLACED);
+  });
+
   const IN = "import orders from './orders';";
   it.each<[string, string[]]>([
     ["in a function that gets a router", [IN, ...HEAD, EXPORT, "export function open(router) {", "  router.use(orders);", "}"]],
@@ -266,6 +361,12 @@ describe.each(FILTERS)("the routers between a filter %s and the endpoint (R344, 
     ["in a function that gives the router another name", [IN, ...HEAD, EXPORT, "export function open(router) {", "  const r = router;", "  r.use(orders);", "}"]],
     ["in a function whose body is the mount", [IN, ...HEAD, EXPORT, "export const open = (router) =>", "router.use(orders);"]],
     ["on a router that is replaced", [IN, "let router = Router();", "router.use(orders);", "admin.use(router);", "router = Router();", EXPORT]],
+    ["under a name that gets another module", ["let orders = require('./orders');", "orders = require('./public');", ...HEAD, "router.use(orders);", EXPORT]],
+    ["under a name that is made again", ["var orders = require('./orders');", "var orders = Router();", ...HEAD, "router.use(orders);", EXPORT]],
+    ["under a name that a function binds to it", [...HEAD, "const orders = Router();", "router.use(orders);", EXPORT, "function admin(server) {", "const orders = require('./orders');", "server.use(orders);", "}"]],
+    ["under a name that a text binds to it", ["const help = `", IN, "`;", ...HEAD, "const orders = Router();", "router.use(orders);", EXPORT]],
+    ["under a name that a text requires", ["const help = `", "const orders = require('./orders');", "`;", ...HEAD, "const orders = Router();", "router.use(orders);", EXPORT]],
+    ["on a router that a function declares", [IN, "const { router } = createApi();", EXPORT, "export function open() {", "const router = Router();", "router.use(orders);", "}"]],
     ["in a comment behind a template string", [IN, ...HEAD, "const a = `", "/*`;", "/*", "router.use(orders);", "*/", EXPORT]],
     ["in a template string", [IN, ...HEAD, "const text = `", "router.use(orders);", "`;", EXPORT]],
     ["in a template string with a value on its line", [IN, ...HEAD, "const text = `", "router.use(orders); // ${router.name}", "`;", EXPORT]],
@@ -283,6 +384,18 @@ describe.each(FILTERS)("the routers between a filter %s and the endpoint (R344, 
     for (const word of ["let", "var"]) expect([word, await direct(`${word} router = Router();`, ...ROUTE, EXPORT)]).toEqual([word, OK]);
     expect(await through(IN, ...HEAD, "if (debug) {", "  router.use(audit);", "}", "router.use('/orders', orders);", EXPORT)).toBe(OK);
     expect(await through(IN, "const base = Router();", "const router = base;", "router.use(orders);", "export { base as default };")).toBe(OK);
+    expect(await through("const orders = require('./orders');", ...HEAD, "router.use(orders);", "exports = module.exports = router;", "module.exports.default = router;", "module.exports.path = '/api';")).toBe(OK);
+    expect(await through("const orders = require('./orders');", ...HEAD, "router.use(orders);", "router.get('/all', async (req, res) => {", "const orders = await list();", "res.json(orders);", "});", EXPORT)).toBe(OK);
+    const others = [
+      "function count(orders) {", "return orders.length;", "}",
+      "const print = (orders) => {", "for (const o of orders) console.log(o);", "};",
+      "var total = function () { var orders = 1; let a, b; b = orders; return { orders: a, b }; };",
+      "class Page {", "show({ orders }: Data): void {", "log(orders);", "}", "}",
+    ];
+    expect(await through(IN, ...HEAD, ...others, "router.use(orders);", EXPORT)).toBe(OK);
+    expect(await through("let orders = require('./orders');", ...HEAD, "router.use(orders);", "function count() {", "let orders = 0;", "orders = 1;", "}", EXPORT)).toBe(OK);
+    expect(await through("import {", "  orders,", "} from './orders';", ...HEAD, "router.use(require('./orders'));", "export = router")).toBe(OK);
+    expect(await direct("(function () {", ...HEAD.slice(1), ...ROUTE, "module.exports = router;", "})();")).toBe(OK);
   });
 
   it("follows an exported name, and not a variable of that name", async () => {
@@ -290,6 +403,13 @@ describe.each(FILTERS)("the routers between a filter %s and the endpoint (R344, 
     const named = (...lines: string[]): Promise<string> => judge({ [APP]: app, [ORDERS]: [...HEAD, ...lines] }, claim);
     expect(await named("const orders = new Map();", ...ROUTE, "export { router as orders };")).toBe(OK);
     expect(await named("export const orders = Router();", ...ROUTE)).toBe(MISPLACED);
+  });
+
+  it("a long line is read in linear time", async () => {
+    const names = Array.from({ length: 40_000 }, (__, i) => `name${i}`).join(", ");
+    const start = performance.now();
+    expect(await judge({ [APP]: [IMPORT, `const all = [${names}];`, use, MOUNT], [ORDERS]: ordersFile() }, claim)).toBe(OK);
+    expect(performance.now() - start).toBeLessThan(1500);
   });
 
   it("many mounts below the filter are read in linear time", async () => {
