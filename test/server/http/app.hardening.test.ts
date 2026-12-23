@@ -111,7 +111,7 @@ describe("framework-generated responses (R14, R21, R23)", () => {
     const gate = new Promise<void>((r) => (release = r));
     let entered!: () => void;
     const inHandler = new Promise<void>((r) => (entered = r));
-    deps.probe = { run: async () => { entered(); await gate; return { startedAt: "", finishedAt: "", claudePath: null, claudeVersion: null, outcome: "ok", detail: null, durationMs: 0, toolCalls: 0 }; } };
+    deps.probe = { run: async () => { entered(); await gate; return { startedAt: "", finishedAt: "", claudePath: null, claudeVersion: null, outcome: "ok", detail: null, durationMs: 0, toolCalls: 0, login: null }; } };
     await start(deps);
     const a = raw([`POST /api/analyzer/probe HTTP/1.1`, good(), origin(), `Cookie: cfv_session=${deps.sessions.create()}`, `Content-Length: 0`, `Connection: close`]);
     await inHandler;
@@ -218,7 +218,7 @@ describe("in-flight counter (R11)", () => {
     const gate = new Promise<void>((r) => (release = r));
     let entered!: () => void;
     const inHandler = new Promise<void>((r) => (entered = r));
-    deps.probe = { run: async () => { entered(); await gate; return { startedAt: "", finishedAt: "", claudePath: null, claudeVersion: null, outcome: "ok", detail: null, durationMs: 0, toolCalls: 0 }; } };
+    deps.probe = { run: async () => { entered(); await gate; return { startedAt: "", finishedAt: "", claudePath: null, claudeVersion: null, outcome: "ok", detail: null, durationMs: 0, toolCalls: 0, login: null }; } };
     await start(deps);
     const cookie = `cfv_session=${deps.sessions.create()}`;
     const ac = new AbortController();

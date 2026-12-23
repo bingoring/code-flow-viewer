@@ -30,6 +30,13 @@ function addRun(db: DatabaseSync, workspaceId: number, id: string, sessionId = S
   insertAnalysisRun(db, { id, workspaceId, sessionId, sessionFile: "/f.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: "2026-12-10T00:00:01Z" });
   updateAnalysisPhase(db, id, "verifying", { warnings });
 }
+/** A run row as a database before migration 8 has it: insertAnalysisRun already needs the new columns. */
+function addOldRun(db: DatabaseSync, workspaceId: number, id: string) {
+  db.prepare(
+    `INSERT INTO analysis_runs (id, workspace_id, session_id, session_file, status, warnings_json, analyzer_version, batch_size, concurrency, total_calls, completed_calls, tool_calls, pgids_json, started_at)
+VALUES (?, ?, ?, '/f.jsonl', 'verifying', '[]', '1', 20, 2, 0, 0, 0, '[]', '2026-12-10T00:00:01Z')`,
+  ).run(id, workspaceId, SESSION);
+}
 const count = (db: DatabaseSync, t: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as { n: number }).n;
 const MAP_TABLES = ["map_nodes", "node_observations", "map_links", "link_observations", "flows", "flow_steps", "flow_links", "flow_entries", "debug_paths", "debug_causes", "run_activities", "activity_mappings", "file_states"];
 const countAll = (db: DatabaseSync) => Object.fromEntries(MAP_TABLES.map((t) => [t, count(db, t)]));
@@ -139,9 +146,9 @@ describe("migration 4", () => {
     const old = s.db(openDatabase(join(s.dir("cfv-map-"), "cfv.db")));
     migrate(old, MIGRATIONS.filter((m) => m.version <= 3));
     const ws = insertWorkspace(old, { root: "/w", name: "w", registeredAt: "t" });
-    addRun(old, ws, "old");
+    addOldRun(old, ws, "old");
     old.prepare("UPDATE analysis_runs SET status = 'completed', output_json = '{}' WHERE id = 'old'").run(); // the 2-3 way, before the verified column exists
-    expect(migrate(old)).toBe(7);
+    expect(migrate(old)).toBe(8);
     expect(getAnalysisRun(old, "old")).toMatchObject({ status: "completed", verified: false });
     for (const t of MAP_TABLES) expect(count(old, t)).toBe(0);
   });
@@ -161,7 +168,7 @@ describe("migration 5", () => {
     const old = s.db(openDatabase(join(s.dir("cfv-map-"), "cfv.db")));
     migrate(old, MIGRATIONS.filter((m) => m.version <= 4));
     const ws = insertWorkspace(old, { root: "/w", name: "w", registeredAt: "t" });
-    addRun(old, ws, "old");
+    addOldRun(old, ws, "old");
     // Rows as version 4 wrote them: saveVerifiedRun already needs the new column.
     old.exec(`INSERT INTO map_nodes VALUES (1, ${ws}, 'a', 'shop', 'function', 'src/a.ts#a', 'a', 'old', 'old'), (2, ${ws}, 'b', 'shop', 'function', 'src/b.ts#b', 'b', 'old', 'old');
 INSERT INTO node_observations VALUES (1, 'old', 'shop', 'src/a.ts', 1, 9, NULL, '[]', '[]', 'confirmed', NULL), (2, 'old', 'shop', 'src/b.ts', 1, 9, NULL, '[]', '[]', 'confirmed', NULL);
@@ -170,7 +177,7 @@ INSERT INTO link_observations (link_id, run_id, evidence_json, claimed_line, lin
 INSERT INTO flows VALUES (1, ${ws}, 'old', '${SESSION}', 0, 'f', NULL, 'latest');
 INSERT INTO flow_steps (id, flow_id, ref, node_id) VALUES (1, 1, 's1', 1), (2, 1, 's2', 2);
 INSERT INTO flow_links VALUES (1, 1, 2, 1)`);
-    expect(migrate(old)).toBe(7);
+    expect(migrate(old)).toBe(8);
     expect(loadFlowGraph(old, 1)!.links).toEqual([{ fromStepId: 1, toStepId: 2, kind: "call", evidence: null, claimed: null, linkKey: null, why: null, verdict: { confirmed: false, reason: "string_missing" } }]);
     expect(old.prepare("SELECT claimed_line, claimed_json FROM link_observations").all()).toEqual([{ claimed_line: 7, claimed_json: null }]);
   });
@@ -181,7 +188,7 @@ describe("migration 7", () => {
     const old = s.db(openDatabase(join(s.dir("cfv-map-"), "cfv.db")));
     migrate(old, MIGRATIONS.filter((m) => m.version <= 6));
     const ws = insertWorkspace(old, { root: "/w", name: "w", registeredAt: "t" });
-    addRun(old, ws, "old");
+    addOldRun(old, ws, "old");
     // Rows as version 6 wrote them: saveVerifiedRun already needs the new columns.
     old.exec(`INSERT INTO map_nodes VALUES (1, ${ws}, 'a', 'shop', 'function', 'src/a.ts#a', 'a', 'old', 'old'), (2, ${ws}, 'b', 'shop', 'function', 'src/b.ts#b', 'b', 'old', 'old');
 INSERT INTO node_observations VALUES (1, 'old', 'shop', 'src/a.ts', 1, 9, NULL, '["x"]', '[]', 'confirmed', NULL), (2, 'old', 'shop', 'src/b.ts', 1, 9, NULL, '[]', '[]', 'confirmed', NULL);
@@ -191,7 +198,7 @@ INSERT INTO flows VALUES (1, ${ws}, 'old', '${SESSION}', 0, 'f', NULL, 'latest')
 INSERT INTO flow_steps (id, flow_id, ref, node_id) VALUES (1, 1, 's1', 1), (2, 1, 's2', 2);
 INSERT INTO flow_links VALUES (1, 1, 2, 1);
 INSERT INTO flow_entries (flow_id, step_id, role, basis, basis_activity_seq, basis_verdict) VALUES (1, 1, 'other', 'none', NULL, NULL)`);
-    expect(migrate(old)).toBe(7);
+    expect(migrate(old)).toBe(8);
     const g = loadFlowGraph(old, 1)!;
     expect(g.steps.map((st) => [st.node!.role, st.node!.notes, st.node!.inputs])).toEqual([[null, [], ["x"]], [null, [], []]]);
     expect(g.links[0]).toMatchObject({ why: null, verdict: { confirmed: true } });

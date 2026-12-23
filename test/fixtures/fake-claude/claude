@@ -15,6 +15,16 @@ if (process.argv[2] === "--version") {
   if (scenario.versionStubborn) process.on("SIGTERM", () => {}); // only SIGKILL ends it
   if (scenario.versionDelayMs) setTimeout(printVersion, scenario.versionDelayMs);
   else printVersion();
+} else if (process.argv[2] === "auth") {
+  // `claude auth status --json` (2-10 R314). The marker stands for what must never leave the server.
+  fs.appendFileSync(`${home}/.fake-claude-auth.jsonl`, JSON.stringify({ argv: process.argv.slice(2), pid: process.pid, envKeys: Object.keys(process.env).sort() }) + "\n");
+  const SIGNED_IN = { loggedIn: true, authMethod: "claude.ai", subscriptionType: "max", email: "PRIVATE-MARKER@example.com", orgId: "PRIVATE-MARKER", orgName: "PRIVATE-MARKER" };
+  const answer = () => {
+    process.stdout.write(scenario.auth?.stdout ?? JSON.stringify(SIGNED_IN));
+    process.exitCode = scenario.auth?.exitCode ?? 0;
+  };
+  if (scenario.auth?.delayMs) setTimeout(answer, scenario.auth.delayMs);
+  else answer();
 } else {
   const INIT_OK = '{"type":"system","subtype":"init","tools":["Read","Grep","Glob","StructuredOutput"],"mcp_servers":[]}';
   const out = (...lines) => process.stdout.write(lines.join("\n") + "\n");

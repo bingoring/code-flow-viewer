@@ -41,7 +41,7 @@ export function stripDot(path: string): string {
   return p;
 }
 
-function relativeOk(rel: string): boolean {
+export function relativeOk(rel: string): boolean {
   if (rel === "" || rel === "." || rel.includes("\0")) return false;
   if (isAbsolute(rel) || /^[A-Za-z]:/.test(rel)) return false;
   return !rel.split(/[\\/]/).includes("..");

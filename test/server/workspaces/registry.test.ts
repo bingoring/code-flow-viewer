@@ -12,6 +12,8 @@ import { dataDirPaths, ensureDataDir, type DataDir } from "../../../src/server/d
 import { migrate, openDatabase } from "../../../src/server/store/db";
 import { insertAnalysisRun } from "../../../src/server/store/analysisStore";
 import { saveVerifiedRun } from "../../../src/server/store/mapStore";
+import { insertCall } from "../../../src/server/store/callStore";
+import { savePartialBatch, savePartialFlow } from "../../../src/server/store/partialStore";
 import { deleteWorkspace, getWorkspace, insertWorkspace, listOutsideCopies, upsertOutsideCopies } from "../../../src/server/store/workspaceStore";
 import { RegistryStoppedError, ScanTimeoutError, WorkspaceRegistry } from "../../../src/server/workspaces/registry";
 import { chooseDefaultCopy, scanWorkspace, type ScanOutcome } from "../../../src/server/repos/scan";
@@ -402,13 +404,16 @@ const richRun = (repoKey: string): VerifiedRun => ({
   fileStates: [{ repoKey, path: "src/a.ts", state: "ok", blobSha1: "a".repeat(40) }],
   warnings: [],
 });
-/** Two runs of one session: the first stored with a flow, the second without flows. */
+/** Two runs of one session: the first stored with a flow, the second without flows and with what a stopped run keeps (2-10). */
 function seedRuns(workspaceId: number, prefix: string, sessionId: string, repoKey: string): string[] {
   const ids = [`${prefix}-1`, `${prefix}-2`];
   for (const id of ids) {
     insertAnalysisRun(db, { id, workspaceId, sessionId, sessionFile: "/f.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: "2026-12-10T00:00:01Z" });
   }
   saveVerifiedRun(db, { runId: ids[0]!, workspaceId, sessionId, verified: richRun(repoKey), complete: { sessionSnapshot: SNAPSHOT, output: { flows: [] }, finishedAt: "2026-12-10T00:00:09Z", durationMs: 1 } });
+  insertCall(db, { runId: ids[1]!, kind: "flow", batchIndex: null, outcome: "ok", durationMs: 1, finishedAt: "t" });
+  savePartialFlow(db, { workspaceId, sessionId }, { runId: ids[1]!, flow: { flows: [], truncatedFields: [], leftOut: 0 }, files: [], copies: [], activityCount: 1, sessionGz: new Uint8Array(1), savedAt: "t" });
+  savePartialBatch(db, ids[1]!, 0, { value: { activities: [] }, truncated: [], seqOf: [] });
   return ids;
 }
 

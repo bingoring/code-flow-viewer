@@ -6,7 +6,9 @@ import type {
   AnalysisRunDetail,
   AnalysisEstimateResponse,
   AnalysisRunSummary,
+  AnalyzerLogin,
   CancelAnalysisResponse,
+  ResumePreviewResponse,
   StartAnalysisResponse,
 } from "../../shared/api";
 import type { AnalysisRunner } from "../analysis/runner";
@@ -21,6 +23,8 @@ export interface AnalysisRouteDeps {
   log: (line: string) => void;
   /** R199: the stored model setting the estimate reports. */
   settings: { model: () => string | null };
+  /** R316: whether the analyzer is signed in; never rejects. */
+  login: () => Promise<AnalyzerLogin>;
 }
 
 // R104: strict body; sessionId is a UUID (lowercased, as session ids are stored) and model is a plain flag-safe name.
@@ -33,6 +37,9 @@ const StartBody = z
     expectedCalls: z.number().int().min(1).optional(),
   })
   .strict();
+
+/** R310: codeVersion is the one of the preview the confirm showed. */
+const ResumeBody = z.object({ codeVersion: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
 
 /** The session's file can vanish between listing and scanning. */
 const isGone = (err: unknown): boolean => (err as NodeJS.ErrnoException | null)?.code === "ENOENT";
@@ -60,8 +67,13 @@ export function toSummary(r: AnalysisRunRow): AnalysisRunSummary {
     startedAt: r.startedAt,
     finishedAt: r.finishedAt,
     durationMs: r.durationMs,
+    resume: r.resume,
+    resumedFrom: r.resumedFrom,
+    resumedCalls: r.resumedCalls,
   };
 }
+
+const RESUME_STATUS = { analysis_not_found: 404, resume_unavailable: 409, server_stopping: 503 } as const;
 
 const lengthOf = (v: unknown): number => (Array.isArray(v) ? v.length : 0);
 
@@ -87,7 +99,7 @@ export function toDetail(r: AnalysisRunRow): AnalysisRunDetail {
 
 /** R99, R103, R104. */
 export function registerAnalysisRoutes(app: FastifyInstance, deps: AnalysisRouteDeps): void {
-  const { runner, registry, log, settings } = deps;
+  const { runner, registry, log, settings, login } = deps;
 
   const guarded = guardedBy(log);
 
@@ -135,6 +147,7 @@ export function registerAnalysisRoutes(app: FastifyInstance, deps: AnalysisRoute
     if (id === null) return reply;
     const sessionId = uuidOf(request, reply, "sessionId");
     if (sessionId === null) return reply;
+    const signedIn = login(); // R316: asked while the session is read
     let r;
     try {
       r = await runner.estimate(id, sessionId);
@@ -143,7 +156,7 @@ export function registerAnalysisRoutes(app: FastifyInstance, deps: AnalysisRoute
       throw err;
     }
     if (!r.ok) return reply.code(r.error === "server_stopping" ? 503 : 404).send({ error: r.error });
-    const res: AnalysisEstimateResponse = { estimate: r.estimate, model: settings.model() };
+    const res: AnalysisEstimateResponse = { estimate: r.estimate, model: settings.model(), login: await signedIn };
     return res;
   }));
 
@@ -154,6 +167,38 @@ export function registerAnalysisRoutes(app: FastifyInstance, deps: AnalysisRoute
     if (!row) return reply.code(404).send({ error: "analysis_not_found" });
     const res: AnalysisDetailResponse = { analysis: toDetail(row) };
     return res;
+  }));
+
+  // R308: what going on from an ended run would do; writes nothing.
+  app.get("/api/analyses/:id/resume", guarded(async (request, reply) => {
+    const id = uuidOf(request, reply);
+    if (id === null) return reply;
+    const signedIn = login();
+    const r = await runner.previewResume(id);
+    if (!r.ok) return reply.code(RESUME_STATUS[r.error]).send({ error: r.error });
+    const res: ResumePreviewResponse = { resume: r.preview, login: await signedIn };
+    return res;
+  }));
+
+  // R310.
+  app.post("/api/analyses/:id/resume", bodyErrors, guarded(async (request, reply) => {
+    const id = uuidOf(request, reply);
+    if (id === null) return reply;
+    const body = ResumeBody.safeParse(request.body);
+    if (!body.success) return reply.code(400).send({ error: "invalid_body" });
+    const r = await runner.resume(id, body.data.codeVersion);
+    if (r.ok) {
+      const res: StartAnalysisResponse = { analysis: toSummary(r.run) };
+      return reply.code(202).send(res);
+    }
+    switch (r.error) {
+      case "analysis_running":
+        return reply.code(409).send({ error: r.error, activeRunId: r.activeRunId });
+      case "resume_changed":
+        return reply.code(409).send({ error: r.error, resume: r.preview });
+      default:
+        return reply.code(RESUME_STATUS[r.error]).send({ error: r.error });
+    }
   }));
 
   app.post("/api/analyses/:id/cancel", bodyErrors, guarded(async (request, reply) => {

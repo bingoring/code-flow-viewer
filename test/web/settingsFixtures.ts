@@ -50,6 +50,7 @@ export const PASSED: ProbeResult = {
   detail: null,
   durationMs: 4_200,
   toolCalls: 0,
+  login: null,
 };
 
 export const STATUS: StatusResponse = {

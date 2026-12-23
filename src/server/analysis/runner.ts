@@ -2,14 +2,12 @@ import { randomUUID } from "node:crypto";
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { Activity, AnalysisEstimate, AnalysisRunSummary, FailureCode, ServerEvent, SessionRead, SessionSummary } from "../../shared/api";
+import type { Activity, AnalysisEstimate, AnalysisRunSummary, FailureCode, ResumePreview, ServerEvent, SessionRead, SessionSummary } from "../../shared/api";
 import {
   ACTIVITY_BATCH_JSON_SCHEMA,
   FLOW_CALL_JSON_SCHEMA,
   parseActivityBatchOutput,
   parseFlowCallOutput,
-  type ActivityBatchOutput,
-  type TruncatedField,
 } from "../../shared/analyzerSchema";
 import { claudeVersion, findClaude, isVersionAtLeast, MIN_CLAUDE_VERSION } from "../analyzer/claudeBinary";
 import { killProcessGroup, runClaude, type AnalyzerCall, type AnalyzerOutcome } from "../analyzer/runClaude";
@@ -32,18 +30,37 @@ import {
   updateAnalysisProgress,
   type AnalysisRunRow,
 } from "../store/analysisStore";
+import { estimateCallsMs, insertCall, type CallKind } from "../store/callStore";
 import { saveVerifiedRun } from "../store/mapStore";
+import {
+  deletePartial,
+  inTransaction,
+  loadPartialSession,
+  movePartial,
+  savePartialBatch,
+  savePartialFlow,
+  setPartialCopies,
+  type PartialHead,
+  type StoredBatch,
+  type StoredFile,
+  type StoredFlow,
+} from "../store/partialStore";
 import { getWorkspace, listOutsideCopies, type WorkspaceRow } from "../store/workspaceStore";
 import { verifyRun } from "../verify/verifier";
 import type { VerifiedRun } from "../verify/types";
 import { RegistryStoppedError, type WorkspaceRegistry } from "../workspaces/registry";
+import { runBatches, type BatchAttempt } from "./batchPool";
 import { deriveEvidenceHints, writeBatchInput, writeFlowsSummary, writeRunInputs } from "./inputs";
-import { MergeError, mergeAnalysisResults, type MergedAnalysisOutput, validateBatchOutput, validateFlowOutput, type Flows } from "./merge";
+import { MergeError, mergeAnalysisResults, type MergedAnalysisOutput, validateBatchOutput, validateFlowOutput, type ValidateResult } from "./merge";
 import { prepareCode, PrepareCodeError, type PreparedCode } from "./prepareCode";
 import { ANALYZER_VERSION, buildBatchPrompt, buildFlowPrompt } from "./prompts";
+import { readResume, type ReadResumeResult } from "./resume";
+import { changedSince, flowFiles, hashFiles, preparedSource } from "./resumeFiles";
+import { decodeSession, encodeSession, withoutTempPaths, type SessionInputs } from "./storedSession";
 import { removeTempWorktree } from "./worktree";
 
-// W1~W2 (R97, R99~R101, R103): one analysis run at a time; a flow call, then concurrent batch calls.
+// W1~W2 (R97, R99~R101, R103): one analysis run at a time; a flow call, then concurrent batch calls. 2-10: a run that
+// stopped can be gone on from (R303~R313).
 
 const RESULT_TEXT_LIMIT_BYTES = 32 * 1024; // R93
 const RESULT_TEXT_BUDGET_BYTES = 32 * 1024 * 1024; // R93
@@ -52,8 +69,9 @@ const DEFAULTS = {
   concurrency: 2,
   confirmThreshold: 6,
   maxOutputTokens: 64_000,
-  flowMs: 600_000,
-  batchMs: 300_000,
+  // R298: a large session's flow call takes most of its time; the limit only ends a call that hangs.
+  flowMs: 1_800_000,
+  batchMs: 900_000,
 };
 const DETAIL_MAX = 500;
 
@@ -104,6 +122,18 @@ export type EstimateAnalysisResult =
   | { ok: true; estimate: AnalysisEstimate }
   | { ok: false; error: "workspace_not_found" | "session_not_found" | "server_stopping" };
 
+/** R308. */
+export type PreviewResumeResult =
+  | { ok: true; preview: ResumePreview }
+  | { ok: false; error: "analysis_not_found" | "resume_unavailable" | "server_stopping" };
+
+/** R310. */
+export type ResumeAnalysisResult =
+  | { ok: true; run: AnalysisRunRow }
+  | { ok: false; error: "analysis_not_found" | "resume_unavailable" | "server_stopping" }
+  | { ok: false; error: "analysis_running"; activeRunId: string | null }
+  | { ok: false; error: "resume_changed"; preview: ResumePreview };
+
 type FoundSession =
   | { ok: true; ws: WorkspaceRow; summary: SessionSummary; scan: ScanResult; activities: Activity[]; estimate: AnalysisEstimate }
   | { ok: false; error: "workspace_not_found" | "session_not_found" | "server_stopping" };
@@ -125,11 +155,30 @@ interface RunContext {
   workspaceId: number;
   sessionId: string;
   model: string | undefined;
-  scan: ScanResult;
-  activities: Activity[];
+  /** An ended run is gone on from with its own batch size (R311). */
+  batchSize: number;
   batchCount: number;
   startedMs: number;
+  from: { kind: "scan"; scan: ScanResult; activities: Activity[] } | ({ kind: "resume" } & ResumeFrom);
 }
+
+/** R312: what the run goes on from. */
+interface ResumeFrom {
+  inputs: SessionInputs;
+  head: PartialHead;
+  /** The files of the flows as the user saw them before the start. */
+  seen: StoredFile[];
+  newActivities: number;
+}
+
+/** The calls of a run: which analyzer call it is for, and what its answer must be. */
+interface Ask<T> {
+  kind: CallKind;
+  batchIndex: number | null;
+  call: Pick<AnalyzerCall, "prompt" | "jsonSchema" | "timeoutMs" | "signal">;
+  read: (structuredOutput: unknown) => ValidateResult<T>;
+}
+type Answer<T> = { ok: true; value: T } | { ok: false; code: FailureCode; detail: string };
 
 type Outcome =
   | { kind: "completed"; sessionSnapshot: SessionRead; output: MergedAnalysisOutput; verified: VerifiedRun }
@@ -204,13 +253,26 @@ export class AnalysisRunner {
 
   /** W1. The lock is taken before the first await (R99). */
   start(input: StartAnalysisInput): Promise<StartAnalysisResult> {
+    return this.locked(input.workspaceId, () => this.doStart(input));
+  }
+
+  /** R310: like a start, from the results an ended run kept. codeVersion is the one of the preview the user saw. */
+  resume(runId: string, codeVersion: string): Promise<ResumeAnalysisResult> {
+    return this.locked(getAnalysisRun(this.deps.db, runId)?.workspaceId ?? null, () => this.doResume(runId, codeVersion));
+  }
+
+  /** R99, R201: one start at a time, and none while a run is in progress. */
+  private locked<T>(
+    workspaceId: number | null,
+    fn: () => Promise<T>,
+  ): Promise<T | { ok: false; error: "server_stopping" } | { ok: false; error: "analysis_running"; activeRunId: string | null }> {
     if (this.stopped) return Promise.resolve({ ok: false, error: "server_stopping" });
     if (this.starting || this.active !== null) {
       return Promise.resolve({ ok: false, error: "analysis_running", activeRunId: this.active?.runId ?? null });
     }
     this.starting = true;
-    this.startingWorkspaceId = input.workspaceId;
-    const work = this.doStart(input).finally(() => {
+    this.startingWorkspaceId = workspaceId;
+    const work = fn().finally(() => {
       this.starting = false;
       this.startingWorkspaceId = null;
       this.startWork = null;
@@ -221,7 +283,20 @@ export class AnalysisRunner {
 
   /** R199: W1 steps 3~4 without the lock and without writing a run; one estimate at a time. */
   estimate(workspaceId: number, sessionId: string): Promise<EstimateAnalysisResult> {
-    const work = this.estimateTail.then(() => this.doEstimate(workspaceId, sessionId));
+    return this.inTurn(() => this.doEstimate(workspaceId, sessionId));
+  }
+
+  /** R308: what a resume would do, without the lock and without writing anything; in turn with the estimates. */
+  previewResume(runId: string): Promise<PreviewResumeResult> {
+    return this.inTurn(async () => {
+      if (this.stopped) return { ok: false, error: "server_stopping" };
+      const r = await this.readResume(runId);
+      return r.ok ? { ok: true, preview: r.basis.preview } : r;
+    });
+  }
+
+  private inTurn<T>(fn: () => Promise<T>): Promise<T> {
+    const work = this.estimateTail.then(fn);
     this.estimateTail = work.then(
       () => undefined,
       () => undefined,
@@ -231,15 +306,16 @@ export class AnalysisRunner {
 
   private async doEstimate(workspaceId: number, sessionId: string): Promise<EstimateAnalysisResult> {
     if (this.stopped) return { ok: false, error: "server_stopping" };
-    const found = await this.findSessionAndScan(workspaceId, sessionId);
+    const found = await this.findSessionAndScan(workspaceId, sessionId, this.deps.settings.model());
     return found.ok ? { ok: true, estimate: found.estimate } : found;
   }
 
   /**
    * W1 steps 3~4, shared by start and estimate: the same filter and R86 dedupe as the session list, then the scan (no diff).
+   * model: the one the calls would use, for the time they would take (R302).
    * A refresh cut by the registry's stop is server_stopping (R225); a session file that vanishes before the scan rejects (ENOENT).
    */
-  private async findSessionAndScan(workspaceId: number, sessionId: string): Promise<FoundSession> {
+  private async findSessionAndScan(workspaceId: number, sessionId: string, model: string | null): Promise<FoundSession> {
     const { db, registry, home, sessionIndex } = this.deps;
     const ws = getWorkspace(db, workspaceId);
     if (!ws) return { ok: false, error: "workspace_not_found" };
@@ -267,13 +343,14 @@ export class AnalysisRunner {
       estimatedCalls,
       confirmThreshold: this.confirmThreshold,
       requiresConfirmation: estimatedCalls > this.confirmThreshold,
+      estimatedMs: estimateCallsMs(db, { model, flow: true, batches: estimatedBatches, concurrency: this.concurrency }),
     };
     return { ok: true, ws, summary, scan, activities, estimate };
   }
 
   private async doStart(input: StartAnalysisInput): Promise<StartAnalysisResult> {
-    const { db } = this.deps;
-    const found = await this.findSessionAndScan(input.workspaceId, input.sessionId);
+    const model = input.model ?? this.deps.settings.model(); // R200
+    const found = await this.findSessionAndScan(input.workspaceId, input.sessionId, model);
     if (!found.ok) return found;
     const { ws, summary, scan, activities, estimate } = found;
     // R99, R198: above the threshold only with confirm; never when the session grew past what the confirm showed.
@@ -282,33 +359,95 @@ export class AnalysisRunner {
     if (this.stopped) return { ok: false, error: "server_stopping" };
 
     // W1 step 5: no await from here until the run is registered.
-    const model = input.model ?? this.deps.settings.model() ?? undefined; // R200
+    return this.launch({
+      ws,
+      session: { id: summary.id, file: summary.file },
+      model,
+      batchSize: this.batchSize,
+      batchCount: estimate.estimatedBatches,
+      from: { kind: "scan", scan, activities },
+    });
+  }
+
+  private readResume(runId: string): Promise<ReadResumeResult> {
+    const { home, db, registry, env } = this.deps;
+    return readResume({ home, db, registry, env, concurrency: this.concurrency }, runId);
+  }
+
+  /** R310~R312. */
+  private async doResume(runId: string, codeVersion: string): Promise<ResumeAnalysisResult> {
+    const { db } = this.deps;
+    const read = await this.readResume(runId);
+    if (!read.ok) return read;
+    const { run, head, now, preview } = read.basis;
+    if (preview.codeVersion !== codeVersion) return { ok: false, error: "resume_changed", preview };
+    const ws = getWorkspace(db, run.workspaceId);
+    const gz = loadPartialSession(db, runId);
+    if (ws === null || gz === null) return { ok: false, error: "resume_unavailable" };
+    let inputs: SessionInputs;
+    try {
+      inputs = await decodeSession(gz);
+    } catch (e) {
+      this.log(`stored session cannot be read ${errCode(e)}`);
+      deletePartial(db, runId);
+      return { ok: false, error: "resume_unavailable" };
+    }
+    if (this.stopped) return { ok: false, error: "server_stopping" };
+
+    // W1 step 5: no await from here until the run is registered.
+    return this.launch({
+      ws,
+      session: { id: run.sessionId, file: run.sessionFile },
+      model: run.model,
+      batchSize: run.batchSize,
+      batchCount: Math.ceil(head.activityCount / run.batchSize),
+      from: { kind: "resume", inputs, head, seen: now, newActivities: preview.newActivities },
+      resumed: { from: runId, calls: preview.doneCalls },
+    });
+  }
+
+  /** W1 step 5: the run row, then the run. Synchronous. */
+  private launch(
+    r: Pick<RunContext, "batchSize" | "batchCount" | "from"> & {
+      ws: WorkspaceRow;
+      session: { id: string; file: string };
+      model: string | null;
+      resumed?: { from: string; calls: number };
+    },
+  ): { ok: true; run: AnalysisRunRow } {
+    const { db } = this.deps;
     const runId = randomUUID();
     const startedAt = new Date();
-    insertAnalysisRun(db, {
-      id: runId,
-      workspaceId: ws.id,
-      sessionId: summary.id,
-      sessionFile: summary.file,
-      analyzerVersion: ANALYZER_VERSION,
-      model: model ?? null,
-      batchSize: this.batchSize,
-      concurrency: this.concurrency,
-      startedAt: startedAt.toISOString(),
+    const { ws, session, resumed } = r;
+    inTransaction(db, () => {
+      insertAnalysisRun(db, {
+        id: runId,
+        workspaceId: ws.id,
+        sessionId: session.id,
+        sessionFile: session.file,
+        analyzerVersion: ANALYZER_VERSION,
+        model: r.model,
+        batchSize: r.batchSize,
+        concurrency: this.concurrency,
+        startedAt: startedAt.toISOString(),
+        ...(resumed === undefined ? {} : { resumed: { ...resumed, totalCalls: 1 + r.batchCount } }),
+      });
+      // R311: the earlier run keeps nothing, so only the latest one can be gone on from.
+      if (resumed !== undefined && !movePartial(db, resumed.from, runId)) throw new Error("nothing was kept for the resumed run");
     });
     const controller = new AbortController();
     const ctx: RunContext = {
       runId,
       workspaceRoot: ws.root,
       workspaceId: ws.id,
-      sessionId: summary.id,
-      model,
-      scan,
-      activities,
-      batchCount: estimate.estimatedBatches,
+      sessionId: session.id,
+      model: r.model ?? undefined,
+      batchSize: r.batchSize,
+      batchCount: r.batchCount,
       startedMs: startedAt.getTime(),
+      from: r.from,
     };
-    const active: ActiveRun = { runId, workspaceId: ws.id, sessionId: summary.id, controller, promise: Promise.resolve() };
+    const active: ActiveRun = { runId, workspaceId: ws.id, sessionId: session.id, controller, promise: Promise.resolve() };
     this.active = active;
     // R181: the new row, and the active run changed.
     this.emitRun(ctx);
@@ -400,7 +539,7 @@ export class AnalysisRunner {
         (this.deps.saveVerifiedRun ?? saveVerifiedRun)(db, {
           runId: ctx.runId,
           workspaceId: ctx.workspaceId,
-          sessionId: ctx.scan.summary.id,
+          sessionId: ctx.sessionId,
           verified: outcome.verified,
           complete: { sessionSnapshot: outcome.sessionSnapshot, output: outcome.output, ...timing },
         });
@@ -422,6 +561,36 @@ export class AnalysisRunner {
     this.emit({ kind: "status", data: {} });
   }
 
+  /** W2 step 2: what the analyzer gets of the session, from the scan. */
+  private async readInputs({ scan, activities }: { scan: ScanResult; activities: Activity[] }): Promise<SessionInputs> {
+    const { fileEdits, unusableBackups } = await buildFileEdits({
+      home: this.deps.home,
+      sessionId: scan.summary.id,
+      uses: scan.uses,
+      results: scan.results,
+      backups: scan.backups,
+      activities,
+    });
+    const cwdByToolUseId = new Map<string, string | null>();
+    for (const u of scan.uses) if (!cwdByToolUseId.has(u.id)) cwdByToolUseId.set(u.id, u.cwd);
+    return {
+      session: { summary: scan.summary, instructions: scan.instructions, activities, fileEdits, info: { ...scan.info, unusableBackups } },
+      resultTexts: scan.resultTexts ?? new Map(),
+      cwdByToolUseId,
+    };
+  }
+
+  /** R301, R303, R304: a write the analysis can do without. False when it failed. */
+  private async attempt(what: string, write: () => void | Promise<void>): Promise<boolean> {
+    try {
+      await write();
+      return true;
+    } catch (e) {
+      this.log(`analysis ${what} not saved ${errCode(e)}`);
+      return false;
+    }
+  }
+
   private async pipeline(
     ctx: RunContext,
     controller: AbortController,
@@ -429,15 +598,10 @@ export class AnalysisRunner {
     pgids: Set<number>,
     state: { prepared: PreparedCode | null },
   ): Promise<Outcome> {
-    const { db, env, home, registry, dataDir } = this.deps;
+    const { db, env, registry, dataDir } = this.deps;
     const signal = controller.signal;
     const CANCELLED: Outcome = { kind: "cancelled" };
     const failed = (code: FailureCode, detail: string): Outcome => ({ kind: "failed", code, detail });
-
-    // R103: a batch failure stops its siblings through its own controller, never the user's.
-    const batchController = new AbortController();
-    if (signal.aborted) batchController.abort();
-    else signal.addEventListener("abort", () => batchController.abort(), { once: true });
 
     // W2 step 1 (queued): claude path and version.
     const claudePath = findClaude(env, this.deps.claudeFallbacks);
@@ -448,26 +612,12 @@ export class AnalysisRunner {
       return failed("start_check_failed", `Claude Code ${MIN_CLAUDE_VERSION} 이상이 필요합니다(지금: ${version ?? "알 수 없음"}).`);
     }
 
-    // W2 step 2: the session from the W1 scan (the file is not read again).
+    // W2 step 2: the session from the W1 scan, or as the earlier run read it (R312); the file is not read again.
     updateAnalysisPhase(db, ctx.runId, "reading_session", { claudePath, claudeVersion: version });
     this.emitRun(ctx);
-    const { scan, activities } = ctx;
-    const { fileEdits, unusableBackups } = await buildFileEdits({
-      home,
-      sessionId: scan.summary.id,
-      uses: scan.uses,
-      results: scan.results,
-      backups: scan.backups,
-      activities,
-    });
+    const inputs = ctx.from.kind === "scan" ? await this.readInputs(ctx.from) : ctx.from.inputs;
     if (signal.aborted) return CANCELLED;
-    const session: SessionRead = {
-      summary: scan.summary,
-      instructions: scan.instructions,
-      activities,
-      fileEdits,
-      info: { ...scan.info, unusableBackups },
-    };
+    const { session } = inputs;
 
     // W2 step 3 / W3.
     updateAnalysisPhase(db, ctx.runId, "preparing_code");
@@ -495,23 +645,35 @@ export class AnalysisRunner {
     }
     state.prepared = prepared;
     if (signal.aborted) return CANCELLED;
+    const copies = prepared.codeState.repos;
+    const sources = new Map(copies.map((c) => [c.repoKey, preparedSource(c)]));
+    let kept: { flow: StoredFlow; batches: Map<number, StoredBatch> } | null = null;
+    if (ctx.from.kind === "resume") {
+      // R312: the flows on this code; a file that is neither as it was read nor as the user saw it stops the run.
+      const { head, seen, newActivities } = ctx.from;
+      setPartialCopies(db, ctx.runId, copies);
+      const now = await hashFiles(head.files, sources, env);
+      if (signal.aborted) return CANCELLED;
+      const changed = changedSince(head.files, now);
+      const unseen = changedSince(seen, changed);
+      if (unseen.length > 0) return failed("code_changed", `바뀐 파일: ${unseen.map((f) => f.path).join(", ")}`);
+      const flows = validateFlowOutput(head.flow.flows, prepared.repoCopies);
+      if (!flows.ok) return failed("code_changed", `앞 분석의 흐름을 지금 레포에 맞출 수 없습니다: ${flows.error}`);
+      kept = { flow: { ...head.flow, flows: flows.value }, batches: head.batches };
+      // R313.
+      if (changed.length > 0) prepared.warnings.push(`흐름을 찾은 뒤 바뀐 파일 ${changed.length}개: ${changed.map((f) => f.path).join(", ")}`);
+      if (newActivities > 0) prepared.warnings.push(`앞 분석 뒤에 이어진 작업 ${newActivities}개는 이 분석에 없습니다.`);
+    }
 
     // W2 step 4: input files (R92, R93).
     const totalCalls = 1 + ctx.batchCount;
     updateAnalysisPhase(db, ctx.runId, "analyzing", { codeState: prepared.codeState, warnings: prepared.warnings, totalCalls });
     this.emitRun(ctx);
-    const cwdByToolUseId = new Map<string, string | null>();
-    for (const u of scan.uses) if (!cwdByToolUseId.has(u.id)) cwdByToolUseId.set(u.id, u.cwd);
-    const { summaryRows } = await writeRunInputs(runDir, {
-      repos: prepared.repoCopies,
-      session,
-      resultTexts: scan.resultTexts ?? new Map(),
-      cwdByToolUseId,
-    });
+    const { summaryRows } = await writeRunInputs(runDir, { repos: prepared.repoCopies, ...inputs });
     if (signal.aborted) return CANCELLED;
 
     // Progress: completed calls, and tool calls summed over every call (each reports its own running count).
-    let completedCalls = 0;
+    let completedCalls = kept === null ? 0 : 1 + kept.batches.size;
     let toolCallsDone = 0;
     const inFlight = new Map<number, number>();
     let nextCallId = 0;
@@ -556,116 +718,129 @@ export class AnalysisRunner {
       }
     };
 
-    // W2 step 5: the flow call (never retried).
-    const flowOut = await call({
-      prompt: buildFlowPrompt(runDir, ctx.workspaceRoot),
-      jsonSchema: FLOW_CALL_JSON_SCHEMA,
-      timeoutMs: this.flowMs,
-      signal,
-    });
-    if (signal.aborted) return CANCELLED;
-    if (!flowOut.ok) return failed(flowOut.failure, `흐름 호출: ${flowOut.detail}`);
-    const flowParsed = parseFlowCallOutput(flowOut.structuredOutput);
-    if (!flowParsed.ok) return failed("schema_mismatch", `흐름 호출 응답이 스키마와 맞지 않습니다: ${flowParsed.error}`);
-    const flowValid = validateFlowOutput(flowParsed.data.flows, prepared.repoCopies);
-    if (!flowValid.ok) return failed("schema_mismatch", `흐름 호출 응답이 맞지 않습니다: ${flowValid.error}`);
-    const flows: Flows = flowValid.value;
-    completedCalls++;
-    writeProgress();
+    /** One call whose answer is checked, with its record (R301). */
+    const ask = async <T>(q: Ask<T>): Promise<Answer<T>> => {
+      const out = await call(q.call);
+      const checked = out.ok ? q.read(out.structuredOutput) : null;
+      const answer: Answer<T> = !out.ok
+        ? { ok: false, code: out.failure, detail: out.detail }
+        : checked!.ok
+          ? checked!
+          : { ok: false, code: "schema_mismatch", detail: checked!.error };
+      this.attempt("call record", () =>
+        insertCall(db, {
+          runId: ctx.runId,
+          kind: q.kind,
+          batchIndex: q.batchIndex,
+          outcome: answer.ok ? "ok" : answer.code,
+          durationMs: out.durationMs,
+          finishedAt: new Date().toISOString(),
+        }),
+      );
+      return answer;
+    };
 
-    // W2 step 6: batch calls (R97).
-    const batches: { value: ActivityBatchOutput; truncated: TruncatedField[]; seqOf: number[] }[] = [];
-    if (summaryRows.length > 0) {
+    // W2 step 5: the flow call (never retried). What it found is kept at once (R303).
+    let storing = kept !== null;
+    if (kept === null) {
+      const found = await ask<StoredFlow>({
+        kind: "flow",
+        batchIndex: null,
+        call: { prompt: buildFlowPrompt(runDir, ctx.workspaceRoot), jsonSchema: FLOW_CALL_JSON_SCHEMA, timeoutMs: this.flowMs, signal },
+        read: (raw) => {
+          const parsed = parseFlowCallOutput(raw);
+          if (!parsed.ok) return { ok: false, error: `응답이 스키마와 맞지 않습니다: ${parsed.error}` };
+          const valid = validateFlowOutput(parsed.data.flows, prepared.repoCopies);
+          if (!valid.ok) return { ok: false, error: `응답이 맞지 않습니다: ${valid.error}` };
+          return { ok: true, value: { flows: valid.value, truncatedFields: parsed.truncatedFields, leftOut: parsed.leftOut } };
+        },
+      });
+      if (!found.ok) return signal.aborted ? CANCELLED : failed(found.code, `흐름 호출: ${found.detail}`);
+      kept = { flow: found.value, batches: new Map() };
+      completedCalls++;
+      writeProgress();
+      const flow = found.value;
+      storing = await this.attempt("flow result", async () => {
+        const files = await hashFiles(
+          flowFiles(flow.flows).filter((f) => sources.has(f.repoKey)),
+          sources,
+          env,
+        );
+        const sessionGz = await encodeSession(inputs);
+        savePartialFlow(
+          db,
+          { workspaceId: ctx.workspaceId, sessionId: ctx.sessionId },
+          { runId: ctx.runId, flow, files, copies, activityCount: session.activities.length, sessionGz, savedAt: new Date().toISOString() },
+        );
+      });
+      if (signal.aborted) return CANCELLED;
+    }
+    const { flows, truncatedFields, leftOut } = kept.flow;
+
+    // W2 step 6: batch calls (R97, R299, R300). Each result is kept at once (R304).
+    const batches = new Map(kept.batches);
+    const todo = Array.from({ length: ctx.batchCount }, (_, k) => k).filter((k) => !batches.has(k));
+    if (todo.length > 0) {
       await writeFlowsSummary(runDir, flows); // once, before the pool
       if (signal.aborted) return CANCELLED;
       const hints = deriveEvidenceHints(flows);
-      let firstFailure: { code: FailureCode; detail: string } | null = null;
-      const fail = (code: FailureCode, detail: string): void => {
-        firstFailure ??= { code, detail };
-        batchController.abort();
-      };
-      let next = 0;
-      const worker = async (): Promise<void> => {
-        while (!batchController.signal.aborted) {
-          const k = next++;
-          if (k >= ctx.batchCount) return;
-          try {
-            const rows = summaryRows.slice(k * this.batchSize, (k + 1) * this.batchSize);
-            const seqs = rows.map((r) => r.seq);
-            const seqSet = new Set(seqs);
-            await writeBatchInput(runDir, { batchIndex: k, activities: rows, evidenceHints: hints.filter((h) => seqSet.has(h.seq)) });
-            let mismatch = "";
-            let accepted: (typeof batches)[number] | null = null;
-            // A mismatched answer is retried once; any other failure ends the run at once.
-            for (let attempt = 0; attempt < 2 && accepted === null; attempt++) {
-              if (batchController.signal.aborted) return;
-              const out = await call({
-                prompt: buildBatchPrompt(runDir, k, rows.length),
-                jsonSchema: ACTIVITY_BATCH_JSON_SCHEMA,
-                timeoutMs: this.batchMs,
-                signal: batchController.signal,
-              });
-              if (batchController.signal.aborted) return;
-              if (!out.ok) {
-                if (out.failure === "schema_mismatch") {
-                  mismatch = out.detail;
-                  continue;
-                }
-                fail(out.failure, `묶음 ${k} 호출: ${out.detail}`);
-                return;
-              }
-              const parsed = parseActivityBatchOutput(out.structuredOutput);
-              if (!parsed.ok) {
-                mismatch = parsed.error;
-                continue;
-              }
+      const attempt = async (k: number, stop: AbortSignal): Promise<BatchAttempt> => {
+        try {
+          const rows = summaryRows.slice(k * ctx.batchSize, (k + 1) * ctx.batchSize);
+          const seqs = rows.map((r) => r.seq);
+          const seqSet = new Set(seqs);
+          await writeBatchInput(runDir, { batchIndex: k, activities: rows, evidenceHints: hints.filter((h) => seqSet.has(h.seq)) });
+          const answer = await ask<StoredBatch>({
+            kind: "batch",
+            batchIndex: k,
+            call: { prompt: buildBatchPrompt(runDir, k, rows.length), jsonSchema: ACTIVITY_BATCH_JSON_SCHEMA, timeoutMs: this.batchMs, signal: stop },
+            read: (raw) => {
+              const parsed = parseActivityBatchOutput(raw);
+              if (!parsed.ok) return parsed;
               const valid = validateBatchOutput(parsed.data, seqs, flows, prepared.repoCopies);
-              if (!valid.ok) {
-                mismatch = valid.error;
-                continue;
-              }
-              accepted = { value: valid.value, truncated: parsed.truncatedFields, seqOf: parsed.data.activities.map((a) => a.seq) };
-            }
-            if (accepted === null) {
-              fail("incomplete_output", `묶음 ${k} 응답이 다시 시도한 뒤에도 맞지 않습니다: ${mismatch}`);
-              return;
-            }
-            batches[k] = accepted;
-            completedCalls++;
-            writeProgress();
-          } catch (e) {
-            this.log(`analysis batch failed unexpectedly ${errCode(e)}`);
-            fail("process_exit", `묶음 ${k} 준비 중 오류가 났습니다(${errCode(e)}).`);
-            return;
-          }
+              if (!valid.ok) return valid;
+              return { ok: true, value: { value: valid.value, truncated: parsed.truncatedFields, seqOf: parsed.data.activities.map((a) => a.seq) } };
+            },
+          });
+          if (!answer.ok) return answer;
+          batches.set(k, answer.value);
+          completedCalls++;
+          writeProgress();
+          if (storing) await this.attempt("batch result", () => savePartialBatch(db, ctx.runId, k, withoutTempPaths(answer.value, copies)));
+          return { ok: true };
+        } catch (e) {
+          this.log(`analysis batch failed unexpectedly ${errCode(e)}`);
+          return { ok: false, code: "process_exit", detail: `준비 중 오류가 났습니다(${errCode(e)}).` };
         }
       };
-      // Workers never throw, so every call has settled when this returns.
-      await Promise.all(Array.from({ length: Math.min(this.concurrency, ctx.batchCount) }, () => worker()));
+      const failure = await runBatches({ todo, concurrency: this.concurrency, signal, attempt });
       if (signal.aborted) return CANCELLED;
-      const ff = firstFailure as { code: FailureCode; detail: string } | null;
-      if (ff !== null) return failed(ff.code, ff.detail);
+      if (failure !== null) return failed(failure.code, failure.detail);
     }
+    const results = [...batches.values()];
 
     // W2 step 7: merge and shell-edit supplement (R98).
     let merged: Awaited<ReturnType<typeof mergeAnalysisResults>>;
     try {
       merged = await mergeAnalysisResults({
         flows,
-        batches: batches.map((b) => b.value),
+        batches: results.map((b) => b.value),
         sessionFileEdits: session.fileEdits,
         repoCopies: prepared.repoCopies,
-        truncatedFields: flowParsed.truncatedFields,
+        truncatedFields,
       });
     } catch (e) {
       // R98: an edit target that escapes its repo copy is a bad analyzer answer.
-      if (e instanceof MergeError) return failed("schema_mismatch", `분석 결과를 합치지 못했습니다: ${e.message}`);
+      if (e instanceof MergeError) {
+        deletePartial(db, ctx.runId); // R305: going on would end here again
+        return failed("schema_mismatch", `분석 결과를 합치지 못했습니다: ${e.message}`);
+      }
       throw e;
     }
     if (signal.aborted) return CANCELLED;
     // Batch-local truncation paths (activities[i] in the answer's order) rebased to the merged, seq-sorted list.
     const indexOfSeq = new Map(merged.output.activities.map((a, i) => [a.seq, i]));
-    const batchTruncated = batches.flatMap((b) =>
+    const batchTruncated = results.flatMap((b) =>
       b.truncated.map((f) => ({
         ...f,
         path: f.path.replace(/^activities\[(\d+)\]/, (_m, i: string) => `activities[${indexOfSeq.get(b.seqOf[Number(i)]!) ?? i}]`),
@@ -688,7 +863,7 @@ export class AnalysisRunner {
       throw e;
     }
     if (signal.aborted) return CANCELLED;
-    if (flowParsed.leftOut > 0) verified.warnings.push(`모양이 맞지 않는 분석기의 글 ${flowParsed.leftOut}개를 뺐습니다.`); // R267
+    if (leftOut > 0) verified.warnings.push(`모양이 맞지 않는 분석기의 글 ${leftOut}개를 뺐습니다.`); // R267
     return { kind: "completed", sessionSnapshot, output, verified };
   }
 }

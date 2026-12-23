@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { ANALYZER_VERSION } from "../analysis/prompts";
 import type { AnalysisRunDetail, AnalysisRunStatus, AnalysisRunSummary, CodeBasis, CodeState, FailureCode, RepoCodeState, SessionRead } from "../../shared/api";
 
 /** Server-side analysis run record (domain-entities §2.4). Includes sessionFile, which never leaves the server (2-2 R64). */
@@ -35,6 +36,11 @@ export interface AnalysisRunRow {
   startedAt: string;
   finishedAt: string | null;
   durationMs: number | null;
+  /** R307. */
+  resume: AnalysisRunSummary["resume"];
+  /** R311. */
+  resumedFrom: string | null;
+  resumedCalls: number;
 }
 
 type Raw = {
@@ -66,7 +72,18 @@ type Raw = {
   started_at: string;
   finished_at: string | null;
   duration_ms: number | null;
+  resumed_from: string | null;
+  resumed_calls: number;
+  partial_activities: number | null;
+  partial_batches: number;
 };
+
+/** R307: failed or cancelled, with the flow result kept, by this analyzer version. */
+function resumeOf(r: Pick<Raw, "status" | "analyzer_version" | "batch_size" | "partial_activities" | "partial_batches">): AnalysisRunSummary["resume"] {
+  if (r.status !== "failed" && r.status !== "cancelled") return null;
+  if (r.partial_activities === null || r.analyzer_version !== ANALYZER_VERSION) return null;
+  return { doneCalls: 1 + r.partial_batches, remainingCalls: Math.ceil(r.partial_activities / r.batch_size) - r.partial_batches };
+}
 
 const toRow = (r: Raw): AnalysisRunRow => ({
   id: r.id,
@@ -97,10 +114,16 @@ const toRow = (r: Raw): AnalysisRunRow => ({
   startedAt: r.started_at,
   finishedAt: r.finished_at,
   durationMs: r.duration_ms,
+  resume: resumeOf(r),
+  resumedFrom: r.resumed_from,
+  resumedCalls: r.resumed_calls,
 });
 
 const FLOW_COUNT = "(SELECT COUNT(*) FROM flows f WHERE f.run_id = analysis_runs.id) AS flow_count";
-const ROW_COLUMNS = `analysis_runs.*, ${FLOW_COUNT}`;
+const PARTIAL_COUNTS =
+  "(SELECT p.activity_count FROM analysis_partials p WHERE p.run_id = analysis_runs.id) AS partial_activities, " +
+  "(SELECT COUNT(*) FROM analysis_partial_batches b WHERE b.run_id = analysis_runs.id) AS partial_batches";
+const ROW_COLUMNS = `analysis_runs.*, ${FLOW_COUNT}, ${PARTIAL_COUNTS}`;
 
 type StoppedPhase = NonNullable<AnalysisRunDetail["stoppedPhase"]>;
 
@@ -117,13 +140,29 @@ export interface NewAnalysisRun {
   batchSize: number;
   concurrency: number;
   startedAt: string;
+  /** R311: the run this one goes on from, and the calls it takes over out of all of them. */
+  resumed?: { from: string; calls: number; totalCalls: number };
 }
 
 export function insertAnalysisRun(db: DatabaseSync, r: NewAnalysisRun): void {
   db.prepare(
-    `INSERT INTO analysis_runs (id, workspace_id, session_id, session_file, status, warnings_json, analyzer_version, model, batch_size, concurrency, total_calls, completed_calls, tool_calls, pgids_json, started_at)
-VALUES (?, ?, ?, ?, 'queued', '[]', ?, ?, ?, ?, 0, 0, 0, '[]', ?)`,
-  ).run(r.id, r.workspaceId, r.sessionId, r.sessionFile, r.analyzerVersion, r.model, r.batchSize, r.concurrency, r.startedAt);
+    `INSERT INTO analysis_runs (id, workspace_id, session_id, session_file, status, warnings_json, analyzer_version, model, batch_size, concurrency, total_calls, completed_calls, tool_calls, pgids_json, started_at, resumed_from, resumed_calls)
+VALUES (?, ?, ?, ?, 'queued', '[]', ?, ?, ?, ?, ?, ?, 0, '[]', ?, ?, ?)`,
+  ).run(
+    r.id,
+    r.workspaceId,
+    r.sessionId,
+    r.sessionFile,
+    r.analyzerVersion,
+    r.model,
+    r.batchSize,
+    r.concurrency,
+    r.resumed?.totalCalls ?? 0,
+    r.resumed?.calls ?? 0,
+    r.startedAt,
+    r.resumed?.from ?? null,
+    r.resumed?.calls ?? 0,
+  );
 }
 
 export interface PhasePatch {
@@ -234,7 +273,7 @@ export function listAnalysisRuns(db: DatabaseSync, workspaceId: number): Analysi
 
 const SUMMARY_COLUMNS =
   "id, workspace_id, session_id, status, code_basis, warnings_json, analyzer_version, model, batch_size, concurrency, " +
-  "total_calls, completed_calls, tool_calls, failure_code, failure_detail, verified, started_at, finished_at, duration_ms, " + FLOW_COUNT;
+  "total_calls, completed_calls, tool_calls, failure_code, failure_detail, verified, started_at, finished_at, duration_ms, resumed_from, resumed_calls, " + `${FLOW_COUNT}, ${PARTIAL_COUNTS}`;
 
 /** R104: the list route's rows; never reads the large snapshot and output columns. */
 export function listAnalysisRunSummaries(db: DatabaseSync, workspaceId: number): AnalysisRunSummary[] {
@@ -262,6 +301,9 @@ export function listAnalysisRunSummaries(db: DatabaseSync, workspaceId: number):
     startedAt: r.started_at,
     finishedAt: r.finished_at,
     durationMs: r.duration_ms,
+    resume: resumeOf(r),
+    resumedFrom: r.resumed_from,
+    resumedCalls: r.resumed_calls,
   }));
 }
 

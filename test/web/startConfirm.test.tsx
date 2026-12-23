@@ -33,6 +33,7 @@ const estimate = (over: Partial<AnalysisEstimate> = {}): AnalysisEstimate => ({
   estimatedCalls: 6,
   confirmThreshold: 6,
   requiresConfirmation: false,
+  estimatedMs: null,
   ...over,
 });
 const VIEW = { estimate: estimate(), model: "opus" };
@@ -149,7 +150,7 @@ describe("R195, R228: closing the start confirm", () => {
 
 describe("R197: the estimate", () => {
   it("R197: a read estimate is shown; 404 says which file or workspace is gone; anything else can be computed again", () => {
-    expect(estimateActionOf({ ok: true, status: 200, value: { estimate: VIEW.estimate, model: "opus" } })).toEqual({ type: "estimate_loaded", view: VIEW });
+    expect(estimateActionOf({ ok: true, status: 200, value: { estimate: VIEW.estimate, model: "opus", login: { state: "unknown" } } })).toEqual({ type: "estimate_loaded", view: VIEW });
     expect(estimateActionOf({ ok: false, status: 404, body: { error: "session_not_found" } })).toEqual({ type: "estimate_failed", error: "session_not_found" });
     expect(estimateActionOf({ ok: false, status: 404, body: { error: "workspace_not_found" } })).toEqual({ type: "estimate_failed", error: "workspace_not_found" });
     expect(estimateActionOf({ ok: false, status: 503, body: { error: "server_stopping" } })).toEqual({ type: "estimate_failed", error: "other" });

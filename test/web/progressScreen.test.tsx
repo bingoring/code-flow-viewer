@@ -181,8 +181,8 @@ describe("R204: the failure", () => {
   const CODES = Object.keys(FAILURE_TEXT) as FailureCode[];
   const PROBE = new Set(["auth_failed", "start_check_failed", "schema_mismatch", "process_exit"]);
 
-  it("R204: each of the nine codes: its short sentence in bold and what to do, in the problem band", () => {
-    expect(CODES).toHaveLength(9);
+  it("R204: each of the ten codes: its short sentence in bold and what to do, in the problem band", () => {
+    expect(CODES).toHaveLength(10);
     for (const code of CODES) {
       const html = draw(shown(runDetail("failed", { failureCode: code, stoppedPhase: "analyzing" })));
       const { short, next } = FAILURE_TEXT[code];

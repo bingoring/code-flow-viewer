@@ -2,11 +2,11 @@ import { describe, it, expect, afterEach } from "vitest";
 import { mkdirSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
-import { installFakeClaude, readFakeClaudeLast, readFakeClaudeVersionPid } from "../../helpers/fakeClaude";
+import { installFakeClaude, readFakeClaudeLast, readFakeClaudeVersionPid, setFakeScenario } from "../../helpers/fakeClaude";
 import { waitFor } from "../../helpers/wait";
 import { isAlive, killAll } from "../../helpers/proc";
 import { ProbeRunner, ProbeBusyError, PROBE_PROMPT, PROBE_SCHEMA } from "../../../src/server/analyzer/probe";
-import type { ProbeResult, ServerEvent } from "../../../src/shared/api";
+import type { AnalyzerLogin, ProbeResult, ServerEvent } from "../../../src/shared/api";
 
 let t: TestHome;
 afterEach(async () => {
@@ -30,6 +30,25 @@ describe("ProbeRunner (R32)", () => {
     expect(PROBE_SCHEMA).toEqual({ type: "object", properties: { ok: { type: "boolean" } }, required: ["ok"] });
     expect(last.stdin).toBe(PROBE_PROMPT);
     expect(last.argv[last.argv.indexOf("--json-schema") + 1]).toBe(JSON.stringify(PROBE_SCHEMA));
+  });
+
+  it("R316: carries the login; without waiting for it when the probe is cancelled or never starts the analyzer", async () => {
+    t = makeTestHome(); installFakeClaude(t); const { runsDir } = runner();
+    const signedOut = { state: "signed_out" } as const;
+    const probe = (login: () => Promise<AnalyzerLogin>) => new ProbeRunner({ runsDir, env: t.env, claudeFallbacks: [], login });
+    expect(await probe(async () => signedOut).run()).toMatchObject({ outcome: "ok", login: signedOut });
+
+    setFakeScenario(t, { name: "hang" });
+    const p = probe(() => new Promise(() => {}));
+    const pending = p.run();
+    expect(await waitFor(() => readFakeClaudeLast(t)?.stdin === PROBE_PROMPT, 5000)).toBe(true);
+    p.cancel();
+    expect(await pending).toMatchObject({ outcome: "cancelled", login: null });
+
+    let asked = 0;
+    setFakeScenario(t, { name: "success", version: "1.0.0" });
+    expect(await probe(async () => (asked++, signedOut)).run()).toMatchObject({ outcome: "start_check_failed", login: null });
+    expect(asked).toBe(0);
   });
 
   it("rejects a second probe while one is running, and cancels", async () => {
