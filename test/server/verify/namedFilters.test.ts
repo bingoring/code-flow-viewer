@@ -167,6 +167,7 @@ describe("a filter with a name in the file of the start point (R341, R342)", () 
     ["a loop", "do { log() } while (on)"],
     ["a count that goes down", "i--"],
     ["an element", "const page = <a>b</a>"],
+    ["what is waited for", "await (ready)"],
     ["an empty element", "const page = <App />"],
     ["an element that holds another one", "const page = <a><b /></a>"],
     ["a return", "if (!on) return"],
@@ -182,7 +183,7 @@ describe("a filter with a name in the file of the start point (R341, R342)", () 
   );
 
   it("is confirmed for a route that a method of the app's own registers", async () => {
-    expect(await own([...HEAD, FILTER, ...GAP, "router.addRoute('GET', '/:id', (req, res) => {", "  res.json(cache.get('a'), log.write('b', 1), stats.all);", "});"], { startMark: "router.addRoute(" })).toBe(OK);
+    expect(await own([...HEAD, FILTER, ...GAP, "router.addRoute('GET', '/:id', (req, res) => {", "  res.json(cache.get('a'), log.write('b', 1), post('/c', 1), stats.all);", "});"], { startMark: "router.addRoute(" })).toBe(OK);
   });
 
   it("is confirmed for a route in front of a member on its line", async () => {
