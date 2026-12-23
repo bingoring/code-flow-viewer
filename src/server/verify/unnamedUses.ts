@@ -1,4 +1,4 @@
-import { afterTypes, firstTokenAt, isMark, isWord, scanJs, type Scan, type Token } from "./codeScan";
+import { afterReturnType, afterTypes, firstTokenAt, isMark, isWord, scanJs, type Scan, type Token } from "./codeScan";
 import { USE_CALL } from "./codeText";
 
 // R330-R332, R337 (2-11): filters without a name, `router.use((req, res, next) => { … })`. Nothing in the code names them, so
@@ -23,29 +23,6 @@ export interface UnnamedUse {
   fn: FunctionAt;
   /** Whether it can be a filter step (R332). The others only take a number. */
   filter: boolean;
-}
-
-/** The most tokens of a return type that are read: the `:` may be that of `a ? (b) : c`. */
-const MAX_RETURN_TYPE = 500;
-
-/** Index after the return type that starts at `i`, where `end` stands (`{` or `=>`); -1 when it does not come. */
-function afterReturnType({ tokens, pair }: Scan, i: number, end: "{" | "=>"): number {
-  if (!isMark(tokens[i], ":")) return isMark(tokens[i], end) ? i : -1;
-  const last = Math.min(tokens.length, i + MAX_RETURN_TYPE);
-  for (let j = i + 1; j < last; j++) {
-    const joins = [":", "|", "&"].some((m) => isMark(tokens[j - 1], m));
-    if (isMark(tokens[j], end) && !(end === "{" && joins)) return j;
-    if (tokens[j]!.kind === "open") {
-      if (pair[j] === -1) return -1;
-      j = pair[j]!;
-    } else if (tokens[j]!.kind === "close" || [",", ";", "?"].some((m) => isMark(tokens[j], m))) return -1;
-    else if (isMark(tokens[j], "<")) {
-      const after = afterTypes(tokens, j);
-      if (after === j) return -1;
-      j = after - 1;
-    }
-  }
-  return -1;
 }
 
 /** Index after an expression: at the comma, the `;` or the bracket that ends it. */

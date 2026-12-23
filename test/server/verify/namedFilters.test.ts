@@ -103,6 +103,10 @@ describe("a filter with a name in the file of the start point (R341, R342)", () 
     ["is taken by a router that is made again with a type", ["var router: Router = Router();", FILTER, "var router: Router = Router();", ...GAP, ...ROUTE]],
     ["is taken by the router of another route on the line", [...HEAD, FILTER, ...GAP, "router.get('/all', list); admin.get('/:id', async (req, res) => {", "  res.json({});", "});"]],
     ["is taken by the router of another route above it", [...HEAD, FILTER, ...GAP, "router.get('/all', list)", "admin.get('/:id', async (req, res) => {", "  res.json({})", "})"], { startMark: "'/all'" }],
+    ["is taken by the app that a setting may be read from", ["app.use(requireUser);", ...GAP, "app.get('shop')?.get('/:id', (req, res) => {", "  res.json({});", "});"]],
+    ["is taken by a router that may be there below another statement", [...HEAD, FILTER, ...GAP, "router.set('/:id', 1)", "admin?.get('/:id', (req, res) => {", "  res.json({})", "})"], { startMark: "router.set('/:id'" }],
+    ["is taken by the app that starts a server", ["app.use(requireUser);", ...GAP, "app.listen(3000, () => admin.get('/:id', show));"]],
+    ["is taken by a route in a comment", [...HEAD, FILTER, ...GAP, "/*", "router.get('/:id', show);", "*/", "router.post('/x', show);"]],
     ["is taken by the app that a setting is read from", ["app.use(requireUser);", ...GAP, "app.get('shop').get('/:id', (req, res) => {", "  res.json({});", "});"]],
     ["is taken by a router that is replaced with a type mark", ["let router: Router | undefined = Router();", FILTER, "router! = Router();", ...GAP, ...ROUTE]],
     ["is taken by a router that is replaced from a list", ["let router = Router();", FILTER, "[router] = [Router()];", ...GAP, ...ROUTE]],
@@ -158,6 +162,7 @@ describe("a filter with a name in the file of the start point (R341, R342)", () 
     ["a value that is never null", "const db = getDb()!"],
     ["a count", "count++"],
     ["a type", "let cache: Map<string, Order>"],
+    ["a loop", "do { log() } while (on)"],
     ["a return", "if (!on) return"],
   ])("is confirmed without semicolons below %s", async (_, line) => {
     expect(await own(["function build(router) {", line, "router.use(requireUser)", "log('a')", "log('b')", "log('c')", line, "", "router.get('/:id', (req, res) => {", "  res.json({})", "})", "}"])).toBe(OK);

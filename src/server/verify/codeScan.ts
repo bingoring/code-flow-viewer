@@ -321,6 +321,40 @@ export function afterTypes(tokens: Token[], i: number): number {
   return i;
 }
 
+/** The most tokens of a return type that are read: the `:` may be that of `a ? (b) : c`. */
+const MAX_RETURN_TYPE = 500;
+/** Words of a type that another type stands behind, and those that stand behind one. */
+const BEFORE_TYPE = new Set(["is", "extends", "keyof", "typeof", "readonly", "unique", "infer", "asserts", "new", "abstract", "import"]);
+const BEHIND_TYPE = new Set(["is", "extends"]);
+
+/** Whether a type ends in front of `i`: two names in a row are no type, so the next statement begins there. */
+function endsType(tokens: Token[], i: number): boolean {
+  const before = tokens[i - 1]!;
+  const isName = before.kind === "string" || before.kind === "close" || (before.kind === "word" && !BEFORE_TYPE.has(before.text));
+  return isName && (tokens[i]!.kind === "word" ? !BEHIND_TYPE.has(tokens[i]!.text) : isMark(tokens[i], "("));
+}
+
+/** Index after the return type that starts at `i`, where `end` stands (`{` or `=>`); -1 when it does not come. */
+export function afterReturnType({ tokens, pair }: Scan, i: number, end: "{" | "=>"): number {
+  if (!isMark(tokens[i], ":")) return isMark(tokens[i], end) ? i : -1;
+  const last = Math.min(tokens.length, i + MAX_RETURN_TYPE);
+  for (let j = i + 1; j < last; j++) {
+    const joins = [":", "|", "&", "=>"].some((m) => isMark(tokens[j - 1], m)) || isWord(tokens[j - 1], "is");
+    if (isMark(tokens[j], end) && !(end === "{" && joins)) return j;
+    if (endsType(tokens, j)) return -1;
+    if (tokens[j]!.kind === "open") {
+      if (pair[j] === -1) return -1;
+      j = pair[j]!;
+    } else if (tokens[j]!.kind === "close" || [",", ";", "?"].some((m) => isMark(tokens[j], m))) return -1;
+    else if (isMark(tokens[j], "<")) {
+      const after = afterTypes(tokens, j);
+      if (after === j) return -1;
+      j = after - 1;
+    }
+  }
+  return -1;
+}
+
 /** Index after the annotation at `i` (`@a.B("…")`), with its name and its brackets; null when none starts there. */
 export function readAnnotation({ tokens, pair }: Scan, i: number): { name: string; open: number; end: number } | null {
   if (!isMark(tokens[i], "@") || tokens[i + 1]?.kind !== "word") return null;

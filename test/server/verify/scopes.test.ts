@@ -28,6 +28,12 @@ describe("the variable that a name means (R344)", () => {
     ["in a condition on it", [REQUIRE, "if (orders) {", USE, "}"]],
     ["in a condition that chooses it", [REQUIRE, "if (on ? log(orders) : other) {", USE, "}"]],
     ["below a statement that chooses it", [REQUIRE, "const all = on ? log(orders) : other;", "if (all) {", USE, "}"]],
+    ["in a function that begins with it", [REQUIRE, "function build(router, list = [orders], { [orders.name]: a, b = orders }, c: typeof orders) {", USE, "}"]],
+    ["in a loop over what it holds", [REQUIRE, "for await (const o of orders.list) {", USE, "}"]],
+    ["in a branch that is chosen by it", [REQUIRE, "switch (a) {", "case is(orders): {", USE, "}", "}"]],
+    ["in a condition below a function without a body", [REQUIRE, "declare function log(orders: Orders): void", "if (on) {", USE, "}"]],
+    ["in a condition below a choice", [REQUIRE, "const name = on ? log(orders) : 'x'", "if (on) {", USE, "}"]],
+    ["in a block below a call", [REQUIRE, "log(orders)", "{", USE, "}"]],
     ["when a function beside it has its own", [REQUIRE, "function count(orders) {", "orders = 1;", "}", USE]],
     ["when it may change and does not", ["let orders = require('./orders');", USE]],
     ["when another one of a function may change", ["var orders = require('./orders');", "function count() {", "let orders = 0;", "orders = 1;", "}", USE]],
@@ -43,6 +49,16 @@ describe("the variable that a name means (R344)", () => {
     ["in an arrow function that gets one and tells its type", [REQUIRE, "const build = (router, orders): { a: string } | null => {", USE, "};"]],
     ["in an arrow function that gets one", [REQUIRE, "const build = (router, orders) => {", USE, "};"]],
     ["in an arrow function that gets only one", [REQUIRE, "list.map(orders => {", USE, "});"]],
+    ["in a function that gets one and promises an object", [REQUIRE, "async function build(router, orders): Promise<{ ok: boolean }> {", USE, "}"]],
+    ["in a method that gets one", [REQUIRE, "class S {", "name = 'a'", "build(orders) {", USE, "}", "}"]],
+    ["in a method that gets one and tells its type", [REQUIRE, "class S {", "name = 'a'", "build(orders): void {", USE, "}", "}"]],
+    ["in a method with types that gets one", [REQUIRE, "class S {", "public async build<T>(orders: T, a = 1): Promise<void> {", USE, "}", "}"]],
+    ["in a constructor that keeps one", [REQUIRE, "class S {", "constructor(@Inject('a') private readonly orders: Router) {", USE, "}", "}"]],
+    ["in a constructor that gets a marked one", [REQUIRE, "class S {", "constructor(@Routes orders: Router) {", USE, "}", "}"]],
+    ["in a function with types that gets one", [REQUIRE, "export default function build<T>(orders: T) {", USE, "}"]],
+    ["in a generator that gets one", [REQUIRE, "function* build(orders) {", USE, "}"]],
+    ["in a setter that gets one", [REQUIRE, "const s = {", "'a b'(orders) {", USE, "},", "};"]],
+    ["in a function that may get one", [REQUIRE, "function build(router, orders?: Router) {", USE, "}"]],
     ["in a function that takes one out of an object", [REQUIRE, "function build({ router, list: [orders] }) {", USE, "}"]],
     ["in a function that takes the rest as one", [REQUIRE, "function build(router, ...orders) {", USE, "}"]],
     ["in a block of a function that gets one", [REQUIRE, "function build(router, orders) {", "if (on) {", USE, "}", "}"]],
@@ -72,15 +88,37 @@ describe("a variable that gets another value (R335, R344)", () => {
     return isReplaced(scanOf(all), "router", tokenOf(all, "router.use(guard)"), tokenOf(all, "router.get(route)"));
   };
 
-  it.each(["router = Router();", "router ||= Router();", "(router) = Router();", "[router] = build();", "[...router] = build();", "({ a: [router] } = build());", "for (router of versions) log();", "if (on) [router] = build();", "if (on) log(); else [router] = build();", "var [router] = build();", "var { router } = build();", "function reset() { router = Router(); }"])("is replaced by %s", (line) => {
+  it.each(["router = Router();", "router ||= Router();", "(router) = Router();", "[router] = build();", "[...router] = build();", "({ a: [router] } = build());", "for (router of versions) log();", "if (on) [router] = build();", "if (on) log(); else [router] = build();", "var [router] = build();", "var { router } = build();", "this.a = router = Router();", "(<any>router) = Router();", "[a.b, router] = build();", "for ([router] of versions) log();",
+    "if (on) { const { base = router } = opts; router = Router(); }", "if (on) { const [base = router] = opts; router = Router(); }", "if (on) { const { [router.name]: base } = opts; router = Router(); }",
+    "versions.forEach((v, i, all, old = router) => { router = Router(); });", "versions.forEach((old: typeof router) => { router = Router(); });", "versions.forEach(({ a = { router } }) => { router = Router(); });",
+    "for await (const p of router.plugins) { router = Router(); }", "switch (a) { case is(router): { router = Router(); } }", "function reset() { router = Router(); }"])("is replaced by %s", (line) => {
     expect(replaced(line)).toBe(true);
   });
 
   it.each([
     "names[router] = 1;", "names['a'][router] = 1;", "log(router);", "router.name = 'a';", "shop.router = router;", "for (const router of versions) log();", "for (let router of versions) log();",
-    "function open(router = Router()) {}", "function open(router) { router = Router(); }", "exports.open = function () { var router = Router(); };", "if (router === other) log();", "const f = (router) => log();",
+    "function open(router = Router()) {}", "function open(router) { router = Router(); }", "exports.open = function () { var router = Router(); };", "if (router === other) log();", "const f = (router) => log();", "this.#router = router;", "const f = ({ router: a } = {}) => a;", "({ a = router } = opts);", "const f = (router = Router()) => log(router);",
+    "async function boot(router: Router): Promise<{ ok: boolean }> { router = wrap(router); }", "wrap(function (router) { var router = Router(); });", "class S { static { var router = Router(); } }", "namespace shop { var router = Router(); }",
   ])("is not replaced by %s", (line) => {
     expect(replaced(line)).toBe(false);
+  });
+
+  it.each([
+    ["const name = on ? log(router) : 'x'", "if (on) {", "router = Router()", "}"],
+    ["log(router)", "{", "router = Router()", "}"],
+    ["declare function log(router: Router): void", "if (on) {", "router = Router()", "}"],
+  ])("is replaced in a block below `%s`", (...lines) => {
+    expect(replaced(...lines)).toBe(true);
+  });
+
+  it("is seen in its whole function when it is a `var`", () => {
+    const wrapped = (...lines: string[]): boolean => {
+      const all = ["module.exports = wrap(function (router) {", "router.use(guard);", ...lines, "router.get(route);", "});"];
+      return isReplaced(scanOf(all), "router", tokenOf(all, "router.use(guard)"), tokenOf(all, "router.get(route)"));
+    };
+    expect(wrapped("var router = Router();")).toBe(true);
+    expect(wrapped("if (on) { for (var router of versions) log(); }")).toBe(true);
+    expect(wrapped("deps.each(function () { var router = Router(); });")).toBe(false);
   });
 
   it("keeps the value of its only declaration", () => {
@@ -113,6 +151,21 @@ describe("what a file exports (R344)", () => {
     ["module.exports = { router };", [null]],
     ["module.exports.default = router;", ["router"]],
     ["exports.default = router;", ["router"]],
+    ["module.exports = router instanceof Hub ? a : b;", [null]],
+    ["export default router in hubs ? a : b;", [null]],
+    ["module.exports = router; module.exports.default = module.exports;", ["router"]],
+    ["module.exports.default = module.exports.router;", [null]],
+    ["module['exports'] = other;", ["other"]],
+    ["module.exports &&= other;", [null]],
+    ["(module.exports as any) = other;", [null]],
+    ["(module).exports = other;", ["other"]],
+    ["[module.exports] = [other];", [null]],
+    ["exports['default'] = other;", ["other"]],
+    ["module.exports['default'] = other;", ["other"]],
+    ["if (module.exports === router) log(module.exports);", []],
+    ["module.exports.router = router;", []],
+    ["module.exports = router as express.Router<A>;", ["router"]],
+    ["module.exports = router as any || other;", [null]],
     ["exports.router = router;", []],
     ["shop.exports = router;", []],
     ["shop.module.exports = router;", []],
@@ -146,6 +199,8 @@ describe("the events that pass `.use(` (R335)", () => {
 
   it.each([
     "wss.on('connection', join);", "wss.on('connect', join);", "function listen(wss: Server) {}", "function listen(wss?: socketio.Server) {}", "let wss!: Namespace;", "const wss = new Server(http);", "const wss: Hub = new socketio.Server(http);",
+    "wss.once('connection', join);", "wss?.on<Hub>('connection', join);", "wss.use(log).on('connection', join);", "let wss: null | Server;", "const wss = app.get('io') as Server;", "const wss = getIo().of('/admin');",
+    "import { Server as Hub } from 'socket.io'; const wss = new Hub(http);", "const { Server: Hub } = require('socket.io'); function listen(wss: Hub) {}", "const wss: Server<A, B> = make();",
     "const wss = io.of('/admin');", "const wss = socketio(http);", "const wss = require('socket.io')(http);",
   ])("only a connection to a server does: %s", (line) => {
     expect(passes("socket:order.updated", "wss", line)).toBe(false);
@@ -159,7 +214,7 @@ describe("the events that pass `.use(` (R335)", () => {
     expect(passes("socket:order.updated", "this.io", "this.io.on('order.updated', save);")).toBe(false);
   });
 
-  it.each(["wss.on('order.updated', save);", "function listen(wss: Socket) {}", "const wss = new Socket();", "const wss = require('./socket')(http);", "const wss: Socket = client;", "log(wss ? a : Server);"])("a socket is no server: %s", (line) => {
+  it.each(["wss.on('order.updated', save);", "function listen(wss: Socket) {}", "const wss = new Socket();", "const wss = require('./socket')(http);", "const wss: Socket = client;", "log(wss ? a : Server);", "function join(wss: Socket, io: Server) {}", "const wss = make(); const io = new Server();", "log(wss); const io = new Server();", "const wss = sockets.get(id)"])("a socket is no server: %s", (line) => {
     expect(passes("socket:order.updated", "wss", line)).toBe(true);
   });
 

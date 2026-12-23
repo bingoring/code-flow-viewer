@@ -1,4 +1,4 @@
-import { afterTypes, firstTokenAt, isMark, isWord, scanJs, type Scan } from "./codeScan";
+import { afterTypes, firstTokenAt, isMark, isWord, scanJs, type Scan, type Token } from "./codeScan";
 import type { UnnamedUse } from "./unnamedUses";
 import { isReplaced, variableOf } from "./variables";
 
@@ -11,24 +11,31 @@ const HEADS = new Set(["if", "while", "for", "with"]);
 const LEADING = new Set(["else", "do", "throw", "case", "default", "await", "yield", "void", "typeof", "delete", "new", "in", "of", "instanceof", "extends"]);
 
 /** Whether a statement of a block begins at `i`, and nothing decides whether it runs. */
-function beginsStatement(scan: Scan, i: number): boolean {
-  const { tokens, pair } = scan;
-  const before = tokens[i - 1];
-  if (tokens[i]?.behindRegex === true) return true;
-  if (before === undefined || before.kind === "string" || isMark(before, "{") || isMark(before, "}") || isMark(before, "]") || isMark(before, ";")) return true;
-  if (before.kind === "word") return !LEADING.has(before.text) || isMark(tokens[i - 2], ".");
+function beginsStatement({ tokens, pair }: Scan, i: number): boolean {
   // Without a semicolon: `a!` and `a++` end where `a` does.
-  if (isMark(before, "!")) return beginsStatement(scan, i - 1);
-  if (before.tight && ["+", "-"].some((m) => isMark(before, m) && isMark(tokens[i - 2], m))) return beginsStatement(scan, i - 2);
+  let end = i;
+  while (tokens[end]?.behindRegex !== true) {
+    const before = tokens[end - 1];
+    if (isMark(before, "!")) end--;
+    else if (before?.tight === true && ["+", "-"].some((m) => isMark(before, m) && isMark(tokens[end - 2], m))) end -= 2;
+    else break;
+  }
+  const before = tokens[end - 1];
+  if (tokens[end]?.behindRegex === true || before === undefined || before.kind === "string") return true;
+  if (["{", "}", "]", ";"].some((m) => isMark(before, m))) return true;
+  if (before.kind === "word") return !LEADING.has(before.text) || isMark(tokens[end - 2], ".");
   // `let a: Map<string, Order>`: what is compared to stands on the line of the sign.
-  if (isMark(before, ">")) return before.line < tokens[i]!.line;
+  if (isMark(before, ">")) return before.line < tokens[end]!.line;
   if (!isMark(before, ")")) return false;
-  const head = pair[i - 1]! - 1;
+  const head = pair[end - 1]! - 1;
+  if (isWord(tokens[head], "while") && isMark(tokens[head - 1], "}")) return isWord(tokens[pair[head - 1]! - 1], "do"); // `do { … } while (a)`
   return !HEADS.has(tokens[head]?.text ?? "") && !(isWord(tokens[head], "await") && isWord(tokens[head - 1], "for"));
 }
 
-/** Calls whose result stands for the same router: `router.route("/a").get(…)`, `router.get(…).name("a")`, `socket.on(…).on(…)`. */
-const SAME_ROUTER = new Set(["use", "on", "route", "all", "get", "post", "put", "patch", "delete", "head", "options"]);
+/** The methods that register on a router, and those whose result stands for the same one: `router.route("/a").get(…)`, `socket.on(…).on(…)`. */
+const SAME_ROUTER = new Set(["use", "on", "once", "param", "route", "all", "get", "post", "put", "patch", "delete", "head", "options"]);
+
+const isDot = (token: Token | undefined): boolean => isMark(token, ".") || isMark(token, "?.");
 
 /** Whether the bracket at `open` holds one argument: `app.get("name")` reads a setting, and what it gives is no router. */
 function holdsOne({ tokens, pair, parent }: Scan, open: number): boolean {
@@ -37,28 +44,29 @@ function holdsOne({ tokens, pair, parent }: Scan, open: number): boolean {
 }
 
 /**
- * The variable whose method the statement on `line` calls, and where it starts. null for a member of the variable, for what
- * a call gives, and when another method is called behind the statement up to the line `end`: that one may be what is meant.
+ * The variable that the statement between the lines `line` and `end` registers on, and where it starts. null for a member of
+ * the variable, for what a call gives, and when another method is called behind the statement up to the line `end`: that one
+ * may be what is meant.
  */
 function callOn(scan: Scan, line: number, end: number): { receiver: string; start: number } | null {
   const { tokens, pair } = scan;
   const start = firstTokenAt(tokens, line);
-  if (!isWord(tokens[start]) || !beginsStatement(scan, start)) return null;
+  if (!isWord(tokens[start]) || tokens[start]!.line > end || !beginsStatement(scan, start)) return null;
   const inThis = isWord(tokens[start], "this") && isMark(tokens[start + 3], ".");
   const dot = inThis ? start + 3 : start + 1;
   const open = afterTypes(tokens, dot + 2);
   if (!isMark(tokens[dot], ".") || !isWord(tokens[dot + 1]) || !isMark(tokens[open], "(")) return null;
   let close = pair[open]!;
   const method = tokens[dot + 1]!.text;
-  if (isMark(tokens[close + 1], ".") && (!SAME_ROUTER.has(method) || (method === "get" && holdsOne(scan, open)))) return null;
-  while (isMark(tokens[close + 1], ".")) {
+  if (!SAME_ROUTER.has(method) || (isDot(tokens[close + 1]) && method === "get" && holdsOne(scan, open))) return null;
+  while (isDot(tokens[close + 1])) {
     const next = afterTypes(tokens, close + 3);
     if (!isMark(tokens[next], "(")) break;
     close = pair[next]!;
   }
   const last = Math.max(tokens[close]!.line, end);
   for (let i = close + 1; i < tokens.length && tokens[i]!.line <= last; i++) {
-    if (isWord(tokens[i]) && isMark(tokens[i - 1], ".") && isMark(tokens[afterTypes(tokens, i + 1)], "(")) return null;
+    if (isWord(tokens[i]) && isDot(tokens[i - 1]) && isMark(tokens[afterTypes(tokens, i + 1)], "(")) return null;
   }
   return { receiver: inThis ? `this.${tokens[start + 2]!.text}` : tokens[start]!.text, start };
 }
@@ -103,7 +111,7 @@ export function standsBesideDeclaration(path: string, lines: string[], line: num
   const variable = variableOf(scan, name);
   if (variable === null) return false;
   const start = firstTokenAt(scan.tokens, line);
-  return scan.parent[start] === variable.block && beginsStatement(scan, start);
+  return scan.tokens[start]?.line === line && scan.parent[start] === variable.block && beginsStatement(scan, start);
 }
 
 /**

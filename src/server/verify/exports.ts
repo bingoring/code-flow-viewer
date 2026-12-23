@@ -1,4 +1,6 @@
-import { isMark, isWord, type Scan, type Token } from "./codeScan";
+import { afterTypes, isMark, isWord, type Scan, type Token } from "./codeScan";
+import { isMember } from "./scopes";
+import { getsValue } from "./variables";
 
 // R344 (2-12): what a JS or TS file exports, read from its tokens: a line of a text may look like an export, and a second
 // export below may be the one that counts.
@@ -9,13 +11,20 @@ export interface Exported {
   block: number;
 }
 
-/** The variable at `i` when the value is nothing more than that, or null. A word behind it begins a statement or names a type (`as Router`). */
-function onlyName(tokens: Token[], i: number): string | null {
-  const [value, next] = [tokens[i], tokens[i + 1]];
-  if (value?.kind !== "word") return null;
-  const ends = next === undefined || isMark(next, ";") || isMark(next, "}") || isWord(next);
-  return ends ? value.text : null;
+/** Whether a value ends in front of `i`, or behind a cast there (`as Router`). The next statement may begin on the line below. */
+function endsValue(tokens: Token[], i: number): boolean {
+  let end = i;
+  while (isWord(tokens[end], "as") || isWord(tokens[end], "satisfies")) {
+    end += 2;
+    while (isMark(tokens[end], ".")) end += 2;
+    end = afterTypes(tokens, end);
+  }
+  const next = tokens[end];
+  return next === undefined || isMark(next, ";") || isMark(next, "}") || (isWord(next) && !isWord(next, "in") && !isWord(next, "instanceof"));
 }
+
+/** The variable at `i` when the value is nothing more than that, or null. */
+const onlyName = (tokens: Token[], i: number): string | null => (tokens[i]?.kind === "word" && endsValue(tokens, i + 1) ? tokens[i]!.text : null);
 
 /** The entries of an `export { a, b as c }` as the name inside and the one outside; null for the inside one when it is of another module. */
 function listed({ tokens, pair }: Scan, open: number): [string | null, string][] {
@@ -31,24 +40,48 @@ function listed({ tokens, pair }: Scan, open: number): [string | null, string][]
   return entries;
 }
 
+/** Index after the member `name` of what ends in front of `i`: `.name` or `["name"]`; -1 when another one or none is there. */
+function afterMember(tokens: Token[], i: number, name: string): number {
+  if (isMark(tokens[i], ".") && isWord(tokens[i + 1], name)) return i + 2;
+  return isMark(tokens[i], "[") && tokens[i + 1]?.kind === "string" && tokens[i + 1]!.text === name && isMark(tokens[i + 2], "]") ? i + 3 : -1;
+}
+
+/** Index after what CommonJS exports as a whole when that begins at `i`: `module.exports`, `exports`; -1 when it does not. */
+function afterExports(tokens: Token[], i: number): number {
+  if (isMember(tokens, i)) return -1;
+  if (isWord(tokens[i], "exports")) return i + 1;
+  if (!isWord(tokens[i], "module")) return -1;
+  return afterMember(tokens, isMark(tokens[i - 1], "(") && isMark(tokens[i + 1], ")") ? i + 2 : i + 1, "exports");
+}
+
 const files = new WeakMap<Scan, Map<string, Exported[]>>();
 
 function readExports(scan: Scan): Map<string, Exported[]> {
   const { tokens, parent } = scan;
   const found = new Map<string, Exported[]>();
-  const add = (as: string, variable: string | null, i: number): void => void found.set(as, [...(found.get(as) ?? []), { variable, block: parent[i]! }]);
+  const add = (as: string, variable: string | null, i: number): void => {
+    if (!found.has(as)) found.set(as, []);
+    found.get(as)!.push({ variable, block: parent[i]! });
+  };
   for (let i = 0; i < tokens.length; i++) {
-    const member = isMark(tokens[i - 1], ".");
     const next = tokens[i + 1];
-    if (isWord(tokens[i], "export") && parent[i] === -1 && !member) {
+    if (isWord(tokens[i], "export") && parent[i] === -1 && !isMember(tokens, i)) {
       if (isWord(next, "default") || isMark(next, "=")) add("default", onlyName(tokens, i + 2), i);
       else if (isMark(next, "{")) for (const [variable, as] of listed(scan, i + 1)) add(as, variable, i);
       else if (["const", "let", "var"].some((w) => isWord(next, w)) && isWord(tokens[i + 2])) add(tokens[i + 2]!.text, tokens[i + 2]!.text, i);
-    } else if (isWord(tokens[i], "exports")) {
-      const ofModule = member && isWord(tokens[i - 2], "module") && !isMark(tokens[i - 3], ".");
-      if (ofModule && isMark(next, "=")) add("default", onlyName(tokens, i + 2), i);
-      if ((ofModule || !member) && isMark(next, ".") && isWord(tokens[i + 2], "default") && isMark(tokens[i + 3], "=")) add("default", onlyName(tokens, i + 4), i);
+      continue;
     }
+    const whole = afterExports(tokens, i);
+    if (whole === -1) continue;
+    const ofDefault = afterMember(tokens, whole, "default");
+    const end = ofDefault === -1 ? whole : ofDefault;
+    // `exports = a` alone exports nothing: the variable of the module gets another value.
+    if (ofDefault === -1 && isWord(tokens[i], "exports")) continue;
+    const value = afterExports(tokens, end + 1);
+    // `module.exports.default = module.exports` says no more than what that one is.
+    const isSame = ofDefault !== -1 && value !== -1 && endsValue(tokens, value);
+    if (isMark(tokens[end], "=")) isSame || add("default", onlyName(tokens, end + 1), i);
+    else if (getsValue(scan, i, end - 1)) add("default", null, i);
   }
   return found;
 }

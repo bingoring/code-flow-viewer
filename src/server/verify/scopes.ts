@@ -1,101 +1,248 @@
-import { isMark, isWord, type Scan, type Token } from "./codeScan";
+import { afterReturnType, afterTypes, isMark, isWord, readAnnotation, type Scan, type Token } from "./codeScan";
 
-// R335, R344 (2-12): which variable a name means where it stands. A function may have its own one of a name that is used
-// around it. A block is named by the index of its bracket, the whole file by -1.
+// R346 (2-12): which variable a name means where it stands. A function may have its own one of a name that is used around it.
+// A block is named by the index of its bracket, the whole file by -1. Only a place that surely makes a variable counts: a
+// name that is just read there (`(a, b = router) =>`) is not one of the block.
 
-/** R345: the words of a file are sorted once. */
-const words = new WeakMap<Scan, Map<string, number[]>>();
-
-/** Where a word stands in a file, as indexes of its tokens. */
-export function wordsOf(scan: Scan, word: string): number[] {
-  let known = words.get(scan);
-  if (known === undefined) {
-    known = new Map();
-    for (const [i, { kind, text }] of scan.tokens.entries()) {
-      if (kind !== "word") continue;
-      const same = known.get(text);
-      if (same === undefined) known.set(text, [i]);
-      else same.push(i);
-    }
-    words.set(scan, known);
-  }
-  return known.get(word) ?? [];
-}
-
-/** Whether the word at `i` is a member (`a.b`); in `...b` it is none. */
+/** Whether the word at `i` is a member (`a.b`, `this.#b`); in `...b` it is none. */
 export function isMember(tokens: Token[], i: number): boolean {
-  return isMark(tokens[i - 1], ".") && !isMark(tokens[i - 2], ".");
+  return isMark(tokens[i - 1], "?.") || isMark(tokens[i - 1], "#") || (isMark(tokens[i - 1], ".") && !isMark(tokens[i - 2], "."));
 }
 
 const DECLARES = ["const", "let", "var"];
-/** Whether a declaration begins in front of `i`. */
-export const isDeclared = (tokens: Token[], i: number): boolean => DECLARES.some((w) => isWord(tokens[i - 1], w));
 
-/** The bracket behind one of these holds no parameters. */
-const HEADS = new Set(["if", "while", "switch", "with", "for"]);
-/** How far behind a bracket the body of a function is looked for: its return type stands between them. */
-const MAX_TYPE = 200;
-/** Signs that go on with a type, or with the body, behind a `{ … }` of the type. */
-const GOES_ON = ["{", "=>", "|", "&", "["];
+/** Whether a declaration begins in front of `i`. The `const` of `[a] as const` and of `<const T>` begins none. */
+export function isDeclared(tokens: Token[], i: number): boolean {
+  if (!DECLARES.some((w) => isWord(tokens[i - 1], w)) || isMember(tokens, i - 1)) return false;
+  return (isWord(tokens[i]) || isMark(tokens[i], "{") || isMark(tokens[i], "[")) && !isWord(tokens[i - 2], "as") && !isMark(tokens[i - 2], "<");
+}
 
-/** The `{` behind the bracket at `open`: of a function whose parameters it holds, of a `catch` or of a loop. -1 when there is none. */
-function bodyBehind({ tokens, pair }: Scan, open: number): number {
-  const begin = pair[open]! + 1;
-  if (isMark(tokens[begin], "=>")) return isMark(tokens[begin + 1], "{") ? begin + 1 : -1;
-  if (!isMark(tokens[begin], ":")) return isMark(tokens[begin], "{") ? begin : -1;
-  const last = Math.min(tokens.length, begin + MAX_TYPE);
-  for (let i = begin; i < last && tokens[i]!.kind !== "close" && !isMark(tokens[i], ";"); i++) {
-    if (tokens[i]!.kind !== "open") continue;
-    const behind = pair[i]! + 1;
-    if (isMark(tokens[i], "{") && !GOES_ON.some((m) => isMark(tokens[behind], m))) return i;
-    i = behind - 1;
+/** The bracket behind one of these holds no parameters: `if (a) {`, `for await (a of b) {`. */
+const HEADS = new Set(["if", "while", "switch", "with", "for", "await"]);
+/** Words that a value stands behind, so that a `{` there is an object and a `function` is no declaration. */
+const BEFORE_VALUE = new Set(["return", "default", "yield", "await", "typeof", "throw", "new", "void", "delete", "in", "of", "case", "instanceof"]);
+/** Words that go on with the expression of the line above. */
+const GOES_ON = new Set(["in", "instanceof", "as", "satisfies"]);
+
+/** Reads the names of a file that make a variable, from the top, so that a function is known before what is in it. */
+class NameReader {
+  /** For the token of each such name the block that sees the variable; null when no block does. */
+  readonly made = new Map<number, number | null>();
+  /** The `{` of the functions, and of the others that keep a `var` to themselves. */
+  private readonly bodies = new Set<number>();
+  private readonly classes = new Set<number>();
+  /** The `(` behind a `function`. */
+  private readonly functions = new Set<number>();
+
+  constructor(private readonly scan: Scan) {}
+
+  read(): Map<number, number | null> {
+    const { tokens } = this.scan;
+    for (let i = 0; i < tokens.length; i++) {
+      if (isMark(tokens[i], "(")) this.readParameters(i);
+      else if (!isWord(tokens[i])) continue;
+      else if (isMark(tokens[i + 1], "=>")) this.bind(i, this.bodyOfArrow(i + 1));
+      else if (isDeclared(tokens, i + 1)) this.readDeclaration(i);
+      else if (isMember(tokens, i) || isMark(tokens[i + 1], ":")) continue;
+      else if (isWord(tokens[i], "function")) this.readFunction(i);
+      else if (isWord(tokens[i], "class")) this.readClass(i);
+      else if (isWord(tokens[i], "static") || isWord(tokens[i], "namespace") || isWord(tokens[i], "module")) this.readSpace(i);
+    }
+    return this.made;
   }
-  return -1;
-}
 
-/** The outermost block around a token: a `var` is seen in its whole function. */
-export function outermost({ parent }: Scan, i: number): number {
-  let block = parent[i]!;
-  while (block !== -1 && parent[block] !== -1) block = parent[block]!;
-  return block;
-}
-
-/** The block that sees the variable that the name at `i` makes; null when it makes none, or none that is seen in a block. */
-export function madeIn(scan: Scan, i: number): number | null {
-  const { tokens, parent } = scan;
-  if (isMember(tokens, i)) return null;
-  if (isMark(tokens[i + 1], "=>")) return isMark(tokens[i + 2], "{") ? i + 2 : null;
-  const word = isMark(tokens[i - 1], "*") ? i - 2 : i - 1;
-  if (isWord(tokens[word], "function") || isWord(tokens[word], "class")) return parent[i]!;
-  // From the name out of the patterns around it: `const { a: [orders] } =`, `({ orders }) => {`.
-  let at = i;
-  while (!isDeclared(tokens, at) && (isMark(tokens[parent[at]!], "{") || isMark(tokens[parent[at]!], "["))) {
-    if (at === i && isMark(tokens[i + 1], ":")) return null; // `{ orders: a }` makes `a`
-    at = parent[at]!;
+  /** The names in the pattern at `start`: `a`, `...a`, `{ a, b: c = 1, [d]: e }`, `[a, b]`. */
+  private bind(start: number, block: number | null): void {
+    const { tokens, pair } = this.scan;
+    const patterns = [start];
+    for (let at = patterns.pop(); at !== undefined; at = patterns.pop()) {
+      while (isMark(tokens[at], ".")) at++;
+      if (isWord(tokens[at])) this.made.set(at, block);
+      else if (isMark(tokens[at], "[")) for (const part of this.partsOf(at)) patterns.push(part);
+      else if (isMark(tokens[at], "{")) {
+        for (const part of this.partsOf(at)) {
+          const key = isMark(tokens[part], "[") ? pair[part]! : part;
+          patterns.push(isMark(tokens[key + 1], ":") ? key + 2 : part);
+        }
+      }
+    }
   }
-  const open = parent[at]!;
-  const inBracket = isMark(tokens[open], "(");
-  if (isDeclared(tokens, at) && !inBracket) return isWord(tokens[at - 1], "var") ? outermost(scan, at) : open;
-  const holdsNames = inBracket && (isDeclared(tokens, at) || !HEADS.has(tokens[open - 1]?.text ?? ""));
-  const body = holdsNames ? bodyBehind(scan, open) : -1;
-  return body === -1 ? null : body;
+
+  /** Where the parts of a bracket begin, which its commas divide. */
+  private partsOf(open: number): number[] {
+    const parts: number[] = [];
+    for (let at = open + 1; at < this.scan.pair[open]!; at = this.endOf(at, false) + 1) parts.push(at);
+    return parts;
+  }
+
+  /** The index of what ends the part at `start`: a comma, a `;`, the bracket around it, or the first token of the next statement. */
+  private endOf(start: number, isStatement: boolean): number {
+    const { tokens, pair } = this.scan;
+    let i = start;
+    for (; i < tokens.length; i++) {
+      const token = tokens[i]!;
+      if (token.kind === "close" || isMark(token, ",") || isMark(token, ";")) break;
+      if (isStatement && i > start && (this.beginsLine(i) || isDeclared(tokens, i + 1))) break;
+      i = token.kind === "open" ? pair[i]! : Math.max(i, afterTypes(tokens, i) - 1);
+    }
+    return i;
+  }
+
+  /** Whether a statement without a semicolon ends in front of `i`: a line ends there and nothing goes on with it. */
+  private beginsLine(i: number): boolean {
+    const [before, token] = [this.scan.tokens[i - 1]!, this.scan.tokens[i]!];
+    const goesOn = token.kind === "mark" || isMark(token, "(") || isMark(token, "[") || (token.kind === "word" && GOES_ON.has(token.text));
+    return token.line > before.line && !goesOn && (before.kind === "word" || before.kind === "string" || before.kind === "close" || isMark(before, ">"));
+  }
+
+  /** `const a = 1, { b } = c`. */
+  private readDeclaration(i: number): void {
+    const { tokens, parent } = this.scan;
+    const around = parent[i]!;
+    const inHead = isMark(tokens[around], "(");
+    const block = isWord(tokens[i], "var") ? this.functionAround(i) : inHead ? this.blockBehind(around) : around;
+    for (let at = i + 1; ; ) {
+      this.bind(at, block);
+      at = this.endOf(at, !inHead) + 1;
+      if (!isMark(tokens[at - 1], ",")) return;
+    }
+  }
+
+  private functionAround(i: number): number {
+    let block = this.scan.parent[i]!;
+    while (block !== -1 && !this.bodies.has(block)) block = this.scan.parent[block]!;
+    return block;
+  }
+
+  private blockBehind(open: number): number | null {
+    const behind = this.scan.pair[open]! + 1;
+    return isMark(this.scan.tokens[behind], "{") ? behind : null;
+  }
+
+  private bodyOfArrow(arrow: number): number | null {
+    return isMark(this.scan.tokens[arrow + 1], "{") ? this.addBody(arrow + 1) : null;
+  }
+
+  private addBody(open: number): number {
+    this.bodies.add(open);
+    return open;
+  }
+
+  private readFunction(i: number): void {
+    const { tokens, parent } = this.scan;
+    const name = isMark(tokens[i + 1], "*") ? i + 2 : i + 1;
+    const open = afterTypes(tokens, isWord(tokens[name]) ? name + 1 : name);
+    if (!isMark(tokens[open], "(")) return;
+    this.functions.add(open);
+    if (isWord(tokens[name])) this.made.set(name, this.isValue(isWord(tokens[i - 1], "async") ? i - 1 : i) ? null : parent[i]!);
+  }
+
+  private readClass(i: number): void {
+    const { tokens, pair, parent } = this.scan;
+    if (isWord(tokens[i + 1]) && !isWord(tokens[i + 1], "extends")) this.made.set(i + 1, this.isValue(i) ? null : parent[i]!);
+    for (let j = i + 1; j < tokens.length; j++) {
+      if (isMark(tokens[j], "{")) return void this.classes.add(j);
+      if (tokens[j]!.kind === "close" || isMark(tokens[j], ";") || isMark(tokens[j], "=") || isWord(tokens[j], "class")) return;
+      j = tokens[j]!.kind === "open" ? pair[j]! : Math.max(j, afterTypes(tokens, j) - 1);
+    }
+  }
+
+  /** `static {`, `namespace a.b {`: a `var` in it is its own. */
+  private readSpace(i: number): void {
+    const { tokens } = this.scan;
+    let open = isWord(tokens[i], "static") ? i + 1 : i + 2;
+    while (isMark(tokens[open], ".")) open += 2;
+    if (isMark(tokens[open], "{")) this.addBody(open);
+  }
+
+  /** Whether what begins at `i` is a value, and not a statement: its name is not seen around it. */
+  private isValue(i: number): boolean {
+    const before = this.scan.tokens[i - 1];
+    if (before === undefined) return false;
+    if (before.kind === "word") return before.text !== "default" && BEFORE_VALUE.has(before.text);
+    return before.kind === "open" ? before.text !== "{" : before.kind === "mark" && before.text !== ";" && before.text !== ">";
+  }
+
+  /** Whether the bracket at `block` is that of a class or of an object, where `a() {` is a method. In a block it is a call. */
+  private holdsMethods(block: number): boolean {
+    if (this.classes.has(block)) return true;
+    if (!isMark(this.scan.tokens[block], "{") || this.bodies.has(block)) return false;
+    const before = this.scan.tokens[block - 1];
+    if (before?.kind === "word") return BEFORE_VALUE.has(before.text);
+    return before?.kind === "open" ? before.text !== "{" : before?.kind === "mark" && before.text !== ";" && before.text !== "=>";
+  }
+
+  /** The names in the bracket at `open`, when these are parameters or what a `catch` takes. */
+  private readParameters(open: number): void {
+    const { tokens } = this.scan;
+    const block = this.blockOfParameters(open);
+    if (block === undefined) return;
+    for (let at of this.partsOf(open)) {
+      for (let note = readAnnotation(this.scan, at); note !== null; note = readAnnotation(this.scan, at)) at = note.end;
+      while (isWord(tokens[at]) && isWord(tokens[at + 1])) at++; // `private readonly a: A`
+      this.bind(at, block);
+    }
+  }
+
+  /** The block that sees the parameters in the bracket at `open`, null when they have none; undefined when it holds no parameters. */
+  private blockOfParameters(open: number): number | null | undefined {
+    const { tokens, pair, parent } = this.scan;
+    const [before, behind] = [tokens[open - 1], pair[open]! + 1];
+    if (isWord(before, "catch") && !isMember(tokens, open - 1)) return this.blockBehind(open);
+    // Behind a `?` the `:` is that of `a ? (b) : c => {`, and behind a name `(b)` is a call.
+    const mayHaveType = before === undefined || before.kind === "open" || (before.kind === "mark" && !["?", ".", "?."].includes(before.text)) || (before.kind === "word" && (before.text === "async" || BEFORE_VALUE.has(before.text)));
+    const arrow = isMark(tokens[behind], "=>") ? behind : mayHaveType ? afterReturnType(this.scan, behind, "=>") : -1;
+    if (arrow !== -1) return this.bodyOfArrow(arrow);
+    const isFunction = this.functions.has(open);
+    if (!isFunction && (HEADS.has(before?.text ?? "") || !this.holdsMethods(parent[open]!))) return undefined;
+    const body = afterReturnType(this.scan, behind, "{");
+    return body !== -1 ? this.addBody(body) : isFunction ? null : undefined;
+  }
 }
 
-/** For each name of a file the blocks that have a variable of that name of their own. */
-const files = new WeakMap<Scan, Map<string, Set<number>>>();
-
-function blocksWith(scan: Scan, name: string): Set<number> {
-  const known = files.get(scan) ?? new Map<string, Set<number>>();
-  files.set(scan, known);
-  const blocks = known.get(name) ?? new Set(wordsOf(scan, name).flatMap((i) => madeIn(scan, i) ?? []));
-  known.set(name, blocks);
-  return blocks;
+/** What is read of a file once (R345). */
+interface Names {
+  /** Where each word stands, as indexes of the tokens. */
+  words: Map<string, number[]>;
+  made: Map<number, number | null>;
+  /** For each name the block whose variable it means in a block: first of those that have their own, of the others once they are asked for. */
+  meant: Map<string, Map<number, number>>;
 }
+
+const files = new WeakMap<Scan, Names>();
+
+function namesOf(scan: Scan): Names {
+  const known = files.get(scan);
+  if (known !== undefined) return known;
+  const names: Names = { words: new Map(), made: new NameReader(scan).read(), meant: new Map() };
+  for (const [i, { kind, text }] of scan.tokens.entries()) {
+    if (kind !== "word") continue;
+    if (!names.words.has(text)) names.words.set(text, []);
+    names.words.get(text)!.push(i);
+    const block = names.made.get(i) ?? null;
+    if (block === null) continue;
+    if (!names.meant.has(text)) names.meant.set(text, new Map());
+    names.meant.get(text)!.set(block, block);
+  }
+  files.set(scan, names);
+  return names;
+}
+
+/** Where a word stands in a file, as indexes of its tokens. */
+export const wordsOf = (scan: Scan, word: string): number[] => namesOf(scan).words.get(word) ?? [];
+
+/** The block that sees the variable that the name at `i` makes; null when no block does, undefined when it makes none. */
+export const madeIn = (scan: Scan, i: number): number | null | undefined => namesOf(scan).made.get(i);
 
 /** The block whose variable the name means at the token `i`; -1 also when no block is known to have one. */
 export function blockOf(scan: Scan, name: string, i: number): number {
-  const blocks = blocksWith(scan, name);
+  const { meant } = namesOf(scan);
+  const known = meant.get(name) ?? new Map<number, number>();
+  meant.set(name, known);
+  const passed: number[] = [];
   let block = scan.parent[i]!;
-  while (block !== -1 && !blocks.has(block)) block = scan.parent[block]!;
-  return block;
+  for (; block !== -1 && !known.has(block); block = scan.parent[block]!) passed.push(block);
+  const found = known.get(block) ?? -1;
+  for (const b of passed) known.set(b, found);
+  return found;
 }
