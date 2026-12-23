@@ -364,8 +364,8 @@ export async function startSessionsDemo(opts: SessionsDemoOptions = {}): Promise
       db.close();
     }
 
-    // Cancelled while the analyzer works on the batch.
-    setFakeScenario(t, answers({ flows: [], batchDelayMs: 60_000 }));
+    // Cancelled in its flow call, which gives no answer: the run keeps nothing to go on from, however late the cancel comes.
+    setFakeScenario(t, { name: "hang" });
     const cancelId = await startRun(api, shopWs.id, sessions.cancelled);
     await waitForRun(api, cancelId, { until: (a) => a.status === "analyzing", signal });
     const cancel = await api.call("POST", `/api/analyses/${cancelId}/cancel`);
