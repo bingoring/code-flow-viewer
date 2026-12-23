@@ -1,7 +1,7 @@
 ---
 build-spec: 2-10-trial-follow-ups
 stage: 02-construction/2-10-trial-follow-ups
-status: READY
+status: IMPLEMENTED
 depth: standard
 updated: 2026-12-23
 ---
@@ -145,7 +145,7 @@ updated: 2026-12-23
 - [x] domain-model §8, architecture §4.2·§4.5, prd §9
 - [x] 데모에 멈춘 분석 추가, 화면 점검(better-* 스킬)
 - [x] 실제 분석 한 번
-- [ ] 독립 리뷰
+- [x] 독립 리뷰
 
 ## §12. 검증 (둘째 PR)
 
@@ -154,8 +154,9 @@ updated: 2026-12-23
 - [x] 마이그레이션 7의 DB를 열어 옛 분석이 그대로 읽힌다(테스트와, 저장된 분석 9개의 사본)
 - [x] 로그인 출력의 이메일, 조직 이름이 응답, 로그, DB에 없다(가짜 `claude`가 넣은 표시 글자를 모두 찾아본다)
 - [x] 실제 분석 한 번: 먼저 같은 순서(시작, 묶음 하나 뒤 취소, 이어서 분석)를 가짜 분석기로 연습한다. 결과는 아래 「실제 분석의 결과」
-- [ ] 타입 검사 0, 전체 테스트, 빌드, 플러그인 검사(`sh scripts/check`)
-- [ ] PR 브랜치에 base merge 커밋 없음
+- [x] 타입 검사 0, 전체 테스트, 빌드, 플러그인 검사(`sh scripts/check`)
+- [x] 저장된 분석을 고친 검증기로 다시 판정해도 달라지지 않는다(바뀌지 않은 코드에서 판정 286개)
+- [x] PR 브랜치에 base merge 커밋 없음
 
 ### 실제 분석의 결과 (2026-12-23)
 
