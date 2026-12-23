@@ -10,8 +10,23 @@ const HEADS = new Set(["if", "while", "for", "with"]);
 /** Words that a statement does not end with. A `return` does when the line ends there. */
 const LEADING = new Set(["else", "do", "throw", "case", "default", "await", "yield", "void", "typeof", "delete", "new", "in", "of", "instanceof", "extends"]);
 
+/** The most tokens of a type or of a tag that are read back. */
+const MAX_BACK = 100;
+
+/** Whether the `>` in front of `end` closes the types of a name (`let a: Map<B, C>`) or a tag (`</a>`, `<a />`). Any other one compares, or casts what follows. */
+function closesTypes({ tokens, pair }: Scan, end: number): boolean {
+  if (isMark(tokens[end - 2], "/")) return true;
+  for (let i = end - 2; i > 0 && i > end - MAX_BACK; i--) {
+    if (tokens[i]!.kind === "open") return false;
+    if (tokens[i]!.kind === "close") i = pair[i]!;
+    else if (isMark(tokens[i], "<") && afterTypes(tokens, i) === end) return isWord(tokens[i - 1]) || isMark(tokens[i + 1], "/");
+  }
+  return false;
+}
+
 /** Whether a statement of a block begins at `i`, and nothing decides whether it runs. */
-function beginsStatement({ tokens, pair }: Scan, i: number): boolean {
+function beginsStatement(scan: Scan, i: number): boolean {
+  const { tokens, pair } = scan;
   // Without a semicolon: `a!` and `a++` end where `a` does.
   let end = i;
   while (tokens[end]?.behindRegex !== true) {
@@ -24,8 +39,7 @@ function beginsStatement({ tokens, pair }: Scan, i: number): boolean {
   if (tokens[end]?.behindRegex === true || before === undefined || before.kind === "string") return true;
   if (["{", "}", "]", ";"].some((m) => isMark(before, m))) return true;
   if (before.kind === "word") return !LEADING.has(before.text) || isMark(tokens[end - 2], ".");
-  // `let a: Map<string, Order>`: what is compared to stands on the line of the sign.
-  if (isMark(before, ">")) return before.line < tokens[end]!.line;
+  if (isMark(before, ">")) return before.line < tokens[end]!.line && closesTypes(scan, end);
   if (!isMark(before, ")")) return false;
   const head = pair[end - 1]! - 1;
   if (isWord(tokens[head], "while") && isMark(tokens[head - 1], "}")) return isWord(tokens[pair[head - 1]! - 1], "do"); // `do { … } while (a)`
@@ -79,7 +93,8 @@ function callOn(scan: Scan, line: number, end: number): { receiver: string; star
   }
   const last = Math.max(tokens[close]!.line, end);
   for (let i = close + 1; i < tokens.length && tokens[i]!.line <= last; i++) {
-    if (isWord(tokens[i]) && isDot(tokens[i - 1]) && isMark(tokens[afterTypes(tokens, i + 1)], "(")) return null;
+    const isMethod = (isWord(tokens[i]) && isDot(tokens[i - 1])) || isMark(tokens[i], "]"); // `a.b(`, `a["b"](`
+    if (isMethod && isMark(tokens[afterTypes(tokens, i + 1)], "(")) return null;
   }
   return { receiver: inThis ? `this.${tokens[start + 2]!.text}` : tokens[start]!.text, start };
 }

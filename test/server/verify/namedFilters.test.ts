@@ -106,6 +106,7 @@ describe("a filter with a name in the file of the start point (R341, R342)", () 
     ["is taken by the app that a setting may be read from", ["app.use(requireUser);", ...GAP, "app.get('shop')?.get('/:id', (req, res) => {", "  res.json({});", "});"]],
     ["is taken by a router that may be there below another statement", [...HEAD, FILTER, ...GAP, "router.set('/:id', 1)", "admin?.get('/:id', (req, res) => {", "  res.json({})", "})"], { startMark: "router.set('/:id'" }],
     ["is taken by the app that a setting with two parts is read from", ["app.use(requireUser);", ...GAP, "app.get(name('a', 'b')).get('/:id', (req, res) => {", "  res.json({});", "});"]],
+    ["is taken by a router whose method is chosen, below another statement", [...HEAD, FILTER, ...GAP, "router.get('/:id', 1)", "admin['get']('/:id', (req, res) => {", "  res.json({})", "})"], { startMark: "router.get('/:id'" }],
     ["is taken by the app that starts a server", ["app.use(requireUser);", ...GAP, "app.listen(3000, () => admin.get('/:id', show));"]],
     ["is taken by a route in a comment", [...HEAD, FILTER, ...GAP, "/*", "router.get('/:id', show);", "*/", "router.post('/x', show);"]],
     ["is taken by the app that a setting is read from", ["app.use(requireUser);", ...GAP, "app.get('shop').get('/:id', (req, res) => {", "  res.json({});", "});"]],
@@ -165,6 +166,8 @@ describe("a filter with a name in the file of the start point (R341, R342)", () 
     ["a type", "let cache: Map<string, Order>"],
     ["a loop", "do { log() } while (on)"],
     ["a count that goes down", "i--"],
+    ["an element", "const page = <a>b</a>"],
+    ["an empty element", "const page = <App />"],
     ["a return", "if (!on) return"],
   ])("is confirmed without semicolons below %s", async (_, line) => {
     expect(await own(["function build(router) {", line, "router.use(requireUser)", "log('a')", "log('b')", "log('c')", line, "", "router.get('/:id', (req, res) => {", "  res.json({})", "})", "}"])).toBe(OK);
@@ -186,7 +189,7 @@ describe("a filter with a name in the file of the start point (R341, R342)", () 
   });
 
   it("is out of place when a word or a sign above it decides whether it runs", async () => {
-    for (const line of ["if (on) !", "on && !", "if (on)", "on ?? ", "while (on)", "with (a)", "if (on) log(); else", "a = await", "a = void", "a = typeof", "a instanceof", "a = yield", "if (on) throw", "if (on) delete", "for await (const a of b)", "on && +"]) expect([line, await own([...HEAD, line, FILTER, ...GAP, ...ROUTE])]).toEqual([line, MISPLACED]);
+    for (const line of ["if (on) !", "on && !", "if (on)", "on ?? ", "while (on)", "with (a)", "if (on) log(); else", "a = await", "a = void", "a = typeof", "a instanceof", "if (on) a >", "if (on) <any>", "const a = b >>", "if (on) a < b && c >", "a = yield", "if (on) throw", "if (on) delete", "for await (const a of b)", "on && +"]) expect([line, await own([...HEAD, line, FILTER, ...GAP, ...ROUTE])]).toEqual([line, MISPLACED]);
   });
 
   it.each<[string, string[]]>([

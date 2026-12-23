@@ -167,7 +167,7 @@ describe("a variable that gets another value (R335, R344)", () => {
 
   it.each([
     "names[router] = 1;", "names['a'][router] = 1;", "log(router);", "router.name = 'a';", "shop.router = router;", "for (const router of versions) log();", "for (let router of versions) log();",
-    "function open(router = Router()) {}", "function open(router) { router = Router(); }", "exports.open = function () { var router = Router(); };", "if (router === other) log();", "const f = (router) => log();", "versions.forEach((router): void => { router = 1; });", "on ? (router) => { router = 1; } : log;", "this.#router = router;", "const f = ({ router: a } = {}) => a;", "({ a = router } = opts);", "const f = (router = Router()) => log(router);",
+    "function open(router = Router()) {}", "function open(router) { router = Router(); }", "exports.open = function () { var router = Router(); };", "if (router === other) log();", "const f = (router) => log();", "versions.forEach((router): void => { router = 1; });", "log({ a: { m(router) { router = 1; } } });", "log([{ m(router) { router = 1; } }]);", "on ? (router) => { router = 1; } : log;", "this.#router = router;", "const f = ({ router: a } = {}) => a;", "({ a = router } = opts);", "const f = (router = Router()) => log(router);",
     "async function boot(router: Router): Promise<{ ok: boolean }> { router = wrap(router); }", "wrap(function (router) { var router = Router(); });", "class S { static { var router = Router(); } }", "namespace shop { var router = Router(); }",
   ])("is not replaced by %s", (line) => {
     expect(replaced(line)).toBe(false);
@@ -177,6 +177,9 @@ describe("a variable that gets another value (R335, R344)", () => {
     ["const name = on ? log(router) : 'x'", "if (on) {", "router = Router()", "}"],
     ["log(router)", "{", "router = Router()", "}"],
     ["function f(): Promise<A> {", "log(router)", "{", "router = Router()", "}", "}"],
+    ["switch (a) { case 1: {", "log(router)", "{", "router = Router()", "}", "} }"],
+    ["switch (a) { default: {", "log(router)", "{", "router = Router()", "}", "} }"],
+    ["outer: {", "log(router)", "{", "router = Router()", "}", "}"],
     ["declare function log(router: Router): void", "if (on) {", "router = Router()", "}"],
   ])("is replaced in a block below `%s`", (...lines) => {
     expect(replaced(...lines)).toBe(true);
@@ -229,7 +232,11 @@ describe("what a file exports (R344)", () => {
     ["module['exports'] = other;", ["other"]],
     ["module.exports &&= other;", [null]],
     ["(module.exports as any) = other;", [null]],
-    ["(module).exports = other;", ["other"]],
+    ["(module).exports = other;", [null]],
+    ["(module as any).exports = other;", [null]],
+    ["module!.exports = other;", [null]],
+    ["const m = module; m.exports = other;", [null]],
+    ["log(m.exports);", []],
     ["[module.exports] = [other];", [null]],
     ["exports['default'] = other;", ["other"]],
     ["module.exports['default'] = other;", ["other"]],
@@ -243,13 +250,17 @@ describe("what a file exports (R344)", () => {
     ["module.exports = router as express.Router<A>;", ["router"]],
     ["module.exports = router as any || other;", [null]],
     ["exports.router = router;", []],
-    ["shop.exports = router;", []],
-    ["shop.module.exports = router;", []],
+    ["shop.exports = router;", [null]],
+    ["shop.module.exports = router;", [null]],
     ["shop.exports.default = router;", []],
     ["const text = 'export default router;';", []],
     ["namespace a { export default router; }", []],
   ])("the main export of `%s`", (line, expected) => {
     expect(all("default", line)).toEqual(expected);
+  });
+
+  it("a name that is exported in two ways", () => {
+    expect(exportsAs(scanOf(["export { router as orders };", "exports.orders = other;"]), "orders").map((e) => e.variable)).toEqual(["router", null]);
   });
 
   it("a named export", () => {
@@ -267,6 +278,10 @@ describe("what a file exports (R344)", () => {
 describe("the events that pass `.use(` (R335)", () => {
   const passes = (event: string, receiver: string, ...lines: string[]): boolean => passesUse("a.ts", lines, event, receiver);
 
+  it.each(["disconnecting", "error", "newListener", "removeListener"])("what a socket tells itself does not: %s", (event) => {
+    expect(passesUse("a.ts", ["socket.use(guard);"], `socket:${event}`, "socket")).toBe(false);
+  });
+
   it("a message to a socket does, what a socket tells itself does not", () => {
     expect(passes("socket:order.updated", "socket", "socket.on('order.updated', save);")).toBe(true);
     for (const own of ["disconnect", "disconnecting", "error"]) expect(passes(`socket:${own}`, "socket", "")).toBe(false);
@@ -276,7 +291,7 @@ describe("the events that pass `.use(` (R335)", () => {
   it.each([
     "wss.on('connection', join);", "wss.on('connect', join);", "function listen(wss: Server) {}", "function listen(wss?: socketio.Server) {}", "let wss!: Namespace;", "const wss = new Server(http);", "const wss: Hub = new socketio.Server(http);",
     "wss.once('connection', join);", "wss?.on<Hub>('connection', join);", "wss.use(log).on('connection', join);", "let wss: null | Server;", "const wss = app.get('io') as Server;", "const wss = getIo().of('/admin');",
-    "import { Server as Hub } from 'socket.io'; const wss = new Hub(http);", "const { Server: Hub } = require('socket.io'); function listen(wss: Hub) {}", "const wss: Server<A, B> = make();", "const wss = hubs[0].of('/admin');", "const wss = await io.of('/admin');",
+    "import { Server as Hub } from 'socket.io'; const wss = new Hub(http);", "const { Server: Hub } = require('socket.io'); function listen(wss: Hub) {}", "const wss: Server<A, B> = make();", "const wss = hubs[0].of('/admin');", "const wss = new Server(http).of('/admin');", "const wss = new socketio.Server(http);", "const wss = <Server>app.get('io');", "const wss = await io.of('/admin');",
     "const wss = io.of('/admin');", "const wss = socketio(http);", "const wss = require('socket.io')(http);",
   ])("only a connection to a server does: %s", (line) => {
     expect(passes("socket:order.updated", "wss", line)).toBe(false);

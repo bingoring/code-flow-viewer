@@ -4,8 +4,8 @@ import { wordsOf } from "./scopes";
 // R347 (2-11, 2-12): which socket events pass the functions that `.use(` takes. Those of a socket run for each message that
 // comes in from the client, those of a server or a namespace only when a client connects.
 
-/** What socket.io tells a socket itself: no message comes in. */
-const OWN_EVENTS = new Set(["disconnect", "disconnecting", "error"]);
+/** What a socket is told by socket.io or by itself: no message comes in. */
+const OWN_EVENTS = new Set(["disconnect", "disconnecting", "error", "newListener", "removeListener"]);
 /** What a server tells when a client connects. */
 const CONNECTIONS = new Set(["connection", "connect"]);
 const LISTENS = new Set(["on", "once", "addListener"]);
@@ -32,8 +32,9 @@ const isServerType = once((scan, name) => {
   return SERVER_TYPES.includes(name) || wordsOf(scan, name).some(isRenamed);
 });
 
-/** The last name of `a.b(c)?.d<E>(f)[0]` at `i` and the index after all of it; `calls` gets the index of each name that is called. */
-function readChain({ tokens, pair }: Scan, i: number, calls: number[] = []): { last: string; end: number } {
+/** The last name of `a.b(c)?.d<E>(f)[0]` at `i`, the index of each name that is called, and the index after all of it. */
+function readChain({ tokens, pair }: Scan, i: number): { last: string; calls: number[]; end: number } {
+  const calls: number[] = [];
   let last = i;
   let end = i + 1;
   for (;;) {
@@ -46,7 +47,7 @@ function readChain({ tokens, pair }: Scan, i: number, calls: number[] = []): { l
     else if ((isMark(tokens[end], ".") || isMark(tokens[end], "?.")) && isWord(tokens[end + 1])) {
       last = end + 1;
       end += 2;
-    } else return { last: isWord(tokens[last]) ? tokens[last]!.text : "", end };
+    } else return { last: isWord(tokens[last]) ? tokens[last]!.text : "", calls, end };
   }
 }
 
@@ -65,13 +66,11 @@ function readTypes(scan: Scan, i: number): { isServer: boolean; end: number } {
 /** Whether the name at `i` tells there that it is a server: `io.on("connection"`, `io: Server`, `io = new Server(`, `admin = io.of(`. */
 function isServerAt(scan: Scan, i: number): boolean {
   const { tokens } = scan;
-  const calls: number[] = [];
-  readChain(scan, i, calls);
   const connects = (at: number): boolean => {
     const first = tokens[afterTypes(tokens, at + 1) + 1];
     return LISTENS.has(tokens[at]!.text) && first?.kind === "string" && CONNECTIONS.has(first.text);
   };
-  if (calls.some(connects)) return true;
+  if (readChain(scan, i).calls.some(connects)) return true;
   let next = isMark(tokens[i + 1], "?") || isMark(tokens[i + 1], "!") ? i + 2 : i + 1;
   if (isMark(tokens[next], ":")) {
     const types = readTypes(scan, next + 1);
@@ -79,11 +78,12 @@ function isServerAt(scan: Scan, i: number): boolean {
     next = types.end;
   }
   if (!isMark(tokens[next], "=")) return false;
+  if (isMark(tokens[next + 1], "<")) return readTypes(scan, next + 2).isServer; // `<Server>app.get("io")`
   const isNew = isWord(tokens[next + 1], "new");
   const start = isNew || isWord(tokens[next + 1], "await") ? next + 2 : next + 1;
-  const { last, end } = readChain(scan, start);
+  const { last, calls, end } = readChain(scan, start);
   if (isWord(tokens[end], "as") && readTypes(scan, end + 1).isServer) return true;
-  if (isNew) return isServerType(scan, last);
+  if (isNew && isServerType(scan, tokens[calls[0] ?? start]!.text)) return true;
   return last === "of" || SERVER_NAME.test(last) || (isWord(tokens[start], "require") && tokens[start + 2]?.text === "socket.io");
 }
 

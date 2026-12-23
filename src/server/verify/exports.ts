@@ -51,7 +51,7 @@ function afterExports(tokens: Token[], i: number): number {
   if (isMember(tokens, i)) return -1;
   if (isWord(tokens[i], "exports")) return i + 1;
   if (!isWord(tokens[i], "module")) return -1;
-  return afterMember(tokens, isMark(tokens[i - 1], "(") && isMark(tokens[i + 1], ")") ? i + 2 : i + 1, "exports");
+  return afterMember(tokens, i + 1, "exports");
 }
 
 const files = new WeakMap<Scan, Map<string, Exported[]>>();
@@ -72,7 +72,14 @@ function readExports(scan: Scan): Map<string, Exported[]> {
       continue;
     }
     const whole = afterExports(tokens, i);
-    if (whole === -1) continue;
+    if (whole === -1) {
+      // `(module as any).exports = a`, and `m.exports = a` when `m` is the module: what is exported is not known.
+      const isOther = isWord(tokens[i], "exports") && isMember(tokens, i) && afterExports(tokens, i - 2) === -1;
+      if (isOther && getsValue(scan, i, i)) add("default", null, i);
+      continue;
+    }
+    const named = isMark(tokens[whole], ".") ? tokens[whole + 1]!.text : "default";
+    if (named !== "default" && isMark(tokens[whole + 2], "=")) add(named, null, i);
     const ofDefault = afterMember(tokens, whole, "default");
     const end = ofDefault === -1 ? whole : ofDefault;
     // `exports = a` alone exports nothing: the variable of the module gets another value.

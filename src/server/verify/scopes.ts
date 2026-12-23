@@ -30,7 +30,8 @@ class NameReader {
   readonly made = new Map<number, number | null>();
   /** The `{` of the functions, and of the others that keep a `var` to themselves. */
   private readonly bodies = new Set<number>();
-  private readonly classes = new Set<number>();
+  /** The `{` of the classes and of the objects, where `a() {` is a method. In a block it is a call. */
+  private readonly members = new Set<number>();
   /** The `(` behind a `function`. */
   private readonly functions = new Set<number>();
 
@@ -40,6 +41,7 @@ class NameReader {
     const { tokens } = this.scan;
     for (let i = 0; i < tokens.length; i++) {
       if (isMark(tokens[i], "(")) this.readParameters(i);
+      else if (isMark(tokens[i], "{") && this.beginsObject(i)) this.members.add(i);
       else if (!isWord(tokens[i])) continue;
       else if (isMark(tokens[i + 1], "=>")) this.bind(i, this.bodyOfArrow(i + 1));
       else if (isDeclared(tokens, i + 1)) this.readDeclaration(i);
@@ -141,7 +143,7 @@ class NameReader {
     const { tokens, pair, parent } = this.scan;
     if (isWord(tokens[i + 1]) && !isWord(tokens[i + 1], "extends")) this.made.set(i + 1, this.isValue(i) ? null : parent[i]!);
     for (let j = i + 1; j < tokens.length; j++) {
-      if (isMark(tokens[j], "{")) return void this.classes.add(j);
+      if (isMark(tokens[j], "{")) return void this.members.add(j);
       if (tokens[j]!.kind === "close" || isMark(tokens[j], ";") || isMark(tokens[j], "=") || isWord(tokens[j], "class")) return;
       j = tokens[j]!.kind === "open" ? pair[j]! : Math.max(j, afterTypes(tokens, j) - 1);
     }
@@ -163,13 +165,14 @@ class NameReader {
     return before.kind === "open" ? before.text !== "{" : before.kind === "mark" && before.text !== ";" && before.text !== ">";
   }
 
-  /** Whether the bracket at `block` is that of a class or of an object, where `a() {` is a method. In a block it is a call. */
-  private holdsMethods(block: number): boolean {
-    if (this.classes.has(block)) return true;
-    if (!isMark(this.scan.tokens[block], "{") || this.bodies.has(block)) return false;
-    const before = this.scan.tokens[block - 1];
-    if (before?.kind === "word") return BEFORE_VALUE.has(before.text);
-    return before?.kind === "open" ? before.text !== "{" : before?.kind === "mark" && before.text !== ";" && before.text !== "=>";
+  /** Whether the `{` at `i` is that of an object. In a block `a: {` may be a label or a `case`. */
+  private beginsObject(i: number): boolean {
+    const { tokens, parent } = this.scan;
+    const before = tokens[i - 1];
+    if (before === undefined || this.bodies.has(i)) return false;
+    if (before.kind === "word") return BEFORE_VALUE.has(before.text);
+    if (isMark(before, ":")) return this.members.has(parent[i]!) || isMark(tokens[parent[i]!], "(") || isMark(tokens[parent[i]!], "[");
+    return before.kind === "open" ? before.text !== "{" : before.kind === "mark" && before.text !== ";" && before.text !== "=>";
   }
 
   /** The names in the bracket at `open`, when these are parameters or what a `catch` takes. */
@@ -194,7 +197,7 @@ class NameReader {
     const arrow = isMark(tokens[behind], "=>") ? behind : mayHaveType ? afterReturnType(this.scan, behind, "=>") : -1;
     if (arrow !== -1) return this.bodyOfArrow(arrow);
     const isFunction = this.functions.has(open);
-    if (!isFunction && (HEADS.has(before?.text ?? "") || !this.holdsMethods(parent[open]!))) return undefined;
+    if (!isFunction && (HEADS.has(before?.text ?? "") || !this.members.has(parent[open]!))) return undefined;
     const body = afterReturnType(this.scan, behind, "{");
     return body !== -1 ? this.addBody(body) : isFunction ? null : undefined;
   }
