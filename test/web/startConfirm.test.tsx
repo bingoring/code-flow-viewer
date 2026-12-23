@@ -486,7 +486,7 @@ describe("R312, R315, R319, R320: what the confirm says", () => {
 
   it("R319: later activities and changed files are warned of, five by name, and 「처음부터 분석」 comes", () => {
     const files = [changed("src/a.ts"), changed("src/b.ts", "missing"), ...["c", "d", "e", "f", "g"].map((n) => changed(`src/${n}.ts`))];
-    expect(changedFileNames(files)).toEqual({ names: ["shop/src/a.ts", "shop/src/b.ts (지금 없음)", "shop/src/c.ts", "shop/src/d.ts", "shop/src/e.ts"], more: "그 밖에 2개" });
+    expect(changedFileNames(files)).toEqual({ names: ["shop/src/a.ts", "shop/src/b.ts (지금 없거나 읽을 수 없음)", "shop/src/c.ts", "shop/src/d.ts", "shop/src/e.ts"], more: "그 밖에 2개" });
     expect(changedFileNames(files.slice(0, 5)).more).toBeNull();
     const html = draw(ready(resumeView({ changedFiles: files, newActivities: 4 })));
     expect(html.match(/<p class="note-warn">/g)).toHaveLength(2);

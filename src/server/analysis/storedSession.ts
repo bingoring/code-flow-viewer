@@ -22,7 +22,7 @@ interface Stored {
   cwds: [string, string | null][];
 }
 
-/** Off the main thread: a session can be tens of megabytes. */
+/** A session can be tens of megabytes: the compression, which takes the longest, is off the main thread. */
 export async function encodeSession(s: SessionInputs): Promise<Uint8Array> {
   const stored: Stored = { v: 1, session: s.session, resultTexts: [...s.resultTexts], cwds: [...s.cwdByToolUseId] };
   return promisify(gzip)(Buffer.from(JSON.stringify(stored), "utf8"));

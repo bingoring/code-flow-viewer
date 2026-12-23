@@ -59,8 +59,8 @@ function session(fileEdits: FileEdit[] = [], activities: { seq: number }[] = [])
 }
 
 const live = new AbortController().signal;
-const run = (flows: Flows, repos: RepoCodeState[], sess = session(), signal = live, activities: unknown[] = []) =>
-  verifyRun({ output: { flows, activities: activities as never, truncatedFields: [] }, session: sess, repos, signal });
+const run = (flows: Flows, repos: RepoCodeState[], sess = session(), signal = live, activities: unknown[] = [], changedFiles = new Set<string>()) =>
+  verifyRun({ output: { flows, activities: activities as never, truncatedFields: [] }, session: sess, repos, changedFiles, signal });
 
 describe("verifyRun", () => {
   it("R122: a node key on several steps is one node from the first step, with one warning counting the other positions", async () => {
@@ -574,5 +574,35 @@ describe("the analyzer's own words (2-9)", () => {
     // One warning for all of them: past the end, no such file, outside the copy.
     expect(out.warnings.filter((w) => w.includes("외부 트리거"))).toEqual(["외부 트리거의 코드 줄 3개를 뺐습니다."]);
     expect(out.fileStates.find((f) => f.path === "src/b.ts")).toMatchObject({ state: "ok" });
+  });
+
+  it("R327: a changed file keeps no note, trigger line or cause that has only a line number; what is read in the code is judged as ever", async () => {
+    const { repos } = copy();
+    const trigger = (path: string) => ({ kind: "schedule" as const, name: "nightly", line: { repo: "app", path, line: 1 } });
+    const cause = (path: string) => ({ step: "s1", line: { repo: "app", path, line: 1 }, name: "c", activitySeqs: [] });
+    const flows = [
+      flow({
+        steps: [told(step("s1", "alpha", 1), { notes: [{ line: 1, text: "in a" }] }), told(step("s2", "b", 1, 1, "src/b.ts"), { notes: [{ line: 1, text: "in b" }] })],
+        entries: [{ step: "s1", basis: "none", trigger: trigger("src/a.ts") }, { step: "s2", basis: "none", trigger: trigger("src/b.ts") }],
+        debug: { symptom: { source: "s", errorType: "e", message: "m" }, errorStep: "s1", causes: [cause("src/a.ts"), cause("src/b.ts")] },
+      }),
+    ];
+    const seen = async (changed: string[]) => {
+      const out = await run(flows, repos, session(), live, [], new Set(changed));
+      const f = out.flows[0]!;
+      return {
+        nodes: out.nodes.map((n) => [n.verdict.confirmed, n.notes.map((t) => t.text)]),
+        triggers: f.entries.map((e) => e.trigger!.line?.path ?? null),
+        causes: f.debug!.causes.map((c) => c.verdict),
+        warnings: out.warnings,
+      };
+    };
+    expect(await seen([])).toEqual({ nodes: [[true, ["in a"]], [true, ["in b"]]], triggers: ["src/a.ts", "src/b.ts"], causes: [{ confirmed: true }, { confirmed: true }], warnings: [] });
+    expect(await seen(["app\0src/a.ts", "other\0src/b.ts"])).toEqual({
+      nodes: [[true, []], [true, ["in b"]]],
+      triggers: [null, "src/b.ts"],
+      causes: [{ confirmed: false, reason: "file_changed" }, { confirmed: true }],
+      warnings: ["흐름을 찾은 뒤 바뀐 파일의 줄 설명 1개를 뺐습니다.", "외부 트리거의 코드 줄 1개를 뺐습니다."],
+    });
   });
 });

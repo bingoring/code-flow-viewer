@@ -15,6 +15,8 @@ export interface VerifyCausesArgs {
   reader: CodeReader;
   /** "repoKey\0path" of paths that failed R108 (sanitize output). */
   pathIssues: Set<string>;
+  /** "repoKey\0path" of the files that changed since the flows were found (R327). */
+  changedFiles: ReadonlySet<string>;
 }
 
 const fail = (reason: ReasonCode): Verdict => ({ confirmed: false, reason });
@@ -32,7 +34,7 @@ function hunkHasOldLine(h: Hunk, line: number): boolean {
 }
 
 export async function verifyCauses(args: VerifyCausesArgs): Promise<VerifiedFlow["debug"]> {
-  const { flow, session, repos, reader, pathIssues } = args;
+  const { flow, session, repos, reader, pathIssues, changedFiles } = args;
   const debug = flow.debug;
   if (debug === undefined) return null;
 
@@ -43,7 +45,8 @@ export async function verifyCauses(args: VerifyCausesArgs): Promise<VerifiedFlow
   for (const c of debug.causes) {
     const path = stripDot(c.line.path);
     const base = { stepRef: c.step, name: c.name, activitySeqs: c.activitySeqs };
-    const issue = pathIssues.has(`${c.line.repo}\0${path}`);
+    const file = `${c.line.repo}\0${path}`;
+    const issue = pathIssues.has(file);
 
     if ("line" in c.line) {
       const line: CauseLine = { kind: "state", repoKey: c.line.repo, path, line: c.line.line };
@@ -52,7 +55,13 @@ export async function verifyCauses(args: VerifyCausesArgs): Promise<VerifiedFlow
         continue;
       }
       const read = await reader.read(c.line.repo, path);
-      const verdict: Verdict = !read.ok ? fail(read.reason) : c.line.line >= 1 && c.line.line <= read.lines.length ? { confirmed: true } : fail("line_out_of_range");
+      const verdict: Verdict = !read.ok
+        ? fail(read.reason)
+        : changedFiles.has(file)
+          ? fail("file_changed") // R327: only the number is checked, and it may be another line now
+          : c.line.line >= 1 && c.line.line <= read.lines.length
+            ? { confirmed: true }
+            : fail("line_out_of_range");
       causes.push({ ...base, line, verdict });
       continue;
     }

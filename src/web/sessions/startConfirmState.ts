@@ -378,7 +378,7 @@ export const changedFilesText = (n: number): string =>
 const CHANGED_SHOWN = 5;
 /** R319: the first five changed files by name, and how many more there are. */
 export function changedFileNames(files: ChangedFile[]): { names: string[]; more: string | null } {
-  const names = files.slice(0, CHANGED_SHOWN).map((f) => `${f.displayName}/${f.path}${f.state === "missing" ? " (지금 없음)" : ""}`);
+  const names = files.slice(0, CHANGED_SHOWN).map((f) => `${f.displayName}/${f.path}${f.state === "missing" ? " (지금 없거나 읽을 수 없음)" : ""}`);
   return { names, more: files.length > CHANGED_SHOWN ? `그 밖에 ${files.length - CHANGED_SHOWN}개` : null };
 }
 /** R320: also when a changed file was put back, and none is left to list. */

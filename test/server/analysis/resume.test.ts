@@ -8,6 +8,7 @@ import { scratch } from "../../helpers/scratch";
 import { waitFor } from "../../helpers/wait";
 import { MergeError, mergeAnalysisResults } from "../../../src/server/analysis/merge";
 import type { AnalysisRunner, AnalysisRunnerDeps } from "../../../src/server/analysis/runner";
+import { hashFiles } from "../../../src/server/analysis/resumeFiles";
 import type { AnalysisRunRow } from "../../../src/server/store/analysisStore";
 import { listFlowsByRun } from "../../../src/server/store/mapStore";
 import type { ResumePreview } from "../../../src/shared/api";
@@ -192,6 +193,78 @@ describe("resuming an analysis", () => {
     expect(second.warnings).toContain(`흐름을 찾은 뒤 바뀐 파일 2개: ${API_FILE}, ${OTHER_FILE}`);
   });
 
+  it("R327: lines that moved after the flows were found are not confirmed, whether the run was resumed or the file changed during its batches", async () => {
+    const at = (line: number) => ({ repo: "", path: OTHER_FILE, line });
+    const told = (x: Bench): unknown[] =>
+      (flowsOf(x) as Record<string, any>[]).map((f) => ({
+        ...f,
+        steps: [...f.steps, { ref: "s2", node: { repo: x.shop.api, kind: "function", locator: `${OTHER_FILE}#ordersRouter`, name: "ordersRouter", path: OTHER_FILE, lineStart: line, lineEnd: line, inputs: [], outputs: [], notes: [{ line, text: "여기서 등록한다" }] } }],
+        links: [{ from: "s1", to: "s2", kind: "call", evidence: [] }],
+        entries: [{ step: "s1", basis: "none", trigger: { kind: "schedule", name: "매일 새벽", line: { ...at(line), repo: x.shop.api } } }],
+        debug: { ...f.debug, causes: [{ ...f.debug.causes[0], line: { ...at(line), repo: x.shop.api } }] },
+      }));
+    let line = 0;
+    let duringRun: (() => void) | null = null;
+    const x = await setup({ name: "analyzer" }, { beforeVerify: async () => duringRun?.() });
+    const file = join(x.shop.api, OTHER_FILE);
+    const text = readFileSync(file, "utf8");
+    line = text.split("\n").findIndex((l) => l.includes("ordersRouter")) + 1;
+    expect(line).toBeGreaterThan(0);
+    const read = (id: string) => ({
+      cause: x.db.prepare("SELECT c.verdict, c.reason FROM debug_causes c JOIN flows f ON f.id = c.flow_id WHERE f.run_id = ?").all(id),
+      trigger: (x.db.prepare("SELECT e.trigger_json AS t FROM flow_entries e JOIN flows f ON f.id = e.flow_id WHERE f.run_id = ?").all(id) as { t: string }[]).map((r) => JSON.parse(r.t).line?.line ?? null),
+      warned: x.runner.get(id)!.warnings.filter((w) => w.startsWith("흐름을 찾은 뒤 바뀐 파일")),
+    });
+    const sure = { cause: [{ verdict: "confirmed", reason: null }], trigger: [line], warned: [] };
+    const moved = {
+      cause: [{ verdict: "unconfirmed", reason: "file_changed" }],
+      trigger: [null],
+      warned: [`흐름을 찾은 뒤 바뀐 파일의 줄 설명 1개를 뺐습니다.`, `흐름을 찾은 뒤 바뀐 파일 1개: ${OTHER_FILE}`],
+    };
+    const sessionId = writeSession(x, 3);
+
+    resetFake(x, { name: "analyzer", flows: told(x), steps: { "batch-1": ["exit"] } });
+    const first = await run(x, sessionId);
+    writeFileSync(file, `// a\n// b\n// c\n// d\n${text}`);
+    resetFake(x, { name: "analyzer" });
+    const second = await resume(x, first.id);
+    expect(second.status).toBe("completed");
+    expect(read(second.id)).toEqual(moved);
+
+    writeFileSync(file, text);
+    resetFake(x, { name: "analyzer", flows: told(x) });
+    expect(read((await run(x, sessionId)).id)).toEqual(sure);
+    duringRun = () => writeFileSync(file, `// a\n${text}`);
+    resetFake(x, { name: "analyzer", flows: told(x) });
+    expect(read((await run(x, sessionId)).id)).toEqual(moved);
+  });
+
+  it("R312: a stop because of the code leaves the next resume to look at the copy that was read, not at the one before", async () => {
+    const x = await setup({ name: "analyzer" });
+    const { text, git } = onFeature(x);
+    resetFake(x, { name: "analyzer", flows: flowsOf(x), steps: { "batch-0": ["exit"] } });
+    const first = await run(x, writeSession(x, 1, { branch: "feature", write: text }));
+    expect(first.codeState!.basis).toBe("temp_worktree");
+    // The branch is now checked out, with a change that is not committed in a file the session did not write: the next
+    // run reads the copy itself.
+    git("checkout", "-q", "feature");
+    appendFileSync(join(x.shop.api, OTHER_FILE), "// not committed\n");
+    expect((await preview(x.runner, first.id)).changedFiles).toEqual([]);
+    resetFake(x, { name: "analyzer" });
+    const second = await resume(x, first.id);
+    expect(second).toMatchObject({ failureCode: "code_changed" });
+    expect((await preview(x.runner, second.id)).changedFiles.map((f) => f.path)).toEqual([OTHER_FILE]);
+    expect((await resume(x, second.id)).status).toBe("completed");
+  });
+
+  it("R309: a git that fails is an error, not a file that is gone", async () => {
+    const files = [{ repoKey: "a", path: "x.ts" }];
+    const x = await setup({ name: "analyzer" });
+    const commit = (rev: string) => hashFiles(files, new Map([["a", { kind: "commit" as const, repoPath: x.shop.api, rev }]]), x.t.env);
+    expect(await commit("HEAD")).toEqual([{ ...files[0], sha1: null }]);
+    await expect(commit("refs/heads/nowhere")).rejects.toMatchObject({ code: "GIT_LS_TREE" });
+  });
+
   it("R312: a change after the start stops the run before any call, and the next resume shows it", async () => {
     const { x, first } = await stopped();
     resetFake(x, { name: "analyzer", versionDelayMs: 1200 });
@@ -328,11 +401,20 @@ describe("resuming an analysis", () => {
     expect(await x.runner.resume(first.id, codeVersion)).toEqual(without);
     vi.mocked(x.registry.repos).mockRestore();
 
+    // Nor when only a batch names it.
+    resetFake(x, { name: "analyzer", flows: flowsOf(x), steps: { "batch-1": ["exit"] }, batchActivities: { 1: { targets: [{ repo: x.shop.web, path: "src/x.ts" }] } } });
+    const named = await run(x, first.sessionId);
+    const webKey = x.registry.repos(x.workspaceId)!.find((r) => r.defaultCopyPath === x.shop.web)!.key;
+    expect((await preview(x.runner, named.id)).doneCalls).toBe(2);
+    vi.spyOn(x.registry, "repos").mockReturnValue(x.registry.repos(x.workspaceId)!.filter((r) => r.key !== webKey));
+    expect(await x.runner.previewResume(named.id)).toEqual(without);
+    vi.mocked(x.registry.repos).mockRestore();
+
     // The stored session cannot be read: nothing is kept that can never be used.
     x.db.prepare("UPDATE analysis_partials SET session_gz = ?").run(new Uint8Array([1, 2, 3]));
-    expect(await x.runner.resume(first.id, codeVersion)).toEqual(without);
+    expect(await x.runner.resume(named.id, codeVersion)).toEqual(without);
     expect(partialRuns(x)).toEqual([]);
-    expect(x.runner.listByWorkspace(x.workspaceId)).toHaveLength(1);
+    expect(x.runner.listByWorkspace(x.workspaceId)).toHaveLength(2);
     expect(x.runner.running).toBe(false);
   });
 
@@ -354,6 +436,16 @@ describe("resuming an analysis", () => {
     expect(x.runner.get(a.run.id)).toMatchObject({ status: "cancelled", resume: { doneCalls: 2, remainingCalls: 2 } });
     expect(await x.runner.previewResume(a.run.id)).toEqual({ ok: false, error: "server_stopping" });
     expect(await x.runner.resume(a.run.id, codeVersion)).toEqual({ ok: false, error: "server_stopping" });
+  });
+
+  it("R310: a server that stops while a resume reads what was kept starts no run", async () => {
+    const { x, first } = await stopped();
+    const { codeVersion } = await preview(x.runner, first.id);
+    const pending = x.runner.resume(first.id, codeVersion);
+    await x.runner.shutdown();
+    expect(await pending).toEqual({ ok: false, error: "server_stopping" });
+    expect(x.runner.listByWorkspace(x.workspaceId)).toHaveLength(1);
+    expect(partialRuns(x)).toEqual([first.id]);
   });
 
   it("R302: an estimate knows the time once a flow call and a batch call were timed", async () => {

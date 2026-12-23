@@ -60,7 +60,8 @@ async function blobsOf(source: { repoPath: string; rev: string }, paths: string[
       ["--literal-pathspecs", "ls-tree", "-z", "--full-tree", source.rev, "--", ...paths.slice(i, i + PATHS_PER_CALL)],
       { env },
     );
-    if (!r.ok) continue;
+    // Not the same as a file that is gone: nobody may be told that the code changed.
+    if (!r.ok) throw Object.assign(new Error(`git ls-tree failed: ${r.reason}`), { code: "GIT_LS_TREE" });
     for (const line of r.stdout.split("\0")) {
       const m = /^\d+ blob ([0-9a-f]+)\t([\s\S]+)$/.exec(line);
       if (m) out.set(m[2]!, m[1]!);
@@ -69,7 +70,7 @@ async function blobsOf(source: { repoPath: string; rev: string }, paths: string[
   return out;
 }
 
-/** What the files hold in their sources; a file that is not there, or cannot be read, has the hash null. */
+/** What the files hold in their sources; a file that is not there, or cannot be read, has the hash null. Rejects when git fails. */
 export async function hashFiles(files: { repoKey: string; path: string }[], sourceOf: Map<string, FileSource>, env: NodeJS.ProcessEnv): Promise<StoredFile[]> {
   const blobs = new Map<string, Map<string, string>>();
   for (const [repoKey, source] of sourceOf) {
@@ -89,7 +90,13 @@ export async function hashFiles(files: { repoKey: string; path: string }[], sour
   return out;
 }
 
-const keyOf = (f: { repoKey: string; path: string }): string => `${f.repoKey}\0${f.path}`;
+/** R327: the same files a while later in the same run. Only those on disk are read again: a commit holds what it held. */
+export async function hashAgain(files: StoredFile[], sourceOf: Map<string, FileSource>, env: NodeJS.ProcessEnv): Promise<StoredFile[]> {
+  const onDisk = (f: StoredFile): boolean => sourceOf.get(f.repoKey)?.kind === "disk";
+  return [...files.filter((f) => !onDisk(f)), ...(await hashFiles(files.filter(onDisk), new Map([...sourceOf].filter(([, s]) => s?.kind === "disk")), env))];
+}
+
+export const keyOf = (f: { repoKey: string; path: string }): string => `${f.repoKey}\0${f.path}`;
 
 /** The files of `now` that are not as they were in `before`. */
 export function changedSince(before: StoredFile[], now: StoredFile[]): StoredFile[] {

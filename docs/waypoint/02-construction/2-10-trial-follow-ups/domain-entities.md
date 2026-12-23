@@ -60,6 +60,7 @@ interface StoredSession {
 
 ```ts
 type FailureCode = /* the nine of 2-3 */ | "code_changed"; // R312
+type ReasonCode = /* the fifteen of 2-4 */ | "file_changed"; // R327: 「흐름을 찾은 뒤 파일이 바뀜」 (src/shared/verdicts.ts)
 
 type AnalyzerLogin =
   | { state: "signed_in"; subscription: boolean; plan: "pro" | "max" | "team" | "enterprise" | null }
