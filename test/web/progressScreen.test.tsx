@@ -208,10 +208,11 @@ describe("R204: the failure", () => {
     expect(draw(shown(runDetail("failed", { failureCode: "auth_failed", stoppedPhase: "analyzing" })))).not.toContain("<details");
   });
 
-  it("R204, R209: a cancelled run has no failure band and no 「다시 분석」", () => {
+  it("R204, R317: a cancelled run has no failure band, and offers 「다시 분석」", () => {
     const html = draw(shown(runDetail("cancelled", { failureCode: "cancelled", stoppedPhase: "analyzing" })));
     expect(html).not.toContain('class="reason"');
-    expect(html).not.toContain("다시 분석</button>");
+    expect(asideOf(html)).toContain('<button type="button" aria-expanded="false">다시 분석</button>');
+    expect(html).not.toContain("이어서 분석");
     expect(statusOf(html)).toBe("분석을 취소했습니다.");
   });
 });
@@ -343,6 +344,52 @@ describe("R209: what can be done", () => {
     expect(failed).toContain('<div class="run-problem"><p role="alert" class="problem">분석 정보를 불러오지 못했습니다.</p><button class="secondary" type="button">분석 정보 다시 읽기</button></div>');
     const none = draw(shown(runDetail("completed", { verified: true, flowCount: 0 }), { kind: "ok", flows: [] }));
     expect(none).not.toContain("result-flows");
+  });
+});
+
+describe("R317, R325: 「이어서 분석」 on the progress screen", () => {
+  const kept = { resume: { doneCalls: 3, remainingCalls: 4 } };
+  const failed = runDetail("failed", { failureCode: "usage_limit", stoppedPhase: "analyzing", ...kept });
+  const slot = (key: string, sending = false) => ({ key, sending, takeFocus: false });
+
+  it("R317: a stopped run that kept results offers it first, and 「다시 분석」 beside; the reason points at it", () => {
+    for (const r of [failed, runDetail("cancelled", { failureCode: "cancelled", stoppedPhase: "analyzing", ...kept })]) {
+      expect(asideOf(draw(shown(r)))).toContain('<div class="actions"><button type="button" aria-expanded="false">이어서 분석</button><button class="secondary" type="button" aria-expanded="false">다시 분석</button></div>');
+    }
+    expect(draw(shown(failed))).toContain("</strong>한도가 풀린 뒤 「이어서 분석」을 누르면 마친 데서 계속합니다.</div>");
+  });
+
+  it("R317: it resumes the session's run that kept results, also from the screen of a later one that kept none", () => {
+    const earlier = run(3, 1, "failed", kept);
+    const later = runDetail("failed", { failureCode: "usage_limit", stoppedPhase: "analyzing" });
+    const state: ProgressState = { ...shown(later), items: [item(1, [later, earlier], { title: TITLE })] };
+    const aside = asideOf(draw(state, { again: slot(`again#${earlier.id}`) }));
+    expect(aside).toContain('<button type="button" aria-expanded="true">이어서 분석</button><button class="secondary" type="button" aria-expanded="false">다시 분석</button>');
+    expect(aside).toContain(`>「${TITLE}」 분석을 이어서 할까요?</h4>`);
+  });
+
+  it("R317: a run that ended before a newer one that runs or completed offers none", () => {
+    for (const status of ["analyzing", "completed"] as const) {
+      const state: ProgressState = { ...shown(failed), items: [item(1, [run(9, 1, status, { verified: true, flowCount: 1 }), failed], { title: TITLE })] };
+      expect(asideOf(draw(state))).not.toContain("이어서 분석");
+    }
+  });
+
+  it("R317: without its session (its file is gone) it can still be resumed, and nothing can start over", () => {
+    const aside = asideOf(draw(shown(failed, { kind: "none" }, { context: false }), { again: slot(`again#${failed.id}`) }));
+    expect(aside).toContain('<button type="button" aria-expanded="true">이어서 분석</button>');
+    expect(aside).not.toContain("다시 분석</button>");
+    expect(aside).toContain(">분석을 이어서 할까요?</h4>");
+  });
+
+  it("R325: while a confirm sends, both buttons say they cannot be pressed", () => {
+    const aside = asideOf(draw(shown(failed), { again: slot("again", true) }));
+    expect(aside).toContain('<button type="button" aria-expanded="false" aria-disabled="true">이어서 분석</button><button class="secondary" type="button" aria-expanded="true" aria-disabled="true">다시 분석</button>');
+  });
+
+  it("R317: a run that took calls over says how many", () => {
+    expect(asideOf(draw(shown(runDetail("completed", { verified: true, flowCount: 1, resumedCalls: 3, resumedFrom: RUN }))))).toContain("<dt>이어받은 호출</dt><dd>3번</dd>");
+    expect(asideOf(draw(shown(runDetail("completed", { verified: true, flowCount: 1 }))))).not.toContain("이어받은 호출");
   });
 });
 

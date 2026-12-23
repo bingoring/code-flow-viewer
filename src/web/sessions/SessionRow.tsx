@@ -10,6 +10,7 @@ import {
   instructionCountText,
   markKindOf,
   readProblemText,
+  resumableOf,
   startFolderLabel,
   statusLinesOf,
   type Blocker,
@@ -18,6 +19,7 @@ import {
 } from "./model";
 import { SessionFlows } from "./SessionFlows";
 import { StartConfirm } from "./StartConfirm";
+import { RESUME_BUTTON } from "./startConfirmState";
 
 /** The id of a session's title (R188: 「세션 더 보기」 moves the focus to it). */
 export const sessionHeadingId = (item: SessionItem): string => `session-${item.workspace.id}-${item.id}`;
@@ -32,19 +34,23 @@ export interface SessionRowProps {
   /** R196: what blocks a start now. */
   blockedBy: Blocker | null;
   judgeKey: number;
-  confirmOpen: boolean;
+  /** The confirm open in this row (openConfirmOf): of a new analysis (`resume` null) or of the resume of a run. */
+  confirm: { resume: string | null } | null;
   /** The confirm was opened by its button and is still to take the focus (R195). */
   confirmTakesFocus: boolean;
   /**
-   * A confirm of the list is sending (R198), this row's or another's: 「분석」 and 「다시 분석」 can neither open nor close
-   * one meanwhile, so they say they cannot be pressed (R228).
+   * A confirm of the list is sending (R198), this row's or another's: 「분석」, 「다시 분석」 and 「이어서 분석」 can neither
+   * open nor close one meanwhile, so they say they cannot be pressed (R228).
    */
   confirmSending: boolean;
   flowsOpen: boolean;
   now: number;
   timeZone?: string;
-  /** The row's 「분석」 or 「다시 분석」, or the confirm closing; the list ignores it while the confirm sends (R198). */
-  onToggleConfirm(open: boolean): void;
+  /**
+   * The row's 「분석」, 「다시 분석」 or 「이어서 분석」 (`resume`: its run), or the confirm closing; the list ignores it while
+   * the confirm sends (R198).
+   */
+  onToggleConfirm(resume: string | null, open: boolean): void;
   onConfirmOpened(): void;
   onConfirmBusy(busy: boolean): void;
   onToggleFlows(): void;
@@ -57,18 +63,20 @@ export interface SessionRowProps {
 const TONE = { quiet: "st-head is-quiet", run: "st-head is-run", problem: "st-head is-problem" } as const;
 
 export function SessionRow(props: SessionRowProps) {
-  const { item, state, previousFlows, blockedBy, judgeKey, confirmOpen, confirmTakesFocus, confirmSending, flowsOpen, now, timeZone } = props;
+  const { item, state, previousFlows, blockedBy, judgeKey, confirm, confirmTakesFocus, confirmSending, flowsOpen, now, timeZone } = props;
   const { onToggleConfirm, onConfirmOpened, onConfirmBusy, onToggleFlows, onReloadList, onRunning } = props;
   // R195, R228: the button that opened the confirm takes the focus back when it closes. A row that runs now has none (its
   // 「진행 보기」 took its place): the screen's keeper gives the focus to the row's title once the confirm goes.
   const trigger = useRef<HTMLButtonElement>(null);
+  const resumeTrigger = useRef<HTMLButtonElement>(null);
+  const resuming = confirm?.resume ?? null;
   const onClose = useCallback(
     ({ returnFocus, reloadList }: { returnFocus: boolean; reloadList: boolean }) => {
-      if (returnFocus) trigger.current?.focus();
-      onToggleConfirm(false);
+      if (returnFocus) (resuming === null ? trigger : resumeTrigger).current?.focus();
+      onToggleConfirm(resuming, false);
       if (reloadList) onReloadList();
     },
-    [onToggleConfirm, onReloadList],
+    [resuming, onToggleConfirm, onReloadList],
   );
 
   const lines = statusLinesOf(state, previousFlows, { now, timeZone });
@@ -82,18 +90,30 @@ export function SessionRow(props: SessionRowProps) {
 
   // R198, R228: while a confirm sends, a press does nothing (the list ignores it); the words stay, so the button looks
   // unavailable (aria-disabled without data-busy) and keeps the focus.
-  const analyze = (label: string): ReactNode => (
-    <button
-      className="secondary small"
-      type="button"
-      aria-expanded={confirmOpen}
-      aria-describedby={describedBy}
-      aria-disabled={confirmSending ? "true" : undefined}
-      ref={trigger}
-      onClick={() => onToggleConfirm(!confirmOpen)}
-    >
-      {label}
-    </button>
+  const opens = (label: string, resume: string | null): ReactNode => {
+    const expanded = confirm !== null && confirm.resume === resume;
+    return (
+      <button
+        className="secondary small"
+        type="button"
+        aria-expanded={expanded}
+        aria-describedby={describedBy}
+        aria-disabled={confirmSending ? "true" : undefined}
+        ref={resume === null ? trigger : resumeTrigger}
+        onClick={() => onToggleConfirm(resume, !expanded)}
+      >
+        {label}
+      </button>
+    );
+  };
+  const analyze = (label: string): ReactNode => opens(label, null);
+  // R317: a stopped analysis that kept results: 「이어서 분석」 comes before 「다시 분석」.
+  const resumable = resumableOf(item.runs);
+  const again = (
+    <>
+      {resumable !== null && opens(RESUME_BUTTON, resumable.id)}
+      {analyze("다시 분석")}
+    </>
   );
   // R192, R193: 「흐름 보기」 for the flows that are the latest: the newest run's own, or an earlier analysis's.
   const flowsButton = previousFlows && (
@@ -131,7 +151,7 @@ export function SessionRow(props: SessionRowProps) {
           <>
             {flowsButton}
             {progress(state.run, "실패 이유 보기")}
-            {analyze("다시 분석")}
+            {again}
           </>
         );
       case "flows":
@@ -140,7 +160,7 @@ export function SessionRow(props: SessionRowProps) {
         return (
           <>
             {flowsButton}
-            {analyze("다시 분석")}
+            {again}
           </>
         );
     }
@@ -200,11 +220,13 @@ export function SessionRow(props: SessionRowProps) {
           <SessionFlows workspaceId={item.workspace.id} sessionId={item.id} version={previousFlows.run.id} />
         </div>
       )}
-      {confirmOpen && (
+      {confirm !== null && (
         <div className="s-extra is-confirm">
           <StartConfirm
+            key={resuming}
             workspaceId={item.workspace.id}
             session={{ id: item.id, title: item.title }}
+            resume={resuming}
             previousFlows={previousFlows?.count ?? null}
             blockedBy={blockedBy}
             judgeKey={judgeKey}
@@ -212,6 +234,7 @@ export function SessionRow(props: SessionRowProps) {
             onOpened={onConfirmOpened}
             onBusy={onConfirmBusy}
             onClose={onClose}
+            onRestart={() => onToggleConfirm(null, true)}
             onRunning={onRunning}
           />
         </div>

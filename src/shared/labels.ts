@@ -80,6 +80,21 @@ export const PROBE_NEXT_TEXT: Record<FailureCode, string | null> = {
   code_changed: null,
 };
 
+const RESUME_NEXT = "「이어서 분석」을 누르면 마친 데서 계속합니다.";
+/** R317: R204's next step of a run that kept its results: it points at 「이어서 분석」, not at starting over. */
+export const RESUME_NEXT_TEXT: Record<FailureCode, string | null> = {
+  auth_failed: `터미널에서 claude를 실행해 로그인하세요. 그 뒤에 ${RESUME_NEXT}`,
+  usage_limit: `한도가 풀린 뒤 ${RESUME_NEXT}`,
+  timeout: RESUME_NEXT,
+  schema_mismatch: `${RESUME_NEXT} 되풀이되면 분석기 점검을 실행하세요.`,
+  incomplete_output: RESUME_NEXT,
+  process_exit: `${RESUME_NEXT} 되풀이되면 분석기 점검을 실행하세요.`,
+  start_check_failed: FAILURE_TEXT.start_check_failed.next,
+  cancelled: null,
+  server_restart: RESUME_NEXT,
+  code_changed: FAILURE_TEXT.code_changed.next,
+};
+
 /** R204: codes that add the link to the analyzer probe in settings. */
 export const PROBE_LINK_CODES: ReadonlySet<FailureCode> = new Set<FailureCode>(["auth_failed", "start_check_failed", "schema_mismatch", "process_exit"]);
 

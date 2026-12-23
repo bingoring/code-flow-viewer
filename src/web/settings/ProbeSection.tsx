@@ -3,7 +3,7 @@
 // status's last (another tab may probe too).
 import { useRef, useState } from "react";
 import type { ProbeResult, StatusResponse } from "../../shared/api";
-import { PROBE_NEXT_TEXT } from "../../shared/labels";
+import { loginText, PROBE_NEXT_TEXT } from "../../shared/labels";
 import { requestJson } from "../api";
 import { FailureDetail, FailureReason } from "../Failure";
 import { Icon } from "../flow/icons";
@@ -99,6 +99,7 @@ function Passed({ result, timeZone }: { result: ProbeResult & { outcome: "ok" };
       <div>
         <p>{text}</p>
         <MetaRow className="probe-meta" items={meta} />
+        {result.login !== null && <p className="hint">{loginText(result.login)}</p>}
       </div>
     </>
   );

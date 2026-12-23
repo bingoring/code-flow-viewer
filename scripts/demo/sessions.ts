@@ -2,7 +2,7 @@
 // the session list, the progress screen and the settings can be looked at in a browser. The repos, the sessions and the
 // code are invented; everything lives in a temporary home and the analyzer is the fake claude. Nothing of the real home is
 // read or written.
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { dataDirPaths } from "../../src/server/dataDir";
 import type { RunningServer } from "../../src/server/serve";
@@ -28,7 +28,7 @@ import { makeTestHome, type TestHome } from "../../test/helpers/testHome";
 import { waitFor } from "../../test/helpers/wait";
 
 /** The state each session of the scene shows on the list (R192, R191). */
-export type SceneState = "flows" | "running" | "failed" | "cancelled" | "noFlows" | "unverified" | "notAnalyzed" | "readProblem";
+export type SceneState = "flows" | "running" | "failed" | "stopped" | "cancelled" | "noFlows" | "unverified" | "notAnalyzed" | "readProblem";
 
 export interface SessionsDemoOptions {
   /** The built screen. Without it the server has none. */
@@ -148,6 +148,27 @@ function notesFlow({ web, api }: NotesRepos): AnalyzerFlow {
   };
 }
 
+// ---- the coupon worktree of the shop's api: the flow of the analysis that stopped at the usage limit (2-10) ----
+
+const ORDERS = "src/routes/orders.ts";
+const ORDER_SERVICE = "src/orders/service.ts";
+
+function cancelFlow(coupon: string): AnalyzerFlow {
+  const read = (path: string): string => readFileSync(join(coupon, path), "utf8");
+  const [orders, service] = [read(ORDERS), read(ORDER_SERVICE)];
+  const address = "DELETE /orders/:id";
+  return {
+    title: "주문 취소 요청 흐름",
+    sessionTaskIndex: 1,
+    steps: [
+      { ref: "endpoint", node: claimedNode(coupon, "endpoint", address, address, ORDERS, blockOf(orders, "router.delete(", "});")) },
+      { ref: "cancel", node: claimedNode(coupon, "function", `${ORDER_SERVICE}#OrderService.cancel`, "OrderService.cancel", ORDER_SERVICE, blockOf(service, "async cancel(")) },
+    ],
+    links: [claimedLink("endpoint", "cancel", "call", [{ repo: coupon, path: ORDERS, line: lineOf(orders, "orderService.cancel(") }])],
+    entries: [{ step: "endpoint", basis: "session_activity" }],
+  };
+}
+
 // ---- the sessions ----
 
 /** A session of the scene: a title, its first prompt, and where and when it started. */
@@ -235,6 +256,17 @@ export async function startSessionsDemo(opts: SessionsDemoOptions = {}): Promise
         return s.write().sessionId;
       })(),
 
+      // 2-10: three batches; the third stops at the usage limit, so that the row and the progress screen offer to go on.
+      stopped: (() => {
+        const s = session(t, { cwd: coupon, branch: "feat/coupon", start: "2026-12-16T05:20:00.000Z", title: "주문 취소 때 쿠폰 돌려주기", prompt: "주문을 취소하면 쓴 쿠폰을 다시 쓸 수 있게 해 주세요" });
+        for (let i = 0; i < 115; i++) {
+          s.toolUse("Read", { file_path: join(coupon, i % 2 === 0 ? ORDERS : ORDER_SERVICE) });
+          s.toolUse("Grep", { pattern: `cancel${i}`, path: coupon });
+        }
+        s.assistant("OrderService.cancel now gives the coupon back.");
+        return s.write().sessionId;
+      })(),
+
       cancelled: (() => {
         const s = session(t, { cwd: shopRoot, start: "2026-12-16T01:03:00.000Z", title: "README 오타 수정", prompt: "README의 설치 명령 오타를 고쳐 줘" });
         reads(s, [join(shop.web, "README.md")]);
@@ -315,6 +347,11 @@ export async function startSessionsDemo(opts: SessionsDemoOptions = {}): Promise
     const shopAnswers = answers({ flows: [pay.flow], batchActivities: pay.batch });
     await analyze(shopWs.id, sessions.flows, shopAnswers, "completed", "first flows");
     await analyze(shopWs.id, sessions.flows, shopAnswers, "completed", "second flows");
+
+    // Stopped at the usage limit with the flow and two of three batches done, and a file of the flow changed since.
+    const stopped = await analyze(shopWs.id, sessions.stopped, answers({ flows: [cancelFlow(coupon)], steps: { "batch-2": ["usage"] } }), "failed", "stopped");
+    if (stopped.resume === null || stopped.resume.remainingCalls !== 1) throw new Error(`the stopped run left ${JSON.stringify(stopped.resume)} (${stopped.failureDetail})`);
+    appendFileSync(join(coupon, ORDER_SERVICE), "// The coupon comes back once.\n");
 
     await analyze(shopWs.id, sessions.noFlows, answers({ flows: [] }), "completed", "no flows");
 

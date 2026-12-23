@@ -8,7 +8,7 @@ import { Icon } from "./flow/icons";
 
 /**
  * R204: the problem band: the short sentence in bold, then what to do (none for a cancel). `next` replaces R204's step
- * where the failure is not of a run (R220: the probe's own, PROBE_NEXT_TEXT).
+ * where another fits: the probe's own (R220, PROBE_NEXT_TEXT), and that of a run that can be resumed (R317, RESUME_NEXT_TEXT).
  */
 export function FailureReason({ code, next: own }: { code: FailureCode; next?: string | null }) {
   const { short } = FAILURE_TEXT[code];

@@ -272,6 +272,21 @@ describe("R193, R195: what a row opens", () => {
     expect(row).toMatch(/<div class="s-extra is-confirm"><section class="confirm" aria-labelledby="[^"]+"><h4 id="[^"]+" tabindex="-1">「분석 전」 분석을 시작할까요\?<\/h4><p>예상을 계산하는 중입니다\.<\/p>/);
   });
 
+  it("R317, R318: a stopped row that kept results offers 「이어서 분석」 before 「다시 분석」, and opens its confirm in the same place", () => {
+    const kept = run(2, 2, "cancelled", { resume: { doneCalls: 2, remainingCalls: 1 }, startedAt: "2026-12-17T03:00:00.000Z" });
+    const rows = (newest: AnalysisRunSummary[]) => ok([{ sessions: [session(2, { title: "멈춤" })], analyses: [...newest, kept] }]);
+    const buttons = (html: string) => [...rowOf(html, "멈춤").matchAll(/aria-expanded="(true|false)"[^>]*>([^<]+)<\/button>/g)].map((m) => `${m[2]} ${m[1]}`);
+    expect(buttons(draw(rows([])))).toEqual(["이어서 분석 false", "다시 분석 false"]);
+    const open = draw(rows([]), { openConfirm: `1:${uuid(2)}#${kept.id}` });
+    expect(buttons(open)).toEqual(["이어서 분석 true", "다시 분석 false"]);
+    expect(open).toContain(">「멈춤」 분석을 이어서 할까요?</h4>");
+    expect(buttons(draw(rows([]), { openConfirm: `1:${uuid(2)}` }))).toEqual(["이어서 분석 false", "다시 분석 true"]);
+    // A later run that failed before it kept anything: the earlier one is resumed. One that runs or completed: none.
+    const later = (status: "failed" | "analyzing" | "completed") => run(3, 2, status, { verified: true, flowCount: 0, startedAt: "2026-12-17T05:00:00.000Z" });
+    expect(buttons(draw(rows([later("failed")])))).toContain("이어서 분석 false");
+    for (const status of ["analyzing", "completed"] as const) expect(buttons(draw(rows([later(status)])))).not.toContain("이어서 분석 false");
+  });
+
   it("R228: the keeper's containers are the ones the list draws, each with a heading inside that can take the focus", () => {
     const html = draw(ok([{ sessions: [session(3, { title: "분석 전" })] }]), { openConfirm: `1:${uuid(3)}` });
     expect(SESSION_AROUND).toEqual([

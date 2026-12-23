@@ -37,7 +37,7 @@ import { RunningBand } from "./RunningBand";
 import { SessionDay } from "./SessionDay";
 import { SessionFilters, type SessionFilter } from "./SessionFilters";
 import { sessionHeadingId, SessionRow } from "./SessionRow";
-import { confirmSlotReducer, NO_CONFIRM } from "./startConfirmState";
+import { confirmKeyOf, confirmSlotReducer, NO_CONFIRM, openConfirmOf } from "./startConfirmState";
 import { listMemory, useListPlace } from "./useListPlace";
 
 export type { SessionFilter } from "./SessionFilters";
@@ -212,11 +212,11 @@ export interface SessionListViewProps {
   filter: SessionFilter;
   /** How many pages of PAGE_SIZE are shown (R188). */
   pages: number;
-  /** The row whose start confirm is open: one at a time (R195). */
+  /** The key of the open confirm (confirmKeyOf a row): one at a time (R195, R318). */
   openConfirm: string | null;
   /** The open confirm is still to take the focus (it was opened by its button and has not mounted yet). */
   confirmTakesFocus?: boolean;
-  /** The open confirm is sending (R198): no row's 「분석」 or 「다시 분석」 can open or close one meanwhile. */
+  /** The open confirm is sending (R198): no row's button can open or close one meanwhile. */
   confirmSending?: boolean;
   openFlows: ReadonlySet<string>;
   now: number;
@@ -337,7 +337,8 @@ export function SessionListView(props: SessionListViewProps) {
             <SessionDay key={g.key} group={g} headingId={`session-day-${g.key}`}>
               {g.items.map((item) => {
                 const key = rowKeyOf(item);
-                const confirmOpen = openConfirm === key;
+                const confirm = openConfirmOf(openConfirm, key);
+                const confirmKey = confirmKeyOf(key, confirm?.resume ?? null);
                 return (
                   <SessionRow
                     key={key}
@@ -346,15 +347,15 @@ export function SessionListView(props: SessionListViewProps) {
                     previousFlows={latestVerifiedFlows(item)}
                     blockedBy={blocker}
                     judgeKey={judgeKey}
-                    confirmOpen={confirmOpen}
-                    confirmTakesFocus={confirmOpen && confirmTakesFocus}
+                    confirm={confirm}
+                    confirmTakesFocus={confirm !== null && confirmTakesFocus}
                     confirmSending={confirmSending}
                     flowsOpen={openFlows.has(key)}
                     now={now}
                     timeZone={timeZone}
-                    onToggleConfirm={(open) => on.toggleConfirm(key, open)}
-                    onConfirmOpened={() => on.confirmOpened(key)}
-                    onConfirmBusy={(busy) => on.confirmBusy(key, busy)}
+                    onToggleConfirm={(resume, open) => on.toggleConfirm(confirmKeyOf(key, resume), open)}
+                    onConfirmOpened={() => on.confirmOpened(confirmKey)}
+                    onConfirmBusy={(busy) => on.confirmBusy(confirmKey, busy)}
                     onToggleFlows={() => on.toggleFlows(key)}
                     onReloadList={on.reload}
                     onRunning={on.running}

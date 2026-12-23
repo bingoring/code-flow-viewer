@@ -334,6 +334,9 @@ describe("R220: the analyzer probe", () => {
     const html = probe({ last: PASSED });
     expect(html).toMatch(/<div role="status" class="probe-result"><svg[^]*<\/svg><div><p>점검을 통과했습니다\.<\/p><p class="probe-meta">/);
     expect(textOf(html)).toContain("점검을 통과했습니다. Claude Code 2.4.1 , 12월 18일 09:12에 점검 , 4.2초 걸림");
+    // 2-10 R316: with how the analyzer is signed in, once a probe has read it.
+    expect(html).not.toContain("분석기 로그인:");
+    expect(probe({ last: { ...PASSED, login: { state: "signed_in", subscription: true, plan: "pro" } } })).toContain('<p class="hint">분석기 로그인: Claude 구독(Pro)</p>');
     noDot(html);
   });
 

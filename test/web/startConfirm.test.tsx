@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AnalysisEstimate } from "../../src/shared/api";
+import type { AnalysisEstimate, AnalyzerLogin, ResumePreview } from "../../src/shared/api";
 import type { Blocker } from "../../src/web/sessions/model";
 import { keptAfterBlur } from "../../src/web/focusKeeper";
 import { isComposingKey } from "../../src/web/keys";
@@ -8,17 +8,27 @@ import { StartConfirm, StartConfirmView } from "../../src/web/sessions/StartConf
 import {
   afterAnswer,
   awaitsEstimate,
+  changedFileNames,
   CLOSED,
   confirmFocusLost,
+  confirmKeyOf,
   confirmSlotReducer,
   escapeAction,
   estimateActionOf,
   focusAfter,
   NO_CONFIRM,
+  openConfirmOf,
+  previewActionOf,
+  resumeRequestOf,
+  resumeTitleText,
   sentActionOf,
   startConfirmReducer,
   startRequestOf,
   type StartConfirmAction,
+  timeText,
+  type ConfirmView,
+  type EstimateView,
+  type ResumeView,
   type StartConfirmState,
 } from "../../src/web/sessions/startConfirmState";
 import { textOf } from "../helpers/html";
@@ -36,8 +46,9 @@ const estimate = (over: Partial<AnalysisEstimate> = {}): AnalysisEstimate => ({
   estimatedMs: null,
   ...over,
 });
-const VIEW = { estimate: estimate(), model: "opus" };
-const OVER = { estimate: estimate({ activityCount: 812, estimatedBatches: 9, estimatedCalls: 10, requiresConfirmation: true }), model: null };
+const MAX: AnalyzerLogin = { state: "signed_in", subscription: true, plan: "max" };
+const VIEW: EstimateView = { kind: "start", estimate: estimate(), model: "opus", login: MAX };
+const OVER: EstimateView = { kind: "start", login: MAX, estimate: estimate({ activityCount: 812, estimatedBatches: 9, estimatedCalls: 10, requiresConfirmation: true }), model: null };
 const BLOCKER: Blocker = { runId: RUN, title: "주문 API에 쿠폰 할인 추가" };
 
 const STATES: Record<string, StartConfirmState> = {
@@ -150,7 +161,7 @@ describe("R195, R228: closing the start confirm", () => {
 
 describe("R197: the estimate", () => {
   it("R197: a read estimate is shown; 404 says which file or workspace is gone; anything else can be computed again", () => {
-    expect(estimateActionOf({ ok: true, status: 200, value: { estimate: VIEW.estimate, model: "opus", login: { state: "unknown" } } })).toEqual({ type: "estimate_loaded", view: VIEW });
+    expect(estimateActionOf({ ok: true, status: 200, value: { estimate: VIEW.estimate, model: "opus", login: MAX } })).toEqual({ type: "estimate_loaded", view: VIEW });
     expect(estimateActionOf({ ok: false, status: 404, body: { error: "session_not_found" } })).toEqual({ type: "estimate_failed", error: "session_not_found" });
     expect(estimateActionOf({ ok: false, status: 404, body: { error: "workspace_not_found" } })).toEqual({ type: "estimate_failed", error: "workspace_not_found" });
     expect(estimateActionOf({ ok: false, status: 503, body: { error: "server_stopping" } })).toEqual({ type: "estimate_failed", error: "other" });
@@ -173,7 +184,7 @@ describe("R197: the estimate", () => {
     const refreshing = run(STATES.ready!, { type: "refresh" });
     expect(refreshing).toEqual({ kind: "ready", view: VIEW, refreshing: true });
     expect(awaitsEstimate(refreshing)).toBe(true);
-    const sonnet = { estimate: VIEW.estimate, model: "sonnet" };
+    const sonnet: EstimateView = { ...VIEW, model: "sonnet" };
     expect(run(refreshing, { type: "estimate_loaded", view: sonnet })).toEqual({ kind: "ready", view: sonnet, refreshing: false });
     expect(run(refreshing, { type: "estimate_failed", error: "other" })).toEqual(STATES.ready);
     expect(run(refreshing, { type: "estimate_failed", error: "session_not_found" })).toEqual({ kind: "not_found", error: "session_not_found" });
@@ -202,7 +213,7 @@ describe("R198: starting", () => {
     expect(after(202, { analysis: { id: RUN } })).toEqual({ kind: "started", runId: RUN, view: VIEW });
     expect(after(409, { error: "analysis_running", activeRunId: RUN })).toEqual({ kind: "blocked", blocker: { runId: RUN, title: null } });
     expect(after(409, { error: "analysis_running", activeRunId: null })).toEqual({ kind: "blocked", blocker: { runId: null, title: null } });
-    expect(after(409, { error: "confirmation_required", estimate: OVER.estimate })).toEqual({ kind: "ready", view: { estimate: OVER.estimate, model: "opus" }, refreshing: false });
+    expect(after(409, { error: "confirmation_required", estimate: OVER.estimate })).toEqual({ kind: "ready", view: { ...VIEW, estimate: OVER.estimate }, refreshing: false });
     expect(after(404, { error: "session_not_found" })).toEqual({ kind: "not_found", error: "session_not_found" });
     expect(after(404, { error: "workspace_not_found" })).toEqual({ kind: "not_found", error: "workspace_not_found" });
     expect(after(503, { error: "server_stopping" })).toEqual({ kind: "send_failed", view: VIEW, error: "server_stopping" });
@@ -277,7 +288,7 @@ describe("R176: a lost session", () => {
 
 describe("R195-R198: drawing the start confirm", () => {
   const draw = (state: StartConfirmState, previousFlows: number | null = null) =>
-    renderToStaticMarkup(<StartConfirmView state={state} titleId="c1" title="검색 결과에 태그 필터 추가" previousFlows={previousFlows} onAction={() => {}} onStart={() => {}} />);
+    renderToStaticMarkup(<StartConfirmView state={state} titleId="c1" title="「검색 결과에 태그 필터 추가」 분석을 시작할까요?" previousFlows={previousFlows} onAction={() => {}} onStart={() => {}} onRestart={null} />);
   const TITLE = '<h4 id="c1" tabindex="-1">「검색 결과에 태그 필터 추가」 분석을 시작할까요?</h4>';
 
   it("R195, F17: the title is the same h4 in every state, and the section is named by it", () => {
@@ -354,9 +365,136 @@ describe("R195-R198: drawing the start confirm", () => {
   it("R195, R196: the component opens blocked or reading, as the screen judges it", () => {
     const at = (blockedBy: Blocker | null) =>
       renderToStaticMarkup(
-        <StartConfirm workspaceId={1} session={{ id: SESSION, title: "검색 결과에 태그 필터 추가" }} previousFlows={null} blockedBy={blockedBy} judgeKey={0} takeFocus onOpened={() => {}} onBusy={() => {}} onClose={() => {}} onRunning={() => {}} />,
+        <StartConfirm workspaceId={1} session={{ id: SESSION, title: "검색 결과에 태그 필터 추가" }} resume={null} previousFlows={null} blockedBy={blockedBy} judgeKey={0} takeFocus onOpened={() => {}} onBusy={() => {}} onClose={() => {}} onRestart={null} onRunning={() => {}} />,
       );
     expect(at(BLOCKER)).toContain("지금은 분석을 시작할 수 없습니다.");
     expect(at(null)).toContain("예상을 계산하는 중입니다.");
+  });
+});
+
+const PREVIEW: ResumePreview = { runId: RUN, doneCalls: 2, remainingCalls: 3, model: "opus", estimatedMs: 4 * 60_000, newActivities: 0, changedFiles: [], codeVersion: "a".repeat(64) };
+const resumeView = (over: Partial<ResumePreview> = {}, login = MAX): ResumeView => ({ kind: "resume", resume: { ...PREVIEW, ...over }, login });
+const changed = (path: string, state: "changed" | "missing" = "changed") => ({ repoKey: "example.com/acme/shop", displayName: "shop", path, state });
+
+describe("R318: the confirm of a resume is the same machine", () => {
+  it("R308, R318: the preview is read like an estimate; a run that cannot be resumed says so", () => {
+    expect(previewActionOf({ ok: true, status: 200, value: { resume: PREVIEW, login: MAX } })).toEqual({ type: "estimate_loaded", view: resumeView() });
+    const no = (status: number | null, error?: string) => run(STATES.loading!, previewActionOf({ ok: false, status, body: error === undefined ? null : { error } }));
+    expect(no(409, "resume_unavailable")).toEqual({ kind: "unavailable" });
+    expect(no(404, "analysis_not_found")).toEqual({ kind: "unavailable" });
+    expect(no(503, "server_stopping")).toEqual({ kind: "estimate_failed" });
+    expect(no(null)).toEqual({ kind: "estimate_failed" });
+    expect(no(401)).toEqual({ kind: "no_session" });
+    expect(run({ kind: "unavailable" }, { type: "cancel" })).toEqual({ kind: "closed", returnFocus: true, reloadList: false });
+  });
+
+  it("R310, R320: files that changed meanwhile show the confirm again with what is new; a run gone meanwhile says so", () => {
+    expect(resumeRequestOf(PREVIEW)).toEqual({ codeVersion: PREVIEW.codeVersion });
+    const sending: StartConfirmState = { kind: "sending", view: resumeView() };
+    const after = (status: number, body: Record<string, unknown>) => run(sending, sentActionOf({ ok: false, status, body }));
+    const next = { ...PREVIEW, changedFiles: [changed("src/app.ts")], codeVersion: "b".repeat(64) };
+    const again = after(409, { error: "resume_changed", resume: next });
+    expect(again).toEqual({ kind: "ready", view: { kind: "resume", resume: next, login: MAX }, refreshing: false, changed: true });
+    // Pressed again, the notice goes and the new version is sent.
+    expect(run(again, { type: "start" })).toEqual({ kind: "sending", view: resumeView(next) });
+    expect(after(409, { error: "resume_unavailable" })).toEqual({ kind: "unavailable" });
+    expect(after(404, { error: "analysis_not_found" })).toEqual({ kind: "unavailable" });
+    expect(after(409, { error: "analysis_running", activeRunId: RUN })).toEqual({ kind: "blocked", blocker: { runId: RUN, title: null } });
+    expect(after(503, { error: "server_stopping" })).toEqual({ kind: "send_failed", view: resumeView(), error: "server_stopping" });
+    // An answer of the other kind of confirm is no answer to this one.
+    expect(after(409, { error: "confirmation_required", estimate: OVER.estimate })).toEqual({ kind: "send_failed", view: resumeView(), error: "other" });
+    expect(run(STATES.sending!, sentActionOf({ ok: false, status: 409, body: { error: "resume_changed", resume: next } }))).toEqual({ kind: "send_failed", view: VIEW, error: "other" });
+    expect(after(409, { error: "resume_changed" })).toEqual({ kind: "send_failed", view: resumeView(), error: "other" });
+  });
+
+  it("R228, R319: 「처음부터 분석」 going with a new preview gives the focus to the title", () => {
+    const withIt: StartConfirmState = { kind: "ready", view: resumeView({ newActivities: 2 }), refreshing: false };
+    const without: StartConfirmState = { kind: "ready", view: resumeView(), refreshing: false };
+    expect(focusAfter(withIt, without, true)).toBe("title");
+    expect(focusAfter(withIt, { kind: "sending", view: withIt.view }, true)).toBeNull();
+  });
+
+  it("R195, R318: a row's two confirms share its one slot, and the run stays in the key", () => {
+    expect([confirmKeyOf("1:a", null), confirmKeyOf("1:a", RUN)]).toEqual(["1:a", `1:a#${RUN}`]);
+    expect(openConfirmOf("1:a", "1:a")).toEqual({ resume: null });
+    expect(openConfirmOf(`1:a#${RUN}`, "1:a")).toEqual({ resume: RUN });
+    for (const other of [null, "1:b", `1:b#${RUN}`, "1:ab"]) expect(openConfirmOf(other, "1:a")).toBeNull();
+    // 「처음부터 분석」 of a resume opens the other one in its place, which takes the focus.
+    const opened = confirmSlotReducer(NO_CONFIRM, { type: "toggle", key: confirmKeyOf("1:a", RUN), open: true });
+    expect(confirmSlotReducer(opened, { type: "toggle", key: "1:a", open: true })).toEqual({ key: "1:a", sending: false, takeFocus: true });
+  });
+});
+
+describe("R312, R315, R319, R320: what the confirm says", () => {
+  const draw = (state: StartConfirmState, onRestart: (() => void) | null = () => {}, previousFlows: number | null = null) =>
+    renderToStaticMarkup(<StartConfirmView state={state} titleId="c1" title={resumeTitleText("태그 필터")} previousFlows={previousFlows} onAction={() => {}} onStart={() => {}} onRestart={onRestart} />);
+  const ready = (view: ConfirmView): StartConfirmState => ({ kind: "ready", view, refreshing: false });
+
+  it("R319: the title, the calls made and left, the time and the login", () => {
+    const html = draw(ready(resumeView()));
+    expect(textOf(html)).toBe(
+      "「태그 필터」 분석을 이어서 할까요? 모델 호출 5번 가운데 2번을 마쳤습니다. 남은 3번만 부릅니다. 모델: opus. 약 4분 걸릴 것으로 보입니다. 이 모델의 지난 호출 시간으로 어림했습니다. 분석기 로그인: Claude 구독(Max) 이어서 분석 취소",
+    );
+    expect(html).not.toContain("note-warn");
+    expect(resumeTitleText(null)).toBe("분석을 이어서 할까요?");
+  });
+
+  it("R319: with no call left it says so, and neither a time nor a login", () => {
+    const text = textOf(draw(ready(resumeView({ doneCalls: 5, remainingCalls: 0, estimatedMs: 0 }))));
+    expect(text).toContain("모델 호출 5번을 모두 마쳤습니다. 모델을 더 부르지 않고 결과를 합치고 확인합니다.");
+    expect(text).not.toMatch(/걸릴|로그인/);
+  });
+
+  it("R312: the time is said in minutes, or that there is no record to go by", () => {
+    const at = (estimatedMs: number | null) => timeText({ ...VIEW, estimate: estimate({ estimatedMs }) });
+    expect(at(59_999)).toBe("1분 안에 끝날 것으로 보입니다. 이 모델의 지난 호출 시간으로 어림했습니다.");
+    expect(at(60_000)).toMatch(/^약 1분 걸릴 것으로 보입니다\./);
+    expect(at(11.6 * 60_000)).toMatch(/^약 12분 걸릴 것으로 보입니다\./);
+    expect(at(null)).toBe("이 모델로 분석한 기록이 없어 걸리는 시간은 어림하지 못했습니다.");
+  });
+
+  it("R319: over 10 minutes, or over the threshold of calls, it says that stopping loses nothing", () => {
+    const LONG = "오래 걸리는 분석입니다. 사용 한도에 걸려 멈춰도 마친 결과는 남고, 이어서 분석할 수 있습니다.";
+    const says = (view: ConfirmView) => draw(ready(view)).includes(LONG);
+    expect(says({ ...VIEW, estimate: estimate({ estimatedMs: 10 * 60_000 }) })).toBe(false);
+    expect(says({ ...VIEW, estimate: estimate({ estimatedMs: 10 * 60_000 + 1 }) })).toBe(true);
+    expect(says(OVER)).toBe(true);
+    expect(says(resumeView({ estimatedMs: 11 * 60_000 }))).toBe(true);
+    expect(says(resumeView({ estimatedMs: null }))).toBe(false);
+  });
+
+  it("R319: later activities and changed files are warned of, five by name, and 「처음부터 분석」 comes", () => {
+    const files = [changed("src/a.ts"), changed("src/b.ts", "missing"), ...["c", "d", "e", "f", "g"].map((n) => changed(`src/${n}.ts`))];
+    expect(changedFileNames(files)).toEqual({ names: ["shop/src/a.ts", "shop/src/b.ts (지금 없음)", "shop/src/c.ts", "shop/src/d.ts", "shop/src/e.ts"], more: "그 밖에 2개" });
+    expect(changedFileNames(files.slice(0, 5)).more).toBeNull();
+    const html = draw(ready(resumeView({ changedFiles: files, newActivities: 4 })));
+    expect(html.match(/<p class="note-warn">/g)).toHaveLength(2);
+    expect(textOf(html)).toContain("앞 분석 뒤에 이어진 작업 4개는 들어가지 않습니다. 함께 분석하려면 처음부터 분석하세요.");
+    expect(textOf(html)).toContain("앞 분석 뒤에 바뀐 파일이 7개 있습니다.");
+    expect(html).toContain('<li class="mono">shop/src/a.ts</li>');
+    expect(html).toContain('<button type="button">이어서 분석</button><button class="secondary" type="button">처음부터 분석</button><button class="secondary" type="button">취소</button>');
+    // Nothing left out, or no session to start over with: no such button.
+    expect(draw(ready(resumeView()))).not.toContain("처음부터 분석</button>");
+    expect(draw(ready(resumeView({ newActivities: 1 })), null)).not.toContain("처음부터 분석</button>");
+    // While sending it keeps its place, unpressable.
+    expect(draw({ kind: "sending", view: resumeView({ newActivities: 1 }) })).toContain('<button class="secondary" type="button" aria-disabled="true">처음부터 분석</button>');
+  });
+
+  it("R320: files that changed meanwhile are said first, as an alert; a run that cannot be resumed offers to start over", () => {
+    expect(draw({ kind: "ready", view: resumeView({ changedFiles: [changed("src/a.ts")] }), refreshing: false, changed: true })).toContain(
+      '</h4><p role="alert">그사이 파일이 더 바뀌어 시작하지 않았습니다. 바뀐 파일을 확인하고 다시 누르세요.</p>',
+    );
+    expect(draw({ kind: "unavailable" })).toContain(
+      '<p role="alert">이 분석은 이어서 할 수 없습니다. 처음부터 분석하세요.</p><div class="actions"><button type="button">처음부터 분석</button><button class="secondary" type="button">취소</button></div>',
+    );
+    expect(draw({ kind: "unavailable" }, null)).not.toContain("처음부터 분석</button>");
+  });
+
+  it("R315: signed out is a warning, never a block; another way in and not knowing are said plainly", () => {
+    const login = (l: AnalyzerLogin) => draw(ready({ ...VIEW, login: l }));
+    expect(login({ state: "signed_out" })).toMatch(/<p class="note-warn"><svg.*?<\/svg>분석기가 로그인되어 있지 않습니다\. 터미널에서 claude를 열어 로그인하세요\.<\/p>.*<button type="button">분석 시작<\/button>/);
+    expect(login({ state: "signed_in", subscription: true, plan: null })).toContain('<p class="note">분석기 로그인: Claude 구독</p>');
+    expect(login({ state: "signed_in", subscription: false, plan: null })).toContain('<p class="note">분석기 로그인: Claude 구독이 아닌 방식</p>');
+    expect(login({ state: "unknown" })).toContain('<p class="note">분석기 로그인을 확인하지 못했습니다.</p>');
   });
 });
