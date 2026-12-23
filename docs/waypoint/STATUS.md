@@ -18,7 +18,7 @@
 | 2-7 | First Real Trial | MERGED | | | | [2-7](02-construction/2-7-first-real-trial.md) · [PR #24](https://github.com/bingoring/code-flow-viewer/pull/24) |
 | 2-8 | Flow Screen Polish | MERGED | | | | [2-8](02-construction/2-8-flow-screen-polish.md) · [PR #25](https://github.com/bingoring/code-flow-viewer/pull/25) |
 | 2-9 | Step Roles and Outside Triggers | MERGED | | | | [2-9](02-construction/2-9-step-roles-and-triggers.md) · [PR #29](https://github.com/bingoring/code-flow-viewer/pull/29) |
-| 2-10 | Trial Follow-ups | PENDING | | | | |
+| 2-10 | Trial Follow-ups | IN_PROGRESS | | 계획: 남은 결함의 원인과 크기를 재고 계획 문서를 쓰는 중 | | [PR #30](https://github.com/bingoring/code-flow-viewer/pull/30) |
 | R-1 | Independent Code Review 🔍 | PENDING | | | | |
 | 3-1 | Deployment | PENDING | | | | |
 | 3-2 | Monitoring | PENDING | | | | |
