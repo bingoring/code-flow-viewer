@@ -273,6 +273,7 @@ describe("R290-R292: a send that is written over several lines", () => {
       "routes for clients": ["  clientRoutes.post(", PATH, "    createNote,", "  );"],
       "routes that are awaited": ["  await apiRoutes.post(", PATH, "    createNote,", "  );"],
       "handlers of requests": ["  requestHandlers.post(", PATH, "    createNote,", "  );"],
+      "a word that is not English": ["  가짜client.post(", PATH, "    { status: 200 },", "  );"],
       "mocks": ["  fetchMocks.post(", PATH, "    { status: 200 },", "  );"],
       "a client of a mock": ["  mocks.client.post(", PATH, "    { status: 200 },", "  );"],
       "a client of the domain": ["  this.orderClient.post(", PATH, "    text,", "  );"],
