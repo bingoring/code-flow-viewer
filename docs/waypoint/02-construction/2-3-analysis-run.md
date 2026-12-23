@@ -171,6 +171,8 @@ stage: 2-3-analysis-run
 
 > 2-6 계약 확장: `model` 없는 시작은 저장된 설정값을 쓰고, `expectedCalls`, `flowCount`, `stoppedPhase`, 예상만 읽는 경로를 더했으며, 지워진 바깥 사본을 `repo_key`로 잇는다(판정 14의 「prune 뒤에는 잇지 못함」을 고침)([2-6](2-6-session-list.md), [Build Spec §7 편차 3](2-6-session-list/index.md)).
 
+> 2-10 계약 확장: 호출의 시간 제한을 흐름 30분, 묶음 15분으로 늘리고 묶음은 시간이 넘어도 한 번 다시 부른다. 묶음 하나가 형식에 맞지 않아도 나머지는 마친다. API 오류는 형식 오류(R83)로 보지 않는다. 마친 호출의 결과를 저장해 멈춘 분석을 이어서 할 수 있다([2-10](2-10-trial-follow-ups.md), [규칙 R298~R316, R328](2-10-trial-follow-ups/business-rules.md)).
+
 ## 진행 기록
 
 - 2026-12-14 스테이지 시작, 스테이지 문서와 초안 PR #19 (2406d2e) / 다음: 계획 중 실험 및 Build Spec
