@@ -1,7 +1,7 @@
 ---
 build-spec: 2-10-trial-follow-ups
 stage: 02-construction/2-10-trial-follow-ups
-status: IMPLEMENTED
+status: DRAFT
 depth: standard
 updated: 2026-12-23
 ---
