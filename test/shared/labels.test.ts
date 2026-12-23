@@ -61,7 +61,9 @@ describe("R204: failure text", () => {
     expect(FAILURE_TEXT.start_check_failed).toEqual({ short: "분석기를 시작하지 못했습니다.", next: "설정에서 분석기 점검을 실행해 원인을 확인하세요." });
     expect(FAILURE_TEXT.cancelled).toEqual({ short: "분석을 취소했습니다.", next: null });
     expect(FAILURE_TEXT.server_restart).toEqual({ short: "서버가 다시 시작되어 분석이 멈췄습니다.", next: "다시 분석하세요." });
-    expect(FAILURE_TEXT.code_changed).toEqual({ short: "이어서 분석하기 전에 코드가 더 바뀌었습니다.", next: "「이어서 분석」을 다시 눌러 바뀐 파일을 확인하세요." });
+    // Said of a run that kept nothing (any more), so it does not point at 「이어서 분석」 (R317: RESUME_NEXT_TEXT does).
+    expect(FAILURE_TEXT.code_changed).toEqual({ short: "이어서 분석하기 전에 코드가 더 바뀌었습니다.", next: "다시 분석하세요." });
+    for (const { next } of Object.values(FAILURE_TEXT)) expect(next ?? "").not.toContain("이어서 분석");
     expect([...PROBE_LINK_CODES].sort()).toEqual(["auth_failed", "process_exit", "schema_mismatch", "start_check_failed"]);
   });
 
@@ -90,6 +92,10 @@ describe("R220: what to do after a probe that failed", () => {
 });
 
 describe("R317: what to do after a run that failed and can be resumed", () => {
+  it("R312, R317: a run stopped by changed code is resumed again, which shows the files", () => {
+    expect(RESUME_NEXT_TEXT.code_changed).toBe("「이어서 분석」을 다시 눌러 바뀐 파일을 확인하세요.");
+  });
+
   it("R317: every failure code has a next step or none, and it never says to analyze again from the start", () => {
     expect(Object.keys(RESUME_NEXT_TEXT).sort()).toEqual([...FailureCodeSchema.options].sort());
     for (const [code, next] of Object.entries(RESUME_NEXT_TEXT)) {

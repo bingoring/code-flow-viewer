@@ -87,7 +87,7 @@ stage: 2-10-trial-follow-ups
 - [x] 묶음 B와 C: Build Spec(R298~R326)
 - [x] 묶음 B: 이어서 분석, 시간 제한, 예상 시간, 로그인 표시
 - [x] 묶음 C: 2-6 후속 일곱 개
-- [ ] 묶음 B와 C: 화면 점검(better-* 스킬), 실제 분석 한 번
+- [x] 묶음 B와 C: 화면 점검(better-* 스킬), 실제 분석 한 번
 - [ ] 묶음 B와 C: 독립 리뷰, 결과 검토(둘째 PR)
 
 ## AI 제안 (AI Proposal)

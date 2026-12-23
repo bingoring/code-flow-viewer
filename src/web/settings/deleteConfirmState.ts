@@ -45,9 +45,9 @@ export type DeleteAnswer =
   | { kind: "changed"; analyses: number; flows: number }
   /**
    * 409 analysis_running: a run of this workspace is in progress. The confirm says so (DELETE_RUNNING_TEXT), and the
-   * status is read again so that it is drawn blocked by the run (DELETE_BLOCKED_TEXT), which hides that sentence. The
-   * sentence is what says it when the blocked shape is not drawn: the status read failed, or the run is still starting
-   * (the runner refuses already, the status names no run yet).
+   * status is read again so that it is drawn blocked by the run (DELETE_BLOCKED_TEXT), which takes the place of that
+   * sentence. The sentence stays while the shape does: the status read failed, the run is still starting (the runner
+   * refuses already, the status names no run yet), or the status named the run before this answer came.
    */
   | { kind: "running" }
   | { kind: "failed"; text: string }
@@ -95,8 +95,8 @@ export type DeleteAction =
   | { type: "send" }
   /** `seen`: the counts the list had when the answer came. */
   | { type: "answer"; answer: DeleteAnswer; seen: Counts }
-  /** The confirm is drawn blocked by a run (DELETE_BLOCKED_TEXT). */
-  | { type: "blocked" };
+  /** R324: a run of the workspace started or ended: the confirm is drawn blocked by it, or no longer. */
+  | { type: "block_changed" };
 
 export const DELETE_CLOSED: DeleteState = { kind: "closed", returnFocus: false };
 
@@ -114,8 +114,8 @@ export function deleteConfirmReducer(state: DeleteState, action: DeleteAction): 
       return state.kind === "open" ? { ...state, nameError: true, failure: null } : state;
     case "send":
       return state.kind === "open" ? { kind: "sending", typed: state.typed, changed: state.changed } : state;
-    case "blocked":
-      // R324: the blocked shape hides the refusal, which was read when it came; drawn again once the run ends it would be read again.
+    case "block_changed":
+      // R324: the refusal was read when it came. The other shape would draw it anew, and it would be read again.
       return state.kind === "open" && state.failure !== null ? { ...state, failure: null } : state;
     case "answer": {
       if (state.kind !== "sending") return state;

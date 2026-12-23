@@ -83,6 +83,8 @@ export function ProbeSectionView({ view, timeZone, onProbe }: ProbeSectionViewPr
           // R220: the probe's own next step; the settings are where the probe is, so the way to it is left out.
           <div>
             <FailureReason code={result.outcome} next={PROBE_NEXT_TEXT[result.outcome]} />
+            {/* R316: which plan ran out, say. A failed sign-in says it itself, and what the login says may contradict it. */}
+            {result.login !== null && result.outcome !== "auth_failed" && <p className="hint">{loginText(result.login)}</p>}
             <FailureDetail detail={result.detail} />
           </div>
         )}

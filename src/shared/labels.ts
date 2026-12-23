@@ -58,7 +58,7 @@ export const FAILURE_TEXT: Record<FailureCode, { short: string; next: string | n
   start_check_failed: { short: "분석기를 시작하지 못했습니다.", next: "설정에서 분석기 점검을 실행해 원인을 확인하세요." },
   cancelled: { short: "분석을 취소했습니다.", next: null },
   server_restart: { short: "서버가 다시 시작되어 분석이 멈췄습니다.", next: "다시 분석하세요." },
-  code_changed: { short: "이어서 분석하기 전에 코드가 더 바뀌었습니다.", next: "「이어서 분석」을 다시 눌러 바뀐 파일을 확인하세요." },
+  code_changed: { short: "이어서 분석하기 전에 코드가 더 바뀌었습니다.", next: "다시 분석하세요." },
 };
 
 /**
@@ -92,7 +92,7 @@ export const RESUME_NEXT_TEXT: Record<FailureCode, string | null> = {
   start_check_failed: FAILURE_TEXT.start_check_failed.next,
   cancelled: null,
   server_restart: RESUME_NEXT,
-  code_changed: FAILURE_TEXT.code_changed.next,
+  code_changed: "「이어서 분석」을 다시 눌러 바뀐 파일을 확인하세요.",
 };
 
 /** R204: codes that add the link to the analyzer probe in settings. */

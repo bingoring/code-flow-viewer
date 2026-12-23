@@ -302,14 +302,14 @@ describe("R218: deleting a workspace", () => {
     expect(deleteConfirmReducer(again, { type: "answer", answer: { kind: "changed", analyses: 5, flows: 11 }, seen })).toMatchObject({ failure: null });
   });
 
-  it("R324: a refusal goes once the confirm is drawn blocked by the run, so that it is not read again when the run ends", () => {
+  it("R324: a refusal goes when a run that starts or ends changes the shape of the confirm, so that it is not read again", () => {
     const refused = deleteConfirmReducer(deleteConfirmReducer(OPEN, { type: "send" }), { type: "answer", answer: { kind: "running" }, seen: { analyses: 0, flows: 0 } });
-    const blocked = deleteConfirmReducer(refused, { type: "blocked" });
+    const blocked = deleteConfirmReducer(refused, { type: "block_changed" });
     expect(blocked).toEqual({ ...refused, failure: null });
     // Drawn again on the same state it changes nothing, and it leaves the other states alone.
-    expect(deleteConfirmReducer(blocked, { type: "blocked" })).toBe(blocked);
+    expect(deleteConfirmReducer(blocked, { type: "block_changed" })).toBe(blocked);
     const sending = deleteConfirmReducer(OPEN, { type: "send" });
-    for (const state of [DELETE_CLOSED, sending]) expect(deleteConfirmReducer(state, { type: "blocked" })).toBe(state);
+    for (const state of [DELETE_CLOSED, sending]) expect(deleteConfirmReducer(state, { type: "block_changed" })).toBe(state);
   });
 
   it("R228: Escape closes the confirm, but not a key of a composition", () => {

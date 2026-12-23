@@ -6,6 +6,9 @@ import { applyScope, readActiveRun, readScope, readSessionFlows, readSessionList
 import { SESSION_AROUND } from "../../src/web/sessions/model";
 import { SessionFlowsView } from "../../src/web/sessions/SessionFlows";
 import { SessionListView, type SessionListViewProps } from "../../src/web/sessions/SessionListScreen";
+import { SessionFilters } from "../../src/web/sessions/SessionFilters";
+import { SessionRow, type SessionRowProps } from "../../src/web/sessions/SessionRow";
+import { elementsOf } from "../helpers/elements";
 import { textOf } from "../helpers/html";
 import { NOTES, run, session, SHOP, uuid } from "./sessionFixtures";
 import { FAILED_AT, triedHtml } from "./readFailure";
@@ -271,6 +274,23 @@ describe("R193, R195: what a row opens", () => {
     const row = rowOf(html, "분석 전");
     expect(row).toContain(`<button class="secondary small" type="button" aria-expanded="true" aria-describedby="session-1-${uuid(3)}">분석</button>`);
     expect(row).toMatch(/<div class="s-extra is-confirm"><section class="confirm" aria-labelledby="[^"]+"><h4 id="[^"]+" tabindex="-1">「분석 전」 분석을 시작할까요\?<\/h4><p>예상을 계산하는 중입니다\.<\/p>/);
+  });
+
+  it("R195, R198, R318: what a row's open confirm says goes under the slot's own key, so that the one that sends is locked", () => {
+    const load = ok([{ sessions: [session(1), session(2)], analyses: [run(8, 2, "failed", { resume: { doneCalls: 2, remainingCalls: 1 } })] }]);
+    const said: unknown[] = [];
+    const on: SessionListViewProps["on"] = { ...ACTIONS, toggleConfirm: (...a) => said.push(["toggle", ...a]), confirmOpened: (...a) => said.push(["opened", ...a]), confirmBusy: (...a) => said.push(["busy", ...a]) };
+    const rowsWith = (openConfirm: string) =>
+      elementsOf<SessionRowProps>(<SessionListView load={load} activeRun={null} judgeKey={0} filter={{ workspaceId: null, query: "" }} pages={1} openConfirm={openConfirm} openFlows={new Set()} now={NOW} on={on} />, SessionRow, [SessionFilters]).map((r) => r.props);
+    for (const [key, resume] of [[`1:${uuid(2)}`, null], [`1:${uuid(2)}#${uuid(8, "a0a0")}`, uuid(8, "a0a0")]] as const) {
+      said.length = 0;
+      const open = rowsWith(key).filter((r) => r.confirm !== null);
+      expect(open.map((r) => [r.item.id, r.confirm!.resume])).toEqual([[uuid(2), resume]]);
+      open[0]!.onConfirmOpened();
+      open[0]!.onConfirmBusy(true);
+      open[0]!.onToggleConfirm(resume, false);
+      expect(said).toEqual([["opened", key], ["busy", key, true], ["toggle", key, false]]);
+    }
   });
 
   it("R317, R318: a stopped row that kept results offers 「이어서 분석」 before 「다시 분석」, and opens its confirm in the same place", () => {

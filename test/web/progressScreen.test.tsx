@@ -8,8 +8,10 @@ import { CANCEL_CLOSED, type CancelState } from "../../src/web/progress/cancel";
 import { INITIAL_PROGRESS, type FlowsLoad, type ProgressLoad, type ProgressState } from "../../src/web/progress/data";
 import { NO_STOPPED_PHASE_TEXT } from "../../src/web/progress/model";
 import { ProgressScreenView, type ProgressScreenViewProps } from "../../src/web/progress/ProgressScreen";
+import { StartConfirm, type StartConfirmProps } from "../../src/web/sessions/StartConfirm";
 import { NO_CONFIRM } from "../../src/web/sessions/startConfirmState";
 import { NO_SESSION_TEXT } from "../../src/web/format";
+import { elementsOf } from "../helpers/elements";
 import { textOf } from "../helpers/html";
 import { item, run, runDetail, session, SHOP, uuid } from "./sessionFixtures";
 import { FAILED_AT, triedHtml } from "./readFailure";
@@ -386,6 +388,34 @@ describe("R317, R325: 「이어서 분석」 on the progress screen", () => {
   it("R325: while a confirm sends, both buttons say they cannot be pressed", () => {
     const aside = asideOf(draw(shown(failed), { again: slot("again", true) }));
     expect(aside).toContain('<button type="button" aria-expanded="false" aria-disabled="true">이어서 분석</button><button class="secondary" type="button" aria-expanded="true" aria-disabled="true">다시 분석</button>');
+  });
+
+  it("R195, R318, R319: what the open confirm says goes to its own place in the slot, and 「처음부터 분석」 opens the other one", () => {
+    const said: unknown[] = [];
+    const on: ProgressScreenViewProps["on"] = {
+      ...ACTIONS,
+      toggleAgain: (...a) => said.push(["toggle", ...a]),
+      againOpened: (...a) => said.push(["opened", ...a]),
+      againBusy: (...a) => said.push(["busy", ...a]),
+      againClosed: (...a) => said.push(["closed", ...a]),
+    };
+    const confirmIn = (state: ProgressState, key: string) =>
+      elementsOf<StartConfirmProps>(<ProgressScreenView state={state} cancel={CANCEL_CLOSED} again={slot(key)} now={NOW} on={on} />, StartConfirm)[0]!.props;
+    const how = { returnFocus: true, reloadList: false };
+    const say = (p: StartConfirmProps) => {
+      said.length = 0;
+      p.onOpened();
+      p.onBusy(true);
+      p.onClose(how);
+      p.onRestart?.();
+      return [p.resume, ...said];
+    };
+    const resume = { key: `again#${failed.id}`, resume: failed.id };
+    expect(say(confirmIn(shown(failed), resume.key))).toEqual([failed.id, ["opened", resume], ["busy", resume, true], ["closed", resume, how], ["toggle", null, true]]);
+    const start = { key: "again", resume: null };
+    expect(say(confirmIn(shown(failed), "again")).slice(0, 4)).toEqual([null, ["opened", start], ["busy", start, true], ["closed", start, how]]);
+    // Without the session nothing can start over.
+    expect(confirmIn(shown(failed, { kind: "none" }, { context: false }), resume.key).onRestart).toBeNull();
   });
 
   it("R317: a run that took calls over says how many", () => {

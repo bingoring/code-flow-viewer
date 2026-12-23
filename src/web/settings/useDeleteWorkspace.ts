@@ -40,11 +40,9 @@ export function useDeleteWorkspace(workspace: WorkspaceListItem, activeRun: Stat
     } else if (confirm.kind === "closed" && confirm.returnFocus && before.kind !== "closed") trigger.current?.focus();
   }, [confirm]);
 
-  // R324: a refusal is read when it comes, and not again when the run that hid it ends.
+  // R324: a refusal is read when it comes, and not again when a run that starts or ends draws the confirm in its other shape.
   const blocked = activeRun?.workspaceId === id;
-  useLayoutEffect(() => {
-    if (blocked) dispatch({ type: "blocked" });
-  }, [blocked, confirm]);
+  useLayoutEffect(() => dispatch({ type: "block_changed" }), [blocked]);
 
   const toggle = () => {
     if (confirm.kind === "deleted") return;

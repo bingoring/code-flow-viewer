@@ -40,8 +40,10 @@ export type StartConfirmState =
   | { kind: "closed"; returnFocus: boolean; reloadList: boolean }
   | { kind: "blocked"; blocker: Blocker }
   | { kind: "loading" }
-  /** `refreshing`: a settings event reads the estimate again; what is shown stays meanwhile (R185). */
-  /** `changed`: the resume was refused because the files changed after this confirm read them (R320). */
+  /**
+   * `refreshing`: a settings event reads the estimate again; what is shown stays meanwhile (R185).
+   * `changed`: the resume was refused because the files changed after this confirm read them (R320).
+   */
   | { kind: "ready"; view: ConfirmView; refreshing: boolean; changed?: true }
   | { kind: "estimate_failed" }
   | { kind: "not_found"; error: NotFound }
@@ -195,10 +197,16 @@ export const restartOffered = (view: ConfirmView): boolean => view.kind === "res
  */
 export const confirmKeyOf = (base: string, resume: string | null): string => (resume === null ? base : `${base}#${resume}`);
 
-/** What a place has open, from the key of the slot: a new analysis (`resume` null), the resume of a run, or nothing (null). */
-export function openConfirmOf(slotKey: string | null, base: string): { resume: string | null } | null {
-  if (slotKey === base) return { resume: null };
-  return slotKey !== null && slotKey.startsWith(`${base}#`) ? { resume: slotKey.slice(base.length + 1) } : null;
+/** A confirm that is open: its key in the slot, and the run it resumes (null: a new analysis). */
+export interface OpenConfirm {
+  key: string;
+  resume: string | null;
+}
+
+/** What a place has open, from the key of the slot, or nothing (null). What the confirm says goes back under the same key. */
+export function openConfirmOf(slotKey: string | null, base: string): OpenConfirm | null {
+  if (slotKey === base) return { key: base, resume: null };
+  return slotKey !== null && slotKey.startsWith(`${base}#`) ? { key: slotKey, resume: slotKey.slice(base.length + 1) } : null;
 }
 
 /** R195, R198: the one open confirm of the list: whose row, whether it sends, and whether it is still to take the focus. */
@@ -255,6 +263,16 @@ export function startRequestOf(sessionId: string, estimate: AnalysisEstimate): S
 
 /** R310: the resume sends back which changed files the confirm showed. */
 export const resumeRequestOf = (resume: ResumePreview): ResumeAnalysisRequest => ({ codeVersion: resume.codeVersion });
+
+/** R197, R308: where a confirm reads what it shows. */
+export const readPathOf = (workspaceId: number, sessionId: string, resume: string | null): string =>
+  resume === null ? `/api/workspaces/${workspaceId}/sessions/${sessionId}/estimate` : `/api/analyses/${resume}/resume`;
+
+/** R198, R310: what 「분석 시작」 or 「이어서 분석」 sends: that of the view it shows, whatever else the screen knows. */
+export const sendRequestOf = (workspaceId: number, sessionId: string, view: ConfirmView): { path: string; body: StartAnalysisRequest | ResumeAnalysisRequest } =>
+  view.kind === "start"
+    ? { path: `/api/workspaces/${workspaceId}/analyses`, body: startRequestOf(sessionId, view.estimate) }
+    : { path: `/api/analyses/${view.resume.runId}/resume`, body: resumeRequestOf(view.resume) };
 
 const errorOf = (res: HttpResult<unknown>): unknown => (res.ok ? null : res.body?.error);
 const notFoundOf = (res: HttpResult<unknown>): NotFound | null => {
@@ -342,9 +360,14 @@ export function timeText(view: ConfirmView): string | null {
 }
 
 const LONG_MS = 10 * 60_000;
-/** R319: an analysis over 10 minutes, or over the threshold of calls, says that a stop on the way loses nothing. */
+/**
+ * R319: an analysis over 10 minutes, or over the threshold of calls, says that a stop on the way loses nothing. A resume
+ * has no threshold, so with no time to go by it says so whenever a call is left.
+ */
 export const saysKept = (view: ConfirmView): boolean =>
-  view.kind === "start" ? view.estimate.requiresConfirmation || (view.estimate.estimatedMs ?? 0) > LONG_MS : (view.resume.estimatedMs ?? 0) > LONG_MS;
+  view.kind === "start"
+    ? view.estimate.requiresConfirmation || (view.estimate.estimatedMs ?? 0) > LONG_MS
+    : view.resume.remainingCalls > 0 && (view.resume.estimatedMs === null || view.resume.estimatedMs > LONG_MS);
 export const KEPT_TEXT = "도중에 사용 한도에 걸려도 마친 결과는 남습니다. 나중에 이어서 분석할 수 있습니다.";
 
 /** R319 */
@@ -358,9 +381,11 @@ export function changedFileNames(files: ChangedFile[]): { names: string[]; more:
   const names = files.slice(0, CHANGED_SHOWN).map((f) => `${f.displayName}/${f.path}${f.state === "missing" ? " (지금 없음)" : ""}`);
   return { names, more: files.length > CHANGED_SHOWN ? `그 밖에 ${files.length - CHANGED_SHOWN}개` : null };
 }
-/** R320 */
-export const RESUME_CHANGED_TEXT = "그사이 파일이 더 바뀌어 시작하지 않았습니다. 바뀐 파일을 확인하고 다시 누르세요.";
-export const UNAVAILABLE_TEXT = "이 분석은 이어서 할 수 없습니다. 처음부터 분석하세요.";
+/** R320: also when a changed file was put back, and none is left to list. */
+export const RESUME_CHANGED_TEXT = "그사이 파일이 달라져 시작하지 않았습니다. 내용을 확인하고 다시 누르세요.";
+/** R320: `canRestart`: 「처음부터 분석」 is beside it; without the session it is not. */
+export const unavailableText = (canRestart: boolean): string =>
+  canRestart ? "이 분석은 이어서 할 수 없습니다. 처음부터 분석하세요." : "이 분석은 이어서 할 수 없고, 세션 기록을 찾지 못해 처음부터 분석할 수도 없습니다.";
 export const RESUME_BUTTON = "이어서 분석";
 export const RESTART_BUTTON = "처음부터 분석";
 

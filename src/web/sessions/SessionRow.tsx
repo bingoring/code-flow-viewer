@@ -223,7 +223,6 @@ export function SessionRow(props: SessionRowProps) {
       {confirm !== null && (
         <div className="s-extra is-confirm">
           <StartConfirm
-            key={resuming}
             workspaceId={item.workspace.id}
             session={{ id: item.id, title: item.title }}
             resume={resuming}

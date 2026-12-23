@@ -17,7 +17,7 @@ import { documentTitleOf } from "../route";
 import { useReread, useServerEvent } from "../serverEvents";
 import { blockerOf, confirmedStepsText, latestVerifiedFlows, markKindOf, resumeOfferedFor, runStateOf } from "../sessions/model";
 import { StartConfirm } from "../sessions/StartConfirm";
-import { confirmKeyOf, confirmSlotReducer, NO_CONFIRM, openConfirmOf, RESUME_BUTTON, type ConfirmSlot } from "../sessions/startConfirmState";
+import { confirmKeyOf, confirmSlotReducer, NO_CONFIRM, openConfirmOf, RESUME_BUTTON, type ConfirmSlot, type OpenConfirm } from "../sessions/startConfirmState";
 import { CANCEL_CLOSED, cancelAnswerOf, cancelOpen, cancelReducer, type CancelAction, type CancelState } from "./cancel";
 import { CancelConfirm } from "./CancelConfirm";
 import { applyProgressRead, INITIAL_PROGRESS, readProgress, runsOf, sessionOf, type FlowsLoad, type ListedSession, type ProgressState } from "./data";
@@ -162,12 +162,13 @@ export function ProgressScreen({ runId }: { runId: string }) {
     cancel: dispatchCancel,
     sendCancel,
     toggleAgain: (resume, open) => dispatchAgain({ type: "toggle", key: confirmKeyOf(AGAIN, resume), open }),
-    againOpened: (resume) => dispatchAgain({ type: "opened", key: confirmKeyOf(AGAIN, resume) }),
-    againBusy: (resume, busy) => dispatchAgain({ type: "busy", key: confirmKeyOf(AGAIN, resume), busy }),
-    againClosed: (resume, { returnFocus, reloadList }) => {
-      // R195: the button that opened it takes the focus back before the confirm goes.
-      if (returnFocus) (resume === null ? againTrigger : resumeTrigger).current?.focus();
-      dispatchAgain({ type: "toggle", key: confirmKeyOf(AGAIN, resume), open: false });
+    againOpened: ({ key }) => dispatchAgain({ type: "opened", key }),
+    againBusy: ({ key }, busy) => dispatchAgain({ type: "busy", key, busy }),
+    againClosed: ({ key, resume }, { returnFocus, reloadList }) => {
+      // R195, R228: the button that opened it takes the focus back before the confirm goes. 「이어서 분석」 may be gone by then
+      // (another run of the session started meanwhile): the status sentence takes it.
+      if (returnFocus) ((resume === null ? againTrigger : resumeTrigger).current ?? status.current)?.focus();
+      dispatchAgain({ type: "toggle", key, open: false });
       if (reloadList) readAll();
     },
     // R198: 409 analysis_running: the status and the workspace's runs name the run in progress.
@@ -231,9 +232,9 @@ export interface ProgressScreenViewProps {
     sendCancel(): void;
     /** `resume`: the run of 「이어서 분석」, or null for 「다시 분석」. */
     toggleAgain(resume: string | null, open: boolean): void;
-    againOpened(resume: string | null): void;
-    againBusy(resume: string | null, busy: boolean): void;
-    againClosed(resume: string | null, how: { returnFocus: boolean; reloadList: boolean }): void;
+    againOpened(confirm: OpenConfirm): void;
+    againBusy(confirm: OpenConfirm, busy: boolean): void;
+    againClosed(confirm: OpenConfirm, how: { returnFocus: boolean; reloadList: boolean }): void;
     /** R198: a start was refused because another run is in progress. */
     running(): void;
     /** An element of the screen took the focus. */
@@ -384,7 +385,8 @@ function RunAside(props: ProgressScreenViewProps & { run: AnalysisRunDetail; ses
   const resuming = open?.resume ?? null;
   // The confirm of a resume stays with its run in the key, whatever a read says meanwhile; the one of a new analysis goes
   // with the session it is named after.
-  const againOpen = open !== null && (resuming !== null || canAgain);
+  const shown = open !== null && (resuming !== null || canAgain) ? open : null;
+  const againOpen = shown !== null;
   // R325: while the confirm sends, neither button can open or close one: they say so and keep the focus.
   const sending = again.sending ? "true" : undefined;
   const facts = factsOf(run, { now, timeZone });
@@ -433,9 +435,8 @@ function RunAside(props: ProgressScreenViewProps & { run: AnalysisRunDetail; ses
       </dl>
       {actions.length > 0 && <div className="actions">{actions}</div>}
       {confirmOpen && <CancelConfirm state={cancel} titleRef={cancelTitleRef} onAction={on.cancel} onSend={on.sendCancel} />}
-      {againOpen && (
+      {shown !== null && (
         <StartConfirm
-          key={resuming}
           workspaceId={run.workspaceId}
           session={{ id: run.sessionId, title: session?.title ?? null }}
           resume={resuming}
@@ -445,9 +446,9 @@ function RunAside(props: ProgressScreenViewProps & { run: AnalysisRunDetail; ses
           blockedBy={blockerOf(state.items ?? [], state.status.activeRun)}
           judgeKey={state.status.judgeKey}
           takeFocus={again.takeFocus}
-          onOpened={() => on.againOpened(resuming)}
-          onBusy={(busy) => on.againBusy(resuming, busy)}
-          onClose={(how) => on.againClosed(resuming, how)}
+          onOpened={() => on.againOpened(shown)}
+          onBusy={(busy) => on.againBusy(shown, busy)}
+          onClose={(how) => on.againClosed(shown, how)}
           onRestart={canAgain ? () => on.toggleAgain(null, true) : null}
           onRunning={on.running}
         />

@@ -225,7 +225,7 @@ describe("R218: deleting a workspace", () => {
     expect(html).toContain('<p role="alert">레포를 찾는 중이라 지우지 못했습니다.</p>');
   });
 
-  it("R218: a deletion refused by a run in progress says so while the blocked shape cannot be drawn, which replaces it once it can", () => {
+  it("R218, R324: a deletion refused by a run in progress says so once, in the shape it is drawn in; the next change of shape takes it away", () => {
     const sending = deleteConfirmReducer(OPEN, { type: "send" });
     const running = deleteConfirmReducer(sending, { type: "answer", answer: { kind: "running" }, seen: { analyses: 4, flows: 9 } });
     const alert = `<p role="alert">${DELETE_RUNNING_TEXT}</p>`;
@@ -233,8 +233,14 @@ describe("R218: deleting a workspace", () => {
     const unknown = confirm({ state: running, blockedRunId: null });
     expect(unknown).toContain(alert);
     expect(unknown).toContain("notes-app 지우기</button>");
-    // The status names the run: the blocked shape instead of the sentence.
-    const blocked = confirm({ state: running, blockedRunId: "a0a00000-0000-4000-8000-000000000007" });
+    // The status named the run before the answer came: the blocked shape says what happened to the press.
+    const known = confirm({ state: running, blockedRunId: "a0a00000-0000-4000-8000-000000000007" });
+    expect(known).toContain(alert);
+    expect(known).not.toContain("지금은 지울 수 없습니다.");
+    expect(known).toContain("진행 보기");
+    // The status names it after: the shape changes, and says why it cannot delete now.
+    const read = deleteConfirmReducer(running, { type: "block_changed" });
+    const blocked = confirm({ state: read, blockedRunId: "a0a00000-0000-4000-8000-000000000007" });
     expect(blocked).not.toContain(DELETE_RUNNING_TEXT);
     expect(textOf(blocked)).toContain("이 작업 폴더의 세션을 분석하고 있어 지금은 지울 수 없습니다.");
     // The next send clears it.
@@ -242,7 +248,7 @@ describe("R218: deleting a workspace", () => {
     // Through the card: the status's activeRun is null (the run is starting) or not of this workspace, then names it.
     expect(card({ activeRun: null }, { confirm: running })).toContain(alert);
     expect(card({ activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 2, sessionId: "s" } }, { confirm: running })).toContain(alert);
-    const named = card({ activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 1, sessionId: "s" } }, { confirm: running });
+    const named = card({ activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 1, sessionId: "s" } }, { confirm: read });
     expect(named).not.toContain(DELETE_RUNNING_TEXT);
     expect(textOf(named)).toContain("이 작업 폴더의 세션을 분석하고 있어 지금은 지울 수 없습니다.");
   });
@@ -339,6 +345,14 @@ describe("R220: the analyzer probe", () => {
     expect(html).not.toContain("분석기 로그인:");
     expect(probe({ last: { ...PASSED, login: { state: "signed_in", subscription: true, plan: "pro" } } })).toContain('<p class="hint">분석기 로그인: Claude 구독(Pro)</p>');
     noDot(html);
+  });
+
+  it("R316: a probe that failed says how the analyzer is signed in too, but not beside a sign-in that failed", () => {
+    const login = { state: "signed_in", subscription: true, plan: "pro" } as const;
+    const LOGIN = '<p class="hint">분석기 로그인: Claude 구독(Pro)</p>';
+    expect(probe({ received: { ...PASSED, outcome: "usage_limit", detail: null, login } })).toContain(`</div>${LOGIN}`);
+    expect(probe({ received: { ...PASSED, outcome: "usage_limit", detail: null, login: null } })).not.toContain("분석기 로그인");
+    expect(probe({ received: { ...PASSED, outcome: "auth_failed", detail: null, login } })).not.toContain("분석기 로그인:");
   });
 
   it("R220, R204: a probe that failed: the short sentence and what to do, then what the analyzer left", () => {

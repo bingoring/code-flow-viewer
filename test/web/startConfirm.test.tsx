@@ -4,7 +4,7 @@ import type { AnalysisEstimate, AnalyzerLogin, ResumePreview } from "../../src/s
 import type { Blocker } from "../../src/web/sessions/model";
 import { keptAfterBlur } from "../../src/web/focusKeeper";
 import { isComposingKey } from "../../src/web/keys";
-import { StartConfirm, StartConfirmView } from "../../src/web/sessions/StartConfirm";
+import { StartConfirm, StartConfirmView, type StartConfirmProps } from "../../src/web/sessions/StartConfirm";
 import {
   afterAnswer,
   awaitsEstimate,
@@ -19,8 +19,10 @@ import {
   NO_CONFIRM,
   openConfirmOf,
   previewActionOf,
+  readPathOf,
   resumeRequestOf,
   resumeTitleText,
+  sendRequestOf,
   sentActionOf,
   startConfirmReducer,
   startRequestOf,
@@ -31,6 +33,7 @@ import {
   type ResumeView,
   type StartConfirmState,
 } from "../../src/web/sessions/startConfirmState";
+import { elementsOf } from "../helpers/elements";
 import { textOf } from "../helpers/html";
 
 const SESSION = "5e550000-0000-4000-8000-000000000001";
@@ -197,6 +200,12 @@ describe("R198: starting", () => {
   it("R198: the request carries the confirmation and the calls the confirm showed, and no model", () => {
     expect(startRequestOf(SESSION, OVER.estimate)).toEqual({ sessionId: SESSION, confirm: true, expectedCalls: 10 });
     expect(startRequestOf(SESSION, VIEW.estimate)).toEqual({ sessionId: SESSION, confirm: false, expectedCalls: 6 });
+  });
+
+  it("R197, R198, R308, R310: a confirm reads its own estimate or preview, and sends what it shows to its own address", () => {
+    expect([readPathOf(3, SESSION, null), readPathOf(3, SESSION, RUN)]).toEqual([`/api/workspaces/3/sessions/${SESSION}/estimate`, `/api/analyses/${RUN}/resume`]);
+    expect(sendRequestOf(3, SESSION, OVER)).toEqual({ path: "/api/workspaces/3/analyses", body: { sessionId: SESSION, confirm: true, expectedCalls: 10 } });
+    expect(sendRequestOf(3, SESSION, resumeView({ codeVersion: "c".repeat(64) }))).toEqual({ path: `/api/analyses/${RUN}/resume`, body: { codeVersion: "c".repeat(64) } });
   });
 
   it("R198, decision 1: only a shown estimate starts; a second press while sending does nothing", () => {
@@ -416,12 +425,21 @@ describe("R318: the confirm of a resume is the same machine", () => {
 
   it("R195, R318: a row's two confirms share its one slot, and the run stays in the key", () => {
     expect([confirmKeyOf("1:a", null), confirmKeyOf("1:a", RUN)]).toEqual(["1:a", `1:a#${RUN}`]);
-    expect(openConfirmOf("1:a", "1:a")).toEqual({ resume: null });
-    expect(openConfirmOf(`1:a#${RUN}`, "1:a")).toEqual({ resume: RUN });
+    // What is open says the slot's own key: what the confirm says (it sends, it closed) goes back under it.
+    expect(openConfirmOf("1:a", "1:a")).toEqual({ key: "1:a", resume: null });
+    expect(openConfirmOf(`1:a#${RUN}`, "1:a")).toEqual({ key: `1:a#${RUN}`, resume: RUN });
     for (const other of [null, "1:b", `1:b#${RUN}`, "1:ab"]) expect(openConfirmOf(other, "1:a")).toBeNull();
     // 「처음부터 분석」 of a resume opens the other one in its place, which takes the focus.
     const opened = confirmSlotReducer(NO_CONFIRM, { type: "toggle", key: confirmKeyOf("1:a", RUN), open: true });
     expect(confirmSlotReducer(opened, { type: "toggle", key: "1:a", open: true })).toEqual({ key: "1:a", sending: false, takeFocus: true });
+  });
+});
+
+describe("R195, R318, decision 1: the confirm of a resume and the one of a new analysis are two", () => {
+  it("R318: going from one to the other mounts another confirm, so that nothing the first one showed can be sent", () => {
+    const props: StartConfirmProps = { workspaceId: 1, session: { id: SESSION, title: "t" }, resume: RUN, previousFlows: null, blockedBy: null, judgeKey: 0, takeFocus: true, onOpened: () => {}, onBusy: () => {}, onClose: () => {}, onRestart: null, onRunning: () => {} };
+    const keys = [RUN, "a0a00000-0000-4000-8000-000000000008", null].map((resume) => StartConfirm({ ...props, resume }).key);
+    expect(new Set(keys).size).toBe(3);
   });
 });
 
@@ -460,7 +478,10 @@ describe("R312, R315, R319, R320: what the confirm says", () => {
     expect(says({ ...VIEW, estimate: estimate({ estimatedMs: 10 * 60_000 + 1 }) })).toBe(true);
     expect(says(OVER)).toBe(true);
     expect(says(resumeView({ estimatedMs: 11 * 60_000 }))).toBe(true);
-    expect(says(resumeView({ estimatedMs: null }))).toBe(false);
+    expect(says(resumeView({ estimatedMs: 10 * 60_000 }))).toBe(false);
+    // No time to go by, and a resume has no threshold: said while a call is left.
+    expect(says(resumeView({ estimatedMs: null }))).toBe(true);
+    expect(says(resumeView({ estimatedMs: null, remainingCalls: 0 }))).toBe(false);
   });
 
   it("R319: later activities and changed files are warned of, five by name, and 「처음부터 분석」 comes", () => {
@@ -482,12 +503,29 @@ describe("R312, R315, R319, R320: what the confirm says", () => {
 
   it("R320: files that changed meanwhile are said first, as an alert; a run that cannot be resumed offers to start over", () => {
     expect(draw({ kind: "ready", view: resumeView({ changedFiles: [changed("src/a.ts")] }), refreshing: false, changed: true })).toContain(
-      '</h4><p role="alert">그사이 파일이 더 바뀌어 시작하지 않았습니다. 바뀐 파일을 확인하고 다시 누르세요.</p>',
+      '</h4><p role="alert">그사이 파일이 달라져 시작하지 않았습니다. 내용을 확인하고 다시 누르세요.</p>',
     );
     expect(draw({ kind: "unavailable" })).toContain(
       '<p role="alert">이 분석은 이어서 할 수 없습니다. 처음부터 분석하세요.</p><div class="actions"><button type="button">처음부터 분석</button><button class="secondary" type="button">취소</button></div>',
     );
-    expect(draw({ kind: "unavailable" }, null)).not.toContain("처음부터 분석</button>");
+    // Without the session nothing can start over, and it does not say to.
+    expect(draw({ kind: "unavailable" }, null)).toContain(
+      '<p role="alert">이 분석은 이어서 할 수 없고, 세션 기록을 찾지 못해 처음부터 분석할 수도 없습니다.</p><div class="actions"><button class="secondary" type="button">취소</button></div>',
+    );
+  });
+
+  it("R195, R319: 「처음부터 분석」 starts over, but not while the resume is being sent", () => {
+    let pressed = 0;
+    const press = (state: StartConfirmState) => {
+      const view = <StartConfirmView state={state} titleId="c1" title="t" previousFlows={null} onAction={() => {}} onStart={() => {}} onRestart={() => pressed++} />;
+      const button = elementsOf<{ children: string; onClick?: () => void }>(view, "button").find((b) => b.props.children === "처음부터 분석");
+      expect(button).toBeDefined();
+      button!.props.onClick?.();
+      return pressed;
+    };
+    expect(press(ready(resumeView({ newActivities: 1 })))).toBe(1);
+    expect(press({ kind: "sending", view: resumeView({ newActivities: 1 }) })).toBe(1);
+    expect(press({ kind: "unavailable" })).toBe(2);
   });
 
   it("R315: signed out is a warning, never a block; another way in and not knowing are said plainly", () => {

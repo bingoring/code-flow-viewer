@@ -33,23 +33,23 @@ import {
   NOT_FOUND_TEXT,
   overThresholdText,
   previewActionOf,
+  readPathOf,
   replaceText,
   RESTART_BUTTON,
   restartOffered,
   RESUME_BUTTON,
   saysKept,
   RESUME_CHANGED_TEXT,
-  resumeRequestOf,
   resumeText,
   resumeTitleText,
   SEND_FAILED_TEXT,
+  sendRequestOf,
   sentActionOf,
   startButtonText,
   startConfirmReducer,
   STARTING_TEXT,
-  startRequestOf,
   timeText,
-  UNAVAILABLE_TEXT,
+  unavailableText,
   type ConfirmView,
   type StartConfirmAction,
   type StartConfirmState,
@@ -84,8 +84,14 @@ export interface StartConfirmProps {
 /** R173: the screen the address shows now (its route key: another run is another screen). */
 const screenNow = (): string => routeKey(parseRoute(location.hash));
 
-/** R195-R198, R318: opens blocked or reading the estimate; the focus goes to its title. */
-export function StartConfirm(props: StartConfirmProps) {
+/**
+ * R195-R198, R318: the confirm of a new analysis or of a resume. Going from one to the other (「처음부터 분석」) is another
+ * confirm, which reads its own estimate: nothing the first one showed is left to be sent (decision 1).
+ */
+export const StartConfirm = (props: StartConfirmProps) => <OpenedConfirm key={props.resume ?? "start"} {...props} />;
+
+/** Opens blocked or reading the estimate; the focus goes to its title. */
+function OpenedConfirm(props: StartConfirmProps) {
   const { workspaceId, session, resume, previousFlows, blockedBy, judgeKey, takeFocus, onOpened, onBusy, onClose, onRestart, onRunning } = props;
   const [state, dispatch] = useReducer(startConfirmReducer, blockedBy, (blocker) => startConfirmReducer(CLOSED, { type: "open", blocker }));
   const titleId = useId();
@@ -137,10 +143,8 @@ export function StartConfirm(props: StartConfirmProps) {
   useEffect(() => {
     if (!waiting) return;
     let live = true;
-    const read =
-      resume === null
-        ? requestJson<AnalysisEstimateResponse>(`/api/workspaces/${workspaceId}/sessions/${session.id}/estimate`).then(estimateActionOf)
-        : requestJson<ResumePreviewResponse>(`/api/analyses/${resume}/resume`).then(previewActionOf);
+    const path = readPathOf(workspaceId, session.id, resume);
+    const read = resume === null ? requestJson<AnalysisEstimateResponse>(path).then(estimateActionOf) : requestJson<ResumePreviewResponse>(path).then(previewActionOf);
     void read.then((action) => {
       if (live) dispatch(action);
     });
@@ -173,12 +177,8 @@ export function StartConfirm(props: StartConfirmProps) {
     dispatch({ type: "start" });
     // The screen it is sent from: an answer that comes after the user left it moves nothing (R198).
     const from = screenNow();
-    const { view } = state;
-    const sent =
-      view.kind === "start"
-        ? requestJson<StartAnalysisResponse>(`/api/workspaces/${workspaceId}/analyses`, { method: "POST", body: startRequestOf(session.id, view.estimate) })
-        : requestJson<StartAnalysisResponse>(`/api/analyses/${view.resume.runId}/resume`, { method: "POST", body: resumeRequestOf(view.resume) });
-    void sent.then((res) => {
+    const { path, body } = sendRequestOf(workspaceId, session.id, state.view);
+    void requestJson<StartAnalysisResponse>(path, { method: "POST", body }).then((res) => {
       sending.current = false;
       const action = sentActionOf(res);
       // R198: what the answer does does not wait for this confirm to be there (its row may be filtered away meanwhile).
@@ -293,7 +293,7 @@ export function StartConfirmView({ state, titleId, titleRef, title, previousFlow
       )}
       {state.kind === "unavailable" && (
         <>
-          <p role="alert">{UNAVAILABLE_TEXT}</p>
+          <p role="alert">{unavailableText(onRestart !== null)}</p>
           <div className="actions">
             {onRestart !== null && (
               <button type="button" onClick={onRestart}>

@@ -341,7 +341,6 @@ export function SessionListView(props: SessionListViewProps) {
               {g.items.map((item) => {
                 const key = rowKeyOf(item);
                 const confirm = openConfirmOf(openConfirm, key);
-                const confirmKey = confirmKeyOf(key, confirm?.resume ?? null);
                 return (
                   <SessionRow
                     key={key}
@@ -357,8 +356,8 @@ export function SessionListView(props: SessionListViewProps) {
                     now={now}
                     timeZone={timeZone}
                     onToggleConfirm={(resume, open) => on.toggleConfirm(confirmKeyOf(key, resume), open)}
-                    onConfirmOpened={() => on.confirmOpened(confirmKey)}
-                    onConfirmBusy={(busy) => on.confirmBusy(confirmKey, busy)}
+                    onConfirmOpened={() => confirm && on.confirmOpened(confirm.key)}
+                    onConfirmBusy={(busy) => confirm && on.confirmBusy(confirm.key, busy)}
                     onToggleFlows={() => on.toggleFlows(key)}
                     onReloadList={on.reload}
                     onRunning={on.running}
