@@ -69,12 +69,12 @@ async function judge(files: Files, claim: Claim = {}) {
   const { file = INDEX, symbol = "router.use#1", at = 0, evidenceOff = 0, startOff = 0, evidenceFile = file, evidenceRepo = "api", filterRepo = "api" } = claim;
   const all: Files = { [ORDERS]: ordersFile(), "src/auth.ts": ["export const requireUser = (req, res, next) => next();"], ...files };
   const w = world(all);
-  const route = all[ORDERS]!.findIndex((l) => l.includes(".get(")) + 1;
-  const from = await w.node("endpoint", "GET /orders/:id", ORDERS, route, route + 2);
+  const route = all[ORDERS]!.findIndex((l) => /\.get[(<]/.test(l)) + 1;
+  const from = await w.node("endpoint", "GET /orders/:id", ORDERS, route, Math.min(route + 2, all[ORDERS]!.length));
   expect(from.verdict).toEqual({ confirmed: true });
   const line = all[file]!.flatMap((l, i) => (/\.use\(.*next\)|audit: /.test(l) ? [i + 1] : []))[at]!;
   expect(line).toBeGreaterThan(0);
-  const to = await w.node(claim.kind ?? "filter", `${file}#${symbol}`, file, line + startOff, line + startOff + 2, filterRepo);
+  const to = await w.node(claim.kind ?? "filter", `${file}#${symbol}`, file, line + startOff, Math.min(line + startOff + 2, all[file]!.length), filterRepo);
   const link = await w.link("register", from, to, { repo: evidenceRepo, path: evidenceFile, line: line + evidenceOff });
   return { node: to.verdict.confirmed ? "confirmed" : to.verdict.reason, link: link.result, used: link.line, line };
 }
@@ -102,6 +102,7 @@ describe("an unnamed filter of a parent router (R333, R334, R336)", () => {
     ["other lines and named filters between", [...PASS, "router.use(requireUser);", "if (debug) {", "  router.use(logBody);", "}", MOUNT]],
     ["two mounts below", [...PASS, MOUNT, "router.use('/v1/orders', orders);"]],
     ["the mount with a named filter in it", [...PASS, "router.use('/orders', requireUser, orders);"]],
+    ["comments that name the router", ["/* before the orders", "   router.use('/public', orders); */", ...PASS, "// the orders", `${MOUNT} // orders`]],
     ["another variable that takes something", [...PASS, "io.use((socket, next) => next());", MOUNT]],
   ])("is confirmed with %s", async (_, body) => {
     expect(await both({ [INDEX]: index(...body) })).toBe(OK);
@@ -158,8 +159,30 @@ describe("an unnamed filter of a parent router (R333, R334, R336)", () => {
     ["with the router used in its body", ["router.use((req, res, next) => {", "  if (req.fast) return orders(req, res, next);", "  next();", "});", MOUNT], MISPLACED],
     ["in a comment", ["/*", ...PASS, "*/", MOUNT], NONE],
     ["in a template string", ["const text = `", ...PASS, "`;", MOUNT], NONE],
+    ["with a mount above it that seems to stand in a comment", ["const banner = `", "/* shop", "`;", "router.use('/public', orders);", "const end = `", "*/", "`;", ...PASS, MOUNT], MISPLACED],
+    ["with a mount above it behind what seems to be a comment", ["const name = text.replace(/'/g, 'a //b'); router.use('/public', orders);", ...PASS, MOUNT], MISPLACED],
   ])("is not confirmed %s", async (_, body, expected) => {
     expect(await both({ [INDEX]: index(...body) })).toBe(expected);
+  });
+
+  it.each<[string, string[]]>([
+    ["when the router is replaced below it", ["let app = express();", "app.use((req, res, next) => next());", "admin.listen(app);", "app = express();", "app.use('/orders', orders);"]],
+    ["in a condition without brackets or indentation", ["if (process.env.DEBUG)", "app.use((req, res, next) => next());", "app.use('/orders', orders);"]],
+    ["in a condition without indentation", ["if (process.env.DEBUG) {", "app.use((req, res, next) => next());", "}", "app.use('/orders', orders);"]],
+    ["in another function without indentation", ["function a(app) {", "app.use((req, res, next) => next());", "}", "function b(app) {", "app.use('/orders', orders);", "}"]],
+    ["in another branch of a switch", ["switch (mode) {", "  case 'a':", "    prepare();", "    app.use((req, res, next) => next());", "    break;", "  default:", "    prepare();", "    app.use('/orders', orders);", "}"]],
+  ])("is not confirmed %s", async (_, body) => {
+    expect(await both({ [INDEX]: ["import orders from './orders';", ...body] }, { symbol: "app.use#1" })).toBe(MISPLACED);
+  });
+
+  it("is confirmed with a body that has a line at the edge", async () => {
+    const lines = ["import orders from './orders';", "export function build(app) {", "  app.use((req, res, next) => {", "    res.locals.text = `", "at the edge", "`;", "    next();", "  });", "  app.use('/orders', orders);", "}"];
+    expect(await both({ [INDEX]: lines }, { symbol: "app.use#1" })).toBe(OK);
+  });
+
+  it("is not confirmed when the route belongs to a part of the router", async () => {
+    const orders = ["import { Router } from 'express';", "const router = Router();", "router.internal.get('/:id', async (req, res) => {", "  res.json({});", "});", "export default router;"];
+    expect(await both({ [INDEX]: index(...PASS, MOUNT), [ORDERS]: orders })).toBe(MISPLACED);
   });
 
   it("is not confirmed on another variable than the mount", async () => {
@@ -215,6 +238,91 @@ describe("an unnamed filter in the endpoint's own file (R335)", () => {
     expect(await own(["other.use((req, res, next) => next());"], { symbol: "other.use#1" })).toBe(MISPLACED);
   });
 
+  const HEAD = ["import { Router } from 'express';", "const router = Router();"];
+  const DEEP = "  router.get('/:id', (req, res) => { res.json({}); });";
+  const file = (...lines: string[]): Promise<string> => both({ [ORDERS]: lines }, { file: ORDERS, symbol: /^(?:\s*)((?:this\.)?\w+)\.use\(/.exec(lines.find((l) => /\.use\(.*next\)/.test(l))!)![1]! + ".use#1" });
+
+  it.each<[string, string[]]>([
+    ["another function with its own router", [...HEAD, ...GUARD, "export function publicOrders() {", "  const router = Router();", DEEP, "  return router;", "}"]],
+    ["a function that gets a router", [...HEAD, ...GUARD, "export function mountPublic(router) {", DEEP, "}"]],
+    ["a function handed to a call", [...HEAD, ...GUARD, "group('/public', (router) => {", DEEP, "});"]],
+    ["a loop over routers", [...HEAD, ...GUARD, "for (const router of versions) {", DEEP, "}"]],
+    ["a loop without brackets", [...HEAD, ...GUARD, "for (const router of versions)", DEEP]],
+    ["a function that runs before the filter", [...HEAD, "registerPublic();", ...GUARD, "function registerPublic() {", DEEP, "}"]],
+    ["a function whose body is the route", [...HEAD, ...GUARD, "export const mount = (router) =>", DEEP]],
+    ["a condition", [...HEAD, ...GUARD, "if (open) {", DEEP, "}"]],
+    ["another branch of a switch", ["switch (mode) {", "  case 'a':", "    prepare();", "    router.use((req, res, next) => next());", "    break;", "  default:", "    prepare();", `  ${DEEP}`, "}"]],
+    ["another function, without indentation", ["function a(router) {", "router.use((req, res, next) => next());", "}", "function b(router) {", DEEP.trim(), "}"]],
+  ])("is not confirmed when the route is in %s", async (_, lines) => {
+    expect(await file(...lines)).toBe(MISPLACED);
+  });
+
+  it.each<[string, string[]]>([
+    ["hangs on a condition without brackets or indentation", [...HEAD, "if (process.env.DEBUG)", "router.use((req, res, next) => next());", ...ROUTE]],
+    ["stands in a condition without indentation", [...HEAD, "if (process.env.DEBUG) {", "router.use((req, res, next) => next());", "}", ...ROUTE]],
+    ["hangs on an operator without indentation", [...HEAD, "process.env.DEBUG &&", "router.use((req, res, next) => next());", ...ROUTE]],
+    ["hangs on an else", [...HEAD, "if (quiet) skip();", "else", "router.use((req, res, next) => next());", ...ROUTE]],
+    ["hangs on a loop that waits", [...HEAD, "for await (const x of list)", "router.use((req, res, next) => next());", ...ROUTE]],
+    ["is taken by a router that is replaced", ["let router = Router();", "router.use((req, res, next) => next());", "admin.listen(router);", "router = Router();", ...ROUTE]],
+    ["is taken by an app that is replaced in a class", ["class S {", "  start() {", "    this.app.use((req, res, next) => next());", "    this.app = express();", "    this.app.get('/:id', (req, res) => {", "      res.json({});", "    });", "  }", "}"]],
+    ["is taken by the server around the app", ["server.use((req, res, next) => next());", "server.app.get('/:id', (req, res) => {", "  res.json({});", "});"]],
+    ["is taken by the app around the router", ["class S {", "  start() {", "    this.app.use((req, res, next) => next());", "    this.app.internal.get('/:id', (req, res) => {", "      res.json({});", "    });", "  }", "}"]],
+    ["is taken by what a call gives a part of", ["server.use((req, res, next) => next());", "server.area('/admin').get('/:id', (req, res) => {", "  res.json({});", "});"]],
+  ])("is not confirmed when it %s", async (_, lines) => {
+    expect(await file(...lines)).toBe(MISPLACED);
+  });
+
+  it.each<[string, string[]]>([
+    ["adminApp.locals.x = 1", ["adminApp.locals.x = 1"]],
+    ["adminApp.enable('x')", ["adminApp.enable('x')"]],
+    ["adminApp.get('/a', b).get('/c', d)", ["adminApp.get('/a', b).get('/c', d)"]],
+    ["a comment", ["// the shop", "adminApp.enable('x')"]],
+  ])("is not confirmed when the range of the route begins at a line of another app: %s", async (_, above) => {
+    const lines = ["adminApp.use((req, res, next) => next());", ...above, "shopApp.get('/:id', (req, res) => {", "  res.json({});", "});"];
+    const w = world({ [ORDERS]: lines });
+    const from = await w.node("endpoint", "GET /orders/:id", ORDERS, 2, lines.length);
+    const to = await w.node("filter", `${ORDERS}#adminApp.use#1`, ORDERS, 1, 1);
+    expect([from.verdict, to.verdict]).toEqual([{ confirmed: true }, { confirmed: true }]);
+    expect((await w.link("register", from, to, { path: ORDERS, line: 1 })).result).toBe("registration_misplaced");
+  });
+
+  it.each<[string, string[]]>([
+    ["a function of its own", ["export function build() {", "  const router = Router();", "  router.use((req, res, next) => next());", DEEP, "  return router;", "}"]],
+    ["a body with a line at the edge", ["export function build(router) {", "  router.use((req, res, next) => {", "    res.locals.text = `", "at the edge", "`;", "    next();", "  });", DEEP, "}"]],
+    ["other functions with their own router between", [...HEAD, ...PASS, "function other() {", "  const router = Router();", "  return router;", "}", "function third() {", "  let router = Router();", "  return router;", "}", ...ROUTE]],
+    ["the router put into something between", [...HEAD, ...PASS, "exports.router = router;", "count = 1;", ...ROUTE]],
+    ["no semicolons", ["const router = Router()", "'use strict'", "router.use((req, res, next) => next())", "router.get('/:id', (req, res) => {", "  res.json({})", "})"]],
+    ["a condition that ends above", [...HEAD, "if (debug) { log(); }", ...PASS, "while (wait()) { tick(); }", ...ROUTE]],
+    ["a route with a type", [...HEAD, ...PASS, "router.get<{ id: string; lang: string }>('/:id', (req, res) => {", "  res.json({});", "});"]],
+    ["the routes of one path", [...HEAD, ...PASS, "router.route('/:id').get((req, res) => {", "  res.json({});", "});"]],
+    ["a route with a name", [...HEAD, ...PASS, "router.get('/:id', (req, res) => res.json({})).name('order');"]],
+    ["a server that is the class", ["class S extends Server {", "  start() {", "    this.use((req, res, next) => next());", "    this.get('/:id', (req, res) => {", "      res.json({});", "    });", "  }", "}"]],
+  ])("is confirmed with %s", async (_, lines) => {
+    expect(await file(...lines)).toBe(OK);
+  });
+
+  it("is confirmed with the routes of one path on several lines", async () => {
+    const w = world({ [ORDERS]: [...PASS, "router.route('/:id')", "  .get((req, res) => {", "    res.json({});", "  });"] });
+    const from = await w.node("endpoint", "GET /orders/:id", ORDERS, 4, 7);
+    const to = await w.node("filter", `${ORDERS}#router.use#1`, ORDERS, 1, 3);
+    expect(from).toMatchObject({ verdict: { confirmed: true }, registrationEnd: 5 });
+    expect((await w.link("register", from, to, { path: ORDERS, line: 1 })).result).toBe("confirmed");
+  });
+
+  it("a pattern with a quote behind a condition does not turn a text into code", async () => {
+    const lines = ["const app = express();", "if (a) /`/.test(b);", "const doc = `", "app.use((req, res, next) => next());", "`;", "if (a) /`/.test(b);", "app.get('/:id', (req, res) => res.json({}));"];
+    expect(await both({ [ORDERS]: lines }, { file: ORDERS, symbol: "app.use#1" })).toBe(NONE);
+  });
+
+  it("a filter of the server does not run for a part of it", async () => {
+    const lines = ["io.use((socket, next) => {", "  next();", "});", "io.of('/admin').on('order.updated', (socket) => {", "  socket.emit('x');", "});"];
+    const w = world({ "src/socket.ts": lines });
+    const from = await w.node("socket_event", "socket:order.updated", "src/socket.ts", 4, 6);
+    const to = await w.node("filter", "src/socket.ts#io.use#1", "src/socket.ts", 1, 3);
+    expect([from.verdict, to.verdict]).toEqual([{ confirmed: true }, { confirmed: true }]);
+    expect((await w.link("register", from, to, { path: "src/socket.ts", line: 1 })).result).toBe("registration_misplaced");
+  });
+
   it("the link of a socket event finds it in its own file only", async () => {
     const lines = ["io.use((socket, next) => {", "  next();", "});", "io.on('order.updated', (socket) => {", "  socket.emit('x');", "});"];
     const w = world({ "src/socket.ts": lines, "src/other.ts": lines });
@@ -237,6 +345,7 @@ describe("a name that stands only in a function written into `.use(` (R337)", ()
     ["router.use(wrap((req, res, next) => {", ["next", "router.use"]],
     ["router.use(function audit(req, res, next) {", ["next", "router.use"]],
     ["router.use(requireUser, (req, res, next) => {", ["next", "router.use"]],
+    ["router.use(wrap({ handle(req, res, next) { next(); }, async load(req): Promise<void> { req.next(); } }, () => {", ["next", "req", "handle"]],
   ])("%s is no filter named after it", async (line, symbols) => {
     for (const symbol of symbols) expect(await own(line, symbol)).toBe("symbol_missing / string_missing");
   });
@@ -245,6 +354,20 @@ describe("a name that stands only in a function written into `.use(` (R337)", ()
     expect(await own("router.use(function audit(req, res, next) {", "audit")).toBe(OK);
     expect(await own("router.use(requireUser, (req, res, next) => {", "requireUser")).toBe(OK);
     expect(await own("router.use(wrap((req, res, next) => {", "wrap")).toBe(OK);
+  });
+
+  it("a private name keeps its sign", async () => {
+    const lines = ["class Api {", "  #guard = (req, res, next) => next();", "  start() {", "    this.router.use(this.#guard);", "    this.router.get('/:id', (req, res) => {", "      res.json({});", "    });", "  }", "}"];
+    const w = world({ [ORDERS]: lines });
+    const from = await w.node("endpoint", "GET /orders/:id", ORDERS, 5, 7);
+    const to = await w.node("filter", `${ORDERS}#Api.#guard`, ORDERS, 2, 2);
+    expect((await w.link("register", from, to, { path: ORDERS, line: 4 })).result).toBe("confirmed");
+  });
+
+  it("only the first `.use(` of a line is searched: the others may have a path or another variable", async () => {
+    const guard = (name: string, line: string): Promise<string> => both({ [ORDERS]: ordersFile(line) }, { file: ORDERS, symbol: name, at: 0 });
+    expect(await guard("requireAdmin", "router.use(cors((next) => 1)).use('/admin', requireAdmin);")).toBe("symbol_missing / string_missing");
+    expect(await guard("requireAdmin", "router.use(cors((next) => 1)); admin.use(requireAdmin);")).toBe("symbol_missing / string_missing");
   });
 
   it("only the line itself is searched, as before", async () => {
@@ -281,6 +404,54 @@ describe("the links out of an unnamed filter (R338)", () => {
       expect((await w.link("contain", filter, elsewhere)).result).toBe("evidence_outside_from");
       expect((await w.link("call", filter, check, { path: INDEX, line: first + 7 })).result).toBe("evidence_outside_from");
     }
+  });
+
+  it.each<[string, string[], number]>([
+    ["the name behind it on the last line", ["router.use((req, res, next) => {", "  next();", "}, check);"], 3],
+    ["the name behind it on its own line", ["router.use(", "  (req, res, next) => {", "    next();", "  },", "  check,", ");"], 5],
+    ["the call in the next function", ["router.use((req, res, next) => {", "  next();", "}, (req, res, next) => {", "  check(req);", "  next();", "});"], 4],
+    ["the call in the next function on the last line", ["router.use((req, res, next) => {", "  next(); }, (req, res, next) => check(req));"], 2],
+    ["the call behind the statement on its last line", ["router.use((req, res, next) => {", "  next(); }); check(app);"], 2],
+    ["a parameter", ["router.use((", "  req,", "  res,", "  check,", ") => {", "  next();", "});"], 4],
+    ["a parameter on the first line", ["router.use((req, res, check) => {", "  next();", "});"], 1],
+  ])("%s is no call of it", async (_, body, at) => {
+    const file = index(...body, MOUNT);
+    const w = world({ [INDEX]: file, "src/helpers.ts": HELPERS });
+    const start = file.indexOf(body[0]!) + 1;
+    const filter = await w.node("filter", `${INDEX}#router.use#1`, INDEX, start, start + body.length - 1);
+    const check = await w.node("function", "src/helpers.ts#check", "src/helpers.ts", 4, 6);
+    expect(filter.verdict).toEqual({ confirmed: true });
+    expect((await w.link("call", filter, check, { path: INDEX, line: start + at - 1 })).result).not.toBe("confirmed");
+  });
+
+  it("a call in one line belongs to it, and the names of the statement around it do not", async () => {
+    const file = index("router.use((req, res, next) => check(req, next));", MOUNT);
+    const w = world({ [INDEX]: file, "src/helpers.ts": [...HELPERS, "export function use() {", "  return 1;", "}", "export function router() {", "  return 1;", "}"] });
+    const at = file.indexOf("router.use((req, res, next) => check(req, next));") + 1;
+    const filter = await w.node("filter", `${INDEX}#router.use#1`, INDEX, at, at);
+    const calls = async (name: string, line: number): Promise<string> => (await w.link("call", filter, await w.node("function", `src/helpers.ts#${name}`, "src/helpers.ts", line, line + 2), { path: INDEX, line: at })).result;
+    expect(await calls("check", 4)).toBe("confirmed");
+    expect(await calls("use", 7)).toBe("string_missing");
+    expect(await calls("router", 10)).toBe("string_missing");
+  });
+
+  it("a call below the range that is claimed does not belong to it", async () => {
+    const file = index("router.use((req, res, next) => {", "  load(req);", "  check(req);", "});", MOUNT);
+    const w = world({ [INDEX]: file, "src/helpers.ts": HELPERS });
+    const at = file.indexOf("router.use((req, res, next) => {") + 1;
+    const filter = await w.node("filter", `${INDEX}#router.use#1`, INDEX, at, at + 1);
+    const check = await w.node("function", "src/helpers.ts#check", "src/helpers.ts", 4, 6);
+    expect((await w.link("call", filter, check, { path: INDEX, line: at + 2 })).result).toBe("string_missing");
+  });
+
+  it("a send in the next function of the statement does not belong to it", async () => {
+    const file = index("router.use((req, res, next) => {", "  next();", "}, async (req, res, next) => {", "  await fetch('/audit', { method: 'POST' });", "  next();", "});", MOUNT);
+    const w = world({ [INDEX]: file });
+    const at = file.indexOf("router.use((req, res, next) => {") + 1;
+    const filter = await w.node("filter", `${INDEX}#router.use#1`, INDEX, at, at + 5);
+    const send = await w.node("send", `send:http:POST /audit@${INDEX}#router.use#1`, INDEX, at + 3, at + 3);
+    expect([filter.verdict, send.verdict.confirmed]).toEqual([{ confirmed: true }, true]);
+    expect((await w.link("contain", filter, send)).result).toBe("evidence_outside_from");
   });
 
   it("the end of the statement counts even when the indentation says nothing", async () => {

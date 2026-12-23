@@ -25,12 +25,13 @@ interface UnnamedUse {
   receiver: string;        // "router" | "this.router"
   line: number;            // 1-based, the first line of the statement
   lastLine: number;        // the line of the closing bracket
+  fn: FunctionAt;          // where the function stands in the tokens (R338)
   /** Whether it can be a filter step (R332). The others only take a number. */
   filter: boolean;
 }
 ```
 
-저장하지 않는다. 파일의 토막(R287)에서 그때그때 만든다.
+저장하지 않는다. 파일의 토막(R287)에서 만들고, 한 번 읽은 파일의 것은 그 분석을 판정하는 동안 다시 쓴다.
 
 ## §3. 호환
 

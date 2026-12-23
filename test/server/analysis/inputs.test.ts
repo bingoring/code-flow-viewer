@@ -218,7 +218,7 @@ describe("analysis inputs", () => {
     const count = line("The symbol of such a filter");
     for (const part of ["`router.use#2` is the second", "from the top", "first argument is a function without a name", "each variable on its own", "`this.app.use#1`", "handles errors", "below the mount", "a name, a path or a call first", "whose symbol is `audit`", "in brackets or with a type cast", "chained to another call", "`.bind(this)`", "not a line number"]) expect(count).toContain(part);
     const none = line("Make no node for an unnamed function");
-    for (const part of ["after a name, a path or a call", "wrapped in a call", "four parameters", "mounts the endpoint's router or a router above it", "in that very statement"]) expect(none).toContain(part);
+    for (const part of ["after a name, a path or a call", "wrapped in a call", "four parameters", "no parameter or a single one that is not `...args`", "mounts the endpoint's router or a router above it", "in that very statement"]) expect(none).toContain(part);
     const inside = line("A send inside an unnamed filter");
     for (const part of ["send:http:POST /audit@src/routes/index.ts#router.use#2", "linked from that filter with `contain`", "linked from it with `call`"]) expect(inside).toContain(part);
     expect(line("to a send inside it is `contain`")).toContain("a filter");

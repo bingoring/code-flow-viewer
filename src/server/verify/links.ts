@@ -10,7 +10,8 @@ import { allIn, closesStatement } from "./nodes";
 import { stripDot } from "./sanitize";
 import { sendsByAnnotation, sendsOverLines } from "./sendCalls";
 import type { VerifiedLink, VerifiedNode } from "./types";
-import { argumentNames, unnamedFilter, type UnnamedUse } from "./unnamedUses";
+import { registersOn, runsBefore } from "./useOrder";
+import { argumentNames, unnamedBody, unnamedFilter, type UnnamedUse } from "./unnamedUses";
 import { pointsTo, splitTemplate, usesName } from "./vueTemplate";
 
 // R117, R118: judges one claimed link between two verified nodes against the real code copy.
@@ -116,6 +117,11 @@ function unnamedStatement(node: VerifiedNode, lines: string[]): UnnamedUse | und
   return symbol === null ? undefined : unnamedFilter(node.path, lines, symbol);
 }
 
+function bodyOfUnnamed(node: VerifiedNode, lines: string[]): ReturnType<typeof unnamedBody> {
+  const use = unnamedStatement(node, lines);
+  return use === undefined ? null : unnamedBody(node.path, lines, use);
+}
+
 function sameFile(node: VerifiedNode, repoKey: string, path: string): boolean {
   return node.repoKey === repoKey && stripDot(node.path) === stripDot(path);
 }
@@ -142,13 +148,13 @@ function beginsAtCode(from: VerifiedNode, firstLine: string): boolean {
 /**
  * The from range: the node's range without its registration statement. It is empty (end before start) when that
  * statement closes itself, because the lines after it are not the start point's body. R297: nor are the lines below the
- * end of the function or registration that begins on the first line. R338: of an unnamed filter the end is always known.
+ * end of the function or registration that begins on the first line. R338: of an unnamed filter it is the body of the function.
  */
 function fromRange(from: VerifiedNode, originalLines: string[]): { start: number; end: number } {
   const { lineStart, registrationEnd } = from;
-  const end =
-    unnamedStatement(from, originalLines)?.lastLine ??
-    (beginsAtCode(from, originalLines[lineStart - 1] ?? "") ? bodyEnd(from.path, originalLines, lineStart) : null);
+  const body = bodyOfUnnamed(from, originalLines);
+  if (body !== null) return { start: body.start, end: Math.min(from.lineEnd, body.end) };
+  const end = beginsAtCode(from, originalLines[lineStart - 1] ?? "") ? bodyEnd(from.path, originalLines, lineStart) : null;
   const lineEnd = end === null || end < (registrationEnd ?? 0) ? from.lineEnd : Math.min(from.lineEnd, end);
   if (registrationEnd === null) return { start: lineStart, end: lineEnd };
   return { start: registrationEnd + 1, end: closesStatement(originalLines, lineStart, registrationEnd) ? registrationEnd : lineEnd };
@@ -249,6 +255,8 @@ function withoutDefinition(text: string, own: Needle): string {
 function callSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], originalLines: string[]): Search {
   const range = fromRange(from, originalLines);
   const search = rangeSearch(range, lines, START_KINDS.includes(to.kind) ? locatorStrings(to, "receive") : symbolName(to));
+  const body = bodyOfUnnamed(from, originalLines);
+  if (body !== null) return { ...search, textAt: (j) => (j === body.start ? body.head : search.textAt(j)) };
   const own = symbolName(from)[0];
   if (own === undefined) return search;
   return { ...search, textAt: (j) => (j === range.start ? withoutDefinition(search.textAt(j), own) : search.textAt(j)) };
@@ -278,11 +286,14 @@ async function mountGoal(from: VerifiedNode, reader: CodeReader): Promise<MountG
  * the claimed line only has to be near that statement, and a request to the start point has to pass it.
  */
 async function unnamedFilterSearch(from: VerifiedNode, to: VerifiedNode, evidence: { repo: string; path: string }, lines: string[], reader: CodeReader): Promise<Search> {
-  const use = to.verdict.confirmed && sameFile(to, evidence.repo, evidence.path) ? unnamedStatement(to, lines) : undefined;
+  // R327: of a step whose file changed, the link says so too when the filter still fits.
+  const known = to.verdict.confirmed || to.verdict.reason === "file_changed";
+  const use = known && sameFile(to, evidence.repo, evidence.path) ? unnamedStatement(to, lines) : undefined;
+  const registration = { line: from.lineStart, end: from.registrationEnd ?? from.lineStart };
   const inPlace = async (u: UnnamedUse): Promise<boolean> => {
-    if (sameFile(from, evidence.repo, evidence.path)) return receiverOf(lines[from.lineStart - 1]!) === u.receiver && u.lastLine < from.lineStart && staysInBlock(lines, u.line, from.lineStart);
-    const goal = await mountGoal(from, reader);
-    return goal !== null && coversEndpoint(reader, goal, evidence.path, u);
+    if (sameFile(from, evidence.repo, evidence.path)) return runsBefore(evidence.path, lines, u, registration);
+    const [goal, router] = [await mountGoal(from, reader), await reader.read(from.repoKey, from.path)];
+    return goal !== null && router.ok && registersOn(from.path, router.lines, registration, goal.router) && coversEndpoint(reader, goal, evidence.path, u);
   };
   const line = use !== undefined && (await inPlace(use)) ? use.line : null;
   return { placeOk: (j) => j === line, textAt: () => to.locator, needles: [{ text: to.locator, kind: "name" }] };
