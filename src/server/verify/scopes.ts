@@ -190,7 +190,7 @@ class NameReader {
     const [before, behind] = [tokens[open - 1], pair[open]! + 1];
     if (isWord(before, "catch") && !isMember(tokens, open - 1)) return this.blockBehind(open);
     // Behind a `?` the `:` is that of `a ? (b) : c => {`, and behind a name `(b)` is a call.
-    const mayHaveType = before === undefined || before.kind === "open" || (before.kind === "mark" && !["?", ".", "?."].includes(before.text)) || (before.kind === "word" && (before.text === "async" || BEFORE_VALUE.has(before.text)));
+    const mayHaveType = before === undefined || before.kind === "open" || (before.kind === "mark" && !["?", "?."].includes(before.text)) || (before.kind === "word" && (before.text === "async" || BEFORE_VALUE.has(before.text)));
     const arrow = isMark(tokens[behind], "=>") ? behind : mayHaveType ? afterReturnType(this.scan, behind, "=>") : -1;
     if (arrow !== -1) return this.bodyOfArrow(arrow);
     const isFunction = this.functions.has(open);

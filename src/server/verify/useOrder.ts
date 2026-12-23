@@ -32,7 +32,7 @@ function beginsStatement({ tokens, pair }: Scan, i: number): boolean {
   return !HEADS.has(tokens[head]?.text ?? "") && !(isWord(tokens[head], "await") && isWord(tokens[head - 1], "for"));
 }
 
-/** The methods that register on a router, and those whose result stands for the same one: `router.route("/a").get(…)`, `socket.on(…).on(…)`. */
+/** Methods that register on a router, and whose result stands for the same one: `router.route("/a").get(…)`, `socket.on(…).on(…)`. */
 const SAME_ROUTER = new Set(["use", "on", "once", "param", "route", "all", "get", "post", "put", "patch", "delete", "head", "options"]);
 
 const isDot = (token: Token | undefined): boolean => isMark(token, ".") || isMark(token, "?.");
@@ -41,6 +41,17 @@ const isDot = (token: Token | undefined): boolean => isMark(token, ".") || isMar
 function holdsOne({ tokens, pair, parent }: Scan, open: number): boolean {
   for (let i = open + 1; i < pair[open]!; i++) if (parent[i] === open && isMark(tokens[i], ",")) return false;
   return true;
+}
+
+/** Whether a call in the bracket at `open` registers something itself: `app.listen(80, () => admin.get("/", show))`. */
+function registersInside(scan: Scan, open: number): boolean {
+  const { tokens, pair } = scan;
+  for (let i = open + 1; i < pair[open]!; i++) {
+    if (!isWord(tokens[i]) || !isDot(tokens[i - 1]) || !SAME_ROUTER.has(tokens[i]!.text)) continue;
+    const inner = afterTypes(tokens, i + 1);
+    if (isMark(tokens[inner], "(") && tokens[inner + 1]?.kind === "string" && !holdsOne(scan, inner)) return true;
+  }
+  return false;
 }
 
 /**
@@ -58,7 +69,9 @@ function callOn(scan: Scan, line: number, end: number): { receiver: string; star
   if (!isMark(tokens[dot], ".") || !isWord(tokens[dot + 1]) || !isMark(tokens[open], "(")) return null;
   let close = pair[open]!;
   const method = tokens[dot + 1]!.text;
-  if (!SAME_ROUTER.has(method) || (isDot(tokens[close + 1]) && method === "get" && holdsOne(scan, open))) return null;
+  // What an unknown method gives may be another router, and what is written into it may register on one: `app.listen(80, () => …)`.
+  if (!SAME_ROUTER.has(method) && (isDot(tokens[close + 1]) || registersInside(scan, open))) return null;
+  if (isDot(tokens[close + 1]) && method === "get" && holdsOne(scan, open)) return null;
   while (isDot(tokens[close + 1])) {
     const next = afterTypes(tokens, close + 3);
     if (!isMark(tokens[next], "(")) break;

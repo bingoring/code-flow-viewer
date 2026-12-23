@@ -25,7 +25,7 @@ function assigns({ tokens }: Scan, i: number): boolean {
 }
 
 /** Words that a pattern may stand behind; behind any other `a[b]` is a member and `a(b)` a call. */
-const BEFORE_PATTERN = new Set(["const", "let", "var", "of", "in", "return", "else", "do", "case", "await", "yield", "typeof", "void", "throw"]);
+const BEFORE_PATTERN = new Set(["var", "of", "in", "return", "else", "do", "case", "yield", "throw"]);
 
 /** Whether names in the bracket at `open` may get a value: `(a)`, `{ a }`, `[a]`. */
 function isPattern({ tokens }: Scan, open: number): boolean {

@@ -323,15 +323,14 @@ export function afterTypes(tokens: Token[], i: number): number {
 
 /** The most tokens of a return type that are read: the `:` may be that of `a ? (b) : c`. */
 const MAX_RETURN_TYPE = 500;
-/** Words of a type that another type stands behind, and those that stand behind one. */
-const BEFORE_TYPE = new Set(["is", "extends", "keyof", "typeof", "readonly", "unique", "infer", "asserts", "new", "abstract", "import"]);
-const BEHIND_TYPE = new Set(["is", "extends"]);
+/** Words that a type goes on behind: `a is B`, `keyof T`, `abstract new () => A`. */
+const IN_TYPE = new Set(["is", "keyof", "typeof", "readonly", "unique", "asserts", "new", "abstract", "import"]);
 
 /** Whether a type ends in front of `i`: two names in a row are no type, so the next statement begins there. */
 function endsType(tokens: Token[], i: number): boolean {
   const before = tokens[i - 1]!;
-  const isName = before.kind === "string" || before.kind === "close" || (before.kind === "word" && !BEFORE_TYPE.has(before.text));
-  return isName && (tokens[i]!.kind === "word" ? !BEHIND_TYPE.has(tokens[i]!.text) : isMark(tokens[i], "("));
+  const isName = before.kind === "string" || before.kind === "close" || (before.kind === "word" && !IN_TYPE.has(before.text));
+  return isName && ((isWord(tokens[i]) && !isWord(tokens[i], "is")) || isMark(tokens[i], "("));
 }
 
 /** Index after the return type that starts at `i`, where `end` stands (`{` or `=>`); -1 when it does not come. */
