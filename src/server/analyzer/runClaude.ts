@@ -91,7 +91,7 @@ const USAGE_TERMINAL = new Set(["blocking_limit", "rapid_refill_breaker", "budge
 const USAGE_PHRASES = ["rate limit", "usage limit", "quota exceeded"];
 /** R328: the API turned down this request (too long, not valid): the next one may still be answered. */
 const REQUEST_STATUS = new Set([400, 413, 422]);
-const REQUEST_PHRASES = /output token maximum|prompt is too long/i;
+const REQUEST_PHRASES = /^API Error: (?:400|413|422)\b|output token maximum|prompt is too long/i;
 
 const hasPhrase = (text: string, phrases: string[]): boolean => {
   const t = text.toLowerCase();
@@ -277,7 +277,8 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
       const status = typeof r.api_error_status === "number" ? r.api_error_status : lastApiStatus;
       const text = typeof r.result === "string" ? r.result.slice(0, 200) : "";
       if (status === null && r.terminal_reason !== "api_error" && !text.startsWith("API Error")) return null;
-      if ((status !== null && REQUEST_STATUS.has(status)) || REQUEST_PHRASES.test(text)) return null;
+      // The status of an earlier try says nothing about how the last one ended.
+      if ((typeof r.api_error_status === "number" && REQUEST_STATUS.has(r.api_error_status)) || REQUEST_PHRASES.test(text)) return null;
       return `API 오류${status === null ? "" : `(${status})`}${text === "" ? "" : `: ${text}`}`;
     };
 
