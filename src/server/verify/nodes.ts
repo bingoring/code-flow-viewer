@@ -1,5 +1,5 @@
 import type { NodeKind } from "../../shared/analyzerSchema";
-import { containsNeedle, isParam, parseLocator, registrationStrings, type Needle, type ParsedLocator } from "../../shared/locator";
+import { containsNeedle, isParam, isUnnamedFilter, parseLocator, registrationStrings, type Needle, type ParsedLocator } from "../../shared/locator";
 import type { Verdict } from "../../shared/verdicts";
 import { matchesAllRoute } from "./allRoutes";
 import { bodyEnd } from "./bodyEnd";
@@ -7,6 +7,7 @@ import type { CodeReader } from "./codeReader";
 import { methodCalls, receiverOf } from "./codeText";
 import { stripDot } from "./sanitize";
 import { sendsOverLines } from "./sendCalls";
+import { argumentNames, unnamedFilter } from "./unnamedUses";
 
 // R115, R116: judges where a flow step claims to live against the real code copy.
 
@@ -239,8 +240,14 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
 
   // 6. kind specific search
   switch (p.kind) {
+    case "filter": {
+      // R333: a filter without a name is known by its place among the others. R337: the names in a function are no filters.
+      const found = isUnnamedFilter(p.symbol)
+        ? unnamedFilter(path, lines, p.symbol)?.line === lineStart
+        : allIn(argumentNames(path, lines, lineStart) ?? range[0]!, registrationStrings(p, "receive"));
+      return found ? { verdict: OK, registrationEnd: null } : fail("symbol_missing");
+    }
     case "function":
-    case "filter":
       return allIn(range[0]!, registrationStrings(p, "receive")) ? { verdict: OK, registrationEnd: null } : fail("symbol_missing");
     case "db_query": {
       const table = p.target.startsWith("db:") ? p.target.slice(3) : "";

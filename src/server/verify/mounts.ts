@@ -445,6 +445,45 @@ function filterName(arg: string): string {
   return whole ? head.split(".").pop()! : "";
 }
 
+interface Mounts {
+  mounts: { use: UseStatement; arg: number }[];
+  /** The line of the last one. */
+  last: number;
+}
+
+/** The statements of the file that mount the endpoint's router; null unless they are the only way from there to its file. */
+async function findMounts(search: MountSearch, file: RouterFile): Promise<Mounts | null> {
+  const mounts: Mounts["mounts"] = [];
+  const mountLines = new Set<number>();
+  for (const use of file.uses) {
+    const arg = await search.mountArgument(file, use);
+    if (arg === -1) continue;
+    mounts.push({ use, arg });
+    for (let line = use.line; line <= use.lastLine; line++) mountLines.add(line);
+  }
+  if (mounts.length === 0 || !(await search.onlyMountedAt(file, mountLines))) return null;
+  return { mounts, last: mounts[mounts.length - 1]!.use.line };
+}
+
+/** Whether every mount stands below the statement, on the same variable and in the same block. */
+function coversAll(file: RouterFile, { mounts, last }: Mounts, use: Pick<UseStatement, "line" | "lastLine" | "receiver">): boolean {
+  const depth = indentOf(file.lines[use.line - 1]!);
+  return (
+    mounts.every((m) => m.use.receiver === use.receiver && m.use.line > use.lastLine && indentOf(file.lines[m.use.line - 1]!) === depth) &&
+    staysInBlock(file.lines, use.line, last)
+  );
+}
+
+/** Nothing is found when a search passes its limit. */
+async function withinLimit<T>(search: () => Promise<T>, none: T): Promise<T> {
+  try {
+    return await search();
+  } catch (err) {
+    if (err instanceof SearchLimit) return none;
+    throw err;
+  }
+}
+
 /**
  * The lines among `near` (1-based) of the file `path` whose `.use(` runs before the endpoint, each with the names of the
  * filters it takes. A request may come through any place of the file that names a module reaching the endpoint's file, so
@@ -453,40 +492,38 @@ function filterName(arg: string): string {
  * that mount only.
  */
 export async function mountedFilters(reader: CodeReader, goal: MountGoal, path: string, near: number[]): Promise<Map<number, string>> {
-  const found = new Map<number, string>();
-  const search = searchFor(reader, goal, path);
-  try {
+  return withinLimit(async () => {
+    const found = new Map<number, string>();
+    const search = searchFor(reader, goal, path);
     const file = await search.file(path);
     const claimed = file?.uses.filter((u) => near.includes(u.line)) ?? [];
     if (!file || claimed.length === 0) return found;
-    const mounts: { use: UseStatement; arg: number }[] = [];
-    const mountLines = new Set<number>();
-    for (const use of file.uses) {
-      const arg = await search.mountArgument(file, use);
-      if (arg === -1) continue;
-      mounts.push({ use, arg });
-      for (let line = use.line; line <= use.lastLine; line++) mountLines.add(line);
-    }
-    if (mounts.length === 0 || !(await search.onlyMountedAt(file, mountLines))) return found;
-    const lastMount = mounts[mounts.length - 1]!.use.line;
+    const all = await findMounts(search, file);
+    if (all === null) return found;
     for (const use of claimed) {
-      const own = mounts.find((m) => m.use === use);
+      const own = all.mounts.find((m) => m.use === use);
       if (own !== undefined) {
         const before = use.args.slice(0, own.arg);
         const filters = before.filter((a) => !isString(a));
-        if (mounts.length === 1 && filters.length > 0 && !(await search.mayReach(file, before.join("\n")))) found.set(use.line, filters.map(filterName).join("\n"));
+        if (all.mounts.length === 1 && filters.length > 0 && !(await search.mayReach(file, before.join("\n")))) found.set(use.line, filters.map(filterName).join("\n"));
         continue;
       }
-      const depth = indentOf(file.lines[use.line - 1]!);
-      const covers =
-        mounts.every((m) => m.use.receiver === use.receiver && m.use.line > use.line && indentOf(file.lines[m.use.line - 1]!) === depth) &&
-        staysInBlock(file.lines, use.line, lastMount);
       const first = use.args[0];
-      if (covers && first !== undefined && !isString(first) && !isOpaquePath(first)) found.set(use.line, filterName(first));
+      if (coversAll(file, all, use) && first !== undefined && !isString(first) && !isOpaquePath(first)) found.set(use.line, filterName(first));
     }
     return found;
-  } catch (err) {
-    if (err instanceof SearchLimit) return new Map();
-    throw err;
-  }
+  }, new Map());
+}
+
+/**
+ * R336 (2-11): whether a filter without a name, the statement `use` of the file `path`, runs before the endpoint: it covers
+ * all the mounts there. A statement that is itself a mount covers none: the lines it takes hold that mount.
+ */
+export async function coversEndpoint(reader: CodeReader, goal: MountGoal, path: string, use: Pick<UseStatement, "line" | "lastLine" | "receiver">): Promise<boolean> {
+  return withinLimit(async () => {
+    const search = searchFor(reader, goal, path);
+    const file = await search.file(path);
+    const all = file ? await findMounts(search, file) : null;
+    return all !== null && coversAll(file!, all, use);
+  }, false);
 }
