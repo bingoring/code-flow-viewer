@@ -19,7 +19,7 @@
 | 2-8 | Flow Screen Polish | MERGED | | | | [2-8](02-construction/2-8-flow-screen-polish.md) · [PR #25](https://github.com/bingoring/code-flow-viewer/pull/25) |
 | 2-9 | Step Roles and Outside Triggers | MERGED | | | | [2-9](02-construction/2-9-step-roles-and-triggers.md) · [PR #29](https://github.com/bingoring/code-flow-viewer/pull/29) |
 | 2-10 | Trial Follow-ups | MERGED | | | | [2-10](02-construction/2-10-trial-follow-ups.md) · [PR #30](https://github.com/bingoring/code-flow-viewer/pull/30) · [PR #32](https://github.com/bingoring/code-flow-viewer/pull/32) |
-| 2-11 | Unnamed Filters | AI_PROPOSED | | 결과 검토: 실제 분석 두 번에서 이름 없는 필터가 모두 확인됨. 승인과 머지를 기다림 | 오너 판정 | [PR #33](https://github.com/bingoring/code-flow-viewer/pull/33) |
+| 2-11 | Unnamed Filters | MERGED | | | | [2-11](02-construction/2-11-unnamed-filters.md) · [PR #33](https://github.com/bingoring/code-flow-viewer/pull/33) |
 | 2-12 | Named Filters | PENDING | | | 2-11 머지 | |
 | R-1 | Independent Code Review 🔍 | PENDING | | | | |
 | 3-1 | Deployment | PENDING | | | | |
