@@ -374,7 +374,7 @@ export const KEPT_TEXT = "도중에 사용 한도에 걸려도 마친 결과는 
 export const newActivitiesText = (n: number): string => `앞 분석 뒤에 이어진 작업 ${n}개는 들어가지 않습니다. 함께 분석하려면 처음부터 분석하세요.`;
 /** R319 */
 export const changedFilesText = (n: number): string =>
-  `앞 분석 뒤에 바뀐 파일이 ${n}개 있습니다. 흐름은 바뀌기 전 코드에서 찾은 것이라, 이어서 하면 확인되지 않는 단계가 늘 수 있습니다.`;
+  `앞 분석 뒤에 바뀐 파일이 ${n}개 있습니다. 흐름은 바뀌기 전 코드에서 찾은 것이라, 이어서 하면 이 파일의 단계와 연결은 「확인 안 됨」이 됩니다.`;
 const CHANGED_SHOWN = 5;
 /** R319: the first five changed files by name, and how many more there are. */
 export function changedFileNames(files: ChangedFile[]): { names: string[]; more: string | null } {

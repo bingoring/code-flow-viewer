@@ -434,7 +434,7 @@ function RunAside(props: ProgressScreenViewProps & { run: AnalysisRunDetail; ses
         ))}
       </dl>
       {actions.length > 0 && <div className="actions">{actions}</div>}
-      {confirmOpen && <CancelConfirm state={cancel} titleRef={cancelTitleRef} onAction={on.cancel} onSend={on.sendCancel} />}
+      {confirmOpen && <CancelConfirm state={cancel} completedCalls={run.completedCalls} titleRef={cancelTitleRef} onAction={on.cancel} onSend={on.sendCancel} />}
       {shown !== null && (
         <StartConfirm
           workspaceId={run.workspaceId}

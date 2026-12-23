@@ -262,8 +262,14 @@ describe("R209: what can be done", () => {
     const aside = asideOf(draw(shown(runDetail("analyzing")), { cancel: { kind: "open" } }));
     expect(aside).toContain('<button class="secondary" type="button" aria-expanded="true">분석 취소</button>');
     expect(aside).toMatch(/<section class="confirm" aria-labelledby="([^"]+)"><h4 id="\1" tabindex="-1">분석을 취소할까요\?<\/h4>/);
-    expect(aside).toContain("<p>지금까지 받은 결과는 저장하지 않습니다. 다시 분석하면 처음부터 합니다.</p>");
+    expect(aside).toContain("<p>아직 마친 호출이 없어 이 분석에서 남는 결과는 없습니다.</p>");
     expect(aside).toContain('<div class="actions"><button class="danger" type="button">분석 취소</button><button class="secondary" type="button">계속 분석</button></div></section>');
+  });
+
+  it("R317: a cancel after a call is done says that its result is kept", () => {
+    const aside = asideOf(draw(shown(runDetail("analyzing", { totalCalls: 7, completedCalls: 1 })), { cancel: { kind: "open" } }));
+    expect(aside).toContain("<p>마친 호출의 결과는 남습니다. 나중에 이어서 분석할 수 있습니다.</p>");
+    expect(aside).not.toContain("남는 결과는 없습니다");
   });
 
   it("R209, R228: sending, both buttons keep their place and the focus, unpressable; a failure asks to press again", () => {
