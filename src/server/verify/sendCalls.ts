@@ -34,7 +34,7 @@ const MAYBE_CLIENT_WORDS = new Set(["api", "http", "https", "rest"]);
 /** Words of a function of the project that sends, `callApi` or `requestJson`: one of the first, and any of the second. */
 const SEND_WORDS = new Set(["fetch", "request", "send", "call", "ajax", "axios", "http", "api"]);
 const SEND_DETAILS = new Set(["do", "json", "body", "form"]);
-/** Words that say nothing: `httpV2`, `axiosInstance`. */
+/** Words that say nothing: `apiV1`, `axiosInstance`. */
 const EMPTY_WORD = /^(?:v?\d+|instance)$/;
 /** Names of clients that their words do not tell. */
 const CLIENTS = new Set(["$", "jQuery", "$http"]);

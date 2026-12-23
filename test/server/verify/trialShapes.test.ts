@@ -301,7 +301,7 @@ describe("R290-R292: a send that is written over several lines", () => {
       "a library that only sends": ["  $.post(", PATH, "    { text },", "    function (saved) { show(saved); },", "  );"],
       "an instance": ["  axiosInstance.post(", PATH, "    text,", "  );"],
       "a client of a plugin": ["  this.$http.post(", PATH, "    text,", "  );"],
-      "a function of the project": ["  const saved = await callJson<Note>(", PATH, "    'POST',", "  );"],
+      "a function of the project": ["  const saved = await requestJson<Note>(", PATH, "    'POST',", "  );"],
       "a fetch of the project": ["  await apiFetch(", PATH, "    { method: 'POST' },", "  );"],
       "a list in the data": ["  await api.post(", PATH, "    notes.map((n) => n.id),", "  );"],
       "a request in an object": ["  $.post({", "    url: '/orders/1/notes',", "  });"],
