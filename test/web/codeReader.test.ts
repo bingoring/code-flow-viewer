@@ -3,6 +3,7 @@ import type { CodeSnippetResponse } from "../../src/shared/api";
 import { MAX_SNIPPET_LINES } from "../../src/shared/limits";
 import type { JsonOutcome } from "../../src/web/api";
 import { firstRange, lastLine, linesToCome, nextRange, openCode, rangeBefore, withAnswer, type Range, type SnippetRead } from "../../src/web/flow/codeReader";
+import { FAILED_AT } from "./readFailure";
 
 type Lines = Extract<CodeSnippetResponse, { lines: string[] }>;
 /** `count` lines from `from` on, of a file of `totalLines`. */
@@ -22,15 +23,15 @@ describe("R161: reading in parts", () => {
 
   it("R161: a failure keeps what is there, and without a session it is no failure to try again", () => {
     const side = "after";
-    expect(withAnswer([], { kind: "error" }, side)).toEqual({ status: "failed", side, parts: [] });
-    expect(withAnswer([part(9, 4)], { kind: "error" }, side)).toEqual({ status: "failed", side, parts: [part(9, 4)] });
+    expect(withAnswer([], { kind: "error", at: FAILED_AT }, side)).toEqual({ status: "failed", side, parts: [], failedAt: FAILED_AT });
+    expect(withAnswer([part(9, 4)], { kind: "error", at: FAILED_AT }, side)).toEqual({ status: "failed", side, parts: [part(9, 4)], failedAt: FAILED_AT });
     expect(withAnswer([part(9, 4)], { kind: "no_session" }, side)).toEqual({ status: "no_session", side, parts: [part(9, 4)] });
     expect(withAnswer([], { kind: "not_found" }, side)).toEqual({ status: "not_in_flow", side, parts: [] });
   });
 
   it("R258: lines in front that cannot be read any more have failed: they can be asked for again, and the others stay", () => {
     const parts = [part(401, 400)];
-    expect(withAnswer(parts, { kind: "ok", value: gone }, "before")).toEqual({ status: "failed", side: "before", parts });
+    expect(withAnswer(parts, { kind: "ok", value: gone }, "before")).toEqual({ status: "failed", side: "before", parts, failedAt: expect.any(Number) });
     expect(withAnswer(parts, { kind: "ok", value: gone }, "after")).toEqual({ status: "read", side: "after", parts: [...parts, gone] });
   });
 
@@ -38,7 +39,7 @@ describe("R161: reading in parts", () => {
     const parts = [part(401, 400)];
     expect(withAnswer(parts, { kind: "ok", value: part(1, 400) }, "before")).toEqual({ status: "read", side: "before", parts: [part(1, 400), part(401, 400)] });
     expect(withAnswer(parts, { kind: "ok", value: part(801, 9) }, "after")).toEqual({ status: "read", side: "after", parts: [part(401, 400), part(801, 9)] });
-    expect(withAnswer(parts, { kind: "error" }, "before")).toEqual({ status: "failed", side: "before", parts });
+    expect(withAnswer(parts, { kind: "error", at: FAILED_AT }, "before")).toEqual({ status: "failed", side: "before", parts, failedAt: FAILED_AT });
   });
 
   it("R161: the last line is the one of the span, or that of a file that ends before it", () => {
@@ -139,11 +140,11 @@ describe("R161: openCode", () => {
 
   it("R161: lines that failed are asked for again, and what was there stays", async () => {
     const { reader, asked, seen } = open();
-    await asked[0]!.answer({ kind: "error" });
+    await asked[0]!.answer({ kind: "error", at: FAILED_AT });
     reader.readMore("after");
     await asked[1]!.answer(ok(part(1, 400)));
     reader.readMore("after");
-    await asked[2]!.answer({ kind: "error" });
+    await asked[2]!.answer({ kind: "error", at: FAILED_AT });
     reader.readMore("after");
     expect(asked.map(({ from }) => from)).toEqual([1, 1, 401, 401]);
     expect(seen).toEqual(["reading", "failed", "reading", "read 1", "reading 1", "failed 1", "reading 1"]);
@@ -160,7 +161,7 @@ describe("R161: openCode", () => {
     const { reader, asked, seen } = open();
     reader.readMore("after");
     await asked[1]!.answer(ok(part(1, 400)));
-    await asked[0]!.answer({ kind: "error" });
+    await asked[0]!.answer({ kind: "error", at: FAILED_AT });
     expect(seen).toEqual(["reading", "reading", "read 1"]);
   });
 
@@ -170,7 +171,7 @@ describe("R161: openCode", () => {
     reader.readMore("before");
     await asked[1]!.answer(ok(part(580, 400)));
     reader.readMore("after");
-    await asked[2]!.answer({ kind: "error" });
+    await asked[2]!.answer({ kind: "error", at: FAILED_AT });
     reader.readMore("before");
     expect(asked.map(({ from, to }) => [from, to])).toEqual([[980, 1379], [580, 979], [1380, 1779], [180, 579]]);
     expect(seen).toEqual(["reading", "read 980", "reading before 980", "read before 580 980", "reading 580 980", "failed 580 980", "reading before 580 980"]);

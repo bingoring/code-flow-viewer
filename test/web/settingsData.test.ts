@@ -5,9 +5,10 @@ import type { SettingsScope } from "../../src/web/reload";
 import { applySettingsRead, fullScope, INITIAL_SETTINGS, readSettings, retryPart, type SettingsRead, type SettingsState } from "../../src/web/settings/data";
 import { NOTES, SHOP } from "./sessionFixtures";
 import { API, DOCS, STATUS, WEB } from "./settingsFixtures";
+import { FAILED_AT } from "./readFailure";
 
 const ok = <T,>(value: T): JsonOutcome<T> => ({ kind: "ok", value });
-const ERROR = { kind: "error" } as const;
+const ERROR = { kind: "error", at: FAILED_AT } as const;
 
 function reader(answers: Record<string, JsonOutcome<unknown>>) {
   const paths: string[] = [];
@@ -30,13 +31,13 @@ const scope = (over: Partial<SettingsScope>): SettingsScope => ({ workspaces: fa
 /** The screen once everything was read. */
 const LOADED: SettingsState = {
   noSession: false,
-  workspaces: { value: [SHOP, NOTES], failed: false },
+  workspaces: { value: [SHOP, NOTES], failedAt: null },
   repos: new Map([
-    [1, { value: [WEB, API, DOCS], failed: false }],
-    [2, { value: [], failed: false }],
+    [1, { value: [WEB, API, DOCS], failedAt: null }],
+    [2, { value: [], failedAt: null }],
   ]),
-  status: { value: STATUS, failed: false },
-  model: { value: { model: "opus" }, failed: false },
+  status: { value: STATUS, failedAt: null },
+  model: { value: { model: "opus" }, failedAt: null },
 };
 
 describe("R185: what the settings read", () => {
@@ -95,31 +96,31 @@ describe("R185, R215, R221: a read that fails keeps what is shown and says so", 
       model: { kind: "not_found" },
     };
     const after = applySettingsRead(LOADED, read);
-    expect(after.workspaces).toEqual({ value: [SHOP, NOTES], failed: true });
-    expect(after.repos.get(1)).toEqual({ value: [WEB, API, DOCS], failed: true });
-    expect(after.repos.get(2)).toEqual({ value: [DOCS], failed: false });
-    expect(after.status).toEqual({ value: STATUS, failed: true });
-    expect(after.model).toEqual({ value: { model: "opus" }, failed: true });
+    expect(after.workspaces).toEqual({ value: [SHOP, NOTES], failedAt: FAILED_AT });
+    expect(after.repos.get(1)).toEqual({ value: [WEB, API, DOCS], failedAt: FAILED_AT });
+    expect(after.repos.get(2)).toEqual({ value: [DOCS], failedAt: null });
+    expect(after.status).toEqual({ value: STATUS, failedAt: FAILED_AT });
+    expect(after.model).toEqual({ value: { model: "opus" }, failedAt: expect.any(Number) });
     expect(after.noSession).toBe(false);
   });
 
   it("R185: a first read that fails has nothing to keep", () => {
     const after = applySettingsRead(INITIAL_SETTINGS, { workspaces: ERROR, repos: new Map(), status: ERROR, model: ERROR });
-    expect(after.workspaces).toEqual({ value: null, failed: true });
-    expect(after.status).toEqual({ value: null, failed: true });
+    expect(after.workspaces).toEqual({ value: null, failedAt: FAILED_AT });
+    expect(after.status).toEqual({ value: null, failedAt: FAILED_AT });
   });
 
   it("R185: a part read and read again with success is no longer failed; a part not read stays as it is", () => {
     const failed = applySettingsRead(LOADED, { status: ERROR, repos: new Map() });
-    expect(applySettingsRead(failed, { status: ok(STATUS), repos: new Map() }).status).toEqual({ value: STATUS, failed: false });
-    expect(applySettingsRead(failed, { model: ok({ model: null }), repos: new Map() }).status).toEqual({ value: STATUS, failed: true });
+    expect(applySettingsRead(failed, { status: ok(STATUS), repos: new Map() }).status).toEqual({ value: STATUS, failedAt: null });
+    expect(applySettingsRead(failed, { model: ok({ model: null }), repos: new Map() }).status).toEqual({ value: STATUS, failedAt: FAILED_AT });
   });
 
   it("R185: pressing a retry clears its failure at once (its button goes; the read is on its way)", () => {
     const failed = applySettingsRead(LOADED, { workspaces: ERROR, status: ERROR, repos: new Map([[1, ERROR]]) });
-    expect(retryPart(failed, { part: "workspaces" }).workspaces).toEqual({ value: [SHOP, NOTES], failed: false });
-    expect(retryPart(failed, { part: "status" }).status.failed).toBe(false);
-    expect(retryPart(failed, { part: "repos", id: 1 }).repos.get(1)).toEqual({ value: [WEB, API, DOCS], failed: false });
+    expect(retryPart(failed, { part: "workspaces" }).workspaces).toEqual({ value: [SHOP, NOTES], failedAt: null });
+    expect(retryPart(failed, { part: "status" }).status.failedAt).toBeNull();
+    expect(retryPart(failed, { part: "repos", id: 1 }).repos.get(1)).toEqual({ value: [WEB, API, DOCS], failedAt: null });
     expect(retryPart(LOADED, { part: "model" })).toBe(LOADED);
   });
 

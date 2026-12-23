@@ -3,6 +3,7 @@ import type { getJson } from "../../src/web/api";
 import { loadFlow, loadLatestFlows, openFlow, snippetReader, type FlowExtras, type FlowLoad, type FlowPart } from "../../src/web/flow/data";
 import type { FlowListItem } from "../../src/shared/api";
 import { shopGraph } from "../helpers/flowGraph";
+import { FAILED_AT } from "./readFailure";
 
 type Get = typeof getJson;
 type Outcome = Awaited<ReturnType<Get>>;
@@ -50,20 +51,20 @@ describe("R130: loadFlow", () => {
   });
 
   it("R130: an error of the flow request is an error", async () => {
-    expect((await loadFlow((async () => ({ kind: "error" })) as Get, 5)).kind).toBe("error");
+    expect((await loadFlow((async () => ({ kind: "error", at: FAILED_AT })) as Get, 5)).kind).toBe("error");
   });
 
   it("R130: a failing run request keeps the flow, with the failure", async () => {
-    const { get } = fake({ "/api/flows/5": ok(graph()), "/api/analyses/run-a": { kind: "error" } });
+    const { get } = fake({ "/api/flows/5": ok(graph()), "/api/analyses/run-a": { kind: "error", at: FAILED_AT } });
     const r = await loadFlow(get, 5);
-    expect(r.kind === "ok" && r.run).toEqual({ kind: "error" });
+    expect(r.kind === "ok" && r.run).toEqual({ kind: "error", at: FAILED_AT });
   });
 
   it("R130: failing code-status and session-view do not fail the flow", async () => {
     const { get } = fake({
       "/api/flows/5": ok(graph()),
       "/api/analyses/run-a": ok(detail),
-      "/api/flows/5/code-status": { kind: "error" },
+      "/api/flows/5/code-status": { kind: "error", at: FAILED_AT },
       "/api/flows/5/session-view": { kind: "no_session" },
     });
     const r = await loadFlow(get, 5);
@@ -90,7 +91,7 @@ describe("R130: loadFlow", () => {
       paths.push(p);
       if (p === "/api/flows/5") return ok(graph());
       if (p === "/api/analyses/run-a") return new Promise<Outcome>((r) => (releaseRun = r));
-      return { kind: "error" };
+      return { kind: "error", at: FAILED_AT };
     }) as Get;
     const loading = loadFlow(get, 5);
     await new Promise((r) => setTimeout(r, 0));
@@ -105,7 +106,7 @@ describe("R130: loadFlow", () => {
     const seen: (AbortSignal | undefined)[] = [];
     const get = (async (p: string, s?: AbortSignal) => {
       seen.push(s);
-      return p === "/api/flows/5" ? ok(graph()) : { kind: "error" };
+      return p === "/api/flows/5" ? ok(graph()) : { kind: "error", at: FAILED_AT };
     }) as Get;
     const c = new AbortController();
     await loadFlow(get, 5, c.signal);
@@ -131,7 +132,7 @@ describe("R130: openFlow", () => {
       // Like getJson: an aborted request is an "error".
       return new Promise<Outcome>((resolve) => {
         answers.set(path, [...(answers.get(path) ?? []), resolve]);
-        signal?.addEventListener("abort", () => resolve({ kind: "error" }));
+        signal?.addEventListener("abort", () => resolve({ kind: "error", at: FAILED_AT }));
       });
     }) as Get;
     const loads: FlowLoad[] = [];
@@ -157,11 +158,11 @@ describe("R130: openFlow", () => {
     await o.settle();
     expect(o.loads.map((l) => l.kind)).toEqual(["ok"]);
     expect(o.extras()).toEqual({ run: ok(detail) });
-    await o.answer(CODE_STATUS, { kind: "error" });
-    expect(o.extras()).toEqual({ run: ok(detail), codeStatus: { kind: "error" } });
+    await o.answer(CODE_STATUS, { kind: "error", at: FAILED_AT });
+    expect(o.extras()).toEqual({ run: ok(detail), codeStatus: { kind: "error", at: FAILED_AT } });
     await o.answer(VIEW, ok("view"));
     await o.answer(LATEST, ok({ flows: [] }));
-    expect(o.extras()).toEqual({ run: ok(detail), codeStatus: { kind: "error" }, sessionView: ok("view"), latest: [] });
+    expect(o.extras()).toEqual({ run: ok(detail), codeStatus: { kind: "error", at: FAILED_AT }, sessionView: ok("view"), latest: [] });
   });
 
   it("R130: the run is there when the flow is drawn first, so that no lane changes its name", async () => {
@@ -193,15 +194,15 @@ describe("R130: openFlow", () => {
   ] as [FlowPart, string, Outcome][])("R130: reading the %s again", (part, path, good) => {
     /** A flow whose part could not be read. */
     const failed = async (o: Parameters<typeof opened>[0] = {}) => {
-      const flow = opened({ run: part === "run" ? { kind: "error" } : ok(detail), ...o });
+      const flow = opened({ run: part === "run" ? { kind: "error", at: FAILED_AT } : ok(detail), ...o });
       await flow.settle();
-      if (part !== "run") await flow.answer(path, { kind: "error" });
+      if (part !== "run") await flow.answer(path, { kind: "error", at: FAILED_AT });
       return flow;
     };
 
     it("R130: only that request is sent again, and the part is not known while it is", async () => {
       const o = await failed();
-      expect(o.extras()[part]).toEqual({ kind: "error" });
+      expect(o.extras()[part]).toEqual({ kind: "error", at: FAILED_AT });
       const before = o.asked.length;
       o.reader.retry(part);
       expect(o.asked.slice(before)).toEqual([path]);
@@ -215,8 +216,8 @@ describe("R130: openFlow", () => {
     it("R130: it can fail again", async () => {
       const o = await failed();
       o.reader.retry(part);
-      await o.answer(path, { kind: "error" });
-      expect(o.extras()[part]).toEqual({ kind: "error" });
+      await o.answer(path, { kind: "error", at: FAILED_AT });
+      expect(o.extras()[part]).toEqual({ kind: "error", at: FAILED_AT });
     });
 
     it("R130: of several reads only the newest counts, whichever answers first", async () => {
@@ -224,13 +225,13 @@ describe("R130: openFlow", () => {
       late.reader.retry(part);
       late.reader.retry(part);
       await late.answer(path, good);
-      await late.answer(path, { kind: "error" }, -2);
+      await late.answer(path, { kind: "error", at: FAILED_AT }, -2);
       expect(late.extras()[part]).toEqual(good);
 
       const early = await failed();
       early.reader.retry(part);
       early.reader.retry(part);
-      await early.answer(path, { kind: "error" }, -2);
+      await early.answer(path, { kind: "error", at: FAILED_AT }, -2);
       expect(early.extras()[part]).toBeNull();
     });
 
@@ -240,7 +241,7 @@ describe("R130: openFlow", () => {
       const before = o.asked.length;
       o.reader.retry(part);
       await o.settle();
-      expect(o.extras()[part]).toEqual({ kind: "error" });
+      expect(o.extras()[part]).toEqual({ kind: "error", at: FAILED_AT });
       expect(o.asked).toHaveLength(before);
     });
 
@@ -263,7 +264,7 @@ describe("R130: openFlow", () => {
   });
 
   it("R132: a run that is read at last brings the latest flows of a superseded flow, once and for the newest read", async () => {
-    const o = opened({ status: "superseded", run: { kind: "error" } });
+    const o = opened({ status: "superseded", run: { kind: "error", at: FAILED_AT } });
     await o.settle();
     expect(o.asked).not.toContain(LATEST);
     o.reader.retry("run");
@@ -337,7 +338,7 @@ describe("R132: loadLatestFlows and the latest field of loadFlow", () => {
     expect(paths).toEqual(["/api/workspaces/3/sessions/S1/flows"]);
   });
   it("R132: a failed request is null", async () => {
-    const { get } = fake({ "/api/workspaces/3/sessions/S1/flows": { kind: "error" } });
+    const { get } = fake({ "/api/workspaces/3/sessions/S1/flows": { kind: "error", at: FAILED_AT } });
     expect(await loadLatestFlows(get, run)).toBeNull();
   });
   it("R132: loadFlow reads the latest flows only for a superseded flow", async () => {
@@ -354,7 +355,7 @@ describe("R132: loadLatestFlows and the latest field of loadFlow", () => {
     expect(rb.kind === "ok" && (await rb.latest)?.map((f) => f.id)).toEqual([9]);
   });
   it("R132: a superseded flow whose run could not be read has no latest flows and no request", async () => {
-    const { get, paths } = fake({ "/api/flows/5": ok(graph("superseded")), "/api/analyses/run-a": { kind: "error" } });
+    const { get, paths } = fake({ "/api/flows/5": ok(graph("superseded")), "/api/analyses/run-a": { kind: "error", at: FAILED_AT } });
     const r = await loadFlow(get, 5);
     expect(r.kind === "ok" && (await r.latest)).toBeNull();
     expect(paths.some((p) => p.includes("/sessions/"))).toBe(false);

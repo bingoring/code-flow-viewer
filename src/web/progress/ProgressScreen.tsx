@@ -11,6 +11,7 @@ import { Icon } from "../flow/icons";
 import { focusFell } from "../focusLoss";
 import { ELAPSED_TICK_MS, NO_SESSION_TEXT } from "../format";
 import { Mark } from "../Mark";
+import { ReadFailed } from "../ReadFailed";
 import { mergeProgressScopes, ReloadQueue, reloadPlanOf, serverEventOf, type ProgressScope } from "../reload";
 import { documentTitleOf } from "../route";
 import { useReread, useServerEvent } from "../serverEvents";
@@ -123,7 +124,7 @@ export function ProgressScreen({ runId }: { runId: string }) {
   // R209, R228, WCAG 2.4.3: after every change of what the screen shows, the focus goes where focusAfter says: to the
   // cancel confirm's title when it opens, back to 「분석 취소」 when the user closes it, and to an element that stays when
   // the change took away the control that had it (only then, so a focus the user put elsewhere stays there).
-  const view: FocusView = { load: state.load.kind, running, cancel, reread: rereadOf(state), again: canAgainOf(state), resume: resumeOf(state) !== null };
+  const view: FocusView = { load: state.load.kind, running, cancel, reread: rereadAtOf(state) !== null, again: canAgainOf(state), resume: resumeOf(state) !== null };
   const shownView = useRef(view);
   useLayoutEffect(() => {
     const before = shownView.current;
@@ -194,7 +195,10 @@ export function ProgressScreen({ runId }: { runId: string }) {
 }
 
 /** R202: 「분석 정보 다시 읽기」 beside a shown run: its flows or its workspace could not be read. */
-const rereadOf = (state: ProgressState): boolean => state.load.kind === "ok" && (state.load.flows.kind === "failed" || state.contextFailed);
+const rereadAtOf = ({ load, contextFailedAt }: ProgressState): number | null => {
+  if (load.kind !== "ok") return null;
+  return load.flows.kind === "failed" ? Math.max(load.flows.at, contextFailedAt ?? 0) : contextFailedAt;
+};
 
 /**
  * R209, R317: 「다시 분석」 for a failed or cancelled run and for a completed one with no flows to show, once its session is
@@ -271,14 +275,14 @@ export function ProgressScreenView(props: ProgressScreenViewProps) {
           {load.kind === "failed" && (
             <div className="run-problem">
               <p role="alert" className="problem">
-                {LOAD_FAILED_TEXT}
+                <ReadFailed text={LOAD_FAILED_TEXT} at={load.at} timeZone={timeZone} />
               </p>
               <button type="button" onClick={on.retry}>
                 {RETRY_TEXT}
               </button>
             </div>
           )}
-          {run !== null && load.kind === "ok" && <RunBody run={run} flows={load.flows} resumable={resumeOf(state) !== null} reread={rereadOf(state)} onRetry={on.retry} />}
+          {run !== null && load.kind === "ok" && <RunBody run={run} flows={load.flows} resumable={resumeOf(state) !== null} rereadAt={rereadAtOf(state)} timeZone={timeZone} onRetry={on.retry} />}
         </div>
         {run !== null && <RunAside {...props} run={run} session={session} />}
       </div>
@@ -290,7 +294,7 @@ export function ProgressScreenView(props: ProgressScreenViewProps) {
  * R204-R207, R209: the failure, the copy warning, what could not be read beside the run, then the flows of a completed run
  * (in place of its steps, as the approved design draws it) or the steps, and what the analyzer left.
  */
-function RunBody({ run, flows, resumable, reread, onRetry }: { run: AnalysisRunDetail; flows: FlowsLoad; resumable: boolean; reread: boolean; onRetry(): void }) {
+function RunBody({ run, flows, resumable, rereadAt, timeZone, onRetry }: { run: AnalysisRunDetail; flows: FlowsLoad; resumable: boolean; rereadAt: number | null; timeZone?: string; onRetry(): void }) {
   const steps = stepsOf(run);
   const band = warningBandOf(run);
   const note = completedNoteOf(run);
@@ -300,10 +304,10 @@ function RunBody({ run, flows, resumable, reread, onRetry }: { run: AnalysisRunD
     <>
       {failed && run.failureCode !== null && <FailureReason code={run.failureCode} next={resumable ? RESUME_NEXT_TEXT[run.failureCode] : undefined} />}
       {band !== null && <WarnBand band={band} />}
-      {reread && (
+      {rereadAt !== null && (
         <div className="run-problem">
           <p role="alert" className="problem">
-            {LOAD_FAILED_TEXT}
+            <ReadFailed text={LOAD_FAILED_TEXT} at={rereadAt} timeZone={timeZone} />
           </p>
           <button className="secondary" type="button" onClick={onRetry}>
             {RETRY_TEXT}

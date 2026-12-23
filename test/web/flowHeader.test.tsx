@@ -11,10 +11,12 @@ import { ErrorTag, Mark, Numbers, Stale, StepCard } from "../../src/web/flow/Ste
 import { Dot } from "../../src/web/flow/Timeline";
 import { child, entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
 import { textOf } from "../helpers/html";
+import { FAILED_AT, triedHtml, triedText } from "./readFailure";
 
 const NONE = () => {};
 const run = (o: Partial<AnalysisRunDetail> = {}): FlowHeaderProps["run"] => ({ kind: "ok", value: { analysis: { id: "run", warnings: [], ...o } as unknown as AnalysisRunDetail } });
-const FAILED = { kind: "error" } as const;
+const FAILED = { kind: "error", at: FAILED_AT } as const;
+const UNREAD = [FAILED, { kind: "no_session" }, { kind: "not_found" }] as const;
 const status = (o: Partial<CodeStatusResponse> = {}): FlowHeaderProps["codeStatus"] => ({ kind: "ok", value: { comparedWithDefault: false, files: [], ...o } });
 const propsOf = (flow: FlowGraph, o: Partial<FlowHeaderProps> = {}): FlowHeaderProps => ({
   flow, model: buildFlowModel(flow, null), run: run(), codeStatus: null, latestFlows: null,
@@ -165,7 +167,9 @@ describe("R130, R151: what is known about the code and the run", () => {
   });
 
   it("R130: a code status that could not be read says so, whatever the reason", () => {
-    for (const kind of ["error", "no_session", "not_found"] as const) expect(textOf(draw(shopGraph(), { codeStatus: { kind } }))).toContain(NO_CODE_STATUS);
+    for (const codeStatus of UNREAD) expect(textOf(draw(shopGraph(), { codeStatus }))).toContain(NO_CODE_STATUS);
+    // R323: a read that failed says when; a lost session or a flow that is gone is not tried again to any use.
+    expect(UNREAD.map((codeStatus) => draw(shopGraph(), { codeStatus }).includes(triedHtml()))).toEqual([true, false, false]);
   });
 
   it("R130: before the code status comes nothing is claimed, and its place is a status that can announce it", () => {
@@ -176,7 +180,8 @@ describe("R130, R151: what is known about the code and the run", () => {
   });
 
   it("R130: a run that could not be read says so, whatever the reason, but not while it is read again", () => {
-    for (const kind of ["error", "no_session", "not_found"] as const) expect(textOf(draw(shopGraph(), { run: { kind } }))).toContain(NO_RUN);
+    for (const failed of UNREAD) expect(textOf(draw(shopGraph(), { run: failed }))).toContain(NO_RUN);
+    expect(draw(shopGraph(), { run: UNREAD[0] })).toContain(`role="status">${NO_RUN}${triedHtml()}</span>`);
     for (const other of [run(), null]) expect(textOf(draw(shopGraph(), { run: other }))).not.toContain(NO_RUN);
   });
 
@@ -185,12 +190,12 @@ describe("R130, R151: what is known about the code and the run", () => {
     expect(retries(draw(shopGraph(), { run: FAILED }))).toEqual(["다시 시도: 실행 정보"]);
     expect(retries(draw(shopGraph(), { codeStatus: FAILED }))).toEqual(["다시 시도: 코드가 바뀌었는지 확인"]);
     for (const codeStatus of [null, status(), status({ comparedWithDefault: true })]) expect(retries(draw(shopGraph(), { run: null, codeStatus }))).toEqual([]);
-    expect(textOf(draw(shopGraph(), { run: FAILED, codeStatus: FAILED }))).toContain(`${NO_RUN} 다시 시도 ${NO_CODE_STATUS} 다시 시도`);
+    expect(textOf(draw(shopGraph(), { run: FAILED, codeStatus: FAILED }))).toContain(`${NO_RUN} ${triedText()} 다시 시도 ${NO_CODE_STATUS} ${triedText()} 다시 시도`);
   });
 
   it("R130: both texts are announced when they come again, the buttons are no part of them", () => {
     const html = draw(shopGraph(), { run: FAILED, codeStatus: FAILED });
-    expect([...html.matchAll(/role="status"[^>]*>(.*?)<\/span>/g)].map((m) => m[1])).toEqual([NO_RUN, NO_CODE_STATUS]);
+    expect([...html.matchAll(/role="status"[^>]*>(.*?)<\/span><\/span>/g)].map((m) => `${m[1]}</span>`)).toEqual([NO_RUN + triedHtml(), NO_CODE_STATUS + triedHtml()]);
     expect(draw(shopGraph()).match(/role="status"[^>]*><\/span>/g)).toHaveLength(2);
   });
 

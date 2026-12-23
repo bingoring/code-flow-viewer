@@ -3,11 +3,13 @@ import { useMemo, useRef, type FocusEvent } from "react";
 import type { FlowActivityDetail, FlowGraph, SessionViewResponse } from "../../shared/api";
 import { ACTIVITY_KIND_LABELS } from "../../shared/labels";
 import { NO_TIME } from "../../shared/noTime";
-import type { JsonOutcome } from "../api";
+import { failedAtOf, type JsonOutcome } from "../api";
 import { HiddenComma } from "../MetaRow";
+import { ReadFailed } from "../ReadFailed";
 import type { Selection } from "./FlowScreen";
 import { Icon } from "./icons";
 import type { TimelineItem } from "./model";
+import { SESSION_FAILED_TEXT } from "./PanelParts";
 import { RetryButton } from "./RetryButton";
 
 export interface TimelineProps {
@@ -92,7 +94,7 @@ export function Timeline({ flow, items, sessionView, onRetrySessionView, selecti
         {view !== null && view.otherActivities > 0 && <p>이 흐름과 이어지지 않은 작업 {view.otherActivities}개</p>}
         {view !== null && view.unmappedEdits > 0 && <p>이 분석에 쓰지 않은 폴더의 수정 {view.unmappedEdits}개는 보이지 않음</p>}
         {/* R130: without it a failed activity looks like one that worked. Always there, so that a screen reader announces the text. */}
-        <p className="problem" role="status">{failed && "세션 기록을 불러오지 못했습니다."}</p>
+        <p className="problem" role="status">{failed && <ReadFailed text={SESSION_FAILED_TEXT} at={failedAtOf(sessionView)} />}</p>
         {failed && <RetryButton what="세션 기록" onRetry={onRetry} />}
       </div>
       {(debug || items.length > 0) && (

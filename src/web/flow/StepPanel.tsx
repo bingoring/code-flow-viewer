@@ -84,7 +84,6 @@ function NodeSections(props: PanelProps & { step: FlowGraphStep; node: FlowGraph
   const [column, wide] = useWide(SPLIT_FROM);
   const { flow, model, repoName, codeStatus, sessionView, onRetrySessionView, readSnippet, onSelect, full, step, node } = props;
   const view = sessionView?.kind === "ok" ? sessionView.value : null;
-  const failed = sessionView !== null && view === null;
   const causes = flow.debug?.causes.filter((c) => c.stepId === step.id) ?? [];
   // A guessed activity is no sign that its edit belongs here.
   const matchedSeqs = flow.activities.filter((a) => a.stepId === step.id && a.verdict === "match").map((a) => a.seq);
@@ -111,7 +110,7 @@ function NodeSections(props: PanelProps & { step: FlowGraphStep; node: FlowGraph
           codeBasis={flow.codeBasis}
           wide={wide}
           view={view}
-          failed={failed}
+          sessionView={sessionView}
         />
         {block && showsEdit ? (
           <FoldedCode label={full ? "파일 전체 보기" : "이 단계의 코드 보기"} startsOpen={code.marks.some((m) => m.kind === "cause")}>{block}</FoldedCode>

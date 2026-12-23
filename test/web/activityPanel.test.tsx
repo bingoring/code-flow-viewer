@@ -6,6 +6,7 @@ import { activity, entry, flowGraph, group, step } from "../helpers/flowGraph";
 import { textOf } from "../helpers/html";
 import { detail, sessionView } from "../helpers/sessionView";
 import { buttons, codeNames, drawContent, section } from "./drawPanel";
+import { FAILED_AT, triedText } from "./readFailure";
 
 const LONG = "에러 추적 서비스에서 결제 요청의 이슈를 찾아 첫 발생 시각까지 확인";
 const flow = flowGraph({ steps: [step(1), group(2, 1, "필터")], entries: [entry(1, "main")], activities: [activity(12, 1), activity(13, 1, "guess"), activity(14, 2, "guess"), activity(15, null, "match", { kind: "external", summary: LONG })] });
@@ -48,7 +49,7 @@ describe("R159: activity panel", () => {
   it("R159: the session view came without the activity", () => {
     const LOST = "세션 기록에 이 작업이 없음";
     expect(textOf(draw({ kind: "ok", value: sessionView() }))).toBe(`${LONG} 작업 4번 , 외부 조회 ${LOST}`);
-    for (const view of [null, { kind: "error" } as const, came({})]) expect(draw(view)).not.toContain(LOST);
+    for (const view of [null, { kind: "error", at: FAILED_AT } as const, came({})]) expect(draw(view)).not.toContain(LOST);
   });
 
   it("R130: until the session view comes there are the summary, the kind and the step alone", () => {
@@ -57,10 +58,10 @@ describe("R159: activity panel", () => {
   });
 
   it("R130: when it failed the sentence and the button stand in the place of the rest", () => {
-    const html = draw({ kind: "error" });
-    expect(textOf(html)).toBe(`${LONG} 작업 4번 , 외부 조회 세션 기록을 불러오지 못했습니다. 다시 시도`);
+    const html = draw({ kind: "error", at: FAILED_AT });
+    expect(textOf(html)).toBe(`${LONG} 작업 4번 , 외부 조회 세션 기록을 불러오지 못했습니다. ${triedText()} 다시 시도`);
     expect(buttons(html)).toEqual(["", "다시 시도"]);
     expect(html).toContain('aria-label="다시 시도: 세션 기록"');
-    expect(buttons(draw({ kind: "error" }, 12))).toEqual(["", "f1", "다시 시도"]);
+    expect(buttons(draw({ kind: "error", at: FAILED_AT }, 12))).toEqual(["", "f1", "다시 시도"]);
   });
 });

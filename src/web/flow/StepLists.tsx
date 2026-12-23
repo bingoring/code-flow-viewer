@@ -118,7 +118,7 @@ export function SeenBy({ model, sessionView, onRetrySessionView, onSelect, stepI
           );
         })}
       </ul>
-      {sessionView !== null && sessionView.kind !== "ok" && <SessionProblem onRetry={onRetrySessionView} />}
+      {sessionView !== null && sessionView.kind !== "ok" && <SessionProblem sessionView={sessionView} onRetry={onRetrySessionView} />}
     </Section>
   );
 }

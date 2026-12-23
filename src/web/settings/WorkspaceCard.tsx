@@ -208,8 +208,8 @@ export function WorkspaceCardView({ workspace, repos, activeRun, local, timeZone
         onAction={on.deleteAction}
         onSend={on.sendDelete}
       />
-      {repos?.failed === true && <WarnBand text={reposFailedText(workspace.name)} retryText={reposRetryText(workspace.name)} longLabel onRetry={on.retryRepos} />}
-      {(repos === undefined || (repos.value === null && !repos.failed)) && <p className="ws-note">{REPOS_LOADING_TEXT}</p>}
+      {repos !== undefined && repos.failedAt !== null && <WarnBand text={reposFailedText(workspace.name)} at={repos.failedAt} timeZone={timeZone} retryText={reposRetryText(workspace.name)} longLabel onRetry={on.retryRepos} />}
+      {(repos === undefined || (repos.value === null && repos.failedAt === null)) && <p className="ws-note">{REPOS_LOADING_TEXT}</p>}
       {repos?.value?.length === 0 && <p className="ws-note">{REPOS_EMPTY_TEXT}</p>}
       {repos?.value != null && repos.value.length > 0 && <RepoTable workspace={workspace} repos={repos.value} pending={copyPending} error={copyError} onChange={on.changeCopy} />}
       <div role="status">

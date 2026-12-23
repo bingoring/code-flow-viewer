@@ -58,6 +58,7 @@ import { registerFocusStep, SETTINGS_AROUND } from "../../src/web/settings/focus
 import { fakeTree } from "./focusTree";
 import { NOTES, SHOP } from "./sessionFixtures";
 import { API, DOCS, PASSED, scan, STATUS, WEB } from "./settingsFixtures";
+import { FAILED_AT } from "./readFailure";
 
 const refused = (status: number | null, body: Record<string, unknown> | null = null): HttpResult<never> => ({ ok: false, status, body });
 const noDot = (texts: unknown) => expect(JSON.stringify(texts)).not.toContain("·");
@@ -186,15 +187,15 @@ describe("R215: a workspace card", () => {
       [WEB.key, { value: "/home/dev/projects/shop-web-fix", done: true }],
       [API.key, { value: "", done: false }],
     ]);
-    const shown: Part<Repo[]> = { value: [WEB, API], failed: false };
-    const failed: Part<Repo[]> = { value: shown.value, failed: true };
+    const shown: Part<Repo[]> = { value: [WEB, API], failedAt: null };
+    const failed: Part<Repo[]> = { value: shown.value, failedAt: FAILED_AT };
     // The retry button clears the failure at once, before its read comes.
     const retried = retryPart({ ...INITIAL_SETTINGS, repos: new Map([[3, failed]]) }, { part: "repos", id: 3 }).repos.get(3);
-    expect(retried?.failed).toBe(false);
+    expect(retried?.failedAt).toBeNull();
     expect(pendingAfterReposRead(pending, shown, failed)).toBe(pending);
     expect(pendingAfterReposRead(pending, failed, retried)).toBe(pending);
     expect(pendingAfterReposRead(pending, shown, undefined)).toBe(pending);
-    const read: Part<Repo[]> = { value: [WEB, API], failed: false };
+    const read: Part<Repo[]> = { value: [WEB, API], failedAt: null };
     expect([...pendingAfterReposRead(pending, retried, read)]).toEqual([[API.key, { value: "", done: false }]]);
     const sending = new Map([[API.key, { value: "", done: false }]]);
     expect(pendingAfterReposRead(sending, shown, read)).toBe(sending);
@@ -301,6 +302,16 @@ describe("R218: deleting a workspace", () => {
     expect(deleteConfirmReducer(again, { type: "answer", answer: { kind: "changed", analyses: 5, flows: 11 }, seen })).toMatchObject({ failure: null });
   });
 
+  it("R324: a refusal goes once the confirm is drawn blocked by the run, so that it is not read again when the run ends", () => {
+    const refused = deleteConfirmReducer(deleteConfirmReducer(OPEN, { type: "send" }), { type: "answer", answer: { kind: "running" }, seen: { analyses: 0, flows: 0 } });
+    const blocked = deleteConfirmReducer(refused, { type: "blocked" });
+    expect(blocked).toEqual({ ...refused, failure: null });
+    // Drawn again on the same state it changes nothing, and it leaves the other states alone.
+    expect(deleteConfirmReducer(blocked, { type: "blocked" })).toBe(blocked);
+    const sending = deleteConfirmReducer(OPEN, { type: "send" });
+    for (const state of [DELETE_CLOSED, sending]) expect(deleteConfirmReducer(state, { type: "blocked" })).toBe(state);
+  });
+
   it("R228: Escape closes the confirm, but not a key of a composition", () => {
     expect(deleteEscape({ key: "Escape" })).toEqual({ type: "close" });
     expect(deleteEscape({ key: "Escape", isComposing: true })).toBeNull();
@@ -354,14 +365,14 @@ describe("R219: the analysis model", () => {
 
   it("R185, R219: what was saved is shown until the setting is read again, not after a read that failed nor at a retry", () => {
     const saved = { draft: null, pending: { model: "opus" }, sending: false };
-    const shown: Part<SettingsResponse> = { value: { model: "sonnet" }, failed: false };
-    const failed: Part<SettingsResponse> = { value: shown.value, failed: true };
+    const shown: Part<SettingsResponse> = { value: { model: "sonnet" }, failedAt: null };
+    const failed: Part<SettingsResponse> = { value: shown.value, failedAt: FAILED_AT };
     // The retry button clears the failure at once, before its read comes.
     const retried = retryPart({ ...INITIAL_SETTINGS, model: failed }, { part: "model" }).model;
-    expect(retried.failed).toBe(false);
+    expect(retried.failedAt).toBeNull();
     expect(modelLocalAfterRead(saved, shown, failed)).toBe(saved);
     expect(modelLocalAfterRead(saved, failed, retried)).toBe(saved);
-    const read: Part<SettingsResponse> = { value: { model: "opus" }, failed: false };
+    const read: Part<SettingsResponse> = { value: { model: "opus" }, failedAt: null };
     expect(modelLocalAfterRead(saved, retried, read)).toEqual({ draft: null, pending: null, sending: false });
     const sending = { ...saved, sending: true };
     expect(modelLocalAfterRead(sending, retried, read)).toBe(sending);

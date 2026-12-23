@@ -5,6 +5,7 @@ import type { CodeSnippetResponse, CodeStatusFile } from "../../shared/api";
 import { MAX_SNIPPET_LINES } from "../../shared/limits";
 import { NO_SESSION_TEXT } from "../format";
 import { HiddenComma } from "../MetaRow";
+import { ReadFailed } from "../ReadFailed";
 import { outOfViewText } from "./causeLines";
 import { CodeLine, CodeLines, MoreLines } from "./CodeLines";
 import { hasMore, lastLine, linesToCome, nextRange, NOTHING_READ, openCode, rangeBefore, type CodeReader, type Range, type Side, type SnippetRead } from "./codeReader";
@@ -107,7 +108,7 @@ function linesOnTheirWay({ whole, span, range, read: { parts } }: Pick<CodeBlock
 export function CodeBlockView({ place, whole, span, read, onRead, blockRef, ...view }: CodeBlockViewProps) {
   const own = useRef<HTMLElement>(null);
   const block = blockRef ?? own;
-  const { status, side, parts } = read;
+  const { status, side, parts, failedAt } = read;
   const { from, to } = view.range;
   const lines = from === to ? `${from}` : `${from}–${to}`;
   const causeLines = view.marks.filter((m) => m.kind === "cause").map((m) => m.line);
@@ -118,12 +119,13 @@ export function CodeBlockView({ place, whole, span, read, onRead, blockRef, ...v
 
   const stateOf = (at: Side) => {
     const isReading = status === "reading" && at === side;
+    const text = at === side ? STATUS_TEXTS[status] : null;
     // As high as the lines that are on their way behind the others, so that what is below stays where it is. In front it is the button that went away.
     const style = isReading && at === "after" ? { minHeight: `${linesOnTheirWay({ whole, span, range: view.range, read })}lh` } : undefined;
     const classes = ["code-note", status === "failed" && "problem", isReading && at === "before" && "for-button"].filter(Boolean).join(" ");
     return (
       <p className={classes} role="status" style={style}>
-        {at === side && STATUS_TEXTS[status]}
+        {text !== null && <ReadFailed text={text} at={failedAt ?? null} />}
         {at === side && lost && <><br />{lost}</>}
       </p>
     );

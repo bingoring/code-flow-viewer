@@ -8,6 +8,7 @@ import { selectionOf, timeLabels, Timeline, type TimelineProps } from "../../src
 import { activity, entry, flowGraph, shopGraph, step } from "../helpers/flowGraph";
 import { keyedButton, textOf } from "../helpers/html";
 import { detail, sessionView } from "../helpers/sessionView";
+import { FAILED_AT, triedHtml, triedText } from "./readFailure";
 
 /** A session view that came. */
 const came = (activities: FlowActivityDetail[], o: Partial<SessionViewResponse> = {}): TimelineProps["sessionView"] => ({ kind: "ok", value: sessionView({ activities, ...o }) });
@@ -128,9 +129,11 @@ describe("R130: a session view that could not be read", () => {
   const RETRY = "다시 시도</button>";
 
   it("R130: says so beside the title, with a button to read it again, whatever the reason", () => {
-    for (const kind of ["error", "no_session", "not_found"] as const) {
-      const html = draw(flow, { sessionView: { kind } });
-      expect(textOf(html)).toMatch(new RegExp(`^세션이 한 일 ${SENTENCE} 다시 시도 `));
+    for (const sessionView of [{ kind: "error", at: FAILED_AT }, { kind: "no_session" }, { kind: "not_found" }] as const) {
+      const html = draw(flow, { sessionView });
+      // R323: a read that failed says when it was tried.
+      const said = sessionView.kind === "error" ? `${SENTENCE} ${triedText()}` : SENTENCE;
+      expect(textOf(html)).toMatch(new RegExp(`^세션이 한 일 ${said} 다시 시도 `));
       expect(html).toMatch(/<button type="button"[^>]*aria-label="다시 시도: 세션 기록"[^>]*>다시 시도<\/button>/);
       expect(html).not.toMatch(/<time|실패</);
     }
@@ -146,7 +149,7 @@ describe("R130: a session view that could not be read", () => {
 
   it("R130: the place of the sentence is a status that can announce it", () => {
     expect(draw(flow)).toMatch(/<p[^>]*role="status"[^>]*><\/p>/);
-    expect(draw(flow, { sessionView: { kind: "error" } })).toMatch(new RegExp(`<p[^>]*role="status"[^>]*>${SENTENCE}</p>`));
+    expect(draw(flow, { sessionView: { kind: "error", at: FAILED_AT } })).toMatch(new RegExp(`<p[^>]*role="status"[^>]*>${SENTENCE}${triedHtml()}</p>`));
   });
 });
 

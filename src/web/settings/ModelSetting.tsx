@@ -133,7 +133,7 @@ export interface ModelSettingViewProps {
 }
 
 export function ModelSettingView({ model, local, customRef, onSelect, onDraft, onSave, onRetry }: ModelSettingViewProps) {
-  if (model.value === null && model.failed) return <WarnBand text={MODEL_FAILED_TEXT} retryText={MODEL_RETRY_TEXT} onRetry={onRetry} />;
+  if (model.value === null && model.failedAt !== null) return <WarnBand text={MODEL_FAILED_TEXT} at={model.failedAt} retryText={MODEL_RETRY_TEXT} onRetry={onRetry} />;
   const view = model.value !== null ? modelViewOf(model.value.model, local) : null;
   const custom = view?.custom ?? null;
   // A refusal is said under the input when there is one, under the select otherwise.
@@ -141,7 +141,7 @@ export function ModelSettingView({ model, local, customRef, onSelect, onDraft, o
   const inputError = custom !== null ? local.error : null;
   return (
     <div className="model">
-      {model.failed && <WarnBand text={MODEL_FAILED_TEXT} retryText={MODEL_RETRY_TEXT} onRetry={onRetry} />}
+      {model.failedAt !== null && <WarnBand text={MODEL_FAILED_TEXT} at={model.failedAt} retryText={MODEL_RETRY_TEXT} onRetry={onRetry} />}
       <label htmlFor="model">{MODEL_LABEL}</label>
       {view === null ? (
         <select id="model" aria-describedby="model-hint" aria-busy="true" value="" onChange={() => {}}>

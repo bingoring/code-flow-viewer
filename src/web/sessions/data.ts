@@ -10,20 +10,19 @@ import type {
   WorkspaceListItem,
   WorkspaceListResponse,
 } from "../../shared/api";
-import type { JsonOutcome } from "../api";
+import { triedAt, type JsonOutcome } from "../api";
 import type { SessionListScope } from "../reload";
 
 export type Get = <T>(path: string) => Promise<JsonOutcome<T>>;
 
-export interface WorkspacePart {
-  workspace: WorkspaceListItem;
-  /** null: its sessions or its analyses could not be read (R186). */
-  data: { sessions: SessionListResponse; analyses: AnalysisRunSummary[] } | null;
-}
+export type WorkspacePart =
+  | { workspace: WorkspaceListItem; data: { sessions: SessionListResponse; analyses: AnalysisRunSummary[] } }
+  /** Its sessions or its analyses could not be read (R186); `failedAt`: when (R323). */
+  | { workspace: WorkspaceListItem; data: null; failedAt: number };
 
-export type ListLoad = { kind: "loading" } | { kind: "no_session" } | { kind: "failed" } | { kind: "ok"; parts: WorkspacePart[] };
+export type ListLoad = { kind: "loading" } | { kind: "no_session" } | { kind: "failed"; at: number } | { kind: "ok"; parts: WorkspacePart[] };
 
-type Read<T> = { kind: "ok"; value: T } | { kind: "gone" } | { kind: "no_session" } | { kind: "failed" };
+type Read<T> = { kind: "ok"; value: T } | { kind: "gone" } | { kind: "no_session" };
 
 /**
  * R186 (business-logic-model W5): the workspaces, then the sessions and the analyses of each together. A workspace that
@@ -32,7 +31,7 @@ type Read<T> = { kind: "ok"; value: T } | { kind: "gone" } | { kind: "no_session
 export async function readSessionList(get: Get): Promise<ListLoad> {
   const list = await get<WorkspaceListResponse>("/api/workspaces");
   if (list.kind === "no_session") return { kind: "no_session" };
-  if (list.kind !== "ok") return { kind: "failed" };
+  if (list.kind !== "ok") return { kind: "failed", at: triedAt(list) };
   const reads = await Promise.all(
     list.value.workspaces.map(async (workspace): Promise<Read<WorkspacePart>> => {
       const [sessions, analyses] = await Promise.all([
@@ -41,8 +40,8 @@ export async function readSessionList(get: Get): Promise<ListLoad> {
       ]);
       if (sessions.kind === "no_session" || analyses.kind === "no_session") return { kind: "no_session" };
       if (sessions.kind === "not_found" || analyses.kind === "not_found") return { kind: "gone" };
-      const data = sessions.kind === "ok" && analyses.kind === "ok" ? { sessions: sessions.value, analyses: analyses.value.analyses } : null;
-      return { kind: "ok", value: { workspace, data } };
+      if (sessions.kind === "ok" && analyses.kind === "ok") return { kind: "ok", value: { workspace, data: { sessions: sessions.value, analyses: analyses.value.analyses } } };
+      return { kind: "ok", value: { workspace, data: null, failedAt: triedAt(sessions, analyses) } };
     }),
   );
   if (reads.some((r) => r.kind === "no_session")) return { kind: "no_session" };
@@ -105,10 +104,10 @@ export async function readActiveRun(get: Get): Promise<StatusResponse["activeRun
   return r.kind === "ok" ? (r.value.activeRun ?? null) : undefined;
 }
 
-export type FlowsLoad = { kind: "loading" } | { kind: "failed" } | { kind: "ok"; flows: FlowListItem[] };
+export type FlowsLoad = { kind: "loading" } | { kind: "failed"; at: number } | { kind: "ok"; flows: FlowListItem[] };
 
 /** R193: the flows of a session, latest and replaced. */
 export async function readSessionFlows(get: Get, workspaceId: number, sessionId: string): Promise<FlowsLoad> {
   const r = await get<FlowListResponse>(`/api/workspaces/${workspaceId}/sessions/${sessionId}/flows`);
-  return r.kind === "ok" ? { kind: "ok", flows: r.value.flows } : { kind: "failed" };
+  return r.kind === "ok" ? { kind: "ok", flows: r.value.flows } : { kind: "failed", at: triedAt(r) };
 }

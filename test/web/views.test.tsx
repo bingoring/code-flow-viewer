@@ -10,11 +10,12 @@ import { Timeline } from "../../src/web/flow/Timeline";
 import { App, UnknownPage } from "../../src/web/App";
 import { entry, flowGraph, shopGraph, step } from "../helpers/flowGraph";
 import { textOf } from "../helpers/html";
+import { FAILED_AT } from "./readFailure";
 
 const view = (state: State, extras: FlowExtras = NO_EXTRAS) => renderToStaticMarkup(<FlowScreenView state={state} extras={extras} onRetry={() => {}} onRetryPart={() => {}} />);
 const never = new Promise<never>(() => {});
 const loaded = (flow: FlowGraph): State => ({
-  kind: "ok", graph: { flow, verdicts: { scope: "main", stepVerdicts: {}, confirmedSteps: 0, countedSteps: 0 } }, run: { kind: "error" }, codeStatus: never, sessionView: never, latest: never,
+  kind: "ok", graph: { flow, verdicts: { scope: "main", stepVerdicts: {}, confirmedSteps: 0, countedSteps: 0 } }, run: { kind: "error", at: FAILED_AT }, codeStatus: never, sessionView: never, latest: never,
 });
 
 describe("R130: FlowScreen reading states", () => {
@@ -26,7 +27,7 @@ describe("R130: FlowScreen reading states", () => {
     expect(h).toContain('<a href="#/">세션 목록</a>');
   });
   it("R130, R236: other failures have the text, a retry button and then the link to the session list", () => {
-    const h = view({ kind: "error" });
+    const h = view({ kind: "error", at: FAILED_AT });
     expect(h).toContain("흐름을 불러오지 못했습니다.");
     expect(h).toContain('<button type="button">다시 시도</button><p><a href="#/">세션 목록</a></p>');
   });
@@ -52,7 +53,7 @@ describe("R130: FlowScreen with a flow", () => {
     expect(before).not.toMatch(/<time/);
     expect(before).not.toContain(FAILED);
     const activities: SessionViewResponse["activities"] = [{ seq: 2, at: "2026-07-03T05:02:00.000Z", actor: { kind: "main" }, toolName: "Read", inputPreview: "", result: "ok" }];
-    const after = view(loaded(shopGraph()), { ...NO_EXTRAS, codeStatus: { kind: "error" }, sessionView: { kind: "ok", value: { activities, edits: [], unmappedEdits: 2, otherActivities: 3 } } });
+    const after = view(loaded(shopGraph()), { ...NO_EXTRAS, codeStatus: { kind: "error", at: FAILED_AT }, sessionView: { kind: "ok", value: { activities, edits: [], unmappedEdits: 2, otherActivities: 3 } } });
     expect(after).toContain(FAILED);
     expect(after).toContain('<time dateTime="2026-07-03T05:02:00.000Z">');
     expect(after).toContain("이 흐름과 이어지지 않은 작업 3개");
@@ -62,7 +63,7 @@ describe("R130: FlowScreen with a flow", () => {
   it("R130: the run counts as it was read last, not as it came with the flow", () => {
     const NO_RUN = "실행 정보를 불러오지 못함";
     const run = { id: "run", warnings: ["a warning"], codeState: null } as unknown as AnalysisRunDetail;
-    expect(view(loaded(shopGraph()), { ...NO_EXTRAS, run: { kind: "error" } })).toContain(NO_RUN);
+    expect(view(loaded(shopGraph()), { ...NO_EXTRAS, run: { kind: "error", at: FAILED_AT } })).toContain(NO_RUN);
     expect(view(loaded(shopGraph()))).not.toContain(NO_RUN);
     const read = view(loaded(shopGraph()), { ...NO_EXTRAS, run: { kind: "ok", value: { analysis: run } } });
     expect(read).toContain("<li>a warning</li>");
@@ -75,7 +76,7 @@ describe("R130: FlowScreen with a flow", () => {
   });
 
   it("R130: a session view that failed is said in the timeline, with a button, and only there", () => {
-    const html = view(loaded(shopGraph()), { ...NO_EXTRAS, sessionView: { kind: "error" } });
+    const html = view(loaded(shopGraph()), { ...NO_EXTRAS, sessionView: { kind: "error", at: FAILED_AT } });
     const timeline = html.slice(html.indexOf('id="timeline-title"'));
     for (const text of ["세션 기록을 불러오지 못했습니다.", "다시 시도</button>"]) {
       expect(timeline).toContain(text);

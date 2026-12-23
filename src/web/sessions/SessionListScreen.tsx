@@ -9,6 +9,7 @@ import { Icon } from "../flow/icons";
 import { FocusKeeper, useFocusKeeper } from "../focusKeeper";
 import { ELAPSED_TICK_MS, NO_SESSION_TEXT } from "../format";
 import { isRunningStatus } from "../progress/model";
+import { ReadFailed } from "../ReadFailed";
 import { mergeSessionListScopes, ReloadQueue, reloadPlanOf, serverEventOf, type SessionListScope } from "../reload";
 import { useReread, useServerEvent } from "../serverEvents";
 import { applyScope, readActiveRun, readScope, type ListLoad } from "./data";
@@ -246,7 +247,7 @@ export function SessionListView(props: SessionListViewProps) {
   const parts = load.kind === "ok" ? load.parts : [];
   const workspaces = parts.map((p) => p.workspace);
   const { items, skippedFiles } = mergeSessions(parts.flatMap((p) => (p.data ? [{ workspace: p.workspace, ...p.data }] : [])));
-  const failedWorkspaces = parts.filter((p) => p.data === null).map((p) => p.workspace);
+  const failedParts = parts.filter((p) => p.data === null);
 
   // A chosen workspace that is gone counts as none.
   const chosen = workspaces.find((w) => w.id === filter.workspaceId) ?? null;
@@ -257,7 +258,7 @@ export function SessionListView(props: SessionListViewProps) {
   const blocker = blockerOf(items, activeRun);
   const words = filter.query.normalize("NFC").trim();
   // R186, R189: a workspace in the filter's scope that could not be read may have sessions; it is named above instead.
-  const unreadInScope = failedWorkspaces.some((w) => chosen === null || w.id === chosen.id);
+  const unreadInScope = failedParts.some((p) => chosen === null || p.workspace.id === chosen.id);
 
   const status =
     load.kind === "loading"
@@ -282,10 +283,12 @@ export function SessionListView(props: SessionListViewProps) {
 
       <RunningBand running={runningRun(items)} />
 
-      {failedWorkspaces.map((w) => (
+      {failedParts.map(({ workspace: w, failedAt }) => (
         <div className="warn-band" key={w.id}>
           <Icon name="warning" />
-          <p>{workspaceFailedText(w.name)}</p>
+          <p role="alert">
+            <ReadFailed text={workspaceFailedText(w.name)} at={failedAt} timeZone={timeZone} />
+          </p>
           <button className="secondary small long-label" type="button" onClick={on.reload}>
             {workspaceRetryText(w.name)}
           </button>
@@ -299,7 +302,7 @@ export function SessionListView(props: SessionListViewProps) {
       {load.kind === "failed" && (
         <div className="run-problem">
           <p role="alert" className="problem">
-            세션을 불러오지 못했습니다.
+            <ReadFailed text="세션을 불러오지 못했습니다." at={load.at} timeZone={timeZone} />
           </p>
           <button type="button" onClick={on.reload}>
             세션 다시 읽기

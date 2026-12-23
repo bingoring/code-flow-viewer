@@ -2,8 +2,9 @@
 import type { ReactNode, Ref } from "react";
 import type { CodeStatusFile, CodeStatusResponse, FlowGraph, SessionViewResponse } from "../../shared/api";
 import { REASON_LABELS, type Verdict } from "../../shared/verdicts";
-import type { JsonOutcome } from "../api";
+import { failedAtOf, type JsonOutcome } from "../api";
 import { MetaRow } from "../MetaRow";
+import { ReadFailed } from "../ReadFailed";
 import type { ReadSnippet } from "./data";
 import type { Selection } from "./FlowScreen";
 import { Icon } from "./icons";
@@ -108,11 +109,13 @@ export function stateNow(codeStatus: PanelProps["codeStatus"], file: RepoFile): 
   return found?.state ?? "unknown";
 }
 
+export const SESSION_FAILED_TEXT = "세션 기록을 불러오지 못했습니다.";
+
 /** R130: stands where the session view would. The timeline has the same text as a status, so a screen reader hears it once. */
-export function SessionProblem({ onRetry }: { onRetry: () => void }) {
+export function SessionProblem({ sessionView, onRetry }: Pick<PanelProps, "sessionView"> & { onRetry: () => void }) {
   return (
     <div className="panel-problem">
-      <p className="problem">세션 기록을 불러오지 못했습니다.</p>
+      <p className="problem"><ReadFailed text={SESSION_FAILED_TEXT} at={failedAtOf(sessionView)} /></p>
       <RetryButton what="세션 기록" onRetry={onRetry} />
     </div>
   );
