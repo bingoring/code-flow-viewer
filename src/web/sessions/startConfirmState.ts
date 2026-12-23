@@ -14,7 +14,7 @@ import type {
 } from "../../shared/api";
 import { isNoSession, type HttpResult } from "../api";
 import { isComposingKey, type ComposingKey } from "../keys";
-import type { Blocker } from "./model";
+import type { Blocker, HeldRow } from "./model";
 
 export interface EstimateView {
   kind: "start";
@@ -215,13 +215,15 @@ export interface ConfirmSlot {
   sending: boolean;
   /** Opened by its button and not focused yet; a confirm that mounts again later (its row came back) leaves the focus. */
   takeFocus: boolean;
+  /** Where the row stood when the confirm opened: it is held there while it is open (mergeSessions). The progress screen has no rows. */
+  held?: HeldRow;
 }
 
 export const NO_CONFIRM: ConfirmSlot = { key: null, sending: false, takeFocus: false };
 
 export type ConfirmSlotAction =
   /** The 「분석」, 「다시 분석」 or 「이어서 분석」 button of a row, 「처음부터 분석」 of a resume, or the confirm closing itself. */
-  | { type: "toggle"; key: string; open: boolean }
+  | { type: "toggle"; key: string; open: boolean; held?: HeldRow }
   /** The confirm took the focus. */
   | { type: "opened"; key: string }
   /** The confirm started or stopped sending. */
@@ -237,7 +239,7 @@ export function confirmSlotReducer(slot: ConfirmSlot, action: ConfirmSlotAction)
   switch (action.type) {
     case "toggle":
       if (slot.sending) return slot;
-      if (action.open) return { key: action.key, sending: false, takeFocus: true };
+      if (action.open) return { key: action.key, sending: false, takeFocus: true, held: action.held };
       return slot.key === action.key ? NO_CONFIRM : slot;
     case "opened":
       return slot.key === action.key && slot.takeFocus ? { ...slot, takeFocus: false } : slot;

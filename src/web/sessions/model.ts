@@ -41,12 +41,24 @@ const newestRunFirst = (a: AnalysisRunSummary, b: AnalysisRunSummary): number =>
  */
 export const lastActivityOf = (item: Pick<SessionItem, "startedAt" | "endedAt">): string | null => item.endedAt ?? item.startedAt;
 
+/** R195: a row (rowKeyOf) held under the last activity it had, however the session is used on. */
+export interface HeldRow {
+  row: string;
+  at: string | null;
+}
+
 /**
  * R186: the sessions of every workspace in one list, last active first and the same time by id, each with its runs
  * (newest first). A session belongs to one workspace (2-2 R63). The server lists only sessions with a start time (R63);
- * one without is left out here as well, since it has no day to be shown under.
+ * one without has no time at all, so it has no day to be shown under and is left out here as well.
+ *
+ * `held`: the row with the open confirm (R195) stays where it was when that opened. In another day it would be drawn anew,
+ * and with it a confirm that sends or says what went wrong (R198).
  */
-export function mergeSessions(parts: { workspace: WorkspaceListItem; sessions: SessionListResponse; analyses: AnalysisRunSummary[] }[]): { items: SessionItem[]; skippedFiles: number } {
+export function mergeSessions(
+  parts: { workspace: WorkspaceListItem; sessions: SessionListResponse; analyses: AnalysisRunSummary[] }[],
+  held: HeldRow | null = null,
+): { items: SessionItem[]; skippedFiles: number } {
   const items: SessionItem[] = [];
   let skippedFiles = 0;
   for (const { workspace, sessions, analyses } of parts) {
@@ -60,7 +72,8 @@ export function mergeSessions(parts: { workspace: WorkspaceListItem; sessions: S
     const ws = { id: workspace.id, name: workspace.name, root: workspace.root };
     for (const s of sessions.sessions) {
       if (s.startedAt === null) continue;
-      items.push({ ...s, workspace: ws, runs: (runs.get(s.id) ?? []).slice().sort(newestRunFirst) });
+      const item: SessionItem = { ...s, workspace: ws, runs: (runs.get(s.id) ?? []).slice().sort(newestRunFirst) };
+      items.push(held !== null && held.row === rowKeyOf(item) ? { ...item, endedAt: held.at } : item);
     }
   }
   items.sort((a, b) => newestFirst(timeOf(lastActivityOf(a)), timeOf(lastActivityOf(b))) || byText(a.id, b.id) || a.workspace.id - b.workspace.id);

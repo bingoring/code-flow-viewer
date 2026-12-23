@@ -128,6 +128,14 @@ describe("R190: the sessions by day", () => {
     expect(rowOf(html, "분석 중")).not.toContain("s-prompt");
   });
 
+  it("R190, R195: a row whose confirm is open stays under its day while the session is used on, and moves once it closes", () => {
+    const at = `1:${uuid(3)}`;
+    const used = ok([{ sessions: [session(1, active("2026-12-16T05:00:00.000Z")), session(3, { title: "이어서 쓴 세션", ...active("2026-12-17T06:00:00.000Z") })] }]);
+    const days = (over: Partial<SessionListViewProps>) => [...draw(used, over).matchAll(/<h2 [^>]*>([^<]*) <span|<h3 [^>]*>([^<]*)<\/h3>/g)].map((m) => m[1] ?? m[2]);
+    expect(days({ openConfirm: at, heldRow: { row: at, at: "2026-12-15T05:00:00.000Z" } })).toEqual(["12월 16일 수요일", "세션 1", "12월 15일 화요일", "이어서 쓴 세션"]);
+    expect(days({})).toEqual(["12월 17일 목요일", "이어서 쓴 세션", "12월 16일 수요일", "세션 1"]);
+  });
+
   it("R190, R192, R194: nothing on the screen shows 「·」 (rows, states, band, confirm)", () => {
     const withConfirm = draw(ALL_STATES, { openConfirm: `1:${uuid(3)}`, openFlows: new Set([`1:${uuid(1)}`]) });
     expect(withConfirm).toContain('class="confirm"');
@@ -278,7 +286,7 @@ describe("R193, R195: what a row opens", () => {
     expect(row).toMatch(/<div class="s-extra is-confirm"><section class="confirm" aria-labelledby="[^"]+"><h4 id="[^"]+" tabindex="-1">「분석 전」 분석을 시작할까요\?<\/h4><p>예상을 계산하는 중입니다\.<\/p>/);
   });
 
-  it("R195, R198, R318: what a row's open confirm says goes under the slot's own key, so that the one that sends is locked", () => {
+  it("R195, R198, R318: what a row's open confirm says goes under the slot's own key, so that the one that sends is locked, and with where the row stands", () => {
     const load = ok([{ sessions: [session(1), session(2)], analyses: [run(8, 2, "failed", { resume: { doneCalls: 2, remainingCalls: 1 } })] }]);
     const said: unknown[] = [];
     const on: SessionListViewProps["on"] = { ...ACTIONS, toggleConfirm: (...a) => said.push(["toggle", ...a]), confirmOpened: (...a) => said.push(["opened", ...a]), confirmBusy: (...a) => said.push(["busy", ...a]) };
@@ -291,7 +299,7 @@ describe("R193, R195: what a row opens", () => {
       open[0]!.onConfirmOpened();
       open[0]!.onConfirmBusy(true);
       open[0]!.onToggleConfirm(resume, false);
-      expect(said).toEqual([["opened", key], ["busy", key, true], ["toggle", key, false]]);
+      expect(said).toEqual([["opened", key], ["busy", key, true], ["toggle", key, false, { row: `1:${uuid(2)}`, at: open[0]!.item.endedAt }]]);
     }
   });
 

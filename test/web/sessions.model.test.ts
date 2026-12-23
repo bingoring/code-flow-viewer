@@ -81,6 +81,19 @@ describe("R186: sessions of every workspace in one list", () => {
     expect(ids(items)).toEqual(["1:오래된 세션", "1:어제"]);
   });
 
+  it("R186, R195: a session held where it was keeps its place, its day and its clock; the others move on", () => {
+    const parts = (endedAt: string) => [
+      { workspace: SHOP, sessions: { sessions: [session(1, { endedAt: "2026-12-16T05:00:00.000Z" }), session(2, { endedAt })], skippedFiles: 0 }, analyses: [] },
+    ];
+    const held = { row: `1:${uuid(2)}`, at: "2026-12-15T05:00:00.000Z" };
+    const of = (items: SessionItem[]) => items.map((i) => [i.id, lastActivityOf(i)]);
+    const active = parts("2026-12-17T05:00:00.000Z");
+    expect(of(mergeSessions(active, held).items)).toEqual([[uuid(1), "2026-12-16T05:00:00.000Z"], [uuid(2), "2026-12-15T05:00:00.000Z"]]);
+    expect(of(mergeSessions(active).items)).toEqual([[uuid(2), "2026-12-17T05:00:00.000Z"], [uuid(1), "2026-12-16T05:00:00.000Z"]]);
+    // The same session id in another workspace is another row.
+    expect(of(mergeSessions(active, { ...held, row: `2:${uuid(2)}` }).items)[0]![0]).toBe(uuid(2));
+  });
+
   it("R186: a session without a last activity counts by its start", () => {
     const { items } = mergeSessions([
       {
@@ -151,6 +164,8 @@ describe("R187: finding sessions", () => {
     const found = (query: string, workspaceId: number | null = null) => filterSessions(items, { workspaceId, query }).map((i) => i.id);
     expect(found(uuid(2))).toEqual([uuid(2)]);
     expect(found(`  ${uuid(2).toUpperCase()} `)).toEqual([uuid(2)]);
+    // Claude Code writes ids in lowercase, but a file named in capitals is a session too.
+    expect(filterSessions([item(1, [], { id: uuid(1).toUpperCase() })], { workspaceId: null, query: uuid(1) })).toHaveLength(1);
     expect(found("000000000003")).toEqual([uuid(3)]);
     // The ids of the fixtures begin alike.
     expect(found("5e550000")).toEqual([uuid(1), uuid(2), uuid(3)]);
@@ -412,7 +427,7 @@ describe("R194, R196: the run in progress", () => {
 
 describe("R228: where the focus goes on the session list when its control is taken away", () => {
   // The list drawn as nested containers: a day, a row in it, the row's start confirm.
-  const { node } = fakeTree();
+  const { node, page } = fakeTree();
   node(".day#17", []);
   const h2 = node(".day#17 h2", [".day#17"]);
   node(".session#3", [".day#17"]);
@@ -459,7 +474,7 @@ describe("R228: where the focus goes on the session list when its control is tak
     ];
     for (const [what, control, gone, to] of table) {
       for (const g of [h2, h3, h4]) g.connected = !gone.includes(g);
-      expect([what, fallbackOf(anchorsAround(control, SESSION_AROUND), h1)]).toEqual([what, to]);
+      expect([what, fallbackOf(anchorsAround(control, SESSION_AROUND), h1, page)]).toEqual([what, to]);
     }
     for (const g of [h2, h3, h4]) g.connected = true;
   });
@@ -467,14 +482,14 @@ describe("R228: where the focus goes on the session list when its control is tak
   it("R228, R190: a row that moved to another day is drawn anew there, and the focus follows its title", () => {
     // The row was last active on another day than when it was read before; its old day may go with it.
     const movedH3 = node("moved h3", []);
-    const again = (gone: FocusNode) => (gone === h3 ? movedH3 : null);
+    const redrawn = { getElementById: (id: string): FocusNode | null => (id === h3.id ? movedH3 : null) };
     for (const gone of [[h4, h3], [h4, h3, h2]]) {
       for (const g of [h2, h3, h4]) g.connected = !gone.includes(g);
-      for (const control of [controls.confirmCancel, controls.analyze]) expect(fallbackOf(anchorsAround(control, SESSION_AROUND), h1, again)).toBe(movedH3);
+      for (const control of [controls.confirmCancel, controls.analyze]) expect(fallbackOf(anchorsAround(control, SESSION_AROUND), h1, redrawn)).toBe(movedH3);
     }
     // One that went for good leaves the focus to its day.
     for (const g of [h2, h3, h4]) g.connected = g === h2;
-    expect(fallbackOf(anchorsAround(controls.analyze, SESSION_AROUND), h1, () => null)).toBe(h2);
+    expect(fallbackOf(anchorsAround(controls.analyze, SESSION_AROUND), h1, page)).toBe(h2);
     for (const g of [h2, h3, h4]) g.connected = true;
   });
 });

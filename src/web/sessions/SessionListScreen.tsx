@@ -19,6 +19,7 @@ import {
   countText,
   dayGroupsOf,
   filterSessions,
+  lastActivityOf,
   latestVerifiedFlows,
   mergeSessions,
   moreText,
@@ -31,6 +32,7 @@ import {
   SESSION_AROUND,
   workspaceFailedText,
   workspaceRetryText,
+  type HeldRow,
   type SessionItem,
   type StatusKnowledge,
 } from "./model";
@@ -152,7 +154,7 @@ export function SessionListScreen() {
       dispatchConfirm({ type: "filter" });
       query.current?.focus();
     },
-    toggleConfirm: (key, open) => dispatchConfirm({ type: "toggle", key, open }),
+    toggleConfirm: (key, open, held) => dispatchConfirm({ type: "toggle", key, open, held }),
     confirmOpened: (key) => dispatchConfirm({ type: "opened", key }),
     confirmBusy: (key, busy) => dispatchConfirm({ type: "busy", key, busy }),
     toggleFlows: (key) =>
@@ -179,6 +181,7 @@ export function SessionListScreen() {
         openConfirm={confirm.key}
         confirmTakesFocus={confirm.takeFocus}
         confirmSending={confirm.sending}
+        heldRow={confirm.held}
         openFlows={openFlows}
         now={now}
         on={on}
@@ -219,6 +222,8 @@ export interface SessionListViewProps {
   confirmTakesFocus?: boolean;
   /** The open confirm is sending (R198): no row's button can open or close one meanwhile. */
   confirmSending?: boolean;
+  /** The row of the open confirm, held where it was when that opened (mergeSessions). */
+  heldRow?: HeldRow;
   openFlows: ReadonlySet<string>;
   now: number;
   /** The browser's own when absent; tests give one. */
@@ -234,7 +239,8 @@ export interface SessionListViewProps {
     more(first: SessionItem | undefined): void;
     reload(): void;
     clearQuery(): void;
-    toggleConfirm(key: string, open: boolean): void;
+    /** `held`: where the row stands now. */
+    toggleConfirm(key: string, open: boolean, held: HeldRow): void;
     confirmOpened(key: string): void;
     confirmBusy(key: string, busy: boolean): void;
     toggleFlows(key: string): void;
@@ -243,10 +249,10 @@ export interface SessionListViewProps {
 }
 
 export function SessionListView(props: SessionListViewProps) {
-  const { load, activeRun, judgeKey, filter, pages, openConfirm, confirmTakesFocus = false, confirmSending = false, openFlows, now, timeZone, headingRef, queryRef, onFocus, onBlur, on } = props;
+  const { load, activeRun, judgeKey, filter, pages, openConfirm, confirmTakesFocus = false, confirmSending = false, heldRow = null, openFlows, now, timeZone, headingRef, queryRef, onFocus, onBlur, on } = props;
   const parts = load.kind === "ok" ? load.parts : [];
   const workspaces = parts.map((p) => p.workspace);
-  const { items, skippedFiles } = mergeSessions(parts.flatMap((p) => (p.data ? [{ workspace: p.workspace, ...p.data }] : [])));
+  const { items, skippedFiles } = mergeSessions(parts.flatMap((p) => (p.data ? [{ workspace: p.workspace, ...p.data }] : [])), heldRow);
   const failedParts = parts.filter((p) => p.data === null);
 
   // A chosen workspace that is gone counts as none.
@@ -355,7 +361,7 @@ export function SessionListView(props: SessionListViewProps) {
                     flowsOpen={openFlows.has(key)}
                     now={now}
                     timeZone={timeZone}
-                    onToggleConfirm={(resume, open) => on.toggleConfirm(confirmKeyOf(key, resume), open)}
+                    onToggleConfirm={(resume, open) => on.toggleConfirm(confirmKeyOf(key, resume), open, { row: key, at: lastActivityOf(item) })}
                     onConfirmOpened={() => confirm && on.confirmOpened(confirm.key)}
                     onConfirmBusy={(busy) => confirm && on.confirmBusy(confirm.key, busy)}
                     onToggleFlows={() => on.toggleFlows(key)}

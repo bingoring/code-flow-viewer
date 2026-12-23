@@ -278,6 +278,21 @@ describe("R198: what the screen does around a start", () => {
     expect(confirmSlotReducer(answered, { type: "toggle", key: A, open: false })).toEqual(NO_CONFIRM);
   });
 
+  it("R195, R198: where the row stood when its confirm opened is held while it is open, also while it sends", () => {
+    const held = { row: A, at: "2026-12-16T05:00:00.000Z" };
+    const open = slot({ type: "toggle", key: A, open: true, held });
+    expect(open.held).toEqual(held);
+    const sending = confirmSlotReducer(confirmSlotReducer(open, { type: "opened", key: A }), { type: "busy", key: A, busy: true });
+    expect(sending.held).toEqual(held);
+    expect(confirmSlotReducer(sending, { type: "toggle", key: B, open: true, held: { row: B, at: null } }).held).toEqual(held);
+    expect(confirmSlotReducer(sending, { type: "filter" }).held).toEqual(held);
+    // It failed: the confirm stays with what went wrong, and so does its row.
+    expect(confirmSlotReducer(sending, { type: "busy", key: A, busy: false }).held).toEqual(held);
+    expect(confirmSlotReducer(open, { type: "toggle", key: B, open: true, held: { row: B, at: null } }).held).toEqual({ row: B, at: null });
+    expect(confirmSlotReducer(open, { type: "toggle", key: A, open: false }).held).toBeUndefined();
+    expect(confirmSlotReducer(open, { type: "filter" }).held).toBeUndefined();
+  });
+
   it("R187, R195: a change of the filters closes a confirm that does not send, so no row comes back with one that takes the focus", () => {
     expect(slot({ type: "toggle", key: A, open: true }, { type: "filter" })).toEqual(NO_CONFIRM);
     const back = slot({ type: "toggle", key: A, open: true }, { type: "busy", key: A, busy: true }, { type: "filter" });

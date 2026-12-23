@@ -217,6 +217,33 @@ describe("R237, R239: the keeper of the place", () => {
     expect(memory.pressed).toBeNull();
   });
 
+  it("R238, R239: the row that was pressed is the one that comes back to its place, wherever it and the first row have gone", () => {
+    const memory = newListMemory();
+    const { page, view } = fakePage();
+    const keeper = new ListPlaceKeeper(view, memory);
+    page.y = 320;
+    keeper.scrolled();
+    keeper.pressed({ row: "d", href: "#/flows/3" });
+    expect(memory.place).toEqual({ row: "d", top: 180, y: 320 });
+    const back = (rows: string[]) => {
+      const { page, view } = fakePage({ rows });
+      expect(new ListPlaceKeeper(view, memory).restore()?.row).toBe("d");
+      const { top, bottom } = [...view.rows()].find(({ row }) => row === "d")!;
+      return { y: page.y, seen: top >= EDGE && bottom <= 300 };
+    };
+    expect(back(["a", "b", "c", "d", "e", "f"])).toEqual({ y: 320, seen: true });
+    // b, the first row seen, was used meanwhile and went to the top: the list does not go up with it.
+    expect(back(["b", "a", "c", "d", "e", "f"])).toEqual({ y: 320, seen: true });
+    // So was d itself.
+    expect(back(["d", "a", "b", "c", "e", "f"])).toEqual({ y: 20, seen: true });
+  });
+
+  it("R238: a press at the top of the page is still the top", () => {
+    const memory = newListMemory();
+    new ListPlaceKeeper(fakePage().view, memory).pressed({ row: "a", href: "#/flows/3" });
+    expect(memory.place).toEqual({ row: null, top: 0, y: 0 });
+  });
+
   it("R239: a first visit has no place to go back to", () => {
     const { page, view } = fakePage();
     page.y = 40;

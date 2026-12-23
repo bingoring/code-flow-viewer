@@ -8,6 +8,7 @@ import { focusFell } from "./focusLoss";
 
 /** What the choice needs of an element (an HTMLElement is one). */
 export interface FocusNode {
+  readonly id: string;
   readonly isConnected: boolean;
   focus(): void;
   closest(selector: string): FocusNode | null;
@@ -26,22 +27,16 @@ export function anchorsAround(el: FocusNode, around: AroundTable): FocusNode[] {
 }
 
 /**
- * The nearest heading still drawn, else the screen's h1. `again` finds a heading that went but is drawn anew elsewhere: a
- * session that moved to another day (R190) is another element there, and still the nearest.
+ * The nearest heading still drawn, else the screen's h1. One that went may be drawn anew elsewhere in the page, under the
+ * same id: a session that moved to another day (R190) is another element there, and its title is still the nearest.
  */
-export function fallbackOf<T extends Pick<FocusNode, "isConnected">>(anchors: readonly T[], h1: T | null, again: (gone: T) => T | null = () => null): T | null {
+export function fallbackOf<T extends Pick<FocusNode, "id" | "isConnected">>(anchors: readonly T[], h1: T | null, page: { getElementById(id: string): T | null }): T | null {
   for (const anchor of anchors) {
-    const now = anchor.isConnected ? anchor : again(anchor);
+    const now = anchor.isConnected ? anchor : page.getElementById(anchor.id);
     if (now !== null) return now;
   }
   return h1;
 }
-
-/** The heading with the id of one that went. */
-const sameId = (gone: FocusNode): FocusNode | null => {
-  const { id } = gone as unknown as HTMLElement;
-  return id === "" ? null : (document.getElementById(id) as unknown as FocusNode | null);
-};
 
 /**
  * R228: after a blur. A control the user left while it is still drawn (a click on a blank place) is forgotten, so that
@@ -86,7 +81,9 @@ export function useFocusKeeper(h1: RefObject<HTMLElement | null>, around: Around
     const was = last.current;
     if (was === null || was.el.isConnected || !focusFell()) return;
     last.current = null;
-    fallbackOf<FocusNode>(was.anchors, h1.current as unknown as FocusNode | null, sameId)?.focus();
+    // The headings are HTML elements, as above.
+    const page = document as unknown as { getElementById(id: string): FocusNode | null };
+    fallbackOf<FocusNode>(was.anchors, h1.current as unknown as FocusNode | null, page)?.focus();
   }, [h1]);
   // One object for the life of the screen, so that its parts do not draw again because of it.
   const keeper = useRef<Keeper>({ onFocus, onBlur, check });
