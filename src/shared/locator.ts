@@ -12,7 +12,7 @@ export type ParsedLocator =
   | { kind: "function" | "filter"; file: string; symbol: string }
   | { kind: "db_query" | "external_call"; file: string; symbol: string; target: string };
 
-const METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
+export const METHODS: ReadonlySet<string> = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
 const HAS_SPACE = /\s/;
 
 function noSpace(s: string): boolean {

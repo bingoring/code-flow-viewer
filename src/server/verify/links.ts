@@ -1,13 +1,16 @@
 import type { LinkKey, LinkKind, NodeKind } from "../../shared/analyzerSchema";
 import { HANDLER_KINDS, usesNoEvidence } from "../../shared/evidence";
-import { isParam, lastName, needleIndex, normalizeLocator, parseLocator, registrationStrings, type Needle } from "../../shared/locator";
+import { containsNeedle, isParam, lastName, needleIndex, normalizeLocator, parseLocator, registrationStrings, type Needle } from "../../shared/locator";
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
+import { bodyEnd } from "./bodyEnd";
 import type { CodeReader } from "./codeReader";
 import { GAP, isOpaquePath, leadingLiteral, receiverOf, skipBlockGap, skipGap, staysInBlock, USE_CALL } from "./codeText";
 import { mountedFilters } from "./mounts";
 import { allIn, closesStatement } from "./nodes";
 import { stripDot } from "./sanitize";
+import { sendsByAnnotation, sendsOverLines } from "./sendCalls";
 import type { VerifiedLink, VerifiedNode } from "./types";
+import { pointsTo, splitTemplate, usesName } from "./vueTemplate";
 
 // R117, R118: judges one claimed link between two verified nodes against the real code copy.
 
@@ -109,12 +112,29 @@ function startsInside(node: VerifiedNode, outer: VerifiedNode): boolean {
   return sameFile(outer, node.repoKey, node.path) && node.lineStart >= outer.lineStart && node.lineStart <= outer.lineEnd;
 }
 
+/** `router.post(`, `on(`, `@Post(`: a line that registers, not one that asks (`if (action !== "paid") {`). */
+const REGISTERS = /^\s*(?:@|(?!(?:import|if|for|while|switch|catch|return|await)\b)[\w$.]+\s*(?:<[^(]*>)?\()/;
+
+/**
+ * R297: whether a node is what begins on its first line. A function is (R116 found its name there). A start point is only
+ * when its registration is that line: its range may begin at an import, a constant or a type, and a page has more functions.
+ */
+function beginsAtCode(from: VerifiedNode, firstLine: string): boolean {
+  if (from.kind === "send" || from.kind === "screen") return false; // a send may start at any statement
+  if (!START_KINDS.includes(from.kind)) return true;
+  if (!REGISTERS.test(firstLine)) return false;
+  return locatorStrings(from, "receive").some((n) => n.kind !== "path" && containsNeedle(firstLine, n)) || (from.kind === "endpoint" && /\.all\b/.test(firstLine));
+}
+
 /**
  * The from range: the node's range without its registration statement. It is empty (end before start) when that
- * statement closes itself, because the lines after it are not the start point's body.
+ * statement closes itself, because the lines after it are not the start point's body. R297: nor are the lines below the
+ * end of the function or registration that begins on the first line.
  */
 function fromRange(from: VerifiedNode, originalLines: string[]): { start: number; end: number } {
-  const { lineStart, lineEnd, registrationEnd } = from;
+  const { lineStart, registrationEnd } = from;
+  const end = beginsAtCode(from, originalLines[lineStart - 1] ?? "") ? bodyEnd(from.path, originalLines, lineStart) : null;
+  const lineEnd = end === null || end < (registrationEnd ?? 0) ? from.lineEnd : Math.min(from.lineEnd, end);
   if (registrationEnd === null) return { start: lineStart, end: lineEnd };
   return { start: registrationEnd + 1, end: closesStatement(originalLines, lineStart, registrationEnd) ? registrationEnd : lineEnd };
 }
@@ -179,7 +199,13 @@ function containsSend(from: VerifiedNode, to: VerifiedNode, originalLines: strin
   const ownerSymbol = "symbol" in owner ? owner.symbol : normalizeLocator(from.kind, from.locator);
   const inFile = sameFile(from, to.repoKey, to.path) && sameFile(from, to.repoKey, send.file);
   const range = fromRange(from, originalLines);
-  return inFile && send.symbol === ownerSymbol && to.lineStart >= range.start && to.lineEnd <= range.end;
+  if (!inFile || send.symbol !== ownerSymbol || to.lineEnd > range.end) return false;
+  if (to.lineStart >= range.start) return true;
+  // R293: or it starts above the function, at the annotation that makes the function send.
+  const method = registrationStrings(send.linkKey, "receive").find((n) => n.kind === "method");
+  const path = registrationStrings(send.linkKey, "send").find((n) => n.kind === "path");
+  if (from.registrationEnd !== null || method === undefined || path === undefined) return false;
+  return sendsByAnnotation(from.path, originalLines, to.lineStart, from.lineStart, method.text, path);
 }
 
 /** Steps 5 and 6: where the evidence line may be and what to look for there. `lines` are the masked lines of the from file. */
@@ -237,6 +263,32 @@ async function mountedFilterSearch(from: VerifiedNode, to: VerifiedNode, path: s
   return { placeOk: (j) => filters.has(j), textAt: (j) => filters.get(j)!, needles: symbolName(to) };
 }
 
+/** R292: the nearest line of a call that sends over several lines, for a boundary whose strings are not on one line. */
+function sendLineNear(from: VerifiedNode, originalLines: string[], claimed: number): number | undefined {
+  const { start, end } = fromRange(from, originalLines);
+  const calls = sendsOverLines(from.path, originalLines, start, end, locatorStrings(from, "send"));
+  return NEAR_OFFSETS.map((d) => claimed + d).find((j) => calls.some((c) => j >= c.from && j <= c.to));
+}
+
+/** R294, R295: the search in the template of a screen whose script is another file; null when the two do not belong together. */
+async function templateSearch(from: VerifiedNode, to: VerifiedNode, path: string, reader: CodeReader): Promise<Search | null> {
+  if (from.kind !== "screen" || to.kind !== "function" || !path.endsWith(".vue") || !sameFile(to, from.repoKey, from.path)) return null;
+  const script = await reader.read(from.repoKey, from.path);
+  // Only opened to look: a file that turns out to be no evidence leaves no file state (R112).
+  const vue = await reader.peek(from.repoKey, path);
+  if (!script.ok || !vue.ok) return null;
+  const own = fromRange(from, script.lines);
+  if (to.lineStart < own.start || to.lineStart > own.end) return null;
+  const template = splitTemplate(vue.lines);
+  if (template === null || !pointsTo(path, template.script, from.path)) return null;
+  const needles = symbolName(to);
+  return {
+    placeOk: (j) => j >= template.start && j <= template.end,
+    textAt: (j) => needles.map((n) => (usesName(template, j, n.text) ? n.text : "")).join(" "),
+    needles,
+  };
+}
+
 /**
  * R118: the verdict of one link. The first step that fails gives the reason.
  * `pathIssues` holds the "repoKey\0path" keys that failed R108 (from sanitizeFlows).
@@ -277,24 +329,30 @@ export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: Verifi
   }
 
   // 5, 6. place and search (R117). Evidence outside the from file is judged without reading it, except for the filters of
-  // an endpoint: the app or a parent router may take them in another file of the same repo.
+  // an endpoint (the app or a parent router may take them in another file of the same repo) and the template of a screen.
   const path = stripDot(claim.path);
   const placeFail: ReasonCode = row === "filter" ? "registration_misplaced" : "evidence_outside_from";
   if (pathIssues.has(`${claim.repo}\0${path}`)) return fail("path_outside_copy");
   const inFromFile = sameFile(from, claim.repo, path);
-  if (!inFromFile && !(row === "filter" && from.kind === "endpoint" && claim.repo === from.repoKey)) return fail(placeFail);
+  const template = !inFromFile && row === "call" && claim.repo === from.repoKey ? await templateSearch(from, to, path, reader) : null;
+  if (!inFromFile && template === null && !(row === "filter" && from.kind === "endpoint" && claim.repo === from.repoKey)) return fail(placeFail);
   const read = await reader.read(claim.repo, path);
   if (!read.ok) return fail(read.reason);
   const lines = read.masked;
   const search =
-    row === "filter"
+    template ??
+    (row === "filter"
       ? inFromFile
         ? filterSearch(from, to, lines, read.lines)
         : await mountedFilterSearch(from, to, path, claim.line, reader)
       : row === "boundary"
         ? rangeSearch(fromRange(from, read.lines), lines, locatorStrings(from, "send"))
-        : callSearch(from, to, lines, read.lines);
-  const near = findNearLine(lines, claim.line, search.placeOk, search.textAt, search.needles);
+        : callSearch(from, to, lines, read.lines));
+  let near = findNearLine(lines, claim.line, search.placeOk, search.textAt, search.needles);
+  if ("fail" in near && near.fail === "string" && row === "boundary") {
+    const line = sendLineNear(from, read.lines, claim.line);
+    if (line !== undefined) near = { line };
+  }
   if ("fail" in near) return fail(near.fail === "place" ? placeFail : "string_missing");
   const evidence = { repoKey: claim.repo, path, line: near.line };
 

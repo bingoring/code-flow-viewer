@@ -960,15 +960,22 @@ describe("verifyLink", () => {
       expect(await judge(link("boundary", [at("api", "src/subscriptions/service.ts", 6)], PAY_KEY), await paySend(), await payAction())).toEqual(no("evidence_outside_from", 6));
     });
 
-    it("R118: every string of the sending side must be on one near line", async () => {
+    it("R118: every string of the sending side must be on one near line, or in one call (R292)", async () => {
       useRepos({
         w: { "src/c.ts": ["function a() {", "  fetch('/x/pay', { method: 'POST' });", "  b();", "  b();", "  fetch('/x/pay', {", "    method: 'POST',", "  });", "}"], "src/r.ts": ["r.post('/pay', () => {", "});"] },
       });
       const from = await node("w", "send", "send:http:POST /x/pay@src/c.ts#a", "src/c.ts", 1, 8);
       const to = await node("w", "endpoint", "POST /x/pay", "src/r.ts", 1, 2);
       const key: LinkKey = { type: "http", value: "POST /x/pay" };
-      expect(await judge(link("boundary", [at("w", "src/c.ts", 6)], key), from, to)).toEqual(no("string_missing", 6));
+      expect(await judge(link("boundary", [at("w", "src/c.ts", 6)], key), from, to)).toEqual(ok(at("w", "src/c.ts", 6)));
+      // One line that holds both is taken before a call over several lines.
       expect(await judge(link("boundary", [at("w", "src/c.ts", 4)], key), from, to)).toEqual(ok(at("w", "src/c.ts", 2), 4));
+      // Lines of two calls do not add up.
+      useRepos({
+        w: { "src/c.ts": ["function a() {", "  fetch('/x/pay', { method: 'POST' });", "  b();", "  b();", "  fetch('/x/pay', {", "    cache: 'no-store',", "  });", "  fetch('/y', { method: 'POST' });", "}"], "src/r.ts": ["r.post('/pay', () => {", "});"] },
+      });
+      const two = await node("w", "send", "send:http:POST /x/pay@src/c.ts#a", "src/c.ts", 1, 9);
+      expect(await judge(link("boundary", [at("w", "src/c.ts", 6)], key), two, await node("w", "endpoint", "POST /x/pay", "src/r.ts", 1, 2))).toEqual(no("string_missing", 6));
     });
 
     it("R114: the sending side does not look for GET, the receiving side does", async () => {
