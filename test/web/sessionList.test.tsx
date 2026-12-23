@@ -38,6 +38,7 @@ const draw = (load: ListLoad, over: Partial<SessionListViewProps> = {}) =>
       filter={{ workspaceId: null, query: "" }}
       pages={1}
       openConfirm={null}
+      heldRow={null}
       openFlows={new Set()}
       now={NOW}
       timeZone="Asia/Seoul"
@@ -291,7 +292,7 @@ describe("R193, R195: what a row opens", () => {
     const said: unknown[] = [];
     const on: SessionListViewProps["on"] = { ...ACTIONS, toggleConfirm: (...a) => said.push(["toggle", ...a]), confirmOpened: (...a) => said.push(["opened", ...a]), confirmBusy: (...a) => said.push(["busy", ...a]) };
     const rowsWith = (openConfirm: string) =>
-      elementsOf<SessionRowProps>(<SessionListView load={load} activeRun={null} judgeKey={0} filter={{ workspaceId: null, query: "" }} pages={1} openConfirm={openConfirm} openFlows={new Set()} now={NOW} on={on} />, SessionRow, [SessionFilters]).map((r) => r.props);
+      elementsOf<SessionRowProps>(<SessionListView load={load} activeRun={null} judgeKey={0} filter={{ workspaceId: null, query: "" }} pages={1} openConfirm={openConfirm} heldRow={null} openFlows={new Set()} now={NOW} on={on} />, SessionRow, [SessionFilters]).map((r) => r.props);
     for (const [key, resume] of [[`1:${uuid(2)}`, null], [`1:${uuid(2)}#${uuid(8, "a0a0")}`, uuid(8, "a0a0")]] as const) {
       said.length = 0;
       const open = rowsWith(key).filter((r) => r.confirm !== null);

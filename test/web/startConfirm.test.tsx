@@ -260,22 +260,22 @@ describe("R198: what the screen does around a start", () => {
   const slot = (...actions: Parameters<typeof confirmSlotReducer>[1][]) => actions.reduce(confirmSlotReducer, NO_CONFIRM);
 
   it("R195: one confirm at a time; the button of its row opens and closes it, and an opened one takes the focus once", () => {
-    expect(slot({ type: "toggle", key: A, open: true })).toEqual({ key: A, sending: false, takeFocus: true });
-    expect(slot({ type: "toggle", key: A, open: true }, { type: "opened", key: A })).toEqual({ key: A, sending: false, takeFocus: false });
-    expect(slot({ type: "toggle", key: A, open: true }, { type: "toggle", key: B, open: true })).toEqual({ key: B, sending: false, takeFocus: true });
-    expect(slot({ type: "toggle", key: A, open: true }, { type: "toggle", key: A, open: false })).toEqual(NO_CONFIRM);
-    expect(slot({ type: "toggle", key: A, open: true }, { type: "toggle", key: B, open: false })).toEqual({ key: A, sending: false, takeFocus: true });
+    expect(slot({ type: "toggle", key: A, open: true, held: null })).toEqual({ key: A, sending: false, takeFocus: true, held: null });
+    expect(slot({ type: "toggle", key: A, open: true, held: null }, { type: "opened", key: A })).toEqual({ key: A, sending: false, takeFocus: false, held: null });
+    expect(slot({ type: "toggle", key: A, open: true, held: null }, { type: "toggle", key: B, open: true, held: null })).toEqual({ key: B, sending: false, takeFocus: true, held: null });
+    expect(slot({ type: "toggle", key: A, open: true, held: null }, { type: "toggle", key: A, open: false, held: null })).toEqual(NO_CONFIRM);
+    expect(slot({ type: "toggle", key: A, open: true, held: null }, { type: "toggle", key: B, open: false, held: null })).toEqual({ key: A, sending: false, takeFocus: true, held: null });
   });
 
   it("R198: while it sends, its own button, another row's button and the filters do not take it away", () => {
-    const sending = slot({ type: "toggle", key: A, open: true }, { type: "opened", key: A }, { type: "busy", key: A, busy: true });
-    expect(sending).toEqual({ key: A, sending: true, takeFocus: false });
-    expect(confirmSlotReducer(sending, { type: "toggle", key: A, open: false })).toBe(sending);
-    expect(confirmSlotReducer(sending, { type: "toggle", key: B, open: true })).toBe(sending);
+    const sending = slot({ type: "toggle", key: A, open: true, held: null }, { type: "opened", key: A }, { type: "busy", key: A, busy: true });
+    expect(sending).toEqual({ key: A, sending: true, takeFocus: false, held: null });
+    expect(confirmSlotReducer(sending, { type: "toggle", key: A, open: false, held: null })).toBe(sending);
+    expect(confirmSlotReducer(sending, { type: "toggle", key: B, open: true, held: null })).toBe(sending);
     expect(confirmSlotReducer(sending, { type: "filter" })).toEqual(sending);
     // The answer came: it can close again.
     const answered = confirmSlotReducer(sending, { type: "busy", key: A, busy: false });
-    expect(confirmSlotReducer(answered, { type: "toggle", key: A, open: false })).toEqual(NO_CONFIRM);
+    expect(confirmSlotReducer(answered, { type: "toggle", key: A, open: false, held: null })).toEqual(NO_CONFIRM);
   });
 
   it("R195, R198: where the row stood when its confirm opened is held while it is open, also while it sends", () => {
@@ -289,14 +289,14 @@ describe("R198: what the screen does around a start", () => {
     // It failed: the confirm stays with what went wrong, and so does its row.
     expect(confirmSlotReducer(sending, { type: "busy", key: A, busy: false }).held).toEqual(held);
     expect(confirmSlotReducer(open, { type: "toggle", key: B, open: true, held: { row: B, at: null } }).held).toEqual({ row: B, at: null });
-    expect(confirmSlotReducer(open, { type: "toggle", key: A, open: false }).held).toBeUndefined();
-    expect(confirmSlotReducer(open, { type: "filter" }).held).toBeUndefined();
+    expect(confirmSlotReducer(open, { type: "toggle", key: A, open: false, held: null }).held).toBeNull();
+    expect(confirmSlotReducer(open, { type: "filter" }).held).toBeNull();
   });
 
   it("R187, R195: a change of the filters closes a confirm that does not send, so no row comes back with one that takes the focus", () => {
-    expect(slot({ type: "toggle", key: A, open: true }, { type: "filter" })).toEqual(NO_CONFIRM);
-    const back = slot({ type: "toggle", key: A, open: true }, { type: "busy", key: A, busy: true }, { type: "filter" });
-    expect(back).toEqual({ key: A, sending: true, takeFocus: false });
+    expect(slot({ type: "toggle", key: A, open: true, held: null }, { type: "filter" })).toEqual(NO_CONFIRM);
+    const back = slot({ type: "toggle", key: A, open: true, held: null }, { type: "busy", key: A, busy: true }, { type: "filter" });
+    expect(back).toEqual({ key: A, sending: true, takeFocus: false, held: null });
   });
 });
 
@@ -445,8 +445,8 @@ describe("R318: the confirm of a resume is the same machine", () => {
     expect(openConfirmOf(`1:a#${RUN}`, "1:a")).toEqual({ key: `1:a#${RUN}`, resume: RUN });
     for (const other of [null, "1:b", `1:b#${RUN}`, "1:ab"]) expect(openConfirmOf(other, "1:a")).toBeNull();
     // 「처음부터 분석」 of a resume opens the other one in its place, which takes the focus.
-    const opened = confirmSlotReducer(NO_CONFIRM, { type: "toggle", key: confirmKeyOf("1:a", RUN), open: true });
-    expect(confirmSlotReducer(opened, { type: "toggle", key: "1:a", open: true })).toEqual({ key: "1:a", sending: false, takeFocus: true });
+    const opened = confirmSlotReducer(NO_CONFIRM, { type: "toggle", key: confirmKeyOf("1:a", RUN), open: true, held: null });
+    expect(confirmSlotReducer(opened, { type: "toggle", key: "1:a", open: true, held: null })).toEqual({ key: "1:a", sending: false, takeFocus: true, held: null });
   });
 });
 

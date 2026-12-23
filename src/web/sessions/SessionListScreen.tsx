@@ -223,7 +223,7 @@ export interface SessionListViewProps {
   /** The open confirm is sending (R198): no row's button can open or close one meanwhile. */
   confirmSending?: boolean;
   /** The row of the open confirm, held where it was when that opened (mergeSessions). */
-  heldRow?: HeldRow;
+  heldRow: HeldRow | null;
   openFlows: ReadonlySet<string>;
   now: number;
   /** The browser's own when absent; tests give one. */
@@ -249,7 +249,7 @@ export interface SessionListViewProps {
 }
 
 export function SessionListView(props: SessionListViewProps) {
-  const { load, activeRun, judgeKey, filter, pages, openConfirm, confirmTakesFocus = false, confirmSending = false, heldRow = null, openFlows, now, timeZone, headingRef, queryRef, onFocus, onBlur, on } = props;
+  const { load, activeRun, judgeKey, filter, pages, openConfirm, confirmTakesFocus = false, confirmSending = false, heldRow, openFlows, now, timeZone, headingRef, queryRef, onFocus, onBlur, on } = props;
   const parts = load.kind === "ok" ? load.parts : [];
   const workspaces = parts.map((p) => p.workspace);
   const { items, skippedFiles } = mergeSessions(parts.flatMap((p) => (p.data ? [{ workspace: p.workspace, ...p.data }] : [])), heldRow);

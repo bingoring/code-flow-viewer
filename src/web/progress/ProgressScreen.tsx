@@ -161,14 +161,14 @@ export function ProgressScreen({ runId }: { runId: string }) {
     },
     cancel: dispatchCancel,
     sendCancel,
-    toggleAgain: (resume, open) => dispatchAgain({ type: "toggle", key: confirmKeyOf(AGAIN, resume), open }),
+    toggleAgain: (resume, open) => dispatchAgain({ type: "toggle", key: confirmKeyOf(AGAIN, resume), open, held: null }),
     againOpened: ({ key }) => dispatchAgain({ type: "opened", key }),
     againBusy: ({ key }, busy) => dispatchAgain({ type: "busy", key, busy }),
     againClosed: ({ key, resume }, { returnFocus, reloadList }) => {
       // R195, R228: the button that opened it takes the focus back before the confirm goes. 「이어서 분석」 may be gone by then
       // (another run of the session started meanwhile): the status sentence takes it.
       if (returnFocus) ((resume === null ? againTrigger : resumeTrigger).current ?? status.current)?.focus();
-      dispatchAgain({ type: "toggle", key, open: false });
+      dispatchAgain({ type: "toggle", key, open: false, held: null });
       if (reloadList) readAll();
     },
     // R198: 409 analysis_running: the status and the workspace's runs name the run in progress.

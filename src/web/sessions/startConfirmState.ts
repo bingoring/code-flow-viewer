@@ -215,15 +215,15 @@ export interface ConfirmSlot {
   sending: boolean;
   /** Opened by its button and not focused yet; a confirm that mounts again later (its row came back) leaves the focus. */
   takeFocus: boolean;
-  /** Where the row stood when the confirm opened: it is held there while it is open (mergeSessions). The progress screen has no rows. */
-  held?: HeldRow;
+  /** Where the row stood when the confirm opened: it is held there while it is open (mergeSessions). Null on the progress screen, which has no rows. */
+  held: HeldRow | null;
 }
 
-export const NO_CONFIRM: ConfirmSlot = { key: null, sending: false, takeFocus: false };
+export const NO_CONFIRM: ConfirmSlot = { key: null, sending: false, takeFocus: false, held: null };
 
 export type ConfirmSlotAction =
   /** The 「분석」, 「다시 분석」 or 「이어서 분석」 button of a row, 「처음부터 분석」 of a resume, or the confirm closing itself. */
-  | { type: "toggle"; key: string; open: boolean; held?: HeldRow }
+  | { type: "toggle"; key: string; open: boolean; held: HeldRow | null }
   /** The confirm took the focus. */
   | { type: "opened"; key: string }
   /** The confirm started or stopped sending. */

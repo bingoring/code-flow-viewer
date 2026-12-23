@@ -76,6 +76,7 @@ function fakePage(o: { rows?: string[]; heights?: Record<string, number>; window
   const view: ListView = {
     rows: () => rowsAt(page.y, page.rows, page.heights),
     edge: () => EDGE,
+    end: () => o.window ?? 300,
     y: () => page.y,
     scrollTo: (y) => void (page.y = Math.max(0, Math.min(page.end, y))),
     anchoring: (on) => void (page.anchoring = on),
@@ -236,6 +237,30 @@ describe("R237, R239: the keeper of the place", () => {
     expect(back(["b", "a", "c", "d", "e", "f"])).toEqual({ y: 320, seen: true });
     // So was d itself.
     expect(back(["d", "a", "b", "c", "e", "f"])).toEqual({ y: 20, seen: true });
+  });
+
+  it("R238, R239: pressed at the top, the list comes back at the top, and only as far down as it takes to see that row", () => {
+    const memory = newListMemory();
+    new ListPlaceKeeper(fakePage().view, memory).pressed({ row: "a", href: "#/flows/3" });
+    const back = (rows: string[], heights: Record<string, number> = {}) => {
+      const { page, view } = fakePage({ rows, heights });
+      const keeper = new ListPlaceKeeper(view, memory);
+      keeper.restore();
+      const { top, bottom } = [...view.rows()].find(({ row }) => row === "a") ?? { top: NaN, bottom: NaN };
+      return { page, keeper, at: { y: page.y, top, bottom } };
+    };
+    expect(back(["a", "b", "c", "d", "e", "f"]).at).toEqual({ y: 0, top: 200, bottom: 300 });
+    // Three others were used meanwhile and went above it: it would be below the window, which ends at 300.
+    const down = back(["b", "c", "d", "a", "e", "f"]);
+    expect(down.at).toEqual({ y: 300, top: 200, bottom: 300 });
+    // Its flows are read late: it is followed as it grows, and its title does not go under the header.
+    down.page.heights = { a: 200 };
+    down.keeper.resized();
+    expect(down.page.y).toBe(400);
+    down.page.heights = { a: 900 };
+    down.keeper.resized();
+    expect(down.page.y).toBe(450);
+    expect(back(["b", "c", "d"]).page.y).toBe(0); // the row is gone
   });
 
   it("R238: a press at the top of the page is still the top", () => {
