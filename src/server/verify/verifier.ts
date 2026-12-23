@@ -137,8 +137,9 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
         ensureLive(signal);
         const to = nodes.get(toKey)!;
         const { verdict: found, evidence, claimedLine } = await verifyLink(l, nodes.get(fromKey)!, to, reader, pathIssues);
-        // The from step's own file was judged with that step; the evidence can be in another one (R294, 2-7).
-        const verdict = evidence === null ? found : await stillSure(found, evidence.repoKey, evidence.path);
+        // The from step's own file was judged with that step. The evidence can be in another one (R294, 2-7), and most kinds do not look at the to step.
+        const there = await stillSure(found, to.repoKey, to.path);
+        const verdict = evidence === null ? there : await stillSure(there, evidence.repoKey, evidence.path);
         idx = links.length;
         linkIndex.set(id, idx);
         links.push({ fromKey, toKey, kind: l.kind, evidence, claimedLine, claimed: claimedEvidence(l, to, pathIssues), linkKey: l.linkKey ?? null, why: l.why ?? null, verdict });

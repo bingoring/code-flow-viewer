@@ -647,6 +647,38 @@ describe("the analyzer's own words (2-9)", () => {
     expect(now).toMatchObject({ nodes: ["file_changed", "yes"], links: ["from_unconfirmed"] });
   });
 
+  it.each([
+    ["the called function is another one now", "call", "export function save() { return 1; }\n", "file_changed"],
+    ["the called function has another name now", "call", "export function store() {}\n", "symbol_missing"],
+    ["the handler is another one now", "register", "export function save() { return 1; }\n", "file_changed"],
+  ] as const)("R327: a link into a file is not confirmed when %s", async (_, kind, after, node) => {
+    const bench = copy();
+    writeFileSync(join(bench.root, "src/a.ts"), 'import { save } from "./b";\nrouter.post("/pay", save);\nfunction submit(o) {\n  save(o);\n}\n');
+    writeFileSync(join(bench.root, "src/b.ts"), "export function save() {}\n");
+    const endpoint: Step = { ref: "a", node: { repo: "app", kind: "endpoint", locator: "POST /pay", name: "pay", path: "src/a.ts", lineStart: 2, lineEnd: 2, inputs: [], outputs: [] } };
+    const evidence = [{ repo: "app", path: "src/a.ts", line: kind === "call" ? 4 : 2 }];
+    const flows = [flow({ steps: [kind === "call" ? step("a", "submit", 3, 5) : endpoint, step("b", "save", 1, 1, "src/b.ts")], links: [{ from: "a", to: "b", kind, evidence }] })];
+    const [was, now] = await thenAndNow(flows, bench, (write) => write("src/b.ts", after));
+    expect(was).toMatchObject({ nodes: ["yes", "yes"], links: ["yes"] });
+    expect(now).toMatchObject({ nodes: ["yes", node], links: ["file_changed"] });
+  });
+
+  it("R327: a send to a listener in a changed file says so, not that the listener is not registered", async () => {
+    const bench = copy();
+    writeFileSync(join(bench.root, "src/a.ts"), 'function pay() {\n  queue.send("paid");\n}\n');
+    writeFileSync(join(bench.root, "src/b.ts"), 'worker.on("paid", handle);\n');
+    const node = (kind: "send" | "queue_action", locator: string, path: string, line: number) => ({ repo: "app", kind, locator, name: "paid", path, lineStart: line, lineEnd: line, inputs: [], outputs: [] });
+    const flows = [
+      flow({
+        steps: [{ ref: "s", node: node("send", "send:action:paid@src/a.ts#pay", "src/a.ts", 2) }, { ref: "q", node: node("queue_action", "action:paid", "src/b.ts", 1) }],
+        links: [{ from: "s", to: "q", kind: "boundary", linkKey: { type: "action", value: "paid" }, evidence: [{ repo: "app", path: "src/a.ts", line: 2 }] }],
+      }),
+    ];
+    const [was, now] = await thenAndNow(flows, bench, (write) => write("src/b.ts", 'worker.on("paid", handle);\n// more\n'));
+    expect(was).toMatchObject({ nodes: ["yes", "yes"], links: ["yes"] });
+    expect(now).toMatchObject({ nodes: ["yes", "file_changed"], links: ["file_changed"] });
+  });
+
   it("R327: a send that is gone is not said to be in the function any more", async () => {
     const bench = copy();
     writeFileSync(join(bench.root, "src/a.ts"), 'function pay() {\n  check();\n  queue.send("paid");\n}\n');
