@@ -217,6 +217,11 @@ describe("runClaude", () => {
       expect(await run([errResult({ terminal_reason: "api_error" })])).toMatchObject({ failure: "process_exit", detail: "API 오류" });
       expect(await run([errResult({ result: "API Error: Connection error." })])).toMatchObject({ failure: "process_exit", detail: "API 오류: API Error: Connection error." });
       expect(await run([j({ type: "system", subtype: "api_retry", error: "overloaded_error", error_status: 529 }), errResult({ result: "x" })])).toMatchObject({ failure: "process_exit", detail: "API 오류(529): x" });
+      // Turned down because of what was asked: the other batches can still be answered.
+      const tooMuch = "API Error: Claude's response exceeded the 32000 output token maximum.";
+      for (const r of [{ api_error_status: 400, result: "API Error: 400 invalid_request_error" }, { api_error_status: 413 }, { result: tooMuch }, { terminal_reason: "api_error", result: "Prompt is too long" }]) {
+        expect(await run([errResult(r)])).toMatchObject({ failure: "schema_mismatch" });
+      }
       // The words alone do not make an error, and an analyzer that ran out of turns did answer.
       expect(await run([j({ type: "result", subtype: "success", is_error: false, result: text })], 0)).toMatchObject({ failure: "schema_mismatch" });
       expect(await run([errResult({ subtype: "error_max_turns" })])).toMatchObject({ failure: "schema_mismatch" });

@@ -89,6 +89,9 @@ const AUTH_PHRASES = ["not logged in", "please run /login", "invalid api key"];
 const USAGE_ERRORS = new Set(["rate_limit", "billing_error"]);
 const USAGE_TERMINAL = new Set(["blocking_limit", "rapid_refill_breaker", "budget_exhausted"]);
 const USAGE_PHRASES = ["rate limit", "usage limit", "quota exceeded"];
+/** R328: the API turned down this request (too long, not valid): the next one may still be answered. */
+const REQUEST_STATUS = new Set([400, 413, 422]);
+const REQUEST_PHRASES = /output token maximum|prompt is too long/i;
 
 const hasPhrase = (text: string, phrases: string[]): boolean => {
   const t = text.toLowerCase();
@@ -268,12 +271,13 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
       return null;
     };
 
-    /** R328: the API refused or could not be reached: nothing was answered, so the answer is not one of a wrong shape. */
+    /** R328: the API could not answer anyone: not an answer of a wrong shape. null also when it only refused this request. */
     const apiError = (r: Record<string, unknown>): string | null => {
       if (r.is_error !== true) return null;
       const status = typeof r.api_error_status === "number" ? r.api_error_status : lastApiStatus;
       const text = typeof r.result === "string" ? r.result.slice(0, 200) : "";
       if (status === null && r.terminal_reason !== "api_error" && !text.startsWith("API Error")) return null;
+      if ((status !== null && REQUEST_STATUS.has(status)) || REQUEST_PHRASES.test(text)) return null;
       return `API 오류${status === null ? "" : `(${status})`}${text === "" ? "" : `: ${text}`}`;
     };
 
