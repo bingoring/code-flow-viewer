@@ -51,7 +51,7 @@
     column-gap: 40px;
   }
 
-  .is-full .panel-body > .panel-reasons {
+  .is-full .panel-body > :is(.panel-role, .panel-reasons) {
     grid-column: 1 / -1;
   }
 
@@ -460,6 +460,24 @@
   --edge-style: dashed;
 }
 
+/* What starts the flow from outside the code: a pill, because it is no step (2-9 R282). */
+.card.is-outside,
+.flow-canvas .is-outside > .card-button {
+  border-radius: 100px;
+}
+
+.card.is-outside {
+  --edge-style: dotted;
+}
+
+.card.is-outside::before {
+  background: var(--bg);
+}
+
+.flow-canvas .is-outside > .card-button {
+  padding-inline: 22px;
+}
+
 .card.is-error::before {
   border-width: 2px;
   border-color: var(--problem);
@@ -553,7 +571,7 @@
   font-weight: 600;
 }
 
-.is-group .card-name {
+:is(.is-group, .is-outside) .card-name {
   font-family: inherit;
 }
 
@@ -679,8 +697,60 @@
   fill: var(--unsure);
 }
 
+/* Round dots: neither confirmed nor not (2-9 R282). */
+.wire.is-outside .wire-line {
+  stroke-dasharray: 1.5 5;
+  stroke-linecap: round;
+}
+
 .wire.is-selected .wire-line {
   stroke-width: 3;
+}
+
+/*
+ * The lines into the selected step and out of it (2-9 R264, R265). What is farther away differs from the other lines by its
+ * width too, not by color alone. An unconfirmed line keeps its color and its dashes.
+ */
+.wire:is(.is-in, .is-out) .wire-line {
+  stroke-width: 3.5;
+}
+
+.wire.is-far .wire-line {
+  stroke-width: 2.5;
+}
+
+/* A round end grows with the width, so the dots of a thick line need more room to stay apart. */
+.wire.is-outside:is(.is-in, .is-out) .wire-line {
+  stroke-dasharray: 1.5 7.5;
+}
+
+.wire.is-in:not(.is-unsure) .wire-line {
+  stroke: var(--fg);
+}
+
+.wire.is-in:not(.is-unsure) .wire-tip {
+  fill: var(--fg);
+}
+
+.wire.is-out:not(.is-unsure) .wire-line {
+  stroke: var(--accent);
+}
+
+.wire.is-out:not(.is-unsure) .wire-tip {
+  fill: var(--accent);
+}
+
+/* They lie over the other lines and stay under the cards and the "?". Each line is an svg of its own, with a z-index the library writes on it. */
+.flow-canvas .react-flow__edges {
+  isolation: isolate;
+}
+
+.flow-canvas .react-flow__edges svg:has(:is(.is-in, .is-out)) {
+  z-index: 1 !important;
+}
+
+.flow-canvas .react-flow__edges svg:has(:is(.is-in, .is-out):not(.is-far)) {
+  z-index: 2 !important;
 }
 
 :is(.flow-canvas, .legend-line) .wire-mark {
@@ -1014,6 +1084,15 @@
   color: var(--unsure);
 }
 
+/* What a step does, in front of everything else in its panel (2-9 R277). */
+.panel-role {
+  text-wrap: pretty;
+}
+
+.panel .panel-role + .panel-reasons {
+  margin-block-start: -12px;
+}
+
 .panel .panel-title {
   font-size: 1rem;
   font-weight: 700;
@@ -1177,7 +1256,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 12px 24px;
-  margin-block-end: 8px;
 }
 
 .chips {
@@ -1242,10 +1320,22 @@
   margin-inline: 0;
 }
 
+/* Why the step is called, on a line of its own (2-9 R278). */
+.row-role {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
 .panel-name {
   font-size: 0.8125rem;
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+/* A name that is not from the code. */
+.panel-name.is-outside {
+  font-family: inherit;
 }
 
 button.panel-row > :is(.panel-name, .link-name) {

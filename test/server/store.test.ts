@@ -21,8 +21,8 @@ describe("store", () => {
 
   it("applies migrations once and records them", () => {
     const db = fresh();
-    expect(migrate(db)).toBe(6);
-    expect(migrate(db)).toBe(6);
+    expect(migrate(db)).toBe(7);
+    expect(migrate(db)).toBe(7);
     expect(db.prepare("SELECT version, name FROM schema_migrations").all()).toEqual([
       { version: 1, name: "session_start_events" },
       { version: 2, name: "workspaces_repos_sessions" },
@@ -30,14 +30,15 @@ describe("store", () => {
       { version: 4, name: "verified_runs_and_map" },
       { version: 5, name: "link_claims" },
       { version: 6, name: "settings_and_stopped_phase" },
+      { version: 7, name: "step_roles_and_triggers" },
     ]);
-    expect(currentSchemaVersion(db)).toBe(6);
+    expect(currentSchemaVersion(db)).toBe(7);
   });
 
   it("rolls back a failing migration", () => {
     const db = fresh();
-    expect(() => migrate(db, [...MIGRATIONS, { version: 7, name: "broken", sql: "CREATE TABLE x (; " }])).toThrow();
-    expect(currentSchemaVersion(db)).toBe(6);
+    expect(() => migrate(db, [...MIGRATIONS, { version: 8, name: "broken", sql: "CREATE TABLE x (; " }])).toThrow();
+    expect(currentSchemaVersion(db)).toBe(7);
   });
 
   it("keeps the first session start event per session", () => {
@@ -51,7 +52,7 @@ describe("store", () => {
 
   it("migration 2 creates its tables and cascades repos, copies and outside copies with the workspace", () => {
     const db = fresh();
-    expect(migrate(db)).toBe(6);
+    expect(migrate(db)).toBe(7);
     const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all();
     expect(tables.map((t) => (t as { name: string }).name)).toEqual(["activity_mappings", "analysis_runs", "debug_causes", "debug_paths", "file_states", "flow_entries", "flow_links", "flow_steps", "flows", "link_observations", "map_links", "map_nodes", "node_observations", "outside_copies", "repo_copies", "repos", "run_activities", "schema_migrations", "session_index", "session_start_events", "settings", "workspaces"]);
     db.exec(`INSERT INTO workspaces (id, root, name, registered_at) VALUES (1, '/w', 'w', 't');
@@ -68,7 +69,7 @@ INSERT INTO outside_copies (workspace_id, path, first_seen_at, last_seen_at) VAL
 INSERT INTO outside_copies VALUES (1, '/o/a', 't', 't');
 INSERT INTO analysis_runs (id, workspace_id, session_id, session_file, status, failure_code, warnings_json, analyzer_version, batch_size, concurrency, total_calls, completed_calls, tool_calls, pgids_json, started_at)
 VALUES ('r1', 1, 's', '/f', 'failed', 'timeout', '[]', '1', 1, 1, 0, 0, 0, '[]', 't')`);
-    expect(migrate(db)).toBe(6);
+    expect(migrate(db)).toBe(7);
     expect(db.prepare("SELECT path, repo_key FROM outside_copies").all()).toEqual([{ path: "/o/a", repo_key: null }]);
     expect(db.prepare("SELECT status, stopped_phase FROM analysis_runs").all()).toEqual([{ status: "failed", stopped_phase: null }]);
     expect(db.prepare("SELECT COUNT(*) AS n FROM settings").get()).toEqual({ n: 0 });

@@ -1,8 +1,11 @@
 import { describe, it, expect } from "vitest";
+import type { ComponentProps } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { stepNodes, wireEdges } from "../../src/web/flow/FlowCanvas";
-import { wirePath } from "../../src/web/flow/FlowEdge";
+import { FlowEdge, Tones, Wire, wirePath } from "../../src/web/flow/FlowEdge";
 import { CARD_W, cardHeight, layoutFlow, PORT_Y, type FlowLayout } from "../../src/web/flow/layout";
 import { buildFlowModel, visibleFlow, type FlowModel } from "../../src/web/flow/model";
+import type { Tone } from "../../src/web/flow/tones";
 import { entry, flowGraph, link, shopGraph, step } from "../helpers/flowGraph";
 
 const layoutOf = (model: FlowModel, open = false): FlowLayout => {
@@ -56,6 +59,23 @@ describe("R147: edges", () => {
     // Down into a card, and up into one from below (a line that goes back).
     expect(wirePath([[36, 0], [36, 100]])).toEqual({ line: "M36,0L36,93", tip: "M31,92L36,99L41,92z" });
     expect(wirePath([[36, 100], [36, 0]])).toEqual({ line: "M36,100L36,7", tip: "M41,8L36,1L31,8z" });
+  });
+
+  it("R264: the class names tell which side of the selection a line is on and whether it is beyond the next step", () => {
+    const classOf = (confirmed: boolean, tone?: Tone): string =>
+      /<g class="([^"]*)"/.exec(renderToStaticMarkup(<Wire points={[[0, 0], [48, 0]]} confirmed={confirmed} tone={tone} />))![1]!;
+    expect(classOf(true)).toBe("wire");
+    expect(classOf(true, { side: "in", near: true })).toBe("wire is-in");
+    expect(classOf(true, { side: "out", near: false })).toBe("wire is-out is-far");
+    expect(classOf(false, { side: "in", near: true })).toBe("wire is-unsure is-in");
+  });
+
+  it("R265: an edge takes how it stands out from the context, by its id, and not from its own data", () => {
+    const [edge] = wireEdges(layoutOf(buildFlowModel(flowGraph({ steps: [step(1), step(2)], links: [link(1, 2)], entries: [entry(1, "main")] }), null)));
+    const draw = (id: string): string =>
+      renderToStaticMarkup(<Tones value={new Map([[id, { side: "out", near: true }]])}><FlowEdge {...(edge as unknown as ComponentProps<typeof FlowEdge>)} /></Tones>);
+    expect(draw("1>2")).toContain('class="wire is-out"');
+    expect(draw("1>3")).toContain('class="wire"');
   });
 
   it("R147: corners closer than two radii share the room between them", () => {

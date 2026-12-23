@@ -9,7 +9,7 @@ import { editsForStep, type FlowCause } from "./edits";
 import { Icon } from "./icons";
 import type { CodeMark } from "./lineMarks";
 import { findCard, isSameFile, stepReasons, type FlowCard } from "./model";
-import { nextMarks, stepsAfter, type NextStep } from "./nextSteps";
+import { marksAfterEdit, nextMarks, stepsAfter, textMarks, type NextStep } from "./nextSteps";
 import { CardName, Chips, PanelFrame, Reasons, Section, stateNow, VerdictFact, type PanelProps } from "./PanelParts";
 import { causesElsewhere } from "./panelRows";
 import { kindOf, Mark, seenText } from "./StepCard";
@@ -20,7 +20,7 @@ import { useWide } from "./useWide";
 /** R161: without a place in the repo there is no code to ask for. */
 const NO_CODE: readonly ReasonCode[] = ["path_outside_copy", "locator_invalid", "repo_missing"];
 
-/** The code block of a step; null when there is no place to ask for. The causes that point at a line of the file are told there, and where it goes on (R160, R249). */
+/** The code block of a step; null when there is no place to ask for. The causes that point at a line of the file are told there, where it goes on and what they do (R160, R249, R279). */
 export function stepCode(node: FlowGraphNode, causes: FlowCause[], next: NextStep[], codeStatus: PanelProps["codeStatus"]): CodeSource | null {
   const { verdict, repoKey, path, lineStart, lineEnd } = node;
   if (!verdict.confirmed && NO_CODE.includes(verdict.reason)) return null;
@@ -32,6 +32,7 @@ export function stepCode(node: FlowGraphNode, causes: FlowCause[], next: NextSte
     marks: [
       ...causes.flatMap(({ name, line, verdict }): CodeMark[] => (line.kind === "state" && isSameFile(line, node) ? [{ kind: "cause", line: line.line, name, confirmed: verdict.confirmed }] : [])),
       ...nextMarks(next),
+      ...textMarks(node),
     ],
     fileState: stateNow(codeStatus, node),
   };
@@ -45,6 +46,7 @@ export function StepPanel({ stepId, ...props }: PanelProps & { stepId: number })
   const state = codeText(card, nodes, codeStatus);
   return (
     <PanelFrame {...props} title={<CardName card={card} />} facts={[`${repoName(card.lane)}의 ${kindOf(card)}`, <VerdictFact mark={card.mark} />, seenText(card), state]}>
+      {step.node?.role && <p className="panel-role">{step.node.role}</p>}
       <Reasons reasons={stepReasons(flow, model, stepId)} />
       {step.node ? (
         <NodeSections {...props} step={step} node={step.node} />
@@ -91,6 +93,7 @@ function NodeSections(props: PanelProps & { step: FlowGraphStep; node: FlowGraph
   const onNext = (stepId: number): void => onSelect({ kind: "step", stepId });
   const code = stepCode(node, causes, next, codeStatus);
   const block = code && <CodeBlock {...code} whole={full} readSnippet={readSnippet} onNext={onNext} />;
+  const hasLines = code !== null || edits.some(({ edit }) => marksAfterEdit([], { edit, node, codeBasis: flow.codeBasis }).length > 0);
   const showsEdit = edits.some(({ edit, main }) => main.length > 0 && isSameFile(edit, node));
   return (
     <>
@@ -121,6 +124,7 @@ function NodeSections(props: PanelProps & { step: FlowGraphStep; node: FlowGraph
         <StepsBefore {...props} stepId={step.id} />
         <Values node={node} />
         <SeenBy {...props} stepId={step.id} />
+        <Unchecked node={node} next={next} hasLines={hasLines} />
       </div>
     </>
   );
@@ -147,15 +151,21 @@ function Values({ node: { kind, inputs, outputs } }: { node: FlowGraphNode }) {
   const groups = [{ title: "입력", values: inputs }, { title: kind === "send" ? "보내는 값" : "출력", values: outputs }].filter((g) => g.values.length > 0);
   if (groups.length === 0) return null;
   return (
-    <div>
-      <div className="panel-values">
-        {groups.map(({ title, values }) => (
-          <Section key={title} title={title}>
-            <Chips values={values} />
-          </Section>
-        ))}
-      </div>
-      <p className="panel-note">분석기가 적은 값이며 코드와 대조하지 않았습니다.</p>
+    <div className="panel-values">
+      {groups.map(({ title, values }) => (
+        <Section key={title} title={title}>
+          <Chips values={values} />
+        </Section>
+      ))}
     </div>
   );
+}
+
+/** R280: said once, at the end of the panel, of everything in it that nobody checked. `hasLines`: there is code or a diff that the notes can stand in. */
+function Unchecked({ node: { role, notes, inputs, outputs }, next, hasLines }: { node: FlowGraphNode; next: NextStep[]; hasLines: boolean }) {
+  const hasTexts = role !== null || (hasLines && notes.length > 0) || next.some((n) => n.why !== null);
+  const hasValues = inputs.length > 0 || outputs.length > 0;
+  if (!hasTexts && !hasValues) return null;
+  const what = !hasTexts ? "입력과 출력은 분석기가 적은 값이며" : hasValues ? "역할과 설명, 입력과 출력은 분석기가 적은 글이며" : "역할과 설명은 분석기가 적은 글이며";
+  return <p className="panel-note">{what} 코드와 대조하지 않았습니다.</p>;
 }

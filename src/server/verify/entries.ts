@@ -80,7 +80,8 @@ function basisHolds(entry: Entry, set: Step[], flow: SanitizedFlow, flowIndex: n
   }
 }
 
-export function verifyEntries(args: VerifyEntriesArgs): VerifiedFlow["entries"] {
+/** In the order of the flow's entries. A trigger gets no verdict, so it is not in here (2-9 R276). */
+export function verifyEntries(args: VerifyEntriesArgs): Omit<VerifiedFlow["entries"][number], "trigger">[] {
   const { flow, flowIndex, activities, rejectedEntries } = args;
   const stepByRef = new Map(flow.steps.map((st) => [st.ref, st]));
   const reachOf = new Map<string, Set<string>>();

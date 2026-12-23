@@ -6,9 +6,10 @@ import { REASON_LABELS } from "../../shared/verdicts";
 import { Icon } from "./icons";
 import { MARK_SIZE, type Point } from "./layout";
 import type { FlowModel, FlowWire } from "./model";
+import type { LineTones, Tone } from "./tones";
 
-/** The id of an edge is the id of its FlowWire. */
-export type WireEdge = Edge<{ points: Point[]; confirmed: boolean }, "wire">;
+/** The id of an edge is the id of its FlowWire. A line from outside the code has none (2-9 R282). */
+export type WireEdge = Edge<{ points: Point[]; confirmed: boolean; outside: boolean }, "wire">;
 
 const CORNER = 8;
 /** The line stops this far before the card; the arrow tip covers the rest. */
@@ -41,16 +42,19 @@ export function wirePath(points: Point[]): { line: string; tip: string } {
 
 /** The selected wire. A context and not edge data, so that a selection builds no new edges (R169). */
 export const SelectedWire = createContext<string | null>(null);
+/** The lines that stand out for the selection (2-9 R265). A context for the same reason. */
+export const Tones = createContext<LineTones>(new Map());
 
 export const FlowEdge = memo(function FlowEdge({ id, data }: EdgeProps<WireEdge>) {
-  return <Wire {...data!} selected={useContext(SelectedWire) === id} />;
+  return <Wire {...data!} selected={useContext(SelectedWire) === id} tone={useContext(Tones).get(id)} />;
 });
 
-/** R149: one line, solid or dashed, inside an `<svg>`. The legend draws its two lines with it too (R155). */
-export function Wire({ points, confirmed, selected }: { points: Point[]; confirmed: boolean; selected?: boolean }) {
+/** R149: one line, solid, dashed or, from outside the code, dotted, inside an `<svg>`. The legend draws its lines with it too (R155). */
+export function Wire({ points, confirmed, outside, selected, tone }: { points: Point[]; confirmed: boolean; outside?: boolean; selected?: boolean; tone?: Tone }) {
   const { line, tip } = wirePath(points);
+  const classes = ["wire", outside ? "is-outside" : !confirmed && "is-unsure", selected && "is-selected", tone && `is-${tone.side}`, tone && !tone.near && "is-far"];
   return (
-    <g className={["wire", !confirmed && "is-unsure", selected && "is-selected"].filter(Boolean).join(" ")}>
+    <g className={classes.filter(Boolean).join(" ")}>
       <path className="wire-line" d={line} />
       <path className="wire-tip" d={tip} />
     </g>

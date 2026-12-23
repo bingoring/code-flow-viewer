@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { LinkKey } from "../../shared/analyzerSchema";
-import type { CauseLine, CodeBasis, FlowGraph, FlowGraphLink, FlowGraphNode, FlowGraphStep, FlowListItem, Symptom } from "../../shared/api";
+import type { CauseLine, CodeBasis, FlowGraph, FlowGraphLink, FlowGraphNode, FlowGraphStep, FlowListItem, LineText, Symptom, Trigger } from "../../shared/api";
 import { computeStepVerdicts } from "../../shared/flowVerdicts";
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
 import type { FileStateRow, VerifiedRun } from "../verify/types";
@@ -42,7 +42,7 @@ export function saveVerifiedRun(
 ON CONFLICT (workspace_id, node_key) DO UPDATE SET name = excluded.name, last_run_id = excluded.last_run_id RETURNING id`,
     );
     const insNodeObs = db.prepare(
-      `INSERT INTO node_observations (node_id, run_id, repo_key, path, line_start, line_end, registration_end, inputs_json, outputs_json, verdict, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO node_observations (node_id, run_id, repo_key, path, line_start, line_end, registration_end, inputs_json, outputs_json, verdict, reason, role, notes_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const nodeIds = new Map<string, number>();
     for (const n of v.nodes) {
@@ -50,7 +50,7 @@ ON CONFLICT (workspace_id, node_key) DO UPDATE SET name = excluded.name, last_ru
       const { id } = upsertNode.get(workspaceId, n.key, n.repoKey, n.kind, n.locator, n.name, runId, runId) as { id: number };
       nodeIds.set(n.key, id);
       const c = toColumns(n.verdict);
-      insNodeObs.run(id, runId, n.repoKey, n.path, n.lineStart, n.lineEnd, n.registrationEnd, json(n.inputs), json(n.outputs), c.verdict, c.reason);
+      insNodeObs.run(id, runId, n.repoKey, n.path, n.lineStart, n.lineEnd, n.registrationEnd, json(n.inputs), json(n.outputs), c.verdict, c.reason, n.role, n.notes.length === 0 ? null : json(n.notes));
     }
 
     // 3. Links, by (workspace, from, to, kind); one observation per link.
@@ -58,7 +58,7 @@ ON CONFLICT (workspace_id, node_key) DO UPDATE SET name = excluded.name, last_ru
       `INSERT INTO map_links (workspace_id, from_node_id, to_node_id, kind) VALUES (?, ?, ?, ?)
 ON CONFLICT (workspace_id, from_node_id, to_node_id, kind) DO UPDATE SET kind = excluded.kind RETURNING id`,
     );
-    const insLinkObs = db.prepare(`INSERT INTO link_observations (link_id, run_id, evidence_json, claimed_line, claimed_json, link_key_json, verdict, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+    const insLinkObs = db.prepare(`INSERT INTO link_observations (link_id, run_id, evidence_json, claimed_line, claimed_json, link_key_json, verdict, reason, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
     const linkIds: number[] = [];
     const seenLinks = new Set<number>();
     for (const l of v.links) {
@@ -67,7 +67,7 @@ ON CONFLICT (workspace_id, from_node_id, to_node_id, kind) DO UPDATE SET kind = 
       if (seenLinks.has(id)) continue;
       seenLinks.add(id);
       const c = toColumns(l.verdict);
-      insLinkObs.run(id, runId, jsonOrNull(l.evidence), l.claimedLine, jsonOrNull(l.claimed), jsonOrNull(l.linkKey), c.verdict, c.reason);
+      insLinkObs.run(id, runId, jsonOrNull(l.evidence), l.claimedLine, jsonOrNull(l.claimed), jsonOrNull(l.linkKey), c.verdict, c.reason, l.why);
     }
 
     // 4. Flows and everything that hangs off them.
@@ -75,7 +75,7 @@ ON CONFLICT (workspace_id, from_node_id, to_node_id, kind) DO UPDATE SET kind = 
     const insStep = db.prepare(`INSERT INTO flow_steps (flow_id, ref, node_id, group_name, child_order, is_error) VALUES (?, ?, ?, ?, ?, ?) RETURNING id`);
     const setStepRefs = db.prepare(`UPDATE flow_steps SET owner_step_id = ?, group_step_id = ? WHERE id = ?`);
     const insFlowLink = db.prepare(`INSERT INTO flow_links (flow_id, from_step_id, to_step_id, map_link_id) VALUES (?, ?, ?, ?)`);
-    const insEntry = db.prepare(`INSERT INTO flow_entries (flow_id, step_id, role, basis, basis_activity_seq, basis_verdict) VALUES (?, ?, ?, ?, ?, ?)`);
+    const insEntry = db.prepare(`INSERT INTO flow_entries (flow_id, step_id, role, basis, basis_activity_seq, basis_verdict, trigger_json) VALUES (?, ?, ?, ?, ?, ?, ?)`);
     const insDebug = db.prepare(`INSERT INTO debug_paths (flow_id, symptom_json, error_step_id) VALUES (?, ?, ?)`);
     const insCause = db.prepare(`INSERT INTO debug_causes (flow_id, step_id, line_json, name, activity_seqs_json, verdict, reason) VALUES (?, ?, ?, ?, ?, ?, ?)`);
     const insMapping = db.prepare(`INSERT INTO activity_mappings (flow_id, seq, step_id, verdict) VALUES (?, ?, ?, ?)`);
@@ -101,7 +101,7 @@ ON CONFLICT (workspace_id, from_node_id, to_node_id, kind) DO UPDATE SET kind = 
         if (linkId === undefined) throw new Error(`unknown link index: ${l.linkIdx}`);
         insFlowLink.run(flowId, need(stepIds, l.fromRef, "step ref"), need(stepIds, l.toRef, "step ref"), linkId);
       }
-      for (const e of f.entries) insEntry.run(flowId, need(stepIds, e.stepRef, "step ref"), e.role, e.basis, e.basisActivitySeq, e.basisVerdict);
+      for (const e of f.entries) insEntry.run(flowId, need(stepIds, e.stepRef, "step ref"), e.role, e.basis, e.basisActivitySeq, e.basisVerdict, jsonOrNull(e.trigger));
       if (f.debug) {
         insDebug.run(flowId, json(f.debug.symptom), need(stepIds, f.debug.errorStepRef, "step ref"));
         for (const c of f.debug.causes) {
@@ -160,7 +160,7 @@ export function loadFlowGraph(db: DatabaseSync, flowId: number): FlowGraph | nul
     .prepare(
       `SELECT s.id, s.ref, s.group_name, s.owner_step_id, s.group_step_id, s.child_order, s.is_error,
   n.node_key, n.repo_key AS node_repo_key, n.kind, n.locator, n.name,
-  o.repo_key, o.path, o.line_start, o.line_end, o.registration_end, o.inputs_json, o.outputs_json, o.verdict, o.reason
+  o.repo_key, o.path, o.line_start, o.line_end, o.registration_end, o.inputs_json, o.outputs_json, o.role, o.notes_json, o.verdict, o.reason
 FROM flow_steps s
 LEFT JOIN map_nodes n ON n.id = s.node_id
 LEFT JOIN node_observations o ON o.node_id = s.node_id AND o.run_id = ?
@@ -186,23 +186,25 @@ WHERE s.flow_id = ? ORDER BY s.id`,
     registration_end: number | null;
     inputs_json: string | null;
     outputs_json: string | null;
+    role: string | null;
+    notes_json: string | null;
     verdict: string | null;
     reason: string | null;
   }[];
 
   const linkRows = db
     .prepare(
-      `SELECT fl.from_step_id, fl.to_step_id, ml.kind, lo.evidence_json, lo.claimed_json, lo.link_key_json, lo.verdict, lo.reason
+      `SELECT fl.from_step_id, fl.to_step_id, ml.kind, lo.evidence_json, lo.claimed_json, lo.link_key_json, lo.why, lo.verdict, lo.reason
 FROM flow_links fl
 JOIN map_links ml ON ml.id = fl.map_link_id
 LEFT JOIN link_observations lo ON lo.link_id = fl.map_link_id AND lo.run_id = ?
 WHERE fl.flow_id = ? ORDER BY fl.rowid`,
     )
-    .all(f.run_id, flowId) as { from_step_id: number; to_step_id: number; kind: string; evidence_json: string | null; claimed_json: string | null; link_key_json: string | null; verdict: string | null; reason: string | null }[];
+    .all(f.run_id, flowId) as { from_step_id: number; to_step_id: number; kind: string; evidence_json: string | null; claimed_json: string | null; link_key_json: string | null; why: string | null; verdict: string | null; reason: string | null }[];
 
   const entryRows = db
-    .prepare(`SELECT step_id, role, basis, basis_activity_seq, basis_verdict FROM flow_entries WHERE flow_id = ? ORDER BY id`)
-    .all(flowId) as { step_id: number; role: string; basis: string; basis_activity_seq: number | null; basis_verdict: string | null }[];
+    .prepare(`SELECT step_id, role, basis, basis_activity_seq, basis_verdict, trigger_json FROM flow_entries WHERE flow_id = ? ORDER BY id`)
+    .all(flowId) as { step_id: number; role: string; basis: string; basis_activity_seq: number | null; basis_verdict: string | null; trigger_json: string | null }[];
 
   const debugRow = db.prepare(`SELECT symptom_json, error_step_id FROM debug_paths WHERE flow_id = ?`).get(flowId) as { symptom_json: string; error_step_id: number } | undefined;
   const causeRows = db
@@ -236,6 +238,8 @@ WHERE m.flow_id = ? ORDER BY m.rowid`,
             registrationEnd: r.registration_end,
             inputs: JSON.parse(r.inputs_json as string) as string[],
             outputs: JSON.parse(r.outputs_json as string) as string[],
+            role: r.role,
+            notes: r.notes_json === null ? [] : (JSON.parse(r.notes_json) as LineText[]),
             verdict: fromColumns(r.verdict as string, r.reason),
           };
     return {
@@ -258,6 +262,7 @@ WHERE m.flow_id = ? ORDER BY m.rowid`,
     evidence: r.evidence_json === null ? null : (JSON.parse(r.evidence_json) as FlowGraphLink["evidence"]),
     claimed: r.claimed_json === null ? null : (JSON.parse(r.claimed_json) as FlowGraphLink["claimed"]),
     linkKey: r.link_key_json === null ? null : (JSON.parse(r.link_key_json) as LinkKey),
+    why: r.why,
     verdict: fromColumns(r.verdict, r.reason),
     };
   });
@@ -278,6 +283,7 @@ WHERE m.flow_id = ? ORDER BY m.rowid`,
       basis: e.basis as FlowGraph["entries"][number]["basis"],
       basisActivitySeq: e.basis_activity_seq,
       basisVerdict: e.basis_verdict as "accepted" | "rejected" | null,
+      trigger: e.trigger_json === null ? null : (JSON.parse(e.trigger_json) as Trigger),
     })),
     debug: debugRow
       ? {
@@ -338,7 +344,7 @@ ORDER BY (SELECT MIN(f2.id) FROM flows f2 WHERE f2.run_id = f.run_id) DESC, f.fl
   return itemsOf(db, ids.map((r) => r.id));
 }
 
-/** W5 steps 1~2: the stored file states of the files a flow uses (step node files, link evidence files, state-shaped cause files). */
+/** W5 steps 1~2: the stored file states of the files a flow uses (step node files, link evidence files, state-shaped cause files, the files of trigger lines). */
 export function loadFlowFiles(db: DatabaseSync, flowId: number): { runId: string; files: FileStateRow[] } | null {
   const f = db.prepare("SELECT run_id FROM flows WHERE id = ?").get(flowId) as { run_id: string } | undefined;
   if (!f) return null;
@@ -364,6 +370,12 @@ export function loadFlowFiles(db: DatabaseSync, flowId: number): { runId: string
   for (const c of causes) {
     const line = JSON.parse(c.line_json) as CauseLine;
     if (line.kind === "state") add(line.repoKey, line.path);
+  }
+
+  const triggers = db.prepare("SELECT trigger_json FROM flow_entries WHERE flow_id = ? AND trigger_json IS NOT NULL").all(flowId) as { trigger_json: string }[];
+  for (const t of triggers) {
+    const { line } = JSON.parse(t.trigger_json) as Trigger;
+    if (line) add(line.repoKey, line.path);
   }
 
   const rows = db.prepare("SELECT repo_key, path, state, blob_sha1 FROM file_states WHERE run_id = ? ORDER BY repo_key, path").all(f.run_id) as {

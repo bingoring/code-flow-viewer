@@ -1,9 +1,9 @@
 // Turns a flow read from the API into cards, wires, lanes and timeline items (2-5 R139~R141, R148~R152). Pure.
 import type { ActivityKind, NodeKind } from "../../shared/analyzerSchema";
-import type { AnalysisRunDetail, CodeStatusResponse, FlowGraph, FlowGraphLink, FlowGraphStep, StepVerdicts } from "../../shared/api";
+import type { AnalysisRunDetail, CodeStatusResponse, FlowGraph, FlowGraphLink, FlowGraphStep, StepVerdicts, Trigger } from "../../shared/api";
 import { computeStepVerdicts } from "../../shared/flowVerdicts";
 import { REASON_LABELS } from "../../shared/verdicts";
-import { wireIdOf, type CardScope } from "./layout";
+import { CARD_H, cardHeight, layoutFlow, OUTSIDE_LANE, wireIdOf, type CardScope, type FlowLayout, type LayoutWire } from "./layout";
 
 export type StepMark = "confirmed" | "unconfirmed" | "detached";
 export type StaleMark = "changed" | "missing" | "repo_missing";
@@ -33,6 +33,15 @@ export interface FlowWire {
   confirmed: boolean;
 }
 
+/** What starts an entry from outside the code (2-9 R281). It is no step: no list, count or verdict of the steps has it. */
+export interface FlowTrigger {
+  id: number; // of its card in the diagram: no step has a negative id
+  stepId: number; // the entry it starts
+  cardId: number; // the card of that step
+  scope: CardScope; // that of the entry
+  trigger: Trigger;
+}
+
 export interface TimelineItem {
   number: number; // 1..N in this flow
   seq: number;
@@ -46,6 +55,9 @@ export interface FlowModel {
   lanes: string[]; // repo keys, top to bottom: those of the main cards first (R141)
   cards: FlowCard[]; // every card of the flow, in visit order
   wires: FlowWire[];
+  /** For each link of the flow, in its order, the ids of the lines it runs along, from its start to its end (2-9 R261). */
+  linkWires: string[][];
+  triggers: FlowTrigger[];
   timeline: TimelineItem[];
   otherEntries: number;
   detachedSteps: number; // steps with mark "detached", groups not counted
@@ -121,8 +133,11 @@ function buildTimeline(flow: FlowGraph): TimelineItem[] {
     .map((a, i) => ({ number: i + 1, seq: a.seq, kind: a.kind, summary: a.summary, stepId: a.stepId, match: a.verdict }));
 }
 
-/** R140: the wires between cards. An owner's groups are a chain between its card and its next steps. */
-function buildWires(flow: FlowGraph, index: StepIndex, cardOf: Map<number, number>): FlowWire[] {
+/**
+ * R140: the wires between cards. An owner's groups are a chain between its card and its next steps, so a link that leaves
+ * the owner runs along all of the chain (2-9 R261) but is held by the last wire alone.
+ */
+function buildWires(flow: FlowGraph, index: StepIndex, cardOf: Map<number, number>): Pick<FlowModel, "wires" | "linkWires"> {
   const wires = new Map<string, FlowWire>();
   const put = (from: number, to: number, link?: number): void => {
     if (from === to) return;
@@ -132,27 +147,34 @@ function buildWires(flow: FlowGraph, index: StepIndex, cardOf: Map<number, numbe
     if (link !== undefined) wire.links.push(link);
   };
 
+  const chains = new Map<number, number[]>(); // step id -> its card and then its groups
   const before = new Map<number, number>(); // group step id -> the card in front of it in its chain
-  const exit = new Map<number, number>(); // step id -> the card its links leave from
   for (const s of flow.steps) {
-    const card = cardOf.get(s.id)!;
-    let last = card;
-    for (const g of index.groupsOf(s.id)) {
-      before.set(g.id, last);
-      put(last, g.id);
-      last = g.id;
-    }
-    exit.set(s.id, s.child ? card : last);
+    const chain = [cardOf.get(s.id)!, ...index.groupsOf(s.id).map((g) => g.id)];
+    chain.slice(1).forEach((id, i) => {
+      before.set(id, chain[i]!);
+      put(chain[i]!, id);
+    });
+    chains.set(s.id, chain);
   }
-  flow.links.forEach((l, i) => {
-    if (l.fromStepId === l.toStepId) return;
-    const groupId = index.byId.get(l.toStepId)!.child?.groupStepId;
-    if (groupId === undefined) put(exit.get(l.fromStepId)!, l.toStepId, i);
-    else put(before.get(groupId)!, groupId, i);
+  /** The cards a link goes through. A link into a group ends there, also one that starts in it. */
+  const cardsAlong = (from: number, to: number): number[] => {
+    const chain = chains.get(from)!;
+    const groupId = index.byId.get(to)!.child?.groupStepId;
+    // The next steps of a child leave from its group card, not from the groups the child owns itself.
+    if (groupId === undefined) return [...(index.byId.get(from)!.child ? chain.slice(0, 1) : chain), to];
+    return chain.includes(groupId) ? chain.slice(0, chain.indexOf(groupId) + 1) : [before.get(groupId)!, groupId];
+  };
+  const linkWires = flow.links.map((l, i): string[] => {
+    if (l.fromStepId === l.toStepId) return [];
+    const along = cardsAlong(l.fromStepId, l.toStepId);
+    const last = along.at(-1)!;
+    put(along.at(-2) ?? before.get(last)!, last, i);
+    return along.slice(1).map((to, k) => wireIdOf({ from: along[k]!, to }));
   });
 
   for (const w of wires.values()) w.confirmed = w.links.length > 0 && w.links.every((i) => flow.links[i]!.verdict.confirmed);
-  return [...wires.values()];
+  return { wires: [...wires.values()], linkWires };
 }
 
 /** R139: a card that an always-shown card leads to is always shown too. Its mark stays. */
@@ -169,6 +191,9 @@ function showReachedCards(cards: FlowCard[], wires: FlowWire[]): void {
     }
   }
 }
+
+/** The lines from the triggers to the entries they start. They are no links, so no FlowWire stands for them. */
+export const triggerWire = ({ id, cardId }: FlowTrigger): LayoutWire => ({ from: id, to: cardId, confirmed: false, outside: true });
 
 export function buildFlowModel(flow: FlowGraph, codeStatus: CodeStatusResponse | null): FlowModel {
   const index = indexSteps(flow);
@@ -234,7 +259,7 @@ export function buildFlowModel(flow: FlowGraph, codeStatus: CodeStatusResponse |
     .filter((s) => !s.child)
     .map((s) => (s.group ? groupCard(s) : nodeCard(s, scopeOf(s.id))));
   const cardOf = new Map(flow.steps.map((s) => [s.id, s.child?.groupStepId ?? s.id]));
-  const wires = buildWires(flow, index, cardOf);
+  const { wires, linkWires } = buildWires(flow, index, cardOf);
   showReachedCards(cards, wires);
 
   const lanesOf = (list: FlowCard[]): string[] => list.map((c) => c.lane);
@@ -243,6 +268,10 @@ export function buildFlowModel(flow: FlowGraph, codeStatus: CodeStatusResponse |
     lanes: [...new Set([...lanesOf(cards.filter((c) => c.scope === "main")), ...lanesOf(cards)])],
     cards,
     wires,
+    linkWires,
+    triggers: flow.entries.flatMap(({ stepId, role, trigger }): FlowTrigger[] =>
+      trigger ? [{ id: -stepId, stepId, cardId: cardOf.get(stepId)!, scope: role === "other" && hasMainEntry(flow) ? "other" : "main", trigger }] : [],
+    ),
     timeline,
     otherEntries: others.length,
     detachedSteps: steps.filter((c) => c.mark === "detached").length,
@@ -253,13 +282,23 @@ export function buildFlowModel(flow: FlowGraph, codeStatus: CodeStatusResponse |
 
 /**
  * R139: the cards on the screen, in visit order, and the wires between them. The cards of the main path always show, and
- * a flow without one has no others; the two toggles add the rest.
+ * a flow without one has no others; the two toggles add the rest. A trigger shows with the path it starts (2-9 R281).
  */
-export function visibleFlow(model: FlowModel, show: { showOther: boolean; showDetached: boolean }): Pick<FlowModel, "cards" | "wires"> {
+export function visibleFlow(model: FlowModel, show: { showOther: boolean; showDetached: boolean }): Pick<FlowModel, "cards" | "wires" | "triggers"> {
   const shown: Record<CardScope, boolean> = { main: true, other: show.showOther, detached: show.showDetached };
   const cards = model.cards.filter((c) => shown[c.scope]);
   const ids = new Set(cards.map((c) => c.id));
-  return { cards, wires: model.wires.filter((w) => ids.has(w.from) && ids.has(w.to)) };
+  return { cards, wires: model.wires.filter((w) => ids.has(w.from) && ids.has(w.to)), triggers: model.triggers.filter((t) => shown[t.scope]) };
+}
+
+/** The places of what is on the screen. The triggers lie in a lane of their own above the repos, which is there only with them (2-9 R281). */
+export function layoutOf(model: FlowModel, { openGroups, ...show }: { openGroups: ReadonlySet<number>; showOther: boolean; showDetached: boolean }): FlowLayout {
+  const { cards, wires, triggers } = visibleFlow(model, show);
+  const boxes = [
+    ...triggers.map((t) => ({ id: t.id, lane: OUTSIDE_LANE, scope: t.scope, height: CARD_H })),
+    ...cards.map((c) => ({ id: c.id, lane: c.lane, scope: c.scope, height: cardHeight(c.children.length, openGroups.has(c.id)) })),
+  ];
+  return layoutFlow([OUTSIDE_LANE, ...model.lanes], boxes, [...triggers.map(triggerWire), ...wires]);
 }
 
 /**
@@ -337,11 +376,12 @@ export interface RepoFile {
 
 export const isSameFile = (a: RepoFile, b: RepoFile): boolean => a.repoKey === b.repoKey && a.path === b.path;
 
-/** R158: whether the server hands out the code of a file for this flow (R136): files of steps, of evidence and of causes in the code. */
+/** R158: whether the server hands out the code of a file for this flow (R136): files of steps, of evidence, of triggers and of causes in the code. */
 export function isFlowFile(flow: FlowGraph, file: RepoFile): boolean {
   const files: (RepoFile | null)[] = [
     ...flow.steps.map((s) => s.node),
     ...flow.links.map((l) => l.evidence),
+    ...flow.entries.map((e) => e.trigger?.line ?? null),
     ...(flow.debug?.causes ?? []).map((c) => (c.line.kind === "state" ? c.line : null)),
   ];
   return files.some((f) => f !== null && isSameFile(f, file));

@@ -11,9 +11,10 @@ import { codeLines, textOf } from "../helpers/html";
 import { buttons } from "./drawPanel";
 
 const model = buildFlowModel(shopGraph(), null);
-const next = (stepId: number, reason?: ReasonCode, line = 7): CodeMark => ({ kind: "next", line, card: findCard(model, stepId)!, verdict: reason ? { confirmed: false, reason } : { confirmed: true } });
+const next = (stepId: number, reason?: ReasonCode, line = 7, why: string | null = null): CodeMark => ({ kind: "next", line, card: findCard(model, stepId)!, verdict: reason ? { confirmed: false, reason } : { confirmed: true }, why });
 const cause = (o: Partial<Extract<CodeMark, { kind: "cause" }>> = {}): CodeMark => ({ kind: "cause", line: 7, name: "비교 오류", confirmed: true, ...o });
 const evidence = (claimed = false): CodeMark => ({ kind: "evidence", line: 7, claimed });
+const text = (words: string): CodeMark => ({ kind: "text", line: 7, text: words });
 const draw = (marks: CodeMark[], text = "  pay();") => renderToStaticMarkup(<CodeLine numbers={[7]} text={text} marks={marks} onNext={() => {}} />);
 
 describe("R249: what is said of a line, below it", () => {
@@ -47,6 +48,28 @@ describe("R249: what is said of a line, below it", () => {
 
   it("R249: a line that nothing is said of has nothing below it", () => {
     expect(draw([])).toBe('<span class="line-group"><span class="code-line"><span class="line-number">7</span><span class="line-text">  pay();</span></span></span>');
+  });
+});
+
+describe("R278, R279: what the analyzer says of a line", () => {
+  it("R278: why a step is called stands behind its name, outside the button", () => {
+    const html = draw([next(8, undefined, 7, "결제를 요청하려고")]);
+    expect(textOf(html)).toBe("7 pay(); 다음 단계 OrderService.pay , 결제를 요청하려고");
+    expect(buttons(html)).toEqual(["다음 단계 OrderService.pay"]);
+  });
+
+  it("R279: what the line does comes last, also behind the number of the steps that are not named", () => {
+    const marks = [text("금액을 다시 계산한다"), next(5), next(6), next(7), next(8), evidence(), cause()];
+    expect(marksOn(marks, 7).map((m) => m.kind)).toEqual(["cause", "evidence", "next", "next", "next", "next", "text"]);
+    expect(textOf(draw(marksOn(marks, 7)))).toMatch(/나머지 1개는 「다음 단계」 목록에 있음 설명 금액을 다시 계산한다$/);
+    expect(textOf(draw([text("하나"), text("둘")]))).toBe("7 pay(); 설명 하나 설명 둘");
+  });
+
+  it("R279: it leaves the ground and the press of the line as they are", () => {
+    expect(toneOf([text("t")])).toBeNull();
+    expect(toneOf([next(8), text("t")])).toBe("next");
+    expect(pressLeadsTo([next(8), text("t")])).toBe(8);
+    expect(draw([text("t")])).not.toContain("can-press");
   });
 });
 

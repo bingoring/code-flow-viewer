@@ -1,8 +1,8 @@
-// Where the flow goes on from a step, and which line of its code does that (2-8 R248, R252). Pure.
+// Where the flow goes on from a step, and which line of its code does that (2-8 R248, R252); what the analyzer says of the lines (2-9 R279). Pure.
 import type { CodeBasis, FlowEdit, FlowGraph, FlowGraphLink, FlowGraphNode } from "../../shared/api";
 import { usesNoEvidence } from "../../shared/evidence";
 import type { Verdict } from "../../shared/verdicts";
-import type { NextMark } from "./lineMarks";
+import type { CodeMark, NextMark } from "./lineMarks";
 import { findCard, isSameFile, type FlowCard, type FlowModel, type RepoFile } from "./model";
 
 export interface NextStep {
@@ -11,6 +11,8 @@ export interface NextStep {
   verdict: Verdict;
   /** The line of the step's own file that leads there; null when it is not known or in another file. */
   line: number | null;
+  /** R278: why it is called, in the analyzer's words. A link that is not confirmed tells only why not. */
+  why: string | null;
 }
 
 /**
@@ -33,19 +35,22 @@ export function stepsAfter(flow: FlowGraph, model: FlowModel, stepId: number): N
     .filter((l) => l.fromStepId === stepId && l.toStepId !== stepId)
     .map((l): NextStep => {
       const at = placeOfLink(l, from, nodeOf(l.toStepId)!);
-      return { card: findCard(model, l.toStepId)!, verdict: l.verdict, line: at && isSameFile(at, from) ? at.line : null };
+      return { card: findCard(model, l.toStepId)!, verdict: l.verdict, line: at && isSameFile(at, from) ? at.line : null, why: l.verdict.confirmed ? l.why : null };
     })
     .sort((a, b) => (a.line === null || b.line === null ? Number(a.line === null) - Number(b.line === null) : a.line - b.line));
 }
 
 /** The lines of the analyzed code that lead to a next step. */
-export const nextMarks = (steps: NextStep[]): NextMark[] => steps.flatMap(({ card, verdict, line }) => (line === null ? [] : [{ kind: "next", line, card, verdict }]));
+export const nextMarks = (steps: NextStep[]): NextMark[] => steps.flatMap(({ card, verdict, line, why }) => (line === null ? [] : [{ kind: "next", line, card, verdict, why }]));
+
+/** R279: what the analyzer says of the lines of a step. */
+export const textMarks = ({ notes }: Pick<FlowGraphNode, "notes">): CodeMark[] => notes.map(({ line, text }) => ({ kind: "text", line, text }));
 
 /**
- * R252: the same for the lines after an edit. They are the lines of the analyzed code only when that was checked against
+ * R252, R279: both for the lines after an edit. They are the lines of the analyzed code only when that was checked against
  * the end of the session: not when the files of today were analyzed, nor for a file a shell command touched afterwards.
  */
-export function marksAfterEdit(steps: NextStep[], { edit, node, codeBasis }: { edit: FlowEdit; node: RepoFile; codeBasis: CodeBasis | null }): NextMark[] {
+export function marksAfterEdit(steps: NextStep[], { edit, node, codeBasis }: { edit: FlowEdit; node: RepoFile & Pick<FlowGraphNode, "notes">; codeBasis: CodeBasis | null }): CodeMark[] {
   const isAnalyzedCode = (codeBasis === "session_copy" || codeBasis === "temp_worktree") && !edit.shellMentionAfterLastEdit;
-  return isAnalyzedCode && isSameFile(edit, node) ? nextMarks(steps) : [];
+  return isAnalyzedCode && isSameFile(edit, node) ? [...nextMarks(steps), ...textMarks(node)] : [];
 }

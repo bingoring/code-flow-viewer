@@ -63,6 +63,14 @@ describe("R248: the next steps of a step and the lines that lead to them", () =>
   });
 });
 
+describe("R278: why a step is called", () => {
+  it("R278: the words of the link go with it to its line, but not those of a link that is not confirmed", () => {
+    const flow = flowOf([with_(link(1, 2), { evidence: at(12), why: "값을 읽으려고" }), with_(link(1, 3, "string_missing"), { claimed: at(14), why: "보내려고" })], step(2), step(3));
+    expect(after(flow, 1).map((n) => n.why)).toEqual(["값을 읽으려고", null]);
+    expect(nextMarks(after(flow, 1)).map((m) => m.why)).toEqual(["값을 읽으려고", null]);
+  });
+});
+
 describe("R252: the lines of an edit that lead to a next step", () => {
   const flow = flowOf([with_(link(1, 2), { evidence: at(12) }), link(1, 3)], step(2), step(3));
   const node = flow.steps[0]!.node!;
@@ -70,7 +78,7 @@ describe("R252: the lines of an edit that lead to a next step", () => {
   const edit = fileEdit(0, [change(12)], { repoKey: "r", path: "src/f1.ts" });
 
   it("R252: those of the next steps that have a line", () => {
-    expect(nextMarks(steps)).toEqual([{ kind: "next", line: 12, card: steps[0]!.card, verdict: { confirmed: true } }]);
+    expect(nextMarks(steps)).toEqual([{ kind: "next", line: 12, card: steps[0]!.card, verdict: { confirmed: true }, why: null }]);
     for (const codeBasis of ["session_copy", "temp_worktree"] as const) expect(marksAfterEdit(steps, { edit, node, codeBasis })).toEqual(nextMarks(steps));
   });
 
@@ -78,6 +86,13 @@ describe("R252: the lines of an edit that lead to a next step", () => {
     expect(marksAfterEdit(steps, { edit, node, codeBasis: "current_fallback" })).toEqual([]);
     expect(marksAfterEdit(steps, { edit, node, codeBasis: null })).toEqual([]);
     expect(marksAfterEdit(steps, { edit: { ...edit, shellMentionAfterLastEdit: true }, node, codeBasis: "session_copy" })).toEqual([]);
+  });
+
+  it("R279: what the analyzer says of the lines goes with them, under the same condition", () => {
+    const told = { ...node, notes: [{ line: 11, text: "금액을 다시 계산한다" }] };
+    expect(marksAfterEdit(steps, { edit, node: told, codeBasis: "session_copy" })).toEqual([...nextMarks(steps), { kind: "text", line: 11, text: "금액을 다시 계산한다" }]);
+    expect(marksAfterEdit(steps, { edit, node: told, codeBasis: "current_fallback" })).toEqual([]);
+    expect(marksAfterEdit(steps, { edit: { ...edit, path: "src/f2.ts" }, node: told, codeBasis: "session_copy" })).toEqual([]);
   });
 
   it("R252: none in an edit of another file", () => {

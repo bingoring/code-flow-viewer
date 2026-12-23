@@ -1,5 +1,5 @@
 import type { FailureCode, ScanResult } from "./api";
-import type { ActivityKind, LinkKind, NodeKind } from "./analyzerSchema";
+import type { ActivityKind, LinkKind, NodeKind, TriggerKind } from "./analyzerSchema";
 
 // Korean names of the kinds shown on the flow screen (2-5 domain-entities §2.6).
 export const NODE_KIND_LABELS: Record<NodeKind, string> = {
@@ -22,6 +22,14 @@ export const LINK_KIND_LABELS: Record<LinkKind, string> = {
   register: "등록",
   contain: "포함",
   boundary: "서비스 경계",
+};
+
+/** What starts a flow from outside the readable code (2-9 R284). */
+export const TRIGGER_KIND_LABELS: Record<TriggerKind, string> = {
+  schedule: "예약 실행",
+  event: "이벤트",
+  external_call: "외부 호출",
+  unknown: "알 수 없음",
 };
 
 export const ACTIVITY_KIND_LABELS: Record<ActivityKind, string> = {

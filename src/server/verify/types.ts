@@ -1,5 +1,5 @@
 import type { ActivityKind, EntryBasis, LinkKey, LinkKind, NodeKind } from "../../shared/analyzerSchema";
-import type { CauseLine, Symptom } from "../../shared/api";
+import type { CauseLine, LineText, Symptom, Trigger } from "../../shared/api";
 import type { Verdict } from "../../shared/verdicts";
 
 // Verifier output before it is stored (2-4 domain-entities §2.3).
@@ -16,6 +16,9 @@ export interface VerifiedNode {
   lineEnd: number;
   inputs: string[];
   outputs: string[];
+  /** R269, R270: the analyzer's words on the step and on lines of it. No verdict looks at them. */
+  role: string | null;
+  notes: LineText[];
   verdict: Verdict;
   registrationEnd: number | null;
 }
@@ -29,6 +32,8 @@ export interface VerifiedLink {
   /** R172: where the analyzer said the evidence is, whatever the verdict. null: no evidence given, a kind that uses none, or a path outside the copies. */
   claimed: { repoKey: string; path: string; line: number } | null;
   linkKey: LinkKey | null;
+  /** R269: what the step it leads to is called for, in the analyzer's words. */
+  why: string | null;
   verdict: Verdict;
 }
 
@@ -50,6 +55,7 @@ export interface VerifiedFlow {
     basis: EntryBasis;
     basisActivitySeq: number | null;
     basisVerdict: "accepted" | "rejected" | null;
+    trigger: Trigger | null;
   }[];
   debug: {
     symptom: Symptom;

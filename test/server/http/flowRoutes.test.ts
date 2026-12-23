@@ -39,7 +39,7 @@ function put(root: string, rel: string, text: string): void {
 }
 
 const node = (path: string, extra: Partial<VerifiedNode> = {}): VerifiedNode => ({
-  key: path, repoKey: "shop", kind: "function", locator: `${path}#f`, name: path, path, lineStart: 1, lineEnd: 2, inputs: [], outputs: [], verdict: OK, registrationEnd: null, ...extra,
+  key: path, repoKey: "shop", kind: "function", locator: `${path}#f`, name: path, path, lineStart: 1, lineEnd: 2, inputs: [], outputs: [], role: null, notes: [], verdict: OK, registrationEnd: null, ...extra,
 });
 
 function runOf(nodes: VerifiedNode[], extra: Partial<VerifiedRun> = {}): VerifiedRun {
@@ -121,7 +121,7 @@ describe("flow reading routes", () => {
     const x = setup();
     const nodes = [node("src/a.ts"), node("src/b.ts", { verdict: { confirmed: false, reason: "symbol_missing" } })];
     const two = runOf(nodes);
-    two.flows[0]!.entries = [0, 1].map((j) => ({ stepRef: `s${j}`, role: "other" as const, basis: "none" as const, basisActivitySeq: null, basisVerdict: null }));
+    two.flows[0]!.entries = [0, 1].map((j) => ({ stepRef: `s${j}`, role: "other" as const, basis: "none" as const, basisActivitySeq: null, basisVerdict: null, trigger: null }));
     two.flows.push({ ...two.flows[0]!, index: 1, title: "두번째" });
     x.addRun(NO_SUCH, { verifiedRun: two });
     const r = await x.get(`/api/analyses/${NO_SUCH}/flows`);
@@ -169,8 +169,8 @@ describe("flow reading routes", () => {
     const run: VerifiedRun = {
       nodes: [node("src/route.ts", { kind: "endpoint", registrationEnd: 2 }), node("src/svc.ts"), node("src/boom.ts")],
       links: [
-        { fromKey: "src/route.ts", toKey: "src/svc.ts", kind: "call", evidence: { repoKey: "shop", path: "src/route.ts", line: 2 }, claimedLine: 2, claimed: { repoKey: "shop", path: "src/route.ts", line: 2 }, linkKey: null, verdict: OK },
-        { fromKey: "src/svc.ts", toKey: "src/boom.ts", kind: "call", evidence: null, claimedLine: null, claimed: null, linkKey: null, verdict: { confirmed: false, reason: "no_evidence" } },
+        { fromKey: "src/route.ts", toKey: "src/svc.ts", kind: "call", evidence: { repoKey: "shop", path: "src/route.ts", line: 2 }, claimedLine: 2, claimed: { repoKey: "shop", path: "src/route.ts", line: 2 }, linkKey: null, why: null, verdict: OK },
+        { fromKey: "src/svc.ts", toKey: "src/boom.ts", kind: "call", evidence: null, claimedLine: null, claimed: null, linkKey: null, why: null, verdict: { confirmed: false, reason: "no_evidence" } },
       ],
       flows: [{
         index: 0, title: "흐름 A", sessionTaskIndex: 1,
@@ -181,7 +181,7 @@ describe("flow reading routes", () => {
           { ref: "s3", nodeKey: "src/boom.ts", group: null, child: null, isError: true },
         ],
         links: [{ fromRef: "s1", toRef: "s2", linkIdx: 0 }, { fromRef: "s2", toRef: "s3", linkIdx: 1 }],
-        entries: [{ stepRef: "s1", role: "main", basis: "error_request", basisActivitySeq: null, basisVerdict: "accepted" }],
+        entries: [{ stepRef: "s1", role: "main", basis: "error_request", basisActivitySeq: null, basisVerdict: "accepted", trigger: null }],
         debug: {
           symptom: { source: "web", errorType: "TypeError", message: "boom", stackFiles: [{ repo: "shop", path: "src/boom.ts" }] },
           errorStepRef: "s3",
@@ -441,6 +441,19 @@ describe("code snippet route", () => {
       repoKey: "shop", path: "src/a.ts", content: "analyzed", from: 2, totalLines: 3, lines: ["two", "three"], cutLines: false,
     }]);
     expect(x.routeLogs).toEqual([]);
+  });
+
+  it("2-9 R275: a file that only the line of a trigger names is one of the flow's files, for its code and for its state", async () => {
+    const x = setup();
+    const files = { "src/a.ts": "one\n", "src/jobs.ts": "// at night\n" };
+    for (const [path, text] of Object.entries(files)) put(x.own, path, text);
+    const run = runOf([node("src/a.ts")], { fileStates: Object.entries(files).map(([path, text]) => ({ repoKey: "shop", path, state: "ok", blobSha1: blob(text) })) });
+    run.flows[0]!.entries = [{ stepRef: "s0", role: "main", basis: "none", basisActivitySeq: null, basisVerdict: null, trigger: { kind: "schedule", name: "t", line: { repoKey: "shop", path: "src/jobs.ts", line: 1 } } }];
+    x.addRun("r1", { verifiedRun: run });
+    const r = await x.code("r1", "repo=shop&path=src/jobs.ts&from=1&to=1");
+    expect([r.statusCode, r.json().lines]).toEqual([200, ["// at night"]]);
+    writeFileSync(join(x.own, "src/jobs.ts"), "// at noon\n");
+    expect((await x.status("r1")).files.map((f) => [f.path, f.state])).toEqual([["src/a.ts", "same"], ["src/jobs.ts", "changed"]]);
   });
 
   it("R136: a pair that is not exactly one of the flow's files is 404 file_not_in_flow, even when the copy has the file", async () => {

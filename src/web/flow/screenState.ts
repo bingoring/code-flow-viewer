@@ -77,13 +77,14 @@ function select(state: ScreenState, selection: Selection | null, model: FlowMode
   };
 }
 
-/** The scopes of the cards a selection needs on the screen: the card of a step, both ends of a link, none for an activity. */
+/** The scopes of the cards a selection needs on the screen: the card of a step, both ends of a link, none for an activity. A trigger has its own. */
 function scopesOf(selection: Selection, model: FlowModel): CardScope[] {
+  if (selection.kind === "trigger") return model.triggers.filter((t) => t.stepId === selection.stepId).map((t) => t.scope);
   const ids = cardIdsOf(selection, model);
   return model.cards.filter((c) => ids.includes(c.id)).map((c) => c.scope);
 }
 
-function cardIdsOf(selection: Selection, { cardOf, wires }: FlowModel): number[] {
+function cardIdsOf(selection: Exclude<Selection, { kind: "trigger" }>, { cardOf, wires }: FlowModel): number[] {
   if (selection.kind === "activity") return [];
   if (selection.kind === "step") return [cardOf.get(selection.stepId)!];
   const { from, to } = wires.find((w) => w.id === selection.wireId)!;

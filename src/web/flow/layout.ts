@@ -1,4 +1,4 @@
-// Lane layout of a flow (2-5 R141~R147). Pure: flow cards and wires in, coordinates out.
+// Lane layout of a flow (2-5 R141~R147, 2-9 R281, R282). Pure: flow cards and wires in, coordinates out.
 
 export const CARD_W = 184;
 export const CARD_H = 64;
@@ -12,6 +12,10 @@ export const LANE_GAP = 8;
 export const PORT_Y = 32;
 /** Drop links leave and enter a card this far right of its left edge. */
 export const DROP_X = 36;
+/** The line from outside the code comes down farther right, past a short name of the lane below (2-9 R282). */
+export const DROP_OUTSIDE_X = 148;
+/** The lane of what starts the flow from outside the code. No repo has this key. */
+export const OUTSIDE_LANE = "\0outside";
 /** Side links turn between these distances left of the card they enter, at most 8px apart. */
 const TURN_FROM = 16;
 const TURN_TO = 40;
@@ -35,6 +39,8 @@ export interface LayoutWire {
   from: number;
   to: number;
   confirmed: boolean;
+  /** From what is outside the code: neither confirmed nor not. */
+  outside?: boolean;
 }
 export type Point = [x: number, y: number];
 export interface Box {
@@ -49,6 +55,7 @@ export interface Route {
   from: number;
   to: number;
   confirmed: boolean;
+  outside?: boolean;
   kind: "side" | "drop" | "back";
   points: Point[];
 }
@@ -323,7 +330,7 @@ function draw(ctx: Ctx, p: Placement, wires: LayoutWire[], back: Set<string>): F
       return { ...w, kind: "back", points: [[x1, s.y + s.height], [x1, y], [x2, y], [x2, t.y + t.height]] };
     }
     if (s.col === t.col) {
-      const x = s.x + DROP_X;
+      const x = s.x + (w.outside ? DROP_OUTSIDE_X : DROP_X);
       return { ...w, kind: "drop", points: s.y < t.y ? [[x, s.y + s.height], [x, t.y]] : [[x, s.y], [x, t.y + t.height]] };
     }
     const x = turnX(w, t);

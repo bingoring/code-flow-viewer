@@ -27,6 +27,9 @@ const LinkKeySchema = z.object({
 export type LinkKey = z.infer<typeof LinkKeySchema>;
 const EntryBasisSchema = z.enum(["error_request", "message", "stack", "session_activity", "none"]);
 export type EntryBasis = z.infer<typeof EntryBasisSchema>;
+/** What starts a flow from outside the readable code (2-9 R273). */
+export const TRIGGER_KINDS = ["schedule", "event", "external_call", "unknown"] as const;
+export type TriggerKind = (typeof TRIGGER_KINDS)[number];
 const ActivityKindSchema = z.enum(["read", "run", "edit", "search", "external"]);
 export type ActivityKind = z.infer<typeof ActivityKindSchema>;
 
@@ -38,9 +41,13 @@ export interface TruncatedField {
 export const NAME_MAX = 40;
 export const MESSAGE_MAX = 80;
 export const STACK_FILES_MAX = 10;
+/** Notes on the lines of one node (2-9 R268). */
+export const NOTES_MAX = 2;
 
 const posInt = z.number().int().min(1);
 const nonNegInt = z.number().int().min(0);
+
+const NoteSchema = z.object({ line: posInt, text: z.string().describe("At most 40 characters.") });
 
 const NodeSchema = z
   .object({
@@ -53,6 +60,11 @@ const NodeSchema = z
     lineEnd: posInt,
     inputs: z.array(z.string().describe("At most 40 characters.")),
     outputs: z.array(z.string().describe("At most 40 characters.")),
+    role: z.string().describe("What the step does for the flow. At most 40 characters.").optional(),
+    notes: z
+      .array(NoteSchema)
+      .describe("At most 2 lines of the node that need an explanation.")
+      .optional(),
   })
   .refine((n) => n.lineEnd >= n.lineStart, { message: "lineEnd must be >= lineStart" });
 
@@ -91,12 +103,21 @@ const LinkSchema = z.object({
   kind: LinkKindSchema,
   evidence: z.array(EvidenceSchema),
   linkKey: LinkKeySchema.optional(),
+  why: z.string().describe("What the step it leads to is called for. At most 40 characters.").optional(),
 });
 
 const EntrySchema = z.object({
   step: z.string(),
   basis: EntryBasisSchema,
   basisActivitySeq: posInt.optional(),
+  trigger: z
+    .object({
+      kind: z.enum(TRIGGER_KINDS),
+      name: z.string().describe("At most 40 characters."),
+      line: EvidenceSchema.optional(),
+    })
+    .describe("What starts the flow from outside the readable code.")
+    .optional(),
 });
 
 const SymptomSchema = z.object({
@@ -191,6 +212,31 @@ function cutString(value: string, max: number, path: string, out: TruncatedField
   return cps.slice(0, max).join("");
 }
 
+/** Nothing to see: whitespace, and marks such as a zero width space. */
+const isBlank = (text: string): boolean => text.replace(/\p{Cf}/gu, "").trim() === "";
+
+/**
+ * R268: a text in the analyzer's own words, on one line. A blank one is no text. One that is too long ends in "…", because
+ * a sentence that stops anywhere would read as if it were whole; a name (cutString) does not.
+ */
+function cutText(value: string | undefined, path: string, out: TruncatedField[]): string | undefined {
+  if (value === undefined || isBlank(value)) return undefined;
+  const text = value.replace(/\s+/g, " ").trim();
+  const cps = Array.from(text);
+  if (cps.length <= NAME_MAX) return text;
+  out.push({ path, originalLength: cps.length });
+  return `${cps.slice(0, NAME_MAX - 1).join("").trimEnd()}…`;
+}
+
+type ParsedNode = z.infer<typeof NodeSchema>;
+
+function cutNotes(notes: ParsedNode["notes"], path: string, out: TruncatedField[]): ParsedNode["notes"] {
+  const written = (notes ?? []).map((n, i) => ({ ...n, path: `${path}[${i}].text` })).filter((n) => !isBlank(n.text));
+  if (written.length === 0) return undefined;
+  if (written.length > NOTES_MAX) out.push({ path, originalLength: written.length });
+  return written.slice(0, NOTES_MAX).map(({ line, text, path: at }) => ({ line, text: cutText(text, at, out)! }));
+}
+
 function cutStrings(values: string[], path: string, out: TruncatedField[]): string[] {
   return values.map((v, i) => cutString(v, NAME_MAX, `${path}[${i}]`, out));
 }
@@ -208,6 +254,8 @@ function truncateFlows(flows: FlowCallOutput["flows"], out: TruncatedField[]): F
           name: cutString(step.node.name, NAME_MAX, `${sp}.node.name`, out),
           inputs: cutStrings(step.node.inputs, `${sp}.node.inputs`, out),
           outputs: cutStrings(step.node.outputs, `${sp}.node.outputs`, out),
+          role: cutText(step.node.role, `${sp}.node.role`, out),
+          notes: cutNotes(step.node.notes, `${sp}.node.notes`, out),
         };
       }
       if (step.group) {
@@ -215,6 +263,9 @@ function truncateFlows(flows: FlowCallOutput["flows"], out: TruncatedField[]): F
       }
       return s;
     });
+    next.links = flow.links.map((l, li) => ({ ...l, why: cutText(l.why, `${fp}.links[${li}].why`, out) }));
+    // A trigger that is left without a name goes in sanitizeFlows, which counts it (R273).
+    next.entries = flow.entries.map((e, ei) => (e.trigger ? { ...e, trigger: { ...e.trigger, name: cutText(e.trigger.name, `${fp}.entries[${ei}].trigger.name`, out) ?? "" } } : e));
     if (flow.debug) {
       const dp = `${fp}.debug`;
       const sym = flow.debug.symptom;
@@ -241,8 +292,8 @@ function truncateFlows(flows: FlowCallOutput["flows"], out: TruncatedField[]): F
   });
 }
 
-export type ParseResult<T> =
-  | { ok: true; data: T; truncatedFields: TruncatedField[] }
+export type ParseResult<T, More = unknown> =
+  | ({ ok: true; data: T; truncatedFields: TruncatedField[] } & More)
   | { ok: false; error: string };
 
 function describeIssues(error: z.ZodError): string {
@@ -252,11 +303,51 @@ function describeIssues(error: z.ZodError): string {
     .join("; ");
 }
 
-export function parseFlowCallOutput(raw: unknown): ParseResult<FlowCallOutput> {
-  const parsed = FlowCallOutputSchema.safeParse(raw);
+/** The part of an issue's path that ends at a field in the analyzer's own words, or at the line of a trigger. */
+function ownWordsAt(path: readonly PropertyKey[]): PropertyKey[] | null {
+  const [, , list, , field, inner] = path;
+  if (list === "steps" && field === "node" && (inner === "role" || inner === "notes")) return path.slice(0, 6);
+  if (list === "links" && field === "why") return path.slice(0, 5);
+  if (list === "entries" && field === "trigger") return path.slice(0, inner === "line" ? 6 : 5);
+  return null;
+}
+
+/**
+ * R267: the answer without the fields in the analyzer's own words that have a wrong shape, and how many those were. No
+ * verdict rests on them, so they must not cost the whole analysis. null says that there is no text, so it does not count.
+ */
+function leaveOutBadWords(raw: unknown, error: z.ZodError): { rest: unknown; leftOut: number } {
+  const rest = structuredClone(raw);
+  const places = new Map(error.issues.flatMap(({ path }) => {
+    const at = ownWordsAt(path);
+    return at ? [[at.join("."), at] as const] : [];
+  }));
+  let leftOut = 0;
+  // A trigger comes before its line, which is gone with it.
+  for (const at of [...places.values()].sort((a, b) => a.length - b.length)) {
+    const field = at.at(-1)!;
+    const owner = at.slice(0, -1).reduce<unknown>((value, key) => (value as Record<PropertyKey, unknown> | undefined)?.[key], rest) as Record<PropertyKey, unknown> | undefined;
+    if (owner === undefined) continue;
+    const value = owner[field];
+    const notes = field === "notes" && Array.isArray(value) ? value.filter((n) => NoteSchema.safeParse(n).success) : undefined;
+    if (value !== null) leftOut += notes ? (value as unknown[]).length - notes.length : 1;
+    owner[field] = notes;
+  }
+  return { rest, leftOut };
+}
+
+/** `leftOut`: how many texts had a wrong shape (R267). */
+export function parseFlowCallOutput(raw: unknown): ParseResult<FlowCallOutput, { leftOut: number }> {
+  let parsed = FlowCallOutputSchema.safeParse(raw);
+  let leftOut = 0;
+  if (!parsed.success) {
+    const without = leaveOutBadWords(raw, parsed.error);
+    leftOut = without.leftOut;
+    parsed = FlowCallOutputSchema.safeParse(without.rest);
+  }
   if (!parsed.success) return { ok: false, error: describeIssues(parsed.error) };
   const truncatedFields: TruncatedField[] = [];
-  return { ok: true, data: { flows: truncateFlows(parsed.data.flows, truncatedFields) }, truncatedFields };
+  return { ok: true, data: { flows: truncateFlows(parsed.data.flows, truncatedFields) }, truncatedFields, leftOut };
 }
 
 export function parseActivityBatchOutput(raw: unknown): ParseResult<ActivityBatchOutput> {

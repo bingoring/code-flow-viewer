@@ -5,6 +5,7 @@ import type { Selection } from "./FlowScreen";
 import { PanelHandle } from "./PanelHandle";
 import { PANEL_TITLE_ID, type PanelProps } from "./PanelParts";
 import { StepPanel } from "./StepPanel";
+import { TriggerPanel } from "./TriggerPanel";
 import { WirePanel } from "./WirePanel";
 
 export interface DetailPanelProps extends PanelProps {
@@ -40,6 +41,7 @@ function Panel({ selection, onRetrySessionView, ...rest }: Omit<DetailPanelProps
     <>
       {selection.kind === "step" && <StepPanel {...props} stepId={selection.stepId} />}
       {selection.kind === "wire" && <WirePanel {...props} wireId={selection.wireId} />}
+      {selection.kind === "trigger" && <TriggerPanel {...props} stepId={selection.stepId} />}
       {selection.kind === "activity" && <ActivityPanel {...props} seq={selection.seq} />}
     </>
   );

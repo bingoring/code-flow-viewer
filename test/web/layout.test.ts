@@ -3,6 +3,7 @@ import {
   CARD_H,
   CARD_W,
   COL_W,
+  OUTSIDE_LANE,
   PORT_Y,
   cardHeight,
   childBox,
@@ -15,7 +16,7 @@ import {
   type Point,
   type Route,
 } from "../../src/web/flow/layout";
-import { buildFlowModel, type FlowModel } from "../../src/web/flow/model";
+import { buildFlowModel, layoutOf, triggerWire, visibleFlow, type FlowModel } from "../../src/web/flow/model";
 import type { FlowGraph } from "../../src/shared/api";
 import { child, entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
 
@@ -436,6 +437,19 @@ function viewOf(model: FlowModel, { toggles, open }: View): { cards: LayoutCard[
   return { cards, wires, layout: layoutFlow(model.lanes, cards, wires) };
 }
 
+/** The same with the triggers, from the function that the screen calls. */
+function triggerViewOf(model: FlowModel, { toggles, open }: View): { cards: LayoutCard[]; wires: LayoutWire[]; layout: FlowLayout } {
+  const openGroups = new Set(open ? model.cards.filter((c) => c.kind === "group").map((c) => c.id) : []);
+  const show = { showOther: toggles, showDetached: toggles };
+  const { cards, wires } = viewOf(model, { toggles, open });
+  const { triggers } = visibleFlow(model, show);
+  return {
+    cards: [...triggers.map((t): LayoutCard => ({ id: t.id, lane: OUTSIDE_LANE, scope: t.scope, height: CARD_H })), ...cards],
+    wires: [...triggers.map(triggerWire), ...wires],
+    layout: layoutOf(model, { openGroups, ...show }),
+  };
+}
+
 const closed: View = { toggles: false, open: false };
 const everything: View = { toggles: true, open: true };
 const views: View[] = [closed, { toggles: true, open: false }, { toggles: false, open: true }, everything];
@@ -612,6 +626,32 @@ describe("R141~R147: layout of random flows", () => {
     expect(sharing, `flows with a shared stretch, seed ${SEED}`).toBeLessThanOrEqual(5);
     // R147: a mark sits 8px off the other lines when it can. Today 1.6% do not; the plain middle of the line gives 21%.
     expect(crowded / marks, `marks within 8px of another line: ${crowded} of ${marks}`).toBeLessThanOrEqual(0.03);
+  });
+
+  it("2-9 R281, R282: with triggers in front of the entries the same flows have none of these problems either, and only the trigger can move the main path", () => {
+    const rand = seeded(SEED);
+    let triggers = 0;
+    let turned = 0;
+    for (let n = 0; n < FLOWS; n++) {
+      const flow = randomFlow(rand);
+      // Two of three entries: also a main path without a trigger next to other ones with it.
+      const entries = flow.entries.map((e, i) => ({ ...e, trigger: (i + n) % 3 === 0 ? null : { kind: "event" as const, name: "t", line: null } }));
+      const model = buildFlowModel({ ...flow, entries }, null);
+      const base = mainPlaces(model, triggerViewOf(model, closed).layout);
+      for (const view of views) {
+        const where = `seed ${SEED}, flow ${n}, view ${JSON.stringify(view)}`;
+        const { cards, wires, layout } = triggerViewOf(model, view);
+        expect(problemsOf(layout, cards, wires).filter((p) => p.kind !== "shared-stretch"), where).toEqual([]);
+        expect(mainPlaces(model, layout), `${where}: the main path moved`).toEqual(base);
+        const outside = layout.routes.filter((r) => r.outside);
+        expect(outside, where).toHaveLength(visibleFlow(model, { showOther: view.toggles, showDetached: view.toggles }).triggers.length);
+        triggers += outside.length;
+        turned += outside.filter((r) => r.kind === "side").length;
+      }
+    }
+    // Both ways to draw the line are among them.
+    expect(turned).toBeGreaterThan(50);
+    expect(triggers - turned).toBeGreaterThan(50);
   });
 
   it("R145: the layout of the same random flow is the same each time", () => {

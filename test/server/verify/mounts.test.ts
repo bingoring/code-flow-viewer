@@ -39,7 +39,7 @@ async function judge(files: Files, { file = APP, mark = "", endpoint = ORDERS, f
   }
   const reader = new CodeReader(new Map([["api", dir], ["other", dir]]));
   const node = async (repoKey: string, k: NodeKind, loc: string, path: string, lineStart: number, lineEnd: number): Promise<VerifiedNode> => ({
-    key: nodeKey(repoKey, k, loc), repoKey, kind: k, locator: loc, name: loc, path, lineStart, lineEnd, inputs: [], outputs: [],
+    key: nodeKey(repoKey, k, loc), repoKey, kind: k, locator: loc, name: loc, path, lineStart, lineEnd, inputs: [], outputs: [], role: null, notes: [],
     ...(await verifyNode({ node: { repo: repoKey, kind: k, locator: loc, path, lineStart, lineEnd } }, reader, new Set())),
   });
   const lineOf = (path: string, text: string): number => all[path]!.findIndex((l) => l.includes(text)) + 1;

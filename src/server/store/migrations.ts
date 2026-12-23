@@ -188,4 +188,12 @@ ALTER TABLE analysis_runs ADD COLUMN verified INTEGER NOT NULL DEFAULT 0;`,
 ALTER TABLE analysis_runs ADD COLUMN stopped_phase TEXT;
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;`,
   },
+  {
+    version: 7,
+    name: "step_roles_and_triggers",
+    sql: `ALTER TABLE node_observations ADD COLUMN role TEXT;
+ALTER TABLE node_observations ADD COLUMN notes_json TEXT;
+ALTER TABLE link_observations ADD COLUMN why TEXT;
+ALTER TABLE flow_entries ADD COLUMN trigger_json TEXT;`,
+  },
 ];

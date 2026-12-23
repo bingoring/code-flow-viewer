@@ -8,8 +8,7 @@ import { DetailPanel } from "./DetailPanel";
 import { FlowCanvas } from "./FlowCanvas";
 import { FlowHeader } from "./FlowHeader";
 import { closedBy, focusMove, skipToTimeline } from "./focus";
-import { cardHeight, layoutFlow } from "./layout";
-import { buildFlowModel, repoNameOf, visibleFlow, type FlowModel } from "./model";
+import { buildFlowModel, layoutOf, repoNameOf, type FlowModel } from "./model";
 import { hidesSelected, initialScreen, screenReducer, type ScreenAction, type ScreenState, type ToggledScope } from "./screenState";
 import { Timeline } from "./Timeline";
 
@@ -18,6 +17,8 @@ export type State = { kind: "loading" } | FlowLoad;
 export type Selection =
   | { kind: "step"; stepId: number }
   | { kind: "wire"; wireId: string }
+  /** What starts the step from outside the code. */
+  | { kind: "trigger"; stepId: number }
   | { kind: "activity"; seq: number };
 
 /** Reads one flow and what comes after it (R130). `retry` reads all of it again, `retryPart` one part alone. */
@@ -174,11 +175,7 @@ function LoadedFlow({ load: { graph: { flow } }, extras, onRetryPart, headingRef
   }, [legendOpen, full, setFull, close]);
 
   // R169: a selection must not lay the flow out again.
-  const layout = useMemo(() => {
-    const { cards, wires } = visibleFlow(model, { showOther, showDetached });
-    const boxes = cards.map((c) => ({ id: c.id, lane: c.lane, scope: c.scope, height: cardHeight(c.children.length, openGroups.has(c.id)) }));
-    return layoutFlow(model.lanes, boxes, wires);
-  }, [model, openGroups, showOther, showDetached]);
+  const layout = useMemo(() => layoutOf(model, { openGroups, showOther, showDetached }), [model, openGroups, showOther, showDetached]);
 
   const readSnippet = useMemo(() => snippetReader(getJson, flow.id), [flow.id]);
   const retrySessionView = (): void => onRetryPart("sessionView");

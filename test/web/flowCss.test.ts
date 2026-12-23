@@ -43,7 +43,7 @@ describe("R166: where the panel is and how large", () => {
 
   it("R254: opened to the full, from 960px on, the code of a step has the wide column and the rest one of 17rem", () => {
     expect(rule(".is-full .panel-body:has(> .panel-code)", WIDE)).toContain("grid-template-columns: minmax(0, 1fr) 17rem");
-    expect(rule(".is-full .panel-body > .panel-reasons", WIDE)).toEqual(["grid-column: 1 / -1"]);
+    expect(rule(".is-full .panel-body > :is(.panel-role, .panel-reasons)", WIDE)).toEqual(["grid-column: 1 / -1"]);
   });
 
   it("R245: the head stays while the rest scrolls, but not in a low panel below the diagram", () => {
@@ -81,6 +81,37 @@ describe("R258: lines that come in front", () => {
   it("R258: while they are read, the status is as high as the button that stood there", () => {
     const height = (selector: string) => rule(selector).find((d) => d.startsWith("min-height:"));
     expect(height(".code-note.for-button")).toBe(height(".flow-screen .flow-button"));
+  });
+});
+
+describe("R264, R265: the lines of a selected step", () => {
+  const width = (selector: string): number => Number(/stroke-width: ([\d.]+)/.exec(rule(selector).join(";"))![1]);
+
+  it("R264: a near line is thicker than a far one, and a far one than the others, so color is not the only cue", () => {
+    expect([width(".wire-line"), width(".wire.is-far .wire-line"), width(".wire:is(.is-in, .is-out) .wire-line")]).toEqual([1.75, 2.5, 3.5]);
+  });
+
+  it("R264: the color of a side is for confirmed lines alone, on the line and on its tip", () => {
+    for (const [side, color] of [["in", "--fg"], ["out", "--accent"]]) {
+      expect(rule(`.wire.is-${side}:not(.is-unsure) .wire-line`)).toEqual([`stroke: var(${color})`]);
+      expect(rule(`.wire.is-${side}:not(.is-unsure) .wire-tip`)).toEqual([`fill: var(${color})`]);
+    }
+  });
+
+  it("R264: the dots of a line from outside the code stay apart when it is thick", () => {
+    const gap = (selector: string, width: number): number => {
+      const [on, off] = rule(selector).find((r) => r.startsWith("stroke-dasharray"))!.split(": ")[1]!.split(" ").map(Number);
+      // A round end adds half the width on each side of a dash.
+      return (off! - width) / (on! + width);
+    };
+    expect(gap(".wire.is-outside .wire-line", 1.75)).toBeCloseTo(1);
+    for (const width of [2.5, 3.5]) expect(gap(".wire.is-outside:is(.is-in, .is-out) .wire-line", width)).toBeGreaterThan(0.75);
+  });
+
+  it("R265: they lie over the other lines, near ones on top, and the lines have a layer of their own under the cards", () => {
+    expect(rule(".flow-canvas .react-flow__edges")).toEqual(["isolation: isolate"]);
+    expect(rule(".flow-canvas .react-flow__edges svg:has(:is(.is-in, .is-out))")).toEqual(["z-index: 1 !important"]);
+    expect(rule(".flow-canvas .react-flow__edges svg:has(:is(.is-in, .is-out):not(.is-far))")).toEqual(["z-index: 2 !important"]);
   });
 });
 

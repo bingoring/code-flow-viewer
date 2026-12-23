@@ -56,6 +56,7 @@ const isInTimeline = (key: string): boolean => key === "symptom" || key.startsWi
 function keysOf(selection: Selection, { links }: FlowGraph, model: FlowModel): string[] {
   if (selection.kind === "activity") return [`activity:${selection.seq}`];
   if (selection.kind === "step") return keysOfStep(selection.stepId, model);
+  if (selection.kind === "trigger") return [`trigger:${selection.stepId}`, ...keysOfStep(selection.stepId, model)];
   // A confirmed connection has no 「?」: the step it leads to stands for it, or the card when its links lead to several steps.
   const wire = model.wires.find((w) => w.id === selection.wireId)!;
   const to = wire.links.length === 1 ? links[wire.links[0]!]!.toStepId : wire.to;
