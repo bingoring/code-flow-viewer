@@ -388,9 +388,15 @@ describe("odd input (R118, 2-7)", () => {
   it("long runs of spaces and long lines are read in linear time", async () => {
     const gap = " ".repeat(200_000);
     const odd = [`const x:${gap}z`, `const y = z${gap}z`, `const y = z;${gap}z`, `export default x${gap}z`, `export { x }${gap}z`, `const q = require('./q'${gap}z`, `const q = require('./q')${gap}z`, `import x${gap}z`, `;${gap}z`, `app.use(${gap}`, `x${gap}// z`, `x.y(${"a,".repeat(100_000)}`];
-    const start = performance.now();
-    expect(await result({ [APP]: [...odd, "app.use(requireUser);", "app.use(require('./routes/orders'));"], [ORDERS]: [...odd, ...ordersFile()] })).toBe("confirmed");
-    expect(performance.now() - start).toBeLessThan(1000);
+    const judged = async (...tail: string[]): Promise<string> => {
+      const start = performance.now();
+      const r = await result({ [APP]: [...odd, ...tail, "app.use(requireUser);", "app.use(require('./routes/orders'));"], [ORDERS]: [...odd, ...tail, ...ordersFile()] });
+      expect(performance.now() - start).toBeLessThan(1000);
+      return r;
+    };
+    expect(await judged(")))")).toBe("confirmed");
+    // R341 (2-12): a file whose brackets do not all have their pair takes no filter.
+    expect(await judged()).toBe("registration_misplaced");
   });
 });
 

@@ -1,8 +1,9 @@
 import { afterTypes, firstTokenAt, isMark, isWord, scanJs, type Scan } from "./codeScan";
 import type { UnnamedUse } from "./unnamedUses";
+import { isReplaced, variableOf } from "./variables";
 
-// R335, R336 (2-11): whether a `.use(` runs before a later call of the same variable. Indentation does not tell: a function
-// below may have its own variable of that name. So both are read as tokens and have to stand in the same block.
+// R335, R336 (2-11), R341-R344 (2-12): whether a `.use(` runs before a later call of the same variable. Indentation does not
+// tell: a function below may have its own variable of that name. So both are read as tokens and have to stand in the same block.
 
 /** `if (a)`, `while (a)`: the statement behind the bracket hangs on it. */
 const HEADS = new Set(["if", "while", "for", "with"]);
@@ -57,43 +58,47 @@ export function registersOn(path: string, lines: string[], { line, end }: Later,
   return scan !== null && callOn(scan, line, end)?.receiver === receiver;
 }
 
-/** Whether the word at `i` gets a value there: `a =`, `[a] =`, `{ b: [a] } =`, `for (a of`. A `const` or a `let` makes another variable. */
-function getsValue({ tokens, pair, parent }: Scan, i: number): boolean {
-  let first = i;
-  let last = i;
-  while (!isMark(tokens[last + 1], "=")) {
-    const open = parent[first]!;
-    if (!isMark(tokens[open], "[") && !isMark(tokens[open], "{")) break;
-    first = open;
-    last = pair[open]!;
-  }
-  if (isWord(tokens[first - 1], "const") || isWord(tokens[first - 1], "let")) return false;
-  return isMark(tokens[last + 1], "=") || isWord(tokens[last + 1], "of");
+type Use = Pick<UnnamedUse, "line" | "receiver">;
+
+/** R341: where the statement `<receiver>.use(` begins on its line, or -1: a line of a comment or a text may look like one. */
+function useAt({ tokens }: Scan, { line, receiver }: Use): number {
+  const start = firstTokenAt(tokens, line);
+  const words = [...receiver.split("."), "use"];
+  const begins =
+    tokens[start]?.line === line &&
+    words.every((w, i) => isWord(tokens[start + 2 * i], w) && isMark(tokens[start + 2 * i + 1], i === words.length - 1 ? "(" : "."));
+  return begins ? start : -1;
 }
 
-/** Whether the variable gets another value between the two tokens. */
-function isReplaced(scan: Scan, receiver: string, from: number, to: number): boolean {
-  const { tokens } = scan;
-  const name = receiver.split(".").pop()!;
-  const ofThis = name !== receiver;
-  for (let i = from; i < to; i++) {
-    if (!isWord(tokens[i], name)) continue;
-    const ofMember = isMark(tokens[i - 1], ".");
-    if ((ofThis ? ofMember && isWord(tokens[i - 2], "this") : !ofMember) && getsValue(scan, i)) return true;
-  }
-  return false;
+/** R341: whether a `.use(` line is a statement of the code. */
+export function beginsUse(path: string, lines: string[], use: Use): boolean {
+  const scan = scanJs(path, lines);
+  return scan !== null && useAt(scan, use) !== -1;
+}
+
+/**
+ * R344: whether the statement on a line stands in the block that declares the variable, and nothing decides whether it runs:
+ * a function around it may have its own variable of that name.
+ */
+export function standsBesideDeclaration(path: string, lines: string[], line: number, name: string): boolean {
+  const scan = scanJs(path, lines);
+  const variable = scan === null ? null : variableOf(scan, name);
+  if (scan === null || variable === null) return false;
+  const start = firstTokenAt(scan.tokens, line);
+  return scan.parent[start] === variable.block && beginsStatement(scan, start);
 }
 
 /**
  * Whether the filter runs before a later statement, a registration or a mount: that one calls a method of the same
  * variable, stands below the filter in the same block, and nothing decides whether the filter runs.
  */
-export function runsBefore(path: string, lines: string[], use: Pick<UnnamedUse, "line" | "receiver">, { line, end }: Later): boolean {
+export function runsBefore(path: string, lines: string[], use: Use, { line, end }: Later): boolean {
   const scan = scanJs(path, lines);
   const later = scan === null ? null : callOn(scan, line, end);
   if (scan === null || later?.receiver !== use.receiver) return false;
   const { tokens, pair, parent } = scan;
-  const start = firstTokenAt(tokens, use.line);
+  const start = useAt(scan, use);
+  if (start === -1) return false;
   const block = parent[start]!;
   if (start >= later.start || parent[later.start] !== block || !beginsStatement(scan, start)) return false;
   // The branches of a switch share its brackets, and only one of them runs.
