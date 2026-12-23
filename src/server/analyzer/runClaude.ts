@@ -274,12 +274,13 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
     /** R328: the API could not answer anyone: not an answer of a wrong shape. null also when it only refused this request. */
     const apiError = (r: Record<string, unknown>): string | null => {
       if (r.is_error !== true) return null;
-      const status = typeof r.api_error_status === "number" ? r.api_error_status : lastApiStatus;
+      const own = typeof r.api_error_status === "number" ? r.api_error_status : null;
       const text = typeof r.result === "string" ? r.result.slice(0, 200) : "";
-      if (status === null && r.terminal_reason !== "api_error" && !text.startsWith("API Error")) return null;
+      if (own === null && lastApiStatus === null && r.terminal_reason !== "api_error" && !text.startsWith("API Error")) return null;
       // The status of an earlier try says nothing about how the last one ended.
-      if ((typeof r.api_error_status === "number" && REQUEST_STATUS.has(r.api_error_status)) || REQUEST_PHRASES.test(text)) return null;
-      return `API 오류${status === null ? "" : `(${status})`}${text === "" ? "" : `: ${text}`}`;
+      if ((own !== null && REQUEST_STATUS.has(own)) || REQUEST_PHRASES.test(text)) return null;
+      const status = own !== null ? `(${own})` : lastApiStatus !== null ? `(앞선 시도 ${lastApiStatus})` : "";
+      return `API 오류${status}${text === "" ? "" : `: ${text}`}`;
     };
 
     child.on("close", (code, signal) => {
