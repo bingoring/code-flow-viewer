@@ -9,7 +9,7 @@ describe("R106: reason codes", () => {
     expect(REASON_LABELS.file_missing).toBe("파일 없음");
     expect(REASON_LABELS.line_out_of_range).toBe("줄 범위 밖");
     expect(REASON_LABELS.edit_not_found).toBe("수정 기록에 없음");
-    expect(REASON_LABELS.file_changed).toBe("흐름을 찾은 뒤 파일이 바뀜");
+    expect(REASON_LABELS.file_changed).toBe("분석을 시작한 뒤 파일이 바뀜");
   });
 });
 

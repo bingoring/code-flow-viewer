@@ -213,13 +213,13 @@ describe("resuming an analysis", () => {
     const read = (id: string) => ({
       cause: x.db.prepare("SELECT c.verdict, c.reason FROM debug_causes c JOIN flows f ON f.id = c.flow_id WHERE f.run_id = ?").all(id),
       trigger: (x.db.prepare("SELECT e.trigger_json AS t FROM flow_entries e JOIN flows f ON f.id = e.flow_id WHERE f.run_id = ?").all(id) as { t: string }[]).map((r) => JSON.parse(r.t).line?.line ?? null),
-      warned: x.runner.get(id)!.warnings.filter((w) => w.startsWith("흐름을 찾은 뒤")),
+      warned: x.runner.get(id)!.warnings.filter((w) => /^(흐름을 찾은|분석을 시작한) 뒤/.test(w)),
     });
     const sure = { cause: [{ verdict: "confirmed", reason: null }], trigger: [line], warned: [] };
     const moved = {
       cause: [{ verdict: "unconfirmed", reason: "file_changed" }],
       trigger: [null],
-      warned: ["흐름을 찾은 뒤 바뀐 파일의 줄 설명 1개를 뺐습니다."],
+      warned: ["분석을 시작한 뒤 바뀐 파일의 줄 설명 1개를 뺐습니다."],
     };
     const sessionId = writeSession(x, 3);
 
@@ -243,6 +243,31 @@ describe("resuming an analysis", () => {
     duringRun = () => writeFileSync(file, `// a\n${text}`);
     resetFake(x, { name: "analyzer", flows: told(x) });
     expect(read((await run(x, sessionId)).id)).toEqual(moved);
+  });
+
+  it("R327: a file that is written while the flow call runs is not confirmed: nobody knows which text the analyzer read", async () => {
+    const x = await setup({ name: "analyzer" });
+    const file = join(x.shop.api, OTHER_FILE);
+    const text = readFileSync(file, "utf8");
+    const causes = (id: string): unknown[] => x.db.prepare("SELECT c.verdict, c.reason FROM debug_causes c JOIN flows f ON f.id = c.flow_id WHERE f.run_id = ?").all(id);
+    const step = (id: string): unknown[] => x.db.prepare("SELECT verdict, reason FROM node_observations WHERE run_id = ?").all(id);
+    const sessionId = writeSession(x, 3);
+
+    resetFake(x, { name: "analyzer", flows: flowsOf(x) });
+    const sure = await run(x, sessionId);
+    expect(causes(sure.id)).toEqual([{ verdict: "confirmed", reason: null }]);
+
+    resetFake(x, { name: "analyzer", flows: flowsOf(x), editsDuringFlow: { [file]: `// a\n${text}` } });
+    const during = await run(x, sessionId);
+    expect(during.status).toBe("completed");
+    expect(causes(during.id)).toEqual([{ verdict: "unconfirmed", reason: "file_changed" }]);
+    expect(step(during.id)).toEqual(step(sure.id)); // the other file is as it was
+
+    // The same after a resume: what the stopped run knew is kept with its flows.
+    resetFake(x, { name: "analyzer", flows: flowsOf(x), editsDuringFlow: { [file]: text }, steps: { "batch-1": ["exit"] } });
+    const first = await run(x, sessionId);
+    resetFake(x, { name: "analyzer" });
+    expect(causes((await resume(x, first.id)).id)).toEqual([{ verdict: "unconfirmed", reason: "file_changed" }]);
   });
 
   it("R327: so it is between two temporary worktrees, however the path is written", async () => {

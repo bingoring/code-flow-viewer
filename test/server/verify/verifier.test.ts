@@ -66,7 +66,7 @@ const run = async (flows: Flows, repos: RepoCodeState[], sess = session(), signa
     output: { flows, activities: activities as never, truncatedFields: [] },
     session: sess,
     repos,
-    texts: texts ?? (await readFileTexts(flowFiles(flows), new Map(repos.map((r) => [r.repoKey, r.copyPath])))),
+    texts: texts ?? (await readFileTexts(flowFiles(flows), new Map(repos.map((r) => [r.repoKey, r.copyPath])), Infinity)),
     signal,
   });
 
@@ -588,7 +588,7 @@ describe("the analyzer's own words (2-9)", () => {
   async function thenAndNow(flows: Flows, bench: ReturnType<typeof copy>, after: (write: (path: string, text: string) => void) => void) {
     const { root, repos } = bench;
     const roots = new Map([["app", root]]);
-    const texts = await readFileTexts(flowFiles(flows), roots);
+    const texts = await readFileTexts(flowFiles(flows), roots, Infinity);
     const seen = async () => {
       const out = await run(flows, repos, session(), live, [], texts);
       const why = (v: VerifiedRun["nodes"][number]["verdict"]): string => (v.confirmed ? "yes" : v.reason);
@@ -626,7 +626,7 @@ describe("the analyzer's own words (2-9)", () => {
       notes: [0, 1, 0],
       triggers: [null, "src/b.ts", null],
       causes: ["file_changed", "yes"],
-      warnings: ["흐름을 찾은 뒤 바뀐 파일의 줄 설명 1개를 뺐습니다.", "외부 트리거의 코드 줄 1개를 뺐습니다."],
+      warnings: ["분석을 시작한 뒤 바뀐 파일의 줄 설명 1개를 뺐습니다.", "외부 트리거의 코드 줄 1개를 뺐습니다."],
     });
   });
 

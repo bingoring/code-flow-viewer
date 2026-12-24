@@ -18,6 +18,7 @@ import { buildFileEdits } from "../sessions/fileEdits";
 import { listSessions } from "../sessions/listSessions";
 import { scanSession, type ScanResult } from "../sessions/readSession";
 import type { SessionIndex } from "../sessions/sessionIndex";
+import { isDirectory } from "../flow/copies";
 import {
   cancelAnalysisRun,
   failAnalysisRun,
@@ -461,7 +462,14 @@ export class AnalysisRunner {
   async cancel(runId: string): Promise<CancelAnalysisResult> {
     const active = this.active;
     if (active === null || active.runId !== runId) {
-      return getAnalysisRun(this.deps.db, runId) ? { ok: false, error: "analysis_not_running" } : { ok: false, error: "analysis_not_found" };
+      const run = getAnalysisRun(this.deps.db, runId);
+      if (run === null) return { ok: false, error: "analysis_not_found" };
+      if (run.finishedAt !== null) return { ok: false, error: "analysis_not_running" };
+      // Its end could not be written (R100), and nothing works on it any more: this write ends it.
+      const finishedAt = new Date();
+      cancelAnalysisRun(this.deps.db, runId, { finishedAt: finishedAt.toISOString(), durationMs: finishedAt.getTime() - Date.parse(run.startedAt) });
+      this.emit({ kind: "analysis", data: { runId, workspaceId: run.workspaceId, sessionId: run.sessionId } }, { terminal: true });
+      return { ok: true, run: getAnalysisRun(this.deps.db, runId)! };
     }
     active.controller.abort();
     await active.promise;
@@ -603,6 +611,9 @@ export class AnalysisRunner {
     const signal = controller.signal;
     const CANCELLED: Outcome = { kind: "cancelled" };
     const failed = (code: FailureCode, detail: string): Outcome => ({ kind: "failed", code, detail });
+
+    // spawn() in a folder that is gone fails with the ENOENT of a missing program.
+    if (!(await isDirectory(ctx.workspaceRoot))) return failed("start_check_failed", "작업 폴더가 없습니다. 지웠거나 옮겼는지 확인하세요.");
 
     // W2 step 1 (queued): claude path and version.
     const claudePath = findClaude(env, this.deps.claudeFallbacks);
@@ -747,6 +758,7 @@ export class AnalysisRunner {
     // W2 step 5: the flow call (never retried). What it found is kept at once (R303).
     let storing = kept !== null;
     if (kept === null) {
+      const askedAt = Date.now();
       const found = await ask<StoredFlow>({
         kind: "flow",
         batchIndex: null,
@@ -763,7 +775,7 @@ export class AnalysisRunner {
       kept = { flow: found.value, batches: new Map() };
       const flow = found.value;
       const named = flowFiles(flow.flows).filter((f) => sources.has(f.repoKey));
-      texts = await readFileTexts(named, new Map(copies.map((c) => [c.repoKey, c.copyPath])));
+      texts = await readFileTexts(named, new Map(copies.map((c) => [c.repoKey, c.copyPath])), askedAt);
       storing = await this.attempt("flow result", async () => {
         const files = await hashFiles(named, sources, env);
         const sessionGz = await encodeSession(inputs);

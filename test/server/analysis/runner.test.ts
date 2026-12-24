@@ -392,6 +392,30 @@ describe("AnalysisRunner", () => {
     expect(logs).toEqual(["analysis run final write failed ERR_SQLITE_ERROR"]);
   });
 
+  it("R100: a run whose end could not be written at all can be cancelled once the database takes writes again", async () => {
+    const x = await setup({ name: "analyzer" });
+    const sessionId = writeSession(x, 1);
+    x.db.exec("CREATE TRIGGER full BEFORE UPDATE OF status ON analysis_runs WHEN NEW.status IN ('completed', 'failed', 'cancelled') BEGIN SELECT RAISE(FAIL, 'disk is full'); END");
+    const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!r.ok) throw new Error(r.error);
+    await settle(x.runner);
+    expect(x.runner.get(r.run.id)).toMatchObject({ status: "verifying", finishedAt: null });
+    x.db.exec("DROP TRIGGER full");
+    expect(await x.runner.cancel(r.run.id)).toMatchObject({ ok: true, run: { status: "cancelled", stoppedPhase: "verifying" } });
+    expect(await x.runner.cancel(r.run.id)).toEqual({ ok: false, error: "analysis_not_running" });
+  });
+
+  it("R82: a workspace folder that is gone is named as the reason, not a missing program", async () => {
+    const x = await setup({ name: "analyzer" });
+    const sessionId = writeSession(x, 1);
+    // The repos of the workspace are elsewhere by now; only the root is gone.
+    x.db.prepare("UPDATE workspaces SET root = ? WHERE id = ?").run(join(x.base, "gone"), x.workspaceId);
+    const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!r.ok) throw new Error(r.error);
+    await settle(x.runner);
+    expect(x.runner.get(r.run.id)).toMatchObject({ status: "failed", failureCode: "start_check_failed", failureDetail: "작업 폴더가 없습니다. 지웠거나 옮겼는지 확인하세요." });
+  });
+
   it("R91/R92/R103: cleans up runs/ and temp worktrees, and cancel()/shutdown() await full cleanup and cancelled DB state", async () => {
     const x = await setup({ name: "analyzer" });
     // The session wrote src/app.ts on branch "feature"; the main checkout lacks it, so a temp worktree is made.

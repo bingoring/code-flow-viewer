@@ -119,7 +119,7 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
     warnings.push(`같은 단계가 다른 위치 ${set.size}곳에도 나와 ${firstAt.get(key)}의 위치를 썼습니다.`);
   }
   if (notesOut > 0) warnings.push(`단계의 줄 범위 밖에 있는 줄 설명 ${notesOut}개를 뺐습니다.`);
-  if (notesMoved > 0) warnings.push(`흐름을 찾은 뒤 바뀐 파일의 줄 설명 ${notesMoved}개를 뺐습니다.`);
+  if (notesMoved > 0) warnings.push(`분석을 시작한 뒤 바뀐 파일의 줄 설명 ${notesMoved}개를 뺐습니다.`);
 
   // W2 step 2: one verdict per (from key, to key, kind), from the first link; every flow link points at that entry.
   const links: VerifiedLink[] = [];
