@@ -23,7 +23,7 @@ const STATIC = /^[\p{L}\p{N}_.~%@&=,'!-]+$/u;
 const PARAM = /^:[A-Za-z_]\w*(?:\(.+\))?\??$/;
 
 /** The pieces of a route string, `:` for a parameter; null for one that cannot be compared piece by piece. */
-function routePieces(route: string): string[] | null {
+export function routePieces(route: string): string[] | null {
   if (!route.startsWith("/") || route.includes("${}")) return null;
   const pieces = route.replace(/\$$/, "").split("/").filter((p) => p.length > 0);
   if (!pieces.every((p) => STATIC.test(p) || PARAM.test(p))) return null;
@@ -34,7 +34,7 @@ function routePieces(route: string): string[] | null {
  * The paths a call registers: strings that are its whole first or second argument (the first may be a name: Koa), the
  * entries of a list that is, or the `url` or `path` of an object (Fastify).
  */
-function pathsOf(scan: Scan, open: number): string[] {
+export function pathsOf(scan: Scan, open: number): string[] {
   const { tokens, pair } = scan;
   return argumentsOf(scan, open)
     .slice(0, 2)
@@ -70,7 +70,7 @@ function hasHandler({ tokens, pair }: Scan, router: string, rest: { start: numbe
 }
 
 /** Whether the pieces of a route are the last ones of a path; a parameter stands against a parameter. */
-function endsPath(pieces: string[], path: string[]): boolean {
+export function endsPath(pieces: string[], path: string[]): boolean {
   if (path.length < pieces.length) return false;
   const tail = path.slice(path.length - pieces.length);
   return pieces.every((p, i) => (p === ":" ? isParam(tail[i]!) : p === tail[i]));

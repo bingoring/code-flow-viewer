@@ -78,9 +78,9 @@ function takesNext(scan: Scan, open: number): boolean {
   return isWord(only, "next") || isMark(only, "."); // `(...args) =>`
 }
 
-/** What the tokens from `start` up to `end` say. */
-function textOf(tokens: Token[], start: number, end: number): string {
-  return tokens.slice(start, end).map((t) => `${t.tight ? "" : " "}${t.kind === "string" ? `"${t.text}"` : t.text}`).join("");
+/** What the tokens from `start` up to `end` say, but for those that `isCode` leaves out. */
+export function textOf(tokens: Token[], start: number, end: number, isCode: (token: Token) => boolean = () => true): string {
+  return tokens.slice(start, end).filter(isCode).map((t) => `${t.tight ? "" : " "}${t.kind === "string" ? `"${t.text}"` : t.text}`).join("");
 }
 
 /** R332: whether the argument ends with the function, or with one `.bind(…)` of it. */
@@ -150,6 +150,19 @@ function methodEnd(scan: Scan, i: number): number {
   if (!isWord(scan.tokens[i]) || !isMark(scan.tokens[i + 1], "(")) return -1;
   const body = afterReturnType(scan, scan.pair[i + 1]! + 1, "{");
   return body === -1 ? -1 : scan.pair[body]!;
+}
+
+/** R337, R356: what the tokens say but for the parameters and the body of each function among them; the name of one stays. */
+export function namesOutside(scan: Scan, start: number, end: number, isCode?: (token: Token) => boolean): string {
+  let names = "";
+  for (let i = start; i < end; i++) {
+    const fn = functionAt(scan, i);
+    const method = fn === null ? methodEnd(scan, i) : -1;
+    if (fn?.name != null) names += textOf(scan.tokens, fn.name, fn.name + 1, isCode);
+    if (fn === null && method === -1) names += textOf(scan.tokens, i, i + 1, isCode);
+    else i = fn === null ? method : fn.end - 1;
+  }
+  return names.trim();
 }
 
 const ANY_USE = /\.use\(/;
