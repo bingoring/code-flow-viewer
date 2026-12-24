@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { closeSync, constants as fsConstants, mkdirSync, openSync, symlinkSync } from "node:fs";
+import { closeSync, constants as fsConstants, mkdirSync, openSync, renameSync, symlinkSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { makeTestHome } from "../../helpers/testHome";
@@ -572,6 +572,21 @@ describe("buildFileEdits", () => {
     const r = await buildFileEdits({ home, sessionId: "..", uses: scan.uses, results: scan.results, backups: scan.backups, activities });
     expect(r.fileEdits[0]).toMatchObject({ before: { state: "known", text: "orig\n" }, source: "edit_input" });
     expect(r.unusableBackups).toBe(1);
+  });
+
+  it.each(["the backup", "the session's folder"])("R381: a backup is not read when %s is a link to another place", async (which) => {
+    const { home, w, s } = setup();
+    const a = `${w}/a.ts`;
+    editWithV1(s, a, "aaaa@v1", 1);
+    s.backupFile("aaaa@v1", "OTHER\n");
+    s.write();
+    const dir = join(home, ".claude", "file-history", s.sessionId);
+    const moved = which === "the backup" ? join(dir, "aaaa@v1") : dir;
+    renameSync(moved, join(home, "elsewhere"));
+    symlinkSync(join(home, "elsewhere"), moved);
+    const { fileEdits, unusableBackups } = await run(home, s);
+    expect(at(fileEdits, a).before).toEqual({ state: "known", text: "orig\n" });
+    expect(unusableBackups).toBe(1);
   });
 
   it("R69: a FIFO or a folder at the backup path is not read and counts as unusable", async () => {

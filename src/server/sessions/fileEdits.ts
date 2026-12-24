@@ -1,10 +1,10 @@
-import { constants as fsConstants, promises as fs } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Activity, Content, FileEdit, Hunk, LineRange } from "../../shared/api";
 import { afterRangesOf, mergeRanges } from "../../shared/hunks";
 import { realPathOrSelf } from "../paths";
 import type { AppliedInput, RawBackup, RawToolResult, RawToolUse } from "./activities";
 import { DIFF_MAX_INPUT_LENGTH, diffContents, diffInputLength, lineCountOf } from "./diff";
+import { isOwnFolder, readRegularFile } from "./regularFile";
 
 const BACKUP_NAME = /^[A-Za-z0-9_-]{1,128}@v[0-9]{1,9}$/;
 const PER_FILE_DIFF_MS = 2000;
@@ -145,34 +145,14 @@ export async function buildFileEdits(input: {
   const fileMax = input.backupFileMaxBytes ?? DEFAULT_BACKUP_FILE_MAX_BYTES;
   let totalLeft = input.backupTotalMaxBytes ?? DEFAULT_BACKUP_TOTAL_MAX_BYTES;
   // R69: only a regular file within the per-file cap and the session's remaining total is read;
-  // anything else is treated as absent (undefined). At most the fstat size is read.
+  // anything else is treated as absent (undefined).
+  let ownDir: Promise<boolean> | undefined; // R381: the folder is not a link to another place
   const readBackup = async (name: string): Promise<string | undefined> => {
     const p = join(historyDir, name);
     if (dirname(historyDir) !== historyRoot || dirname(p) !== historyDir) return undefined;
-    let fh: fs.FileHandle;
-    try {
-      // O_NONBLOCK: opening a FIFO for reading must not wait for a writer.
-      fh = await fs.open(p, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
-    } catch {
-      return undefined;
-    }
-    try {
-      const st = await fh.stat();
-      if (!st.isFile() || st.size > fileMax || st.size > totalLeft) return undefined;
-      totalLeft -= st.size;
-      const buf = Buffer.alloc(st.size);
-      let got = 0;
-      while (got < st.size) {
-        const { bytesRead } = await fh.read(buf, got, st.size - got, got);
-        if (bytesRead === 0) break;
-        got += bytesRead;
-      }
-      return buf.toString("utf8", 0, got);
-    } catch {
-      return undefined;
-    } finally {
-      await fh.close().catch(() => undefined);
-    }
+    if (!(await (ownDir ??= isOwnFolder(historyDir)))) return undefined;
+    const bytes = await readRegularFile(p, Math.min(fileMax, totalLeft), (size) => (totalLeft -= size));
+    return bytes?.toString("utf8");
   };
 
   const bashes = input.activities

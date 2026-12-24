@@ -84,6 +84,21 @@ describe("SessionIndex", () => {
     expect(calls.at(-1)!.offset).toBe(0);
   });
 
+  it("R380: a file whose last read line was taken back is read from zero, though its first 4096 bytes are the same", async () => {
+    const { index, calls } = setup();
+    const b = new SessionBuilder({ home: t.home, cwd: CWD });
+    for (let i = 0; i < 40; i++) b.assistant(`${i} ${"y".repeat(200)}`);
+    b.user("taken back");
+    const w = b.write();
+    await index.refresh([w.projectDir]);
+    const kept = readFileSync(w.file, "utf8").trimEnd().split("\n").slice(0, -1).join("\n") + "\n";
+    const more = new SessionBuilder({ home: t.home, cwd: CWD }).user(`new ${"z".repeat(600)}`).user("newer").content();
+    writeFileSync(w.file, kept + more);
+    const r = await index.refresh([w.projectDir]);
+    expect(calls.at(-1)!.offset).toBe(0);
+    expect(r.summaries[0]).toMatchObject({ instructionCount: 2 });
+  });
+
   it("R62: two refreshes started together summarize each file once", async () => {
     const { index, calls } = setup();
     const w = sessionIn(new SessionBuilder({ home: t.home, cwd: CWD }).user("one"));

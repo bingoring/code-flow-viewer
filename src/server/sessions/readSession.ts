@@ -3,6 +3,7 @@ import { basename, resolve } from "node:path";
 import type { Actor, Instruction, ReadInfo, SessionRead, SessionSummary } from "../../shared/api";
 import { collectActivities, type RawBackup, type RawToolResult, type RawToolUse } from "./activities";
 import { appliedInput, buildFileEdits, isEditTool } from "./fileEdits";
+import { readRegularFile } from "./regularFile";
 import { readJsonLines } from "./lineReader";
 import { subagentFilesOf } from "./projects";
 import { classifyRecord, cutCodePoints, instructionOf, readTimestamp, UnknownCounter } from "./records";
@@ -262,10 +263,12 @@ function textOf(content: unknown): string {
   return parts.join("\n");
 }
 
+const META_MAX_BYTES = 1024 * 1024;
+
 // R67: agentType and description of a subagent; null when the meta file is missing or unreadable.
 async function readSubagentMeta(metaFile: string): Promise<{ agentType: string | null; description: string | null }> {
   try {
-    const m: unknown = JSON.parse(await fs.readFile(metaFile, "utf8"));
+    const m: unknown = JSON.parse((await readRegularFile(metaFile, META_MAX_BYTES))?.toString("utf8") ?? "null");
     if (!isObject(m)) return { agentType: null, description: null };
     return {
       agentType: typeof m.agentType === "string" ? cutCodePoints(m.agentType, AGENT_TYPE_CODE_POINTS) : null,
