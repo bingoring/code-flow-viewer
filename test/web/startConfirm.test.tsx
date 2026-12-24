@@ -420,7 +420,7 @@ describe("R391: a start whose confirm goes and comes back while it is on its way
     start.begin(OF, VIEW);
     const drawAgain = () => {
       const drawn = { state: openingState(BLOCKER, start, OF), gone: () => {} };
-      drawn.gone = start.show((answer) => void (drawn.state = startConfirmReducer(drawn.state, answer)));
+      drawn.gone = start.show(OF, (answer) => void (drawn.state = startConfirmReducer(drawn.state, answer)));
       return drawn;
     };
     return { start, drawAgain };
@@ -469,11 +469,20 @@ describe("R391: a start whose confirm goes and comes back while it is on its way
     // It is over once the user sends again, or opens this confirm or another one by its button.
     start.begin(OF, VIEW);
     expect(openingState(null, start, OF)).toEqual({ kind: "sending", view: VIEW });
+    // Answered in sight this time, the one before is not said either.
+    const gone = start.show(OF, () => {});
+    expect(start.end(failed, false).waits).toBe(false);
+    gone();
+    expect(openingState(null, start, OF)).toEqual({ kind: "loading" });
     const opened = answered(failed);
     expect(openingState(null, opened.start, OF, true)).toEqual({ kind: "loading" });
     const takes: StartConfirmAction[] = [];
-    opened.start.show((answer) => void takes.push(answer), true)();
+    opened.start.show(OF, (answer) => void takes.push(answer), true)();
     expect([takes, openingState(null, opened.start, OF)]).toEqual([[], { kind: "loading" }]);
+    // Another confirm is not told how this one ended.
+    const other = answered(failed);
+    other.start.show(readPathOf(1, SESSION, RUN), (answer) => void takes.push(answer))();
+    expect([takes, openingState(null, other.start, OF).kind]).toEqual([[], "send_failed"]);
     // What it has to confirm anew is kept as well.
     const grown = answered(sentActionOf({ ok: false, status: 409, body: { error: "confirmation_required", estimate: OVER.estimate } }));
     expect(grown.drawAgain().state).toEqual({ kind: "ready", view: { ...VIEW, estimate: OVER.estimate }, refreshing: false, refused: "grown" });
@@ -484,7 +493,7 @@ describe("R391: a start whose confirm goes and comes back while it is on its way
     const drawn = { state: openingState(BLOCKER, start, OF) };
     expect(start.end(failed, false).waits).toBe(true);
     expect(drawn.state.kind).toBe("sending");
-    start.show((answer) => void (drawn.state = startConfirmReducer(drawn.state, answer)));
+    start.show(OF, (answer) => void (drawn.state = startConfirmReducer(drawn.state, answer)));
     expect(drawn.state).toEqual({ kind: "send_failed", view: VIEW, error: "other" });
   });
 

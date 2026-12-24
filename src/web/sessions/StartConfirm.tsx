@@ -133,7 +133,7 @@ function OpenedConfirm(props: StartConfirmProps) {
 
   // R391: drawn (again): it takes the answer of its start, or says how that ended.
   useEffect(() => {
-    const gone = start.show(dispatch, takeFocus);
+    const gone = start.show(reads, dispatch, takeFocus);
     // The model may have changed while it was not drawn (R197).
     if (!takeFocus && resume === null) dispatch({ type: "refresh" });
     return gone;

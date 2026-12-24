@@ -432,6 +432,7 @@ describe("R219: the analysis model", () => {
     expect(modelLocalAfterRefusal({ ...typed, draft: "claude-a-2" }, "claude-a", true, "t").draft).toBe("claude-a-2");
     // With the focus in the input already, moving it there says nothing.
     expect(modelLocalAfterRefusal(typed, "claude-a", true, "t", true).error).toEqual({ at: "input", text: "t", alert: true });
+    expect(modelLocalAfterRefusal(typed, "claude-a", true, "t").error).not.toHaveProperty("alert");
     expect(modelLocalAfterRefusal(sending, "opus", false, "t", true).error).toEqual({ at: "select", text: "t" });
   });
 

@@ -233,13 +233,13 @@ export class StartOnItsWay {
   }
 
   /**
-   * The confirm drawn now takes the answer. One that came since its first drawing is given to it; a confirm that says it
-   * already takes none. `isOpened`: the user opened it, so that what was before is over. What this returns ends that.
+   * The confirm `of` drawn now takes the answer. One that came since its first drawing is given to it; a confirm that says
+   * it already takes none. `isOpened`: the user opened it, so that what was before is over. What this returns ends that.
    */
-  show(take: (answer: StartConfirmAction) => void, isOpened = false): () => void {
+  show(of: string, take: (answer: StartConfirmAction) => void, isOpened = false): () => void {
     this.drawn = take;
     if (isOpened) this.ended = null;
-    else if (this.ended !== null) take(this.ended.answer);
+    else if (this.ended?.of === of) take(this.ended.answer);
     return () => {
       if (this.drawn === take) this.drawn = null;
     };
