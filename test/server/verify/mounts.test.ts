@@ -393,7 +393,8 @@ describe("odd input (R118, 2-7)", () => {
       // R344 (2-12): a second default export that is no single name would hide the router.
       const inOrders = odd.filter((l) => !l.startsWith("export default"));
       const r = await result({ [APP]: [...odd, ...tail, "app.use(requireUser);", "app.use(require('./routes/orders'));"], [ORDERS]: [...inOrders, ...tail, ...ordersFile()] });
-      expect(performance.now() - start).toBeLessThan(1000);
+      // Alone it takes 0.2 s, among all tests at once up to eight times that. A pattern that goes back over the spaces takes far more than 3 s.
+      expect(performance.now() - start).toBeLessThan(3000);
       return r;
     };
     expect(await judged(")))")).toBe("confirmed");
