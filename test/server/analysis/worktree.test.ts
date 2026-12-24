@@ -130,7 +130,7 @@ describe("worktree helpers", () => {
     const stop = new AbortController();
     stop.abort();
     expect(await addDetachedWorktree(repo, join(base, "wt-a"), "main", env, stop.signal)).toBe(false);
-    expect(git(repo, env, "worktree", "list", "--porcelain")).not.toContain("wt-a");
+    expect(git(repo, env, "worktree", "list", "--porcelain")).not.toContain(join(base, "wt-a"));
   });
 
   it("R91: removes a locked worktree registration too (double --force), not only its folder", async () => {
