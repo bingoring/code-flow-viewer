@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { uptime } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { DataDir } from "../dataDir";
 import { allowlistedEnv } from "../env";
@@ -18,7 +18,7 @@ import { deleteOutsideCopies, listRepos, listWorkspaces } from "../store/workspa
 function commonGitDirOf(wtDir: string): string | null {
   try {
     const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(join(wtDir, ".git"), "utf8"));
-    return m && dirname(dirname(m[1]!.trim()));
+    return m && dirname(dirname(resolve(wtDir, m[1]!.trim()))); // git can write it relative to the worktree
   } catch {
     return null;
   }
@@ -99,7 +99,7 @@ function takeLeftovers(d: DataDir, db: DatabaseSync, log: (line: string) => void
 
 /**
  * R102 ③: removes the leftover temporary worktrees, then the registrations of ours whose folders are gone, in every
- * registered default copy. R387: it calls git once or more per repo, so the server listens before it ends; an abort
+ * registered copy. R387: it calls git once or more per repo, so the server listens before it ends; an abort
  * leaves the rest to the next start. Never rejects.
  */
 export async function clearLeftovers(left: Leftovers, d: DataDir, log: (line: string) => void, env: NodeJS.ProcessEnv = {}, signal?: AbortSignal): Promise<void> {
@@ -122,7 +122,7 @@ export async function clearLeftovers(left: Leftovers, d: DataDir, log: (line: st
       log(`recovery could not remove worktrees/${name}: ${errorCodeOf(err)}`);
     }
   }
-  for (const copy of left.defaultCopies) repos.add(copy);
+  for (const copy of [...left.defaultCopies, ...left.copies]) repos.add(copy);
   for (const repo of repos) {
     if (signal?.aborted) return;
     if (!existsSync(repo)) continue;

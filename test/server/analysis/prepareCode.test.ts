@@ -1,6 +1,6 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scratch } from "../../helpers/scratch";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
@@ -212,6 +212,43 @@ describe("prepareCode", () => {
     const err = await prepareCode({ ...common, repos: [...x.repos, home], workspace: x.workspace, session: session([], []) }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(PrepareCodeError);
     expect((err as Error).message).toMatch(/데이터 폴더/);
+    // Registered as a plain folder, and a link to the home folder by now.
+    const link = join(x.base, "linked");
+    symlinkSync(x.home, link);
+    await expect(prepareCode({ ...common, workspace: { ...x.workspace, root: link }, session: session([], []) })).rejects.toThrow(/데이터 폴더/);
+    const linked = { ...home, defaultCopyPath: link, copies: [{ ...home.copies[0]!, path: link }] };
+    await expect(prepareCode({ ...common, repos: [...x.repos, linked], workspace: x.workspace, session: session([], []) })).rejects.toThrow(/데이터 폴더/);
+  });
+
+  it("R103: once cancelled, no further git call is started, and the one that runs is ended", async () => {
+    const x = await setup();
+    const real = execFileSync("/bin/sh", ["-c", "command -v git"], { env: x.env, encoding: "utf8" }).trim();
+    const calls = join(x.home, "calls");
+    writeFileSync(join(t!.fakeBin, "git"), `#!/bin/sh\ncase "$*" in *" status "*) echo status >> "${calls}"; sleep 20;; esac\nexec "${real}" "$@"\n`);
+    chmodSync(join(t!.fakeBin, "git"), 0o755);
+    const stop = new AbortController();
+    const done = prepareCode({ runId: "r1", workspace: x.workspace, repos: x.repos, outsideCopies: [], session: session([], []), dataDir: x.dataDir, env: x.env, signal: stop.signal });
+    await vi.waitFor(() => expect(existsSync(calls)).toBe(true), { timeout: 10_000, interval: 10 });
+    const at = Date.now();
+    stop.abort();
+    await done;
+    expect(Date.now() - at).toBeLessThan(3000);
+    expect(readFileSync(calls, "utf8")).toBe("status\n");
+  });
+
+  it("R91: a temporary worktree that could not be removed is left to the end of the run", async () => {
+    const x = await setup();
+    git(x.shop.api, x.env, "checkout", "-q", "-b", "feature");
+    git(x.shop.api, x.env, "checkout", "-q", "main");
+    const real = execFileSync("/bin/sh", ["-c", "command -v git"], { env: x.env, encoding: "utf8" }).trim();
+    // The add fails after it made a folder that cannot be removed.
+    const wt = join(x.dataDir.worktrees, "r1-0");
+    writeFileSync(join(t!.fakeBin, "git"), `#!/bin/sh\ncase "$*" in *" worktree add "*) mkdir -p "${wt}/a/b" && chmod 500 "${wt}/a"; exit 1;; esac\nexec "${real}" "$@"\n`);
+    chmodSync(join(t!.fakeBin, "git"), 0o755);
+    const r = await prepareCode({ runId: "r1", workspace: x.workspace, repos: x.repos, outsideCopies: [], session: session([x.shop.api], [edit(join(x.shop.api, API_FILE), "other\n")], ["feature"]), dataDir: x.dataDir, env: x.env });
+    chmodSync(join(wt, "a"), 0o700);
+    expect(r.codeState.basis).toBe("current_fallback");
+    expect(r.tempWorktrees).toEqual([{ baseCopy: x.shop.api, wtDir: wt }]);
   });
 
   it("R89/R90: creates temp worktree on last session branch when copy lacks edits -> temp_worktree with wtDir in addDirs", async () => {

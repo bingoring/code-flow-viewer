@@ -10,16 +10,17 @@ export interface RepoGitState {
 }
 
 /** R90: HEAD commit, current branch (null when detached) and dirtiness of a repo copy; null when git cannot read it. */
-export async function readRepoGitState(copyPath: string, env: NodeJS.ProcessEnv): Promise<RepoGitState | null> {
-  const head = await runGit(copyPath, ["rev-parse", "HEAD"], { env });
+export async function readRepoGitState(copyPath: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<RepoGitState | null> {
+  const opts = { env, ...(signal ? { signal } : {}) };
+  const head = await runGit(copyPath, ["rev-parse", "HEAD"], opts);
   if (!head.ok) return null;
   const commit = head.stdout.trim();
   if (!/^[0-9a-f]{40,64}$/.test(commit)) return null;
-  const br = await runGit(copyPath, ["symbolic-ref", "--quiet", "--short", "HEAD"], { env });
+  const br = await runGit(copyPath, ["symbolic-ref", "--quiet", "--short", "HEAD"], opts);
   // exit 1 means detached HEAD; anything else is a read failure.
   if (!br.ok && !(br.reason === "exit" && br.code === 1)) return null;
   const branch = br.ok ? br.stdout.trim() || null : null;
-  const st = await readGitStatus(copyPath, { env });
+  const st = await readGitStatus(copyPath, opts);
   // A listing too long to hold is certainly not empty. One that could not be read says nothing: not known to be clean.
   if (!st.ok) return { commit, branch, dirty: true };
   return { commit, branch, dirty: st.stdout.trim() !== "" };

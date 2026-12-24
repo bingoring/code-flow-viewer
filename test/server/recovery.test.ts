@@ -1,6 +1,6 @@
 import { it, expect, afterEach } from "vitest";
 import { spawn, execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DataDir } from "../../src/server/dataDir";
 import { scratch } from "../helpers/scratch";
@@ -391,6 +391,46 @@ it("R326: a worktree is cleaned through a registered copy that is itself a workt
     expect(existsSync(wt)).toBe(false);
     const listed = gitOut(main, t.env, "worktree", "list", "--porcelain");
     expect([listed.includes("run1-0"), listed.includes(copy), lines]).toEqual([false, true, []]);
+  } finally {
+    t.cleanup();
+  }
+});
+
+it("R349: a registration of ours whose folder is gone goes from every copy, and so does a worktree that names its repo by a relative path", async () => {
+  const t = makeTestHome();
+  try {
+    const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
+    const db = s.db(openDatabase(d.db)); migrate(db);
+    const base = s.realDir("cfv-rcs-");
+    const [first, second] = ["first", "second"].map((n) => join(base, n)) as [string, string];
+    makeGitRepo(first, { "p.txt": "p" }, { env: t.env });
+    gitOut(base, t.env, "clone", "-q", first, second);
+    registerCopies(db, base, [first, second]);
+    rmSync(lockedWorktree(d, second, "run1-0", t.env), { recursive: true });
+    gitOut(second, t.env, "-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", "--detach", join(d.worktrees, "run1-1"), "HEAD");
+    expect(readFileSync(join(d.worktrees, "run1-1", ".git"), "utf8")).toContain("gitdir: ..");
+    const lines: string[] = [];
+    await recover(d, db, (l) => lines.push(l), undefined, t.env);
+    expect(gitOut(second, t.env, "worktree", "list", "--porcelain")).not.toContain("run1-");
+    expect([readdirSync(d.worktrees), lines]).toEqual([[], []]);
+  } finally {
+    t.cleanup();
+  }
+});
+
+it("R387: a repo that git cannot be called for does not reject the clearing", async () => {
+  const t = makeTestHome();
+  try {
+    const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
+    const db = s.db(openDatabase(d.db)); migrate(db);
+    const base = s.realDir("cfv-rcs-");
+    const repo = join(base, "plain"); makeGitRepo(repo, { "p.txt": "p" }, { env: t.env });
+    registerCopies(db, base, [repo]);
+    rmSync(lockedWorktree(d, repo, "run1-0", t.env), { recursive: true });
+    appendFileSync(join(repo, ".git", "config"), Array.from({ length: 4000 }, (_, i) => `[filter "${String(i).padStart(60, "x")}"]\n\tclean = cat\n`).join(""));
+    const lines: string[] = [];
+    await recover(d, db, (l) => lines.push(l), undefined, t.env);
+    expect(lines).toEqual(["recovery could not clean worktree registrations of a repo"]);
   } finally {
     t.cleanup();
   }

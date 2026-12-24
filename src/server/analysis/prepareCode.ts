@@ -93,7 +93,7 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
   if (repos.length === 0) throw new PrepareCodeError(EMPTY_REPOS_MESSAGE);
   // R370: the analyzer reads these folders, and the data folder holds the access key and every stored session.
   const dataRoot = await realPathOrSelf(dataDir.root);
-  if (pathsOverlap(workspace.root, dataRoot)) throw new PrepareCodeError(DATA_FOLDER_MESSAGE);
+  if (pathsOverlap(await realPathOrSelf(workspace.root), dataRoot)) throw new PrepareCodeError(DATA_FOLDER_MESSAGE);
 
   const registered = new Set(repos.map((r) => r.key));
   const identCache = new Map<string, IdentifyResult>();
@@ -201,8 +201,13 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
   const copyOf = new Map(baseOf);
 
   const created: { repoKey: string; baseCopy: string; wtDir: string; branch: string }[] = [];
+  /** What could not be removed: the end of the run tries again. */
+  const stuck: TempWorktree[] = [];
+  const remove = async (baseCopy: string, wtDir: string): Promise<void> => {
+    if (!(await removeTempWorktree(baseCopy, wtDir, env))) stuck.push({ baseCopy, wtDir });
+  };
   const cleanup = async (): Promise<void> => {
-    for (const w of created.splice(0)) await removeTempWorktree(w.baseCopy, w.wtDir, env);
+    for (const w of created.splice(0)) await remove(w.baseCopy, w.wtDir);
     for (const [k, v] of baseOf) copyOf.set(k, v);
   };
 
@@ -230,7 +235,7 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
           const wtDir = join(dataDir.worktrees, `${runId}-${nextWt++}`);
           if (!(await addDetachedWorktree(baseCopy, wtDir, branch, env, signal))) {
             // A failed or timed-out add can leave a partial folder and a locked registration behind.
-            await removeTempWorktree(baseCopy, wtDir, env);
+            await remove(baseCopy, wtDir);
             if (signal?.aborted) break;
             continue;
           }
@@ -255,9 +260,10 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
     // R90: commit, branch, dirty of the final copies.
     repoStates = [];
     for (const r of repos) {
+      if (signal?.aborted) break; // R103: nothing reads what a cancelled run prepared
       const copyPath = copyOf.get(r.key)!;
       const used = created.some((w) => w.repoKey === r.key);
-      const st = await readRepoGitState(copyPath, env);
+      const st = await readRepoGitState(copyPath, env, signal);
       if (!st) warnings.push(`코드 상태를 읽지 못했습니다: ${r.displayName}`);
       repoStates.push({
         repoKey: r.key,
@@ -272,7 +278,9 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
       });
     }
     // R370: a copy outside the workspace can hold the data folder too. Only a temporary worktree lies in it on purpose.
-    if (repoStates.some((r) => !r.usedTempWorktree && pathsOverlap(r.copyPath, dataRoot))) throw new PrepareCodeError(DATA_FOLDER_MESSAGE);
+    for (const r of repoStates) {
+      if (!r.usedTempWorktree && pathsOverlap(await realPathOrSelf(r.copyPath), dataRoot)) throw new PrepareCodeError(DATA_FOLDER_MESSAGE);
+    }
   } catch (err) {
     await cleanup();
     throw err;
@@ -285,6 +293,6 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
     repoCopies: repoStates.map(({ repoKey, displayName, copyPath, baseCopyPath, usedTempWorktree }) => ({ repoKey, displayName, copyPath, baseCopyPath, usedTempWorktree })),
     addDirs,
     warnings,
-    tempWorktrees: created.map((w) => ({ baseCopy: w.baseCopy, wtDir: w.wtDir })),
+    tempWorktrees: [...created.map((w) => ({ baseCopy: w.baseCopy, wtDir: w.wtDir })), ...stuck],
   };
 }

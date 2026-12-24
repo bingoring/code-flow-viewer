@@ -405,6 +405,30 @@ describe("AnalysisRunner", () => {
     expect(await x.runner.cancel(r.run.id)).toEqual({ ok: false, error: "analysis_not_running" });
   });
 
+  it("R353: a cancel that cannot be written is no success, and one that is written at the second try is no failed run", async () => {
+    const x = await setup({ name: "analyzer", steps: { flow: ["hang", "hang"] } });
+    const sessionId = writeSession(x, 1);
+    const start = async (): Promise<string> => {
+      const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+      if (!r.ok) throw new Error(r.error);
+      expect(await waitFor(() => x.runner.get(r.run.id)!.pgids.length > 0, 15_000, 20)).toBe(true);
+      return r.run.id;
+    };
+    const first = await start();
+    x.db.exec("CREATE TRIGGER full BEFORE UPDATE OF status ON analysis_runs WHEN NEW.status IN ('completed', 'failed', 'cancelled') BEGIN SELECT RAISE(FAIL, 'disk is full'); END");
+    await expect(x.runner.cancel(first)).rejects.toThrow("disk is full");
+    expect(x.runner.get(first)).toMatchObject({ status: "analyzing", finishedAt: null });
+    x.db.exec("DROP TRIGGER full");
+    expect(await x.runner.cancel(first)).toMatchObject({ ok: true, run: { status: "cancelled" } });
+
+    // The first of the two writes fails, whatever it is.
+    const second = await start();
+    let left = 1;
+    x.db.function("full_once", () => (left-- > 0 ? 1 : 0));
+    x.db.exec("CREATE TEMP TRIGGER once BEFORE UPDATE OF status ON analysis_runs WHEN NEW.status IN ('failed', 'cancelled') AND full_once() BEGIN SELECT RAISE(FAIL, 'disk is full'); END");
+    expect(await x.runner.cancel(second)).toMatchObject({ ok: true, run: { status: "cancelled" } });
+  });
+
   it("R82: a workspace folder that is gone is named as the reason, not a missing program", async () => {
     const x = await setup({ name: "analyzer" });
     const sessionId = writeSession(x, 1);
@@ -481,6 +505,17 @@ describe("AnalysisRunner", () => {
     expect(await waitFor(() => !pidAlive(flowPid), 10_000, 50)).toBe(true);
     expect(await x.runner.cancel(c.run.id)).toEqual({ ok: false, error: "analysis_not_running" });
     expect(await x.runner.cancel("00000000-0000-4000-8000-000000000000")).toEqual({ ok: false, error: "analysis_not_found" });
+
+    // (2b) cancel() while the temp worktree is being written: its files come from a child of git, which goes too.
+    writeFileSync(join(x.t.home, ".gitconfig"), `[filter "slow"]\n\tsmudge = "sleep 20; cat"\n`);
+    writeFileSync(join(x.shop.api, ".git", "info", "attributes"), "* filter=slow\n");
+    const w = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!w.ok) throw new Error(w.error);
+    expect(await waitFor(() => existsSync(join(x.dataDir.worktrees, `${w.run.id}-0`, ".git")), 15_000, 10)).toBe(true);
+    expect(await x.runner.cancel(w.run.id)).toMatchObject({ ok: true, run: { status: "cancelled" } });
+    expect(readdirSync(x.dataDir.worktrees)).toEqual([]);
+    expect(worktreeCount()).toBe(1);
+    rmSync(join(x.shop.api, ".git", "info", "attributes"));
 
     // (3) shutdown() during a batch call does the same (the stop reaches the batch calls) and refuses later starts.
     resetFake(x, { name: "analyzer", steps: { "batch-0": ["hang"] } });

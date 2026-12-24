@@ -159,6 +159,7 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
       clearTimeout(timer);
       clearTimeout(grace);
       call.signal?.removeEventListener("abort", onAbort);
+      child.stdout?.destroy();
       if (child.pid !== undefined && groupAlive(child.pid)) killProcessGroup(child.pid);
       resolve(outcome);
     }
@@ -216,7 +217,8 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
       } else if (msg.type === "rate_limit_event") {
         const info = msg.rate_limit_info !== null && typeof msg.rate_limit_info === "object" ? (msg.rate_limit_info as Record<string, unknown>) : msg;
         // overageStatus is about use beyond the plan's limit: "rejected" with status "allowed" is an account without extra usage, not a limit.
-        if (info.status === "allowed" || info.status === "allowed_warning") rateLimitRejected = false;
+        const goesOn = info.isUsingOverage === true && info.overageStatus !== "rejected";
+        if (info.status === "allowed" || info.status === "allowed_warning" || goesOn) rateLimitRejected = false;
         else if (info.status === "rejected" || info.overageStatus === "rejected") rateLimitRejected = true;
       } else if (msg.type === "result") {
         result = msg;
@@ -293,5 +295,10 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
       }
     };
     child.on("close", settle);
+    // R30: the same for a process that ended without an answer, while a descendant holds its stdout.
+    child.on("exit", (code, signal) => {
+      clearTimeout(grace);
+      if (!finished) grace = setTimeout(() => settle(code, signal), call.resultGraceMs ?? RESULT_GRACE_MS);
+    });
   });
 }

@@ -476,19 +476,18 @@ export class AnalysisRunner {
 
   /** R103: aborts the run and waits until cleanup and the cancelled row are written. */
   async cancel(runId: string): Promise<CancelAnalysisResult> {
-    const active = this.active;
-    if (active === null || active.runId !== runId) {
-      const run = getAnalysisRun(this.deps.db, runId);
-      if (run === null) return { ok: false, error: "analysis_not_found" };
-      if (run.finishedAt !== null) return { ok: false, error: "analysis_not_running" };
-      // Its end could not be written (R100), and nothing works on it any more: this write ends it.
-      const finishedAt = new Date();
-      cancelAnalysisRun(this.deps.db, runId, { finishedAt: finishedAt.toISOString(), durationMs: finishedAt.getTime() - Date.parse(run.startedAt) });
-      this.emit({ kind: "analysis", data: { runId, workspaceId: run.workspaceId, sessionId: run.sessionId } }, { terminal: true });
-      return { ok: true, run: getAnalysisRun(this.deps.db, runId)! };
+    const active = this.active?.runId === runId ? this.active : null;
+    if (active !== null) {
+      active.controller.abort();
+      await active.promise;
     }
-    active.controller.abort();
-    await active.promise;
+    const run = getAnalysisRun(this.deps.db, runId);
+    if (run === null) return { ok: false, error: "analysis_not_found" };
+    if (run.finishedAt !== null) return active !== null ? { ok: true, run } : { ok: false, error: "analysis_not_running" };
+    // Its end could not be written (R100), and nothing works on it any more: this write ends it, or throws.
+    const finishedAt = new Date();
+    cancelAnalysisRun(this.deps.db, runId, { finishedAt: finishedAt.toISOString(), durationMs: finishedAt.getTime() - Date.parse(run.startedAt) });
+    this.emit({ kind: "analysis", data: { runId, workspaceId: run.workspaceId, sessionId: run.sessionId } }, { terminal: true });
     return { ok: true, run: getAnalysisRun(this.deps.db, runId)! };
   }
 
@@ -575,7 +574,8 @@ export class AnalysisRunner {
       this.log(`analysis run final write failed ${errCode(e)}`);
       // One more try with the smallest write, so the row does not stay unfinished until the next restart.
       try {
-        failAnalysisRun(db, ctx.runId, { failureCode: "process_exit", failureDetail: `분석 결과를 저장하지 못했습니다(${errCode(e)}).`, ...timing });
+        if (controller.signal.aborted || outcome.kind === "cancelled") cancelAnalysisRun(db, ctx.runId, timing);
+        else failAnalysisRun(db, ctx.runId, { failureCode: "process_exit", failureDetail: `분석 결과를 저장하지 못했습니다(${errCode(e)}).`, ...timing });
       } catch (e2) {
         this.log(`analysis run final write failed again ${errCode(e2)}`);
       }
