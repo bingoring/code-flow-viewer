@@ -74,7 +74,7 @@ updated: 2026-12-18
 | R200 | 실행기는 시작 요청에 `model`이 있으면 그것을, 없으면 저장된 설정값을, 그것도 없으면 `--model` 없이 실행한다. 실행에 쓴 값은 지금처럼 실행 행의 `model`에 남는다 | `AnalysisRunner.start` | 해당 없음 | architecture §4.1, 결정 2 |
 | R201 | 실행기는 `starting` 잠금과 함께 시작 중인 작업 폴더 id를 기억하고, 진행 중인 실행의 작업 폴더 id를 `ActiveRun`에 둔다. `busyWith(workspaceId)`는 둘 가운데 하나가 그 작업 폴더면 참이다 | `AnalysisRunner` | 해당 없음 | R210, R212 |
 
-> R-1 계약 확장: 보내는 중인 시작과 그 결과는 줄이 사라졌다 돌아와도 이어지고(R198의 「확인이 사라졌으면 닫는다」를 대신한다), 화면을 떠났다 돌아온 사용자는 옮기지 않는다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R391
+> R-1 계약 확장: 보내는 중인 시작과 그 결과는 줄이 사라졌다 돌아와도 이어지고(R198), 화면을 떠났다 돌아온 사용자는 옮기지 않는다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R391
 
 ### 1.5 진행 화면
 
