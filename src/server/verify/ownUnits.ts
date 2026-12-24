@@ -1,6 +1,6 @@
 import { afterReturnType, argumentsOf, isMark, isWord, type Scan, type Token } from "./codeScan";
 import { behindElse, knownFrom } from "./conditions";
-import { afterStatement, endsBefore, holdsFor, valueAround } from "./statements";
+import { afterStatement, endsAt, holdsFor, valueAround } from "./statements";
 import { afterValue, holdsOnlyTexts, type StatementReader, type Unit } from "./statementReader";
 import { isInTypes } from "./typeSpans";
 import { isDot } from "./useOrder";
@@ -111,7 +111,7 @@ function choiceAt(scan: Scan, i: number, holds: boolean, isLast: boolean, langua
   let isPart = false;
   for (let j = i; ; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) {
     const t = tokens[j];
-    if (t === undefined || t.kind === "close" || isOneOf(t, [",", ";", ":", "=>"]) || (j > i && endsBefore(tokens, j, language))) {
+    if (t === undefined || t.kind === "close" || isOneOf(t, [",", ";", ":", "=>"]) || (j > i && endsAt(scan, j, language))) {
       if (!isLast || !isPart) return undefined;
       return operand === -1 ? null : { start: operand, end: j, call: null, runs: true };
     }

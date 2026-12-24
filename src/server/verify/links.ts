@@ -184,7 +184,7 @@ function fromRange(from: VerifiedNode, originalLines: string[]): { start: number
   if (registrationEnd === null) return { start: lineStart, end: Math.min(from.lineEnd, end ?? from.lineEnd) };
   // What the name leads to may begin in the lines of the statement and goes on below them: `if (a !== "paid") return;`.
   const own = linesOfName({ ...from, lineStart: first }, originalLines);
-  if (branch === null && own === null && closesStatement(originalLines, first, registrationEnd)) return { start: registrationEnd + 1, end: registrationEnd };
+  if (branch === null && own === null && closesStatement(from.path, originalLines, first, registrationEnd)) return { start: registrationEnd + 1, end: registrationEnd };
   const ends = [from.lineEnd, end, own?.end, branch === null ? lastRegisteringLine(from, originalLines) : null].filter((l) => l != null);
   const starts = [branch?.start, own?.start].filter((l) => l !== undefined);
   return { start: Math.max(starts.length === 0 ? registrationEnd + 1 : first + 1, ...starts), end: Math.min(...ends) };

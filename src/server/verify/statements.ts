@@ -34,13 +34,32 @@ export function endsBefore(tokens: Token[], i: number, language: Language): bool
   return before.kind === "word" ? !WORD_GOES_ON.has(before.text) : before.kind === "string" || isMark(before, ">") || isMark(before, "]") || closesValue(tokens, i - 1, language);
 }
 
+/** Words with a bracket behind which the statement goes on: `if (a)`, `for (const b of c)`. */
+const HEADS = new Set(["if", "for", "while", "with", "switch", "catch", "when"]);
+
+/** Whether the bracket that closes at `i` is that of an `if` or a loop, whose statement follows. */
+export function closesHead({ tokens, pair }: Scan, i: number): boolean {
+  if (!isMark(tokens[i], ")") || pair[i] === -1) return false;
+  const word = isWord(tokens[pair[i]! - 1], "await") ? pair[i]! - 2 : pair[i]! - 1;
+  return isWord(tokens[word]) && HEADS.has(tokens[word]!.text) && !isDot(tokens[word - 1]);
+}
+
+/** Whether one of the statements of a body is over in front of the token at `i`, with a `;` or without: also behind `run(a)` and `}`. */
+export function endsAt(scan: Scan, i: number, language: Language): boolean {
+  const { tokens } = scan;
+  if (endsBefore(tokens, i, language)) return true;
+  const [before, next] = [tokens[i - 1]!, tokens[i]!];
+  return before.kind === "close" && next.line !== before.line && !goesOn(next, language) && !closesHead(scan, i - 1);
+}
+
 /** The index behind the block or the one statement at `start`, which a condition leads to. */
-export function afterStatement({ tokens, pair }: Scan, start: number, language: Language): number {
+export function afterStatement(scan: Scan, start: number, language: Language): number {
+  const { tokens, pair } = scan;
   if (isMark(tokens[start], "{")) return pair[start]! + 1;
   let i = start;
   for (; i < tokens.length; i++) {
     if (isMark(tokens[i], ";")) return i + 1;
-    if (tokens[i]!.kind === "close" || (i > start && (isWord(tokens[i], "else") || endsBefore(tokens, i, language)))) return i;
+    if (tokens[i]!.kind === "close" || (i > start && (isWord(tokens[i], "else") || endsAt(scan, i, language)))) return i;
     if (tokens[i]!.kind === "open") i = pair[i]!;
   }
   return i;

@@ -1,6 +1,7 @@
 import { maskImports } from "../../shared/locator";
 import { isMark, isWord, scanSure, type Scan, type Token } from "./codeScan";
 import { CHANGES, CONCATS, UNKNOWN } from "./joinedTexts";
+import { endsAt } from "./statements";
 
 // The lines of a file as they are searched (R113): without what only gets a module (R360, R404), and with every text that is
 // put together with others written as the whole that they make (R403).
@@ -15,7 +16,8 @@ interface Insert {
 const MAX_NAMES = 500;
 
 /** The statement around an `import(` or a `require(` at `i` that gives the module, or a member of it, to a name; null for any other use. */
-function moduleStatement({ tokens, pair, parent }: Scan, i: number): { start: number; end: number } | null {
+function moduleStatement(scan: Scan, i: number): { start: number; end: number } | null {
+  const { tokens, pair, parent } = scan;
   if (!isMark(tokens[i + 1], "(") || pair[i + 1] === -1) return null;
   let start = i;
   let end = pair[i + 1]! + 1;
@@ -35,6 +37,7 @@ function moduleStatement({ tokens, pair, parent }: Scan, i: number): { start: nu
   while (isMark(tokens[first - 1], ".") && first > 1) first -= 2;
   // `const pay: Pay = …`
   for (let j = start - 2; j >= 0 && j > start - MAX_NAMES && parent[j] === parent[start - 1]; j--) {
+    if (endsAt(scan, j + 1, "js")) break;
     if (["const", "let", "var"].some((w) => isWord(tokens[j], w))) return { start: j, end };
     if (tokens[j]!.kind === "close") j = pair[j]!;
     else if (isMark(tokens[j], ";")) break;

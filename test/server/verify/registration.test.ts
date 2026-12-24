@@ -138,7 +138,7 @@ describe("the variable and the path of the call that registers", () => {
     ["a path in a template in a callback", ["app.use(auth);", ...GAP, "app.listen(80, () => admin.get(`${BASE}/:id`, showOrder));"], { start: "GET /orders/:id", from: "app.listen" }],
     ["the path of another route of the chain", ["router.use('/admin', auth);", ...GAP, "router.get('/admin/stats', listCarts)", "  .get('/orders/:id', showOrder);"], { start: "GET /orders/:id", from: "router.get", to: "showOrder" }],
     ["the path of another route on the line", ["router.use('/admin', auth);", ...GAP, "router.get('/admin/stats', listCarts).get('/orders/:id', showOrder);"], { start: "GET /orders/:id", from: "router.get" }],
-    ["an optional call below", ["router.use(auth);", ...GAP, "router.get('/:id', 1)", "admin.get?.('/:id', showOrder)"], { start: "GET /orders/:id", from: "router.get", to: "admin" }],
+    ["an optional call below", ["router.use(auth);", ...GAP, "router.path = '/:id'", "admin.get?.('/:id', showOrder)"], { start: "GET /orders/:id", from: "router.path", to: "admin" }],
   ])("does not take %s for those of the filter", async (_, lines, claim) => {
     expect(await (await setUp([...HEAD, ...lines], claim)).filter("auth")).toBe(MISPLACED);
   });

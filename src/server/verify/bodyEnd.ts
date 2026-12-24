@@ -286,11 +286,10 @@ export function stepEnd(file: string, lines: string[], lineStart: number, bare =
   if (isDot(first) && isMark(tokens[start + 2], "(")) return lineUpTo(tokens, pair[start + 2]!);
   const end = bodyEnd(file, lines, lineStart, true);
   if (end === null) return null;
-  // Nothing runs yet in `const paid = queue("paid", options);` and `queue.define("paid", { retries: 3 });`: what does is below.
+  // Nothing runs in `const QUEUE = "paid";` and `name: "paid",`: what does is below. A call that makes a queue is all of it.
   const after = firstTokenAt(tokens, end + 1);
-  const isDeclared = DECLARES.some((w) => isWord(first, w));
-  const runs = isDeclared ? tokens.slice(start, after).some((t) => isMark(t, "=>") || isWord(t, "function")) : !holdsOnlyTexts(scan, argumentsFrom(tokens, start), after);
-  return runs ? end : null;
+  if (tokens.slice(start, after).some((t) => isMark(t, "(") || isMark(t, "=>"))) return end;
+  return DECLARES.some((w) => isWord(first, w)) || holdsOnlyTexts(scan, argumentsFrom(tokens, start), after) ? null : end;
 }
 
 /** The index behind the first bracket or colon of the statement at `start`: behind the name of what is called, or of the key. */

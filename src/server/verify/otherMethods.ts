@@ -3,7 +3,7 @@ import { firstTokenAt, isMark, isWord, languageOf, scanFile, type Language, type
 import { afterWhole, partsBy, subjectOf, truthOf, type Known } from "./conditions";
 import { functionAt, methodEnd } from "./functionAt";
 import { stripDot } from "./sanitize";
-import { afterStatement, endsBefore } from "./statements";
+import { afterStatement, closesHead, endsAt } from "./statements";
 import { afterValue } from "./statementReader";
 import { isDot } from "./useOrder";
 
@@ -75,7 +75,7 @@ class OtherMethods {
     for (let i = from; i < end; i++) {
       if (parent[i] !== level || !(isWord(tokens[i], "return") || isWord(tokens[i], "throw")) || isDot(tokens[i - 1])) continue;
       const before = tokens[i - 1];
-      if (i === from || isMark(before, "}") || isMark(before, ";") || (before!.line < tokens[i]!.line && !isMark(before, ")") && !isWord(before, "else"))) return true;
+      if (i === from || isMark(before, "}") || isMark(before, ";") || (before!.line < tokens[i]!.line && !closesHead(this.scan, i - 1) && !isWord(before, "else"))) return true;
     }
     return false;
   }
@@ -163,7 +163,7 @@ class OtherMethods {
     const { tokens, pair } = scan;
     const isEdge = (t: Token): boolean => t.kind === "open" || [",", ";", "=", "=>", "->", ":", "?"].some((m) => isMark(t, m)) || isWord(t, "return") || isWord(t, "await");
     let start = at;
-    while (start > 0 && !isEdge(tokens[start - 1]!) && !endsBefore(tokens, start, language)) start = tokens[start - 1]!.kind === "close" ? pair[start - 1]! : start - 1;
+    while (start > 0 && !isEdge(tokens[start - 1]!) && !endsAt(scan, start, language)) start = tokens[start - 1]!.kind === "close" ? pair[start - 1]! : start - 1;
     const last = afterStatement(scan, start, language);
     let end = start;
     while (end < last && tokens[end]!.kind !== "close" && ![",", ":", "?"].some((m) => isMark(tokens[end], m))) end = tokens[end]!.kind === "open" ? pair[end]! + 1 : end + 1;

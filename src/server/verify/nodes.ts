@@ -3,12 +3,14 @@ import { containsNeedle, isParam, isUnnamedFilter, parseLocator, registrationStr
 import type { Verdict } from "../../shared/verdicts";
 import { matchesAllRoute } from "./allRoutes";
 import type { CodeReader } from "./codeReader";
+import { firstTokenAt, isMark, languageOf, scanFile } from "./codeScan";
 import { methodCalls, receiverOf } from "./codeText";
 import { registersStart } from "./registration";
 import { stripDot } from "./sanitize";
 import { sendsOverLines } from "./sendCalls";
 import { sendsOnLine } from "./sendLines";
-import { firstCodeLine, ownLines } from "./stepLines";
+import { endsAt } from "./statements";
+import { endsAnnotation, firstCodeLine, ownLines } from "./stepLines";
 import { belongsToOwner, namesInFile } from "./symbolOwner";
 import { argumentNames, unnamedFilter } from "./unnamedUses";
 
@@ -36,28 +38,41 @@ const EXPORT_HEAD = /^\s*(?:export\s+default\s+|(?:module\.exports|exports\.defa
 /** R115 (2-7): a line that default-exports a bare name (`export default handle;`) is a whole statement. */
 const EXPORT_NAME_LINE = new RegExp(`${EXPORT_HEAD.source}[A-Za-z_$][\\w$]*\\s*;?$`);
 
+/** Whether a line that ends in `)` ends as one with `);` does: no bracket of the statement is open, it is no annotation, and the next line begins something new. */
+function closesWithout(path: string, lines: string[], lineStart: number, line: number): boolean {
+  const scan = scanFile(path, lines);
+  const language = languageOf(path);
+  if (scan === null || language === null) return false;
+  const { tokens, pair } = scan;
+  const [start, next] = [firstTokenAt(tokens, lineStart), firstTokenAt(tokens, line + 1)];
+  if (!isMark(tokens[next - 1], ")") || endsAnnotation(scan, next) || (next < tokens.length && !endsAt(scan, next, language))) return false;
+  for (let i = start; i < next; i++) if (tokens[i]!.kind === "open" && pair[i]! >= next) return false;
+  return true;
+}
+
 /**
  * R115, R118: whether the registration statement that begins at lineStart closes on `line` (1-based): the line ends in
- * `);`, or the next line starts with the same `<variable>.` (`this.<variable>.` inside a class), which makes it the next
- * registration. A line that ends in `{` opens a body, so what follows still belongs to the statement's start point.
+ * `);`, or in `)` where the next line begins something new, or the next line starts with the same `<variable>.`
+ * (`this.<variable>.` inside a class), which makes it the next registration. A line that ends in `{` opens a body, so what
+ * follows still belongs to the statement's start point.
  */
-export function closesStatement(lines: string[], lineStart: number, line: number): boolean {
+export function closesStatement(path: string, lines: string[], lineStart: number, line: number): boolean {
   const tail = lines[line - 1]!.trimEnd();
-  if (tail.endsWith(");") || EXPORT_NAME_LINE.test(tail)) return true;
+  if (tail.endsWith(");") || EXPORT_NAME_LINE.test(tail) || closesWithout(path, lines, lineStart, line)) return true;
   if (tail.endsWith("{")) return false;
   const receiver = receiverOf(lines[lineStart - 1]!);
   return receiver !== null && (lines[line] ?? "").trimStart().startsWith(`${receiver}.`);
 }
 
 /** R115: last line of the registration statement that begins at lineStart (1-based, inclusive range). */
-export function findRegistrationEnd(lines: string[], lineStart: number, lineEnd: number): number {
+export function findRegistrationEnd(path: string, lines: string[], lineStart: number, lineEnd: number): number {
   let end = lineStart;
   const last = Math.min(lineEnd, lineStart + MAX_REGISTRATION_LINES - 1, lines.length);
   const first = firstCodeLine(lines, lineStart, last);
   for (let i = first; i <= last; i++) {
     end = i;
     const line = lines[i - 1]!;
-    if (line.includes("=>") || line.includes("function") || line.trimEnd().endsWith("{") || closesStatement(lines, first, i)) break;
+    if (line.includes("=>") || line.includes("function") || line.trimEnd().endsWith("{") || closesStatement(path, lines, first, i)) break;
   }
   return end;
 }
@@ -285,7 +300,7 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
       if (p.component !== null) {
         return allIn(range[0]!, registrationStrings(p, "receive")) ? { verdict: OK, registrationEnd: null } : fail("symbol_missing");
       }
-      const registrationEnd = findRegistrationEnd(lines, lineStart, lineEnd);
+      const registrationEnd = findRegistrationEnd(path, lines, lineStart, lineEnd);
       const statement = searched.slice(lineStart - 1, registrationEnd).join("\n");
       const isWritten = allIn(statement, registrationStrings(p, "receive")) && registersStart({ ...node, path, registrationEnd }, lines, searched) !== false;
       if (isWritten) return { verdict: OK, registrationEnd };
@@ -296,7 +311,7 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
     case "socket_event":
     case "queue_action":
     case "cron": {
-      const registrationEnd = findRegistrationEnd(lines, lineStart, lineEnd);
+      const registrationEnd = findRegistrationEnd(path, lines, lineStart, lineEnd);
       const written = searched.slice(lineStart - 1, registrationEnd).join("\n");
       // An endpoint's own statement may end its route with a regular-expression mark; nothing else drops it.
       const statement = p.kind === "endpoint" ? written.replace(ROUTE_END_MARK, "") : written;

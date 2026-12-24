@@ -1,5 +1,5 @@
 import { stepEnd } from "./bodyEnd";
-import { firstTokenAt, isMark, readAnnotation, scanFile } from "./codeScan";
+import { firstTokenAt, isMark, readAnnotation, scanFile, type Scan } from "./codeScan";
 import { indentOf } from "./codeText";
 import { definesFunction } from "./functions";
 
@@ -27,16 +27,28 @@ export function firstCodeLine(lines: string[], first: number, last: number): num
 /** The most lines of one decorator. */
 const MAX_DECORATOR = 30;
 
+/** Whether an annotation ends in front of the token at `i`. */
+export function endsAnnotation(scan: Scan, i: number): boolean {
+  return annotationBefore(scan, i) !== null;
+}
+
+/** The index of the name of the annotation that ends in front of the token at `i`; null when none does. */
+function annotationBefore(scan: Scan, i: number): number | null {
+  const { tokens, pair } = scan;
+  let name = isMark(tokens[i - 1], ")") ? pair[i - 1]! - 1 : i - 1;
+  while (isMark(tokens[name - 1], ".")) name -= 2;
+  return readAnnotation(scan, name - 1)?.end === i ? name : null;
+}
+
 /** The first line of the annotations right above the function on `line`; `line` when it has none. */
 function annotationsAbove(path: string, lines: string[], line: number, first: number): number {
   const scan = scanFile(path, lines);
   if (scan !== null) {
-    const { tokens, pair } = scan;
+    const { tokens } = scan;
     let top = firstTokenAt(tokens, line);
     for (;;) {
-      let name = isMark(tokens[top - 1], ")") ? pair[top - 1]! - 1 : top - 1;
-      while (isMark(tokens[name - 1], ".")) name -= 2;
-      if (readAnnotation(scan, name - 1)?.end !== top || tokens[name - 1]!.line < first) return tokens[top]?.line ?? line;
+      const name = annotationBefore(scan, top);
+      if (name === null || tokens[name - 1]!.line < first) return tokens[top]?.line ?? line;
       top = name - 1;
     }
   }

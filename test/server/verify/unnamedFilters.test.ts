@@ -278,9 +278,8 @@ describe("an unnamed filter in the endpoint's own file (R335)", () => {
 
   it.each<[string, string[]]>([
     ["adminApp.locals.x = 1", ["adminApp.locals.x = 1"]],
-    ["adminApp.enable('x')", ["adminApp.enable('x')"]],
-    ["adminApp.get('/a', b).get('/c', d)", ["adminApp.get('/a', b).get('/c', d)"]],
-    ["a comment", ["// the shop", "adminApp.enable('x')"]],
+    ["adminApp.x = adminApp.get('/a', b).x", ["adminApp.x = adminApp.get('/a', b).x"]],
+    ["a comment", ["// the shop", "adminApp.locals.x = 1"]],
   ])("is not confirmed when the range of the route begins at a line of another app: %s", async (_, above) => {
     const lines = ["adminApp.use((req, res, next) => next());", ...above, "shopApp.get('/:id', (req, res) => {", "  res.json({});", "});"];
     const w = world({ [ORDERS]: lines });
@@ -288,6 +287,11 @@ describe("an unnamed filter in the endpoint's own file (R335)", () => {
     const to = await w.node("filter", `${ORDERS}#adminApp.use#1`, ORDERS, 1, 1);
     expect([from.verdict, to.verdict]).toEqual([{ confirmed: true }, { confirmed: true }]);
     expect((await w.link("register", from, to, { path: ORDERS, line: 1 })).result).toBe("registration_misplaced");
+  });
+
+  it.each(["adminApp.enable('x')", "adminApp.enable('x');", "adminApp.get('/a', b).get('/c', d)"])("a route is not there when its range begins at a whole statement above it: %s", async (above) => {
+    const w = world({ [ORDERS]: [above, "shopApp.get('/:id', (req, res) => {", "  res.json({});", "});"] });
+    expect((await w.node("endpoint", "GET /orders/:id", ORDERS, 1, 4)).verdict).toEqual({ confirmed: false, reason: "not_in_registration" });
   });
 
   it.each<[string, string[]]>([

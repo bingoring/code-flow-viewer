@@ -1,5 +1,6 @@
 import { isMark, isWord, scanText, type Scan, type Token } from "./codeScan";
 import { blockOf, isDeclared, isMember, keysOf, madeIn, wordsOf } from "./scopes";
+import { endsBefore } from "./statements";
 
 // R335, R344, R346 (2-12): where a file declares a variable, and where the variable gets a value. Both are read from the tokens.
 
@@ -142,7 +143,7 @@ function keepsValue(scan: Scan, name: string, block: number, at: number): boolea
 export interface Variable {
   /** The bracket of the block that declares it, as an index of the tokens; that of a file is none of them. */
   block: number;
-  /** `b` for `const a = b;`. Only with its `;`: without it the next line may go on (`express` / `.Router()`). */
+  /** `b` for `const a = b;`. Without a `;` only where the next line does not go on, as in `express` / `.Router()`. */
   other: string | undefined;
 }
 
@@ -159,7 +160,8 @@ function readVariable(scan: Scan, name: string, declared: number[]): Variable | 
   const { tokens, parent } = scan;
   let value = at + 1;
   while (tokens[value]?.line === tokens[at]!.line && !isMark(tokens[value], "=") && !isMark(tokens[value], ";")) value++;
-  const named = isMark(tokens[value], "=") && isWord(tokens[value + 1]) && isMark(tokens[value + 2], ";");
+  const behind = tokens[value + 2];
+  const named = isMark(tokens[value], "=") && isWord(tokens[value + 1]) && (behind === undefined || isMark(behind, ";") || endsBefore(tokens, value + 2, "js"));
   return { block: parent[at]!, other: named ? tokens[value + 1]!.text : undefined };
 }
 

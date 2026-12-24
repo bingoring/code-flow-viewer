@@ -68,13 +68,30 @@ describe("the end of a registration without a body (R358)", () => {
     }
   });
 
-  it("the calls below a name that is only made ready are still its own", async () => {
-    const run = ["worker.on('paid', async (m) => {", "  await charge(m);", "});"];
-    for (const first of ["const paid = new Queue('paid', options);", "queue.define('paid', { retries: 3 });", "if (action !== 'paid') return;"]) {
-      const repo = codeRepo(s, { "src/a.ts": [first.slice(0, -1), "", ...run], ...SHOP });
-      const paid = await repo.node("queue_action", "action:paid", "src/a.ts:1-5");
-      expect.soft([first, await repo.link("call", paid, await repo.node("function", "src/shop.ts#charge", "src/shop.ts:2"), "src/a.ts:4")]).toEqual([first, OK]);
+  it.each<[string, string, string[]]>([
+    [OK, "a condition for the others", ["if (action !== 'paid') return"]],
+    [OUTSIDE, "a handler that calls nothing", ["const handlers = { paid: m => m.x }"]],
+    [OUTSIDE, "a handler with the name", ["export const paid = m => m.x"]],
+    [OUTSIDE, "a constant that a member gets", ["handlers.paid = pay"]],
+    [OUTSIDE, "a queue that is made", ["const paid = new Queue('paid', options)"]],
+    [OUTSIDE, "a queue that is made with a type", ["const paid = queue<Paid>('paid')"]],
+    [OUTSIDE, "a queue that is made over several lines", ["const paid = new Queue('paid', {", "  retries: 3,", "})"]],
+    [OUTSIDE, "a queue with its settings", ["queue.define('paid', { retries: 3 })"]],
+    [OUTSIDE, "settings over several lines", ["queue.define('paid', {", "  retries: 3,", "})"]],
+  ])("the calls below are %s for %s", async (result, _, first) => {
+    for (const sign of ["", ";"]) {
+      const lines = [...first.slice(0, -1), first.at(-1)! + sign, "", "function run(m) {", "  charge(m)", "}"];
+      const repo = codeRepo(s, { "src/a.ts": lines, ...SHOP });
+      const paid = await repo.node("queue_action", "action:paid", `src/a.ts:1-${lines.length}`);
+      expect.soft(paid.verdict).toEqual({ confirmed: true });
+      expect.soft([sign, await repo.link("call", paid, await repo.node("function", "src/shop.ts#charge", "src/shop.ts:2"), `src/a.ts:${lines.length - 1}`)]).toEqual([sign, result]);
     }
+  });
+
+  it("a body that begins on the line of the registration goes on below it", async () => {
+    const repo = codeRepo(s, { "src/A.kt": ['worker.on("paid") { m -> log(m)', ...Array<string>(5).fill("  log(m)"), "  charge(m)", "}"], ...SHOP });
+    const paid = await repo.node("queue_action", "action:paid", "src/A.kt:1-8");
+    expect(await repo.link("call", paid, await repo.node("function", "src/shop.ts#charge", "src/shop.ts:2"), "src/A.kt:7")).toBe(OK);
   });
 
   it("a handler that is written there keeps its calls", async () => {

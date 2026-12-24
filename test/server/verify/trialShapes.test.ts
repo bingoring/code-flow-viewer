@@ -684,8 +684,9 @@ describe("R297: lines after the end of a function are not its lines", () => {
       ["evidence_outside_from", "queue_action", "action:paid", ["on('paid', async (m) => {", "  await check(m);", "});"]],
       // The range begins above the code that runs.
       ["ok", "queue_action", "action:sendMail", ["const QUEUE = 'sendMail';", "consumer.subscribe(QUEUE, async (m) => {", "  await check(m);", "});"]],
-      ["ok", "queue_action", "action:sendMail", ["const sendMail = new Queue('sendMail', {", "  retries: 3,", "});"]],
-      ["ok", "queue_action", "action:paid", ["queue.define('paid', { retries: 3 })", "worker.on('paid', async (m) => {", "  await check(m);", "});"]],
+      // R358 (R-1): a call that makes a queue is a whole statement.
+      ["evidence_outside_from", "queue_action", "action:sendMail", ["const sendMail = new Queue('sendMail', {", "  retries: 3,", "});"]],
+      ["evidence_outside_from", "queue_action", "action:paid", ["queue.define('paid', { retries: 3 })", "worker.on('paid', async (m) => {", "  await check(m);", "});"]],
       ["ok", "queue_action", "action:paid", ["if (m.action !== 'paid') {", "  return;", "}"]],
       ["ok", "socket_event", "socket:chat", ["const EVENT = 'chat';", "io.on(EVENT, async (m) => {", "  await check(m);", "});"]],
       ["ok", "cron", "cron:cleanup", ["export const name = 'cleanup';", "export const run = async () => {", "  await check();", "};"]],
