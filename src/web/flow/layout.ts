@@ -101,11 +101,32 @@ interface Placement {
   rowCount: Map<string, number>;
 }
 
-/** R141. `laneOrder` decides the lane order; a lane without cards is left out. Cards keep their input order on ties. */
-export function layoutFlow(laneOrder: string[], cards: LayoutCard[], wires: LayoutWire[]): FlowLayout {
+export interface LayoutParts {
+  cards: LayoutCard[];
+  wires: LayoutWire[];
+}
+
+/**
+ * R141. `laneOrder` decides the lane order; a lane without cards is left out. Cards keep their input order on ties.
+ * `whole` is the flow with all that can be shown: its gaps are as wide as they get, so what a toggle adds moves no card (R144).
+ */
+export function layoutFlow(laneOrder: string[], cards: LayoutCard[], wires: LayoutWire[], whole?: LayoutParts): FlowLayout {
+  if (cards.length === 0) return { boxes: new Map(), lanes: [], routes: [], bounds: { x: 0, y: 0, width: 0, height: 0 } };
+  return draw(arrange(laneOrder, cards, wires), whole ? widerGaps(arrange(laneOrder, whole.cards, whole.wires)) : new Map());
+}
+
+interface Arranged {
+  ctx: Ctx;
+  p: Placement;
+  wires: LayoutWire[];
+  isBack: (w: LayoutWire) => boolean;
+  /** Per column, the turns of the lines ahead in the gap left of it. */
+  turnsIn: Map<number, string[]>;
+}
+
+function arrange(laneOrder: string[], cards: LayoutCard[], wires: LayoutWire[]): Arranged {
   const byId = new Map(cards.map((c) => [c.id, c]));
   const known = wires.filter((w) => w.from !== w.to && byId.has(w.from) && byId.has(w.to));
-  if (cards.length === 0) return { boxes: new Map(), lanes: [], routes: [], bounds: { x: 0, y: 0, width: 0, height: 0 } };
   const laneKeys = laneOrder.filter((k) => cards.some((c) => c.lane === k));
   const back = closingWires(cards, known);
   const ctx: Ctx = {
@@ -122,10 +143,18 @@ export function layoutFlow(laneOrder: string[], cards: LayoutCard[], wires: Layo
   for (;;) {
     const p = place(ctx, drops);
     const blocked = ctx.forward.filter((w) => drops.has(wireIdOf(w)) && p.col.get(w.from) === p.col.get(w.to) && isBlocked(ctx, p, w));
-    if (blocked.length === 0) return draw(ctx, p, known, back);
+    if (blocked.length === 0) {
+      const isBack = (w: LayoutWire): boolean => back.has(wireIdOf(w));
+      const turning = known.filter((w) => !isBack(w) && p.col.get(w.from) !== p.col.get(w.to));
+      const turnsIn = new Map([...Map.groupBy(turning, (w) => p.col.get(w.to)!)].map(([c, of]) => [c, [...new Set(of.map(turnKey))]]));
+      return { ctx, p, wires: known, isBack, turnsIn };
+    }
     for (const w of blocked) drops.delete(wireIdOf(w));
   }
 }
+
+/** R147: the confirmed wires into one card share a turn; every unconfirmed wire gets its own. Turns of one gap never share an x. */
+const turnKey = (w: LayoutWire): string => (w.confirmed ? `${w.to}` : `${w.to}<${w.from}`);
 
 /** R142: whatever a main card leads to belongs to the main path too. */
 function reachFromMain(cards: LayoutCard[], wires: LayoutWire[]): Set<number> {
@@ -293,24 +322,31 @@ interface Columns {
   backX: Map<string, number>;
 }
 
-/**
- * R389: the lines back take the places left of all turns of a gap, TURN_STEP apart. A gap without room for them is wider
- * than GAP_X, so without lines back every column is COL_W wide.
- */
-function columnsOf(ctx: Ctx, p: Placement, back: LayoutWire[], turns: Map<number, string[]>): Columns {
+/** R389: the lines back that go up or down in each gap. */
+function backInGaps({ ctx, p, wires, isBack }: Arranged): Map<number, string[]> {
   const inGap = new Map<number, string[]>();
-  for (const w of back) {
-    const gap = gapOf(ctx, p, w);
+  for (const w of wires) {
+    const gap = isBack(w) ? gapOf(ctx, p, w) : null;
     if (gap !== null) push(inGap, gap, wireIdOf(w));
   }
-  const at = (gap: number, i: number): number => {
-    const count = turns.get(gap)?.length ?? 0;
-    return (count === 0 ? TURN_FROM : turnAt(count - 1, count) + TURN_STEP) + i * TURN_STEP;
-  };
-  const wider = [...inGap].map(([gap, ids]) => ({ gap, by: Math.max(0, at(gap, ids.length - 1) - TURN_TO) }));
+  return inGap;
+}
+
+/** R389: how far left of the column the `i`th line back in its gap is: left of all turns, TURN_STEP apart. */
+function backAt({ turnsIn }: Arranged, gap: number, i: number): number {
+  const count = turnsIn.get(gap)?.length ?? 0;
+  return (count === 0 ? TURN_FROM : turnAt(count - 1, count) + TURN_STEP) + i * TURN_STEP;
+}
+
+/** R389: by how much each gap is wider than GAP_X. Without lines back every column is COL_W wide. */
+const widerGaps = (a: Arranged): Map<number, number> => new Map([...backInGaps(a)].map(([gap, ids]) => [gap, Math.max(0, backAt(a, gap, ids.length - 1) - TURN_TO)]));
+
+function columnsOf(a: Arranged, atLeast: Map<number, number>): Columns {
+  const wider = widerGaps(a);
+  for (const [gap, by] of atLeast) wider.set(gap, Math.max(by, wider.get(gap) ?? 0));
   // Column 0 stays at 0, also with columns left of it (R144).
-  const x = (col: number): number => col * COL_W + wider.reduce((sum, w) => sum + (w.gap > 0 && w.gap <= col ? w.by : w.gap <= 0 && w.gap > col ? -w.by : 0), 0);
-  return { x, backX: new Map([...inGap].flatMap(([gap, ids]) => ids.map((id, i) => [id, x(gap) - at(gap, i)] as const))) };
+  const x = (col: number): number => col * COL_W + [...wider].reduce((sum, [gap, by]) => sum + (gap > 0 && gap <= col ? by : gap <= 0 && gap > col ? -by : 0), 0);
+  return { x, backX: new Map([...backInGaps(a)].flatMap(([gap, ids]) => ids.map((id, i) => [id, x(gap) - backAt(a, gap, i)] as const))) };
 }
 
 interface BackPlan {
@@ -363,15 +399,11 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
 }
 
 /** R146, R147: rows and columns to pixels. Every card of a lane row starts at the same y, so an opened group keeps the main path straight. */
-function draw(ctx: Ctx, p: Placement, wires: LayoutWire[], back: Set<string>): FlowLayout {
+function draw(arranged: Arranged, atLeast: Map<number, number>): FlowLayout {
+  const { ctx, p, wires, isBack, turnsIn } = arranged;
   const boxes = new Map<number, Box>();
   const lanes: FlowLayout["lanes"] = [];
-  const isBack = (w: LayoutWire): boolean => back.has(wireIdOf(w));
-  // R147: the confirmed wires into one card share a turn; every unconfirmed wire gets its own. Turns of one gap never share an x.
-  const turnKey = (w: LayoutWire): string => (w.confirmed ? `${w.to}` : `${w.to}<${w.from}`);
-  const turning = wires.filter((w) => !isBack(w) && p.col.get(w.from) !== p.col.get(w.to));
-  const turnsIn = new Map([...Map.groupBy(turning, (w) => p.col.get(w.to)!)].map(([c, of]) => [c, [...new Set(of.map(turnKey))]]));
-  const columns = columnsOf(ctx, p, wires.filter(isBack), turnsIn);
+  const columns = columnsOf(arranged, atLeast);
   const plan = planBack(ctx, p, wires.filter(isBack), columns);
   const rowBottom = new Map<string, number>();
   let laneY = 0;
@@ -395,10 +427,10 @@ function draw(ctx: Ctx, p: Placement, wires: LayoutWire[], back: Set<string>): F
   for (const [c, keys] of turnsIn) {
     const enters = new Map<string, number>();
     const leaves = new Map<string, Set<number>>();
-    for (const w of turning) {
+    for (const w of wires) {
       const s = boxes.get(w.from)!;
       const t = boxes.get(w.to)!;
-      if (t.col !== c) continue;
+      if (isBack(w) || t.col !== c || s.col === c) continue;
       const k = turnKey(w);
       enters.set(k, t.y);
       if (s.y !== t.y) (leaves.get(k) ?? leaves.set(k, new Set()).get(k)!).add(s.y);
@@ -457,81 +489,104 @@ function orderTurns(keys: string[], enters: Map<string, number>, leaves: Map<str
 }
 
 type Segment = [Point, Point];
-interface Line {
-  route: Route;
-  s: Segment;
-}
 const marks = new WeakMap<FlowLayout, Map<string, Point>>();
-const linesOf = (layout: FlowLayout): Line[] => layout.routes.flatMap((route) => segmentsOf(route).map((s) => ({ route, s })));
 
 /**
  * R147, R390: where the "?" button of an unconfirmed wire sits: the point of its line nearest to the middle where the
- * button covers no other line, no card and none of the buttons before it. Without such a point, the one that covers least:
- * a line at the button's rim counts less than a card, a card less than a line nearer than LINE_CLEAR, and another button
- * most. The places of one layout are worked out once.
+ * button covers no other line, no card and none of the buttons before it. The places of one layout are worked out once.
  */
 export function markPoint(layout: FlowLayout, route: Route): Point {
   let placed = marks.get(layout);
   if (!placed) {
     marks.set(layout, (placed = new Map()));
-    const lines = linesOf(layout);
+    const lines = layout.routes.map((r) => ({ route: r, segments: segmentsOf(r) }));
     for (const r of layout.routes) if (!r.confirmed && !r.outside) placed.set(wireIdOf(r), findMark(layout, r, lines, [...placed.values()]));
   }
-  return placed.get(wireIdOf(route)) ?? findMark(layout, route, linesOf(layout), []);
+  return placed.get(wireIdOf(route)) ?? findMark(layout, route, layout.routes.map((r) => ({ route: r, segments: segmentsOf(r) })), []);
 }
 
 /** The least distance from a "?" to another line that still tells which line it is on. */
 const LINE_CLEAR = 8;
-const CELL = 64;
 
-function findMark(layout: FlowLayout, route: Route, lines: Line[], before: Point[]): Point {
+/** Something beside a stretch of a line: from where to where along the stretch, and how far off it. */
+interface Beside {
+  lo: number;
+  hi: number;
+  off: number;
+}
+
+function findMark(layout: FlowLayout, route: Route, lines: { route: Route; segments: Segment[] }[], before: Point[]): Point {
   const half = MARK_SIZE / 2;
-  // Only what is close to a stretch of the line can be close to a point of it.
+  let length = 0;
   const stretches = segmentsOf(route).map(([a, b]) => {
-    const [x0, x1, y0, y1] = [Math.min(a[0], b[0]), Math.max(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[1], b[1])];
-    const near = (r: number, [c, d]: Segment): boolean =>
-      Math.min(c[0], d[0]) < x1 + r && Math.max(c[0], d[0]) > x0 - r && Math.min(c[1], d[1]) < y1 + r && Math.max(c[1], d[1]) > y0 - r;
-    // The other lines by the part of the stretch they come near: a long one passes hundreds, a point of it a few.
-    const along = y0 === y1 ? 0 : 1;
-    const cellOf = (at: number): number => Math.floor((at - (along === 0 ? x0 : y0)) / CELL);
-    const others = new Map<number, Segment[]>();
-    for (const { route: r, s } of lines) {
-      if (r === route || !near(half, s)) continue;
-      const last = Math.min(cellOf(along === 0 ? x1 : y1), cellOf(Math.max(s[0][along], s[1][along]) + half));
-      for (let c = Math.max(0, cellOf(Math.min(s[0][along], s[1][along]) - half)); c <= last; c++) push(others, c, s);
-    }
-    return {
-      a,
-      b,
-      steps: Math.max(1, Math.ceil((x1 - x0 + y1 - y0) / 4)),
-      othersAt: (p: Point): Segment[] => others.get(cellOf(p[along])) ?? [],
-      boxes: [...layout.boxes.values()].filter((c) => near(half, [[c.x, c.y], [c.x + c.width, c.y + c.height]])),
-      buttons: before.filter((m) => near(MARK_SIZE, [m, m])),
+    const [along, across] = a[1] === b[1] ? ([0, 1] as const) : ([1, 0] as const);
+    const way = b[along] < a[along] ? -1 : 1;
+    const size = Math.abs(b[along] - a[along]);
+    const from = length;
+    length += size;
+    /** Adds what is nearer than `r` to the stretch. */
+    const add = (to: Beside[], [c, d]: Segment, r: number): void => {
+      const off = Math.max(0, Math.min(c[across], d[across]) - a[across], a[across] - Math.max(c[across], d[across]));
+      if (off >= r) return;
+      const [p, q] = [(c[along] - a[along]) * way, (d[along] - a[along]) * way];
+      const [lo, hi] = p < q ? [p, q] : [q, p];
+      if (lo < size + r && hi > -r) to.push({ lo, hi, off });
     };
+    const near = { lines: [] as Beside[], cards: [] as Beside[], buttons: [] as Beside[] };
+    for (const l of lines) if (l.route !== route) for (const s of l.segments) add(near.lines, s, half);
+    for (const c of layout.boxes.values()) add(near.cards, [[c.x, c.y], [c.x + c.width, c.y + c.height]], half);
+    for (const m of before) add(near.buttons, [m, m], MARK_SIZE);
+    return { ...near, from, size, at: (t: number): Point => (along === 0 ? [a[0] + way * t, a[1]] : [a[0], a[1] + way * t]) };
   });
-  const points = stretches.flatMap((on) =>
-    Array.from({ length: on.steps + 1 }, (_, i) => ({ on, p: [on.a[0] + ((on.b[0] - on.a[0]) * i) / on.steps, on.a[1] + ((on.b[1] - on.a[1]) * i) / on.steps] as Point })),
-  );
-  const covers = ({ on, p }: (typeof points)[number]): number => {
-    const line = Math.min(half, ...on.othersAt(p).map((s) => distance(p, s)));
-    return (
-      (on.buttons.some((m) => Math.abs(m[0] - p[0]) < MARK_SIZE && Math.abs(m[1] - p[1]) < MARK_SIZE) ? 1000 : 0) +
-      (line < LINE_CLEAR ? 200 : 0) +
-      (on.boxes.some((b) => p[0] + half > b.x && p[0] - half < b.x + b.width && p[1] + half > b.y && p[1] - half < b.y + b.height) ? 100 : 0) +
-      (half - line)
-    );
+
+  /** The place nearest to the middle, of two the one nearer to the start, with no line nearer than `r` and, if asked for, on no card and no button. */
+  const free = (r: number, noCard: boolean, noButton: boolean): Point | null => {
+    let best = { away: Infinity, p: null as Point | null };
+    for (const s of stretches) {
+      const want = length / 2 - s.from;
+      if (Math.max(-want, want - s.size) >= best.away) continue;
+      const shut: [lo: number, hi: number][] = [];
+      for (const l of s.lines) {
+        if (l.off >= r) continue;
+        const by = Math.sqrt(r * r - l.off * l.off);
+        shut.push([l.lo - by, l.hi + by]);
+      }
+      if (noCard) for (const c of s.cards) shut.push([c.lo - half, c.hi + half]);
+      if (noButton) for (const b of s.buttons) shut.push([b.lo - MARK_SIZE, b.hi + MARK_SIZE]);
+      shut.sort((p, q) => p[0] - q[0]);
+      let open = 0; // where the next free part can begin
+      for (const [lo, hi] of [...shut, [s.size, Infinity] as const]) {
+        if (lo >= open) {
+          const t = Math.min(Math.max(want, open), Math.min(lo, s.size));
+          if (Math.abs(t - want) < best.away) best = { away: Math.abs(t - want), p: s.at(t) };
+        }
+        open = Math.max(open, hi);
+        if (open > s.size) break;
+      }
+    }
+    return best.p;
   };
-  let found = { p: points[0]!.p, covers: Infinity };
-  const middle = (points.length - 1) / 2;
-  const onPoint = Number.isInteger(middle);
-  for (let k = 0; k < points.length && found.covers > 0; k++) {
-    // From the middle to both ends in turn, the one nearer to the start first.
-    const away = onPoint ? Math.ceil(k / 2) : Math.floor(k / 2) + 0.5;
-    const at = points[middle + ((k % 2 === 1) === onPoint ? -away : away)]!;
-    const n = covers(at);
-    if (n < found.covers) found = { p: at.p, covers: n };
-  }
-  return found.p;
+  /** The same as far from the other lines as it goes, between `lo` and `hi`. */
+  const farthest = (lo: number, hi: number, noCard: boolean, noButton: boolean): Point | null => {
+    let found = free(hi, noCard, noButton);
+    if (found) return found;
+    found = free(lo, noCard, noButton);
+    for (let i = 0; found && i < 6; i++) {
+      const r = (lo + hi) / 2;
+      const p = free(r, noCard, noButton);
+      if (p) [found, lo] = [p, r];
+      else hi = r;
+    }
+    return found;
+  };
+  // R390: a line at the button's rim is less bad than a card, a card less than a line nearer than LINE_CLEAR, and another button worst.
+  return (
+    farthest(LINE_CLEAR, half, true, true) ??
+    farthest(LINE_CLEAR, half, false, true) ??
+    farthest(0, LINE_CLEAR, true, true) ??
+    farthest(0, LINE_CLEAR, false, true) ??
+    farthest(0, half, false, false)!
+  );
 }
 
 function segmentsOf(r: Route): Segment[] {

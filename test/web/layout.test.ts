@@ -493,6 +493,50 @@ const closed: View = { toggles: false, open: false };
 const everything: View = { toggles: true, open: true };
 const views: View[] = [closed, { toggles: true, open: false }, { toggles: false, open: true }, everything];
 
+/** Cards of up to three lanes with links in any direction. */
+function randomCards(rand: () => number): { lanes: string[]; cards: LayoutCard[]; wires: LayoutWire[] } {
+  const count = 3 + Math.floor(rand() * 9);
+  const lanes = ["a", "b", "c"].slice(0, 1 + Math.floor(rand() * 3));
+  const cards = Array.from({ length: count }, (_, i): LayoutCard => ({
+    id: i + 1,
+    lane: lanes[Math.floor(rand() * lanes.length)]!,
+    scope: i > 0 && rand() < 0.15 ? "detached" : "main",
+    height: CARD_H,
+  }));
+  const wires: LayoutWire[] = [];
+  for (let i = 0; i < count * 1.7; i++) {
+    const [from, to] = [1 + Math.floor(rand() * count), 1 + Math.floor(rand() * count)];
+    if (from !== to && !wires.some((w) => w.from === from && w.to === to)) wires.push({ from, to, confirmed: rand() < 0.4 });
+  }
+  return { lanes, cards, wires };
+}
+
+/** A model whose groups make some of its cards go round (the steps of a stored flow never do), with steps of another entry and detached ones. */
+function cyclicModel(rand: () => number): FlowModel {
+  const count = 6 + Math.floor(rand() * 6);
+  const oneOf = (from: number, to: number): number => from + Math.floor(rand() * (to - from + 1));
+  const steps = Array.from({ length: count }, (_, i) => step(i + 1, rand() < 0.6 ? "api" : "worker"));
+  const links: ReturnType<typeof link>[] = [];
+  const connect = (from: number, to: number): void => {
+    if (from !== to && !links.some((l) => l.fromStepId === from && l.toStepId === to)) links.push(link(from, to, rand() < 0.6 ? null : "string_missing"));
+  };
+  for (let i = 2; i <= count; i++) connect(oneOf(1, i - 1), i);
+  // Nothing leads to the children, so the way from them back to the steps before their owner is no circle of steps.
+  const owner = oneOf(1, count);
+  steps.push(group(50, owner), ...Array.from({ length: 4 }, (_, i) => child(51 + i, 50, i, "api")));
+  for (let id = 60; id < 65; id++) {
+    steps.push(step(id, rand() < 0.4 ? "api" : "worker"));
+    connect(id === 60 || rand() < 0.5 ? oneOf(51, 54) : id - 1, id);
+    connect(id, oneOf(1, owner));
+  }
+  for (let id = 80; id < 86; id++) {
+    steps.push(step(id, rand() < 0.6 ? "api" : "worker"));
+    connect(id, oneOf(2, count));
+    if (rand() < 0.5) connect(id, oneOf(2, count));
+  }
+  return buildFlowModel(flowGraph({ steps, links, entries: [entry(1, "main"), entry(80, "other"), entry(81, "other"), entry(82, "other")] }), null);
+}
+
 /** The x and row of every main path card: the place it has to keep whatever the view shows. */
 const mainPlaces = (model: FlowModel, layout: FlowLayout): Map<number, [x: number, row: number]> =>
   new Map(model.cards.filter((c) => c.scope === "main").map((c) => [c.id, [layout.boxes.get(c.id)!.x, layout.boxes.get(c.id)!.row]]));
@@ -659,6 +703,102 @@ describe("R141~R147: layout of special flows", () => {
     expect(turns).toBeGreaterThan(1000);
   });
 
+  it("R144, R389: a line that a toggle adds to a gap of lines back does not move the main path", () => {
+    // A group card stands for its children, so the cards 1 > 2 > 5 > 1 go round although the steps do not.
+    const flow = flowGraph({
+      steps: [step(100), step(1), group(2, 1), child(3, 2, 0), step(5, "worker"), step(10), step(11), step(12), step(13), step(20), step(21)],
+      links: [link(100, 1), link(100, 10), link(100, 11), link(10, 12), link(11, 13), link(3, 5), link(5, 1), link(20, 12, "string_missing"), link(21, 13, "string_missing")],
+      entries: [entry(100, "main"), entry(20, "other")],
+    });
+    const model = buildFlowModel(flow, null);
+    const places = [[false, false], [true, false], [false, true], [true, true]].map(([showOther, showDetached]) =>
+      mainPlaces(model, layoutOf(model, { openGroups: new Set(), showOther: showOther!, showDetached: showDetached! })));
+    expect(places[0]!.get(12)![0]).toBeGreaterThan(2 * COL_W);
+    for (const p of places) expect(p).toEqual(places[0]);
+  });
+
+  it("R144, R389: neither does it in random flows with links back", () => {
+    const rand = seeded(7);
+    let wider = 0;
+    for (let n = 0; n < 600; n++) {
+      const model = cyclicModel(rand);
+      const show = { openGroups: new Set<number>(), showOther: false, showDetached: false };
+      const base = layoutOf(model, show);
+      const all = [{ showOther: true }, { showDetached: true }, { showOther: true, showDetached: true }].map((o) => layoutOf(model, { ...show, ...o }));
+      const cols = (l: FlowLayout) => model.cards.filter((c) => c.scope === "main").map((c) => l.boxes.get(c.id)!.col);
+      const xs = (l: FlowLayout) => model.cards.filter((c) => c.scope === "main").map((c) => l.boxes.get(c.id)!.x);
+      for (const l of all) expect([cols(l), xs(l)], `flow ${n}`).toEqual([cols(base), xs(base)]);
+      if ([...base.boxes.values()].some((b) => b.x !== b.col * COL_W)) wider++;
+    }
+    expect(wider).toBeGreaterThan(20);
+  });
+
+  it("R389: a gap left of the first column is widened to the left", () => {
+    // Card 2 stands left of the main path, and the lines back to it turn in the gap at its right.
+    const cards = [...cardsOf("1:a"), ...cardsOf("2:a 3:a 4:a 5:b 6:b 7:b 8:b").map((c) => ({ ...c, scope: "other" as const }))];
+    const layout = layoutFlow(["a", "b"], cards, wiresOf("2>3 3>4 4>1 5>6 6>7 7>8 8>2 3>5 3>6 7>2 6>2 5>2"));
+    const col = (c: number): number | undefined => [...layout.boxes.values()].find((b) => b.col === c)?.x;
+    expect(layout.boxes.get(1)).toMatchObject({ col: 0, x: 0 });
+    expect(layout.routes.filter((r) => r.kind === "back" && r.points.length === 6).length).toBeGreaterThan(2);
+    expect(Math.min(...[...layout.boxes.values()].map((b) => b.x - b.col * COL_W))).toBeLessThan(0);
+    for (const [c, x] of [-1, -2, -3].map((c) => [c, col(c)] as const)) if (x !== undefined) expect(x).toBeLessThanOrEqual(c * COL_W);
+    expect(problemsOf(layout, cards, wiresOf("2>3 3>4 4>1 5>6 6>7 7>8 8>2 3>5 3>6 7>2 6>2 5>2")).filter((p) => p.kind !== "shared-stretch")).toEqual([]);
+  });
+
+  it("R389: lines that run below one row are 12px apart, so that a mark on one covers no other", () => {
+    const cards = cardsOf("1:a 2:a 3:a 4:a 5:a");
+    const layout = layoutFlow(["a"], cards, wiresOf("1>2 2>3 3>4 4>5 5>1? 5>2? 4>1? 4>2? 3>1?"));
+    const ys = layout.routes.filter((r) => r.kind === "back").map((r) => r.points[1]![1]).sort((a, b) => a - b);
+    expect(ys).toHaveLength(5);
+    expect(ys.slice(1).map((y, i) => y - ys[i]!)).toEqual([12, 12, 12, 12]);
+  });
+
+  it("R390: no place on a line covers less than the one its mark has", () => {
+    // Worse by the first of: another mark, a line nearer than 8px, a card, a line at the rim; then by how near the nearest line is.
+    const costOf = (layout: FlowLayout, route: Route, before: Point[], p: Point): number => {
+      const line = Math.min(12, ...layout.routes.filter((r) => r !== route).flatMap(segmentsOf).map((s) => distance(p, s)));
+      const onCard = [...layout.boxes.values()].some((b) => p[0] + 12 > b.x + 0.01 && p[0] - 12 < b.x + b.width - 0.01 && p[1] + 12 > b.y + 0.01 && p[1] - 12 < b.y + b.height - 0.01);
+      const onMark = before.some((m) => Math.abs(m[0] - p[0]) < 23.99 && Math.abs(m[1] - p[1]) < 23.99);
+      return (onMark ? 1000 : 0) + (line < 7.99 ? 200 : 0) + (onCard ? 100 : 0) + (12 - line);
+    };
+    const rand = seeded(42);
+    let marks = 0;
+    const kinds = new Set<string>();
+    for (let n = 0; n < 200; n++) {
+      const { lanes, cards, wires } = randomCards(rand);
+      const layout = layoutFlow(lanes, cards, wires);
+      const before: Point[] = [];
+      for (const r of layout.routes.filter((o) => !o.confirmed)) {
+        const mark = markPoint(layout, r);
+        const got = costOf(layout, r, before, mark);
+        const places = segmentsOf(r).flatMap(([a, b]) => {
+          const steps = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) * 2);
+          return Array.from({ length: steps + 1 }, (_, i): Point => [a[0] + ((b[0] - a[0]) * i) / Math.max(1, steps), a[1] + ((b[1] - a[1]) * i) / Math.max(1, steps)]);
+        });
+        const best = Math.min(...places.map((p) => costOf(layout, r, before, p)));
+        expect(got, `flow ${n}, ${idOf(r)} at ${mark}`).toBeLessThanOrEqual(best + 0.2);
+        kinds.add(got < 0.01 ? "free" : got < 5 ? "rim" : got < 150 ? "card" : got < 250 ? "line" : got < 400 ? "both" : "mark");
+        before.push(mark);
+        marks++;
+      }
+    }
+    expect(marks).toBeGreaterThan(1000);
+    expect([...kinds].sort()).toEqual(expect.arrayContaining(["card", "free", "line", "rim"]));
+  });
+
+  it("R390: of the free places the mark has the one nearest to the middle of its line, on whichever stretch", () => {
+    const long = lineOf(1, 4, [[184, 72], [400, 72], [400, 300], [800, 300]], false);
+    const free = draft({ 1: boxAt(0, 40), 4: boxAt(800, 268) }, [long]);
+    expect(markPoint(free, long)).toEqual([400, 278]); // 422 of 844px
+    const crossing = lineOf(8, 9, [[300, 270], [500, 270]]);
+    const crossed = draft({ 1: boxAt(0, 40), 4: boxAt(800, 268) }, [long, crossing]);
+    expect(markPoint(crossed, long)).toEqual([400, 282]);
+    const wide = lineOf(8, 9, [[300, 274], [500, 274]]);
+    expect(markPoint(draft({ 1: boxAt(0, 40), 4: boxAt(800, 268) }, [long, wide]), long)).toEqual([400, 286]);
+    const middle = lineOf(8, 9, [[300, 278], [500, 278]]);
+    expect(markPoint(draft({ 1: boxAt(0, 40), 4: boxAt(800, 268) }, [long, middle]), long)).toEqual([400, 266]); // as near on both sides: the one nearer to the start
+  });
+
   it("R390: the marks of two unconfirmed lines do not cover each other", () => {
     const layout = layoutFlow(["r0", "r2", "r1"], cardsOf("1:r0 2:r2 3:r1 4:r2"), wiresOf("1>2? 1>3? 2>4?"));
     const marks = layout.routes.map((r) => markPoint(layout, r));
@@ -683,10 +823,11 @@ describe("R141~R147: layout of special flows", () => {
     expect(Math.abs(mark[0] - 492)).toBeLessThan(40);
   });
 
-  it("R169, R390: a hundred steps with all their links unconfirmed get their marks in a small part of a second", () => {
+  it.each(["a tree", "a star with lines both ways"])("R169, R390: a hundred steps with all their links unconfirmed, as %s, get their marks in a small part of a second", (shape) => {
     const cards = Array.from({ length: 100 }, (_, i): LayoutCard => ({ id: i + 1, lane: `r${i % 4}`, scope: "main", height: CARD_H }));
     const rand = seeded(7);
     const wires = cards.slice(1).flatMap((c): LayoutWire[] => {
+      if (shape !== "a tree") return [{ from: 1, to: c.id, confirmed: false }, { from: c.id, to: 1, confirmed: false }];
       const from = Math.max(1, Math.floor(c.id / 2));
       const second = 1 + Math.floor(rand() * (c.id - 1));
       return [from, ...(second === from ? [] : [second])].map((f) => ({ from: f, to: c.id, confirmed: false }));
