@@ -299,15 +299,19 @@ describe("R219: the analysis model", () => {
   });
 
   it("R219: a name that is not one is said under its input, which names it", () => {
-    const html = model("opus", { draft: "opus[1m]", error: "영문, 숫자와 . _ : / -만 쓸 수 있습니다." });
+    const html = model("opus", { draft: "opus[1m]", error: { at: "input", text: "영문, 숫자와 . _ : / -만 쓸 수 있습니다." } });
     expect(html).toMatch(/<input id="model-custom"[^>]*aria-invalid="true"[^>]*aria-describedby="model-custom-err"/);
     expect(html).toMatch(/<p class="field-error" id="model-custom-err"><svg[^]*<\/svg>영문, 숫자와 \. _ : \/ -만 쓸 수 있습니다\.<\/p>/);
   });
 
   it("R219: a refused save of a preset is said under the select", () => {
-    const html = model("opus", { error: "분석 모델을 바꾸지 못했습니다. 잠시 뒤 다시 시도하세요." });
-    expect(html).toContain('<select id="model" aria-describedby="model-hint model-err" aria-invalid="true">');
-    expect(html).toContain("분석 모델을 바꾸지 못했습니다. 잠시 뒤 다시 시도하세요.</p>");
+    const error = { at: "select", text: "분석 모델을 바꾸지 못했습니다. 잠시 뒤 다시 시도하세요." } as const;
+    for (const draft of [null, ""]) {
+      const html = model("opus", { draft, error });
+      expect(html).toContain('<select id="model" aria-describedby="model-hint model-err" aria-invalid="true">');
+      expect(html).toMatch(/<p class="field-error" id="model-err" role="alert"><svg[^]*?<\/svg>분석 모델을 바꾸지 못했습니다\. 잠시 뒤 다시 시도하세요\.<\/p>/);
+      expect(html).not.toMatch(/<input[^>]*aria-invalid/);
+    }
   });
 
   it("R219: a save done says so; the status region is there before", () => {

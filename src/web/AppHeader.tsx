@@ -16,8 +16,12 @@ export const LIVE_TEXT: Record<LiveMessage, string> = {
   no_session: NO_SESSION_TEXT,
 };
 
-/** R183, R184 (business-logic-model §3.1): what the header says. The first connection and `off` say nothing. */
+/**
+ * R183, R184 (business-logic-model §3.1): what the header says. The first connection and `off` say nothing. R392: while it
+ * tries again by itself it still says that the updates have stopped, so the band and the focus on its button stay.
+ */
 export function liveMessageOf(s: LiveState): LiveMessage | null {
+  if ((s.kind === "connecting" || s.kind === "checking") && s.waited) return "stopped";
   switch (s.kind) {
     case "off":
       return null;
@@ -82,10 +86,14 @@ export function retryKeepingFocus(root: FocusRoot, retry: () => void): void {
 
 const DOCUMENT_ROOT = { querySelector: (selector: string) => document.querySelector<HTMLElement>(selector) };
 
-/** R228: the band also goes on its own, when the connection opens again. The focus on its button then goes to the same place. */
+/**
+ * R228, R392: the band also goes on its own, when the connection opens again. The focus on its button then goes to the same
+ * place, without scrolling: the user did nothing and may be reading far down the page.
+ */
 const WHERE_FOCUS_GOES = {
-  get current(): HTMLElement | null {
-    return retryFocusTarget(DOCUMENT_ROOT);
+  get current(): Focusable | null {
+    const target = retryFocusTarget(DOCUMENT_ROOT);
+    return target && { focus: () => target.focus({ preventScroll: true }) };
   },
 };
 
@@ -154,6 +162,7 @@ export interface AppHeaderViewProps {
 export function AppHeaderView({ route, live, onRetry, headerRef, onFocus, onBlur }: AppHeaderViewProps) {
   const message = liveMessageOf(live);
   const band = message !== null && IN_BAND.has(message);
+  const shown = message === "stopped" ? message : live.kind;
   return (
     <header className="app-header" ref={headerRef} onFocus={onFocus} onBlur={onBlur}>
       <div className="app-bar">
@@ -164,10 +173,10 @@ export function AppHeaderView({ route, live, onRetry, headerRef, onFocus, onBlur
             <li><a href="#/settings" aria-current={route.page === "settings" ? "page" : undefined}>설정</a></li>
           </ul>
         </nav>
-        <p className="live" data-state={live.kind}>{message !== null && !band && <span className="live-text">{LIVE_TEXT[message]}</span>}</p>
+        <p className="live" data-state={shown}>{message !== null && !band && <span className="live-text">{LIVE_TEXT[message]}</span>}</p>
       </div>
       {message !== null && band && (
-        <div className="live-band" data-state={live.kind}>
+        <div className="live-band" data-state={shown}>
           <p>{keepCommand(LIVE_TEXT[message])}</p>
           {WITH_RETRY.has(message) && <button type="button" className="secondary small" onClick={onRetry}>다시 연결</button>}
         </div>

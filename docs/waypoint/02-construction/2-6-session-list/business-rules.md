@@ -35,7 +35,7 @@ updated: 2026-12-18
 | R184 | 연결 오류: `readyState`가 `CLOSED`(2)면 바로 상태를 읽는다. `CONNECTING`(0)이면 브라우저의 다시 연결에 맡기되, `open` 없이 오류가 두 번 이어지면(서버가 꺼졌을 수 있다) 연결을 닫고 상태를 읽는다. 상태 읽기(`GET /api/status`): 401이면 앱 전체를 「세션 없음」(`NO_SESSION_TEXT`)으로 바꾸고 다시 붙지 않는다(이 상태는 숨김과 보임으로 바뀌지 않는다). 네트워크 실패(10초 안에 답이 없는 것 포함)면 「서버에 연결할 수 없습니다」로 두고 10초 뒤 다시 읽는다. 401 말고 어떤 답이든 오면(서버가 답함) 5초, 10초, 30초(이후 30초) 뒤에 새 `EventSource`를 만든다. 「다시 연결」 버튼은 기다리지 않고 바로 만든다 | `LiveConnection`, `nextLiveState` | 해당 없음 | 계획 중 확인 2(401이면 CLOSED), 외부 사실 1. 서버가 꺼졌을 때의 `readyState`는 직접 시험하지 않아 두 경우를 모두 다룬다 |
 | R185 | `open`마다(첫 연결 포함) 열린 화면이 자기 데이터를 모두 다시 읽는다(숨긴 채 연 탭이 그사이의 변화를 놓치지 않게). 알림에 따라 다시 읽는 것(`reloadPlanOf`): `analysis` → 세션 목록은 그 작업 폴더의 분석 목록만(세션 목록은 읽지 않음), 진행 화면은 그 실행이면 실행 상세. `workspace` → 세션 목록은 작업 폴더 목록과 그 작업 폴더의 세션·분석, 설정은 작업 폴더 목록과 그 작업 폴더의 레포. `status` → 설정의 서버, 점검, 작업 폴더 목록(분석 수와 흐름 수), 세션 목록의 막힌 시작 확인(R196), 진행 화면의 실행 상세(완료면 흐름)와 함께 작업 폴더 목록, 그 작업 폴더의 세션과 분석 목록, 상태(작업 폴더 이름과 세션 제목, 「다시 분석」 확인의 막힘). `settings` → 설정의 모델과 열린 시작 확인. 화면마다 읽기를 한 줄로 세운다(`ReloadQueue`): 한 번에 하나만 읽고, 읽는 중에 온 요청은 모아 두었다가 끝난 뒤 한 번에 읽는다(범위는 모인 요청을 모두 덮는 것). 그래서 늦게 끝난 읽기가 새 결과를 덮지 않는다 | `ReloadQueue`, `reloadPlanOf`, 각 화면 | 해당 없음 | 판단 2 |
 
-> R-1 계약 확장: 알림 스트림도 페이지 열쇠를 확인한다(R178). 멈춤 순서에 남은 worktree 정리의 중단과 `server.lock` 풀기가 더해진다(R182). 실시간 띠가 스스로 사라질 때도 포커스를 지킨다(R184). [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R373, R382, R387, R392
+> R-1 계약 확장: 알림 스트림도 페이지 열쇠를 확인한다(R178). 멈춤 순서에 남은 worktree 정리의 중단과 `server.lock` 풀기가 더해진다(R182). 실시간 띠는 스스로 다시 시도하는 동안 남고, 사라질 때도 포커스를 지킨다(R183, R184). [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R373, R382, R387, R392
 
 ### 1.3 세션 목록
 
@@ -74,7 +74,7 @@ updated: 2026-12-18
 | R200 | 실행기는 시작 요청에 `model`이 있으면 그것을, 없으면 저장된 설정값을, 그것도 없으면 `--model` 없이 실행한다. 실행에 쓴 값은 지금처럼 실행 행의 `model`에 남는다 | `AnalysisRunner.start` | 해당 없음 | architecture §4.1, 결정 2 |
 | R201 | 실행기는 `starting` 잠금과 함께 시작 중인 작업 폴더 id를 기억하고, 진행 중인 실행의 작업 폴더 id를 `ActiveRun`에 둔다. `busyWith(workspaceId)`는 둘 가운데 하나가 그 작업 폴더면 참이다 | `AnalysisRunner` | 해당 없음 | R210, R212 |
 
-> R-1 계약 확장: 보내는 중인 시작은 줄이 사라졌다 돌아와도 이어지고, 화면을 떠났다 돌아온 사용자는 옮기지 않는다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R391
+> R-1 계약 확장: 보내는 중인 시작과 그 결과는 줄이 사라졌다 돌아와도 이어지고(R198의 「확인이 사라졌으면 닫는다」를 대신한다), 화면을 떠났다 돌아온 사용자는 옮기지 않는다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R391
 
 ### 1.5 진행 화면
 
@@ -113,7 +113,7 @@ updated: 2026-12-18
 | R220 | 분석기 점검(2-1 미룬 항목): 버튼 「분석기 점검」은 점검 중에도 포커스를 잃지 않는다(`disabled` 대신 `aria-disabled="true"`와 글 「점검하는 중입니다」, 눌러도 보내지 않음). 결과 자리(`role="status"`)는 빈 채로 먼저 그린다. 409 `probe_running`이면 「이미 점검하고 있습니다.」를 보이고 상태를 다시 읽는다. 보이는 결과는 화면이 받은 결과와 `status.lastProbe` 가운데 `finishedAt`이 늦은 것이다. 성공 「점검을 통과했습니다.」와 그 아래 메타 줄(R190 방식) 「Claude Code {claudeVersion}」, 「{finishedAt}에 점검」, 「{durationMs/1000을 소수 한 자리}초 걸림」, 실패는 R204의 짧은 글과 점검의 할 일(`PROBE_NEXT_TEXT`, R204의 할 일에서 「분석」을 「점검」으로 바꾸고 분석기 점검을 가리키는 말은 뺀 것: `auth_failed` 「터미널에서 claude를 실행해 로그인한 뒤 다시 점검하세요.」, `usage_limit` 「한도가 풀린 뒤 다시 점검하세요.」, `timeout`·`schema_mismatch`·`incomplete_output`·`process_exit`·`server_restart` 「다시 점검하세요.」, `start_check_failed`와 `cancelled`는 할 일 없음. 점검이 있는 화면이므로 R204의 분석기 점검 링크도 두지 않는다)이고, `detail`은 `details` 「분석기가 남긴 내용」 안에 둔다. 그 밖의 요청 실패는 2-1 그대로 「분석기 점검을 요청하지 못했습니다. 잠시 뒤 다시 누르세요.」다 | `ProbeSection` | 해당 없음 | 2-1 「기한이 있는 미룬 항목」 |
 | R221 | 서버 칸(`dl`): 「버전」, 「시작 시각」, 「데이터 폴더」, 「데이터 형식 버전」(`schemaVersion`), 「훅이 남긴 세션 시작 기록」(`sessionStartEvents`개), 「지금 분석」(`activeRun`이 있으면 링크 「진행 보기」, 없으면 「없음」). `GET /api/status`로 읽고 `status` 알림에 다시 읽는다 | `ServerSection` | 읽기 실패: 「서버 상태를 불러오지 못했습니다.」와 「서버 상태 다시 읽기」 | 2-1 자리표시 화면 |
 
-> R-1 계약 확장: 저장하는 동안에도 「직접 입력」이 열린다(R219). [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R393
+> R-1 계약 확장: 저장하는 동안에도 「직접 입력」이 열리고, 미리 정한 모델의 저장 실패는 선택 아래에 알린다(R219). [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R393
 
 ### 1.8 서버 내부(앞 스테이지가 넘긴 것)
 

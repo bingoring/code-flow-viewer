@@ -164,7 +164,7 @@ export function ProgressScreen({ runId }: { runId: string }) {
     sendCancel,
     toggleAgain: (resume, open) => dispatchAgain({ type: "toggle", key: confirmKeyOf(AGAIN, resume), open, held: null }),
     againOpened: ({ key }) => dispatchAgain({ type: "opened", key }),
-    againBusy: ({ key }, busy) => dispatchAgain({ type: "busy", key, busy }),
+    againBusy: ({ key }, busy, unseen) => dispatchAgain({ type: "busy", key, busy, unseen }),
     againClosed: ({ key, resume }, { returnFocus, reloadList }) => {
       // R195, R228: the button that opened it takes the focus back before the confirm goes. 「이어서 분석」 may be gone by then
       // (another run of the session started meanwhile): the status sentence takes it.
@@ -236,7 +236,7 @@ export interface ProgressScreenViewProps {
     /** `resume`: the run of 「이어서 분석」, or null for 「다시 분석」. */
     toggleAgain(resume: string | null, open: boolean): void;
     againOpened(confirm: OpenConfirm): void;
-    againBusy(confirm: OpenConfirm, busy: boolean): void;
+    againBusy(confirm: OpenConfirm, busy: boolean, unseen: boolean): void;
     againClosed(confirm: OpenConfirm, how: { returnFocus: boolean; reloadList: boolean }): void;
     /** R198: a start was refused because another run is in progress. */
     running(): void;
@@ -450,7 +450,7 @@ function RunAside(props: ProgressScreenViewProps & { run: AnalysisRunDetail; ses
           judgeKey={state.status.judgeKey}
           takeFocus={again.takeFocus}
           onOpened={() => on.againOpened(shown)}
-          onBusy={(busy) => on.againBusy(shown, busy)}
+          onBusy={(busy, unseen) => on.againBusy(shown, busy, unseen)}
           onClose={(how) => on.againClosed(shown, how)}
           onRestart={canAgain ? () => on.toggleAgain(null, true) : null}
           onRunning={on.running}

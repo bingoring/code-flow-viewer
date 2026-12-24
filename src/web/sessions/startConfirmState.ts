@@ -180,44 +180,72 @@ export const confirmFocusLost = (last: { readonly isConnected: boolean } | null,
 /**
  * R198: what the answer of a start does besides its step. A 202 goes to the progress of the run even when the confirm is
  * gone meanwhile (its row filtered away), but not when the user has left the screen it was sent from (`left`): the answer
- * then moves nothing. Any other answer to a confirm that is gone closes its place (nobody would see it).
+ * then moves nothing and closes a place nobody sees. Any other answer to a confirm that is gone waits for it (R391).
  */
-export function afterAnswer(action: StartConfirmAction, mounted: boolean, left = false): { navigate: string | null; close: boolean } {
+export function afterAnswer(action: StartConfirmAction, mounted: boolean, left = false): AfterAnswer {
   const navigate = !left && action.type === "sent" && action.outcome.kind === "started" ? `#/analyses/${action.outcome.runId}` : null;
-  return { navigate, close: !mounted && navigate === null };
+  const unseen = !mounted && navigate === null;
+  return { navigate, close: unseen && left, waits: unseen && !left };
+}
+
+export interface AfterAnswer {
+  navigate: string | null;
+  close: boolean;
+  /** The confirm is not drawn now: it says the answer when it is drawn again. */
+  waits: boolean;
 }
 
 /**
  * R391: the start a screen has on its way. The screen keeps it, not the confirm that sent it: the row of the confirm may go
- * meanwhile (filtered away) and come back, and the confirm drawn then says that it sends and how that ended.
+ * meanwhile (filtered away) and come back, and the confirm drawn then says that it sends and how that ended. `of` tells the
+ * confirms of a screen apart (readPathOf).
  */
 export class StartOnItsWay {
-  /** What the confirm showed that was sent; null while nothing is on its way. */
-  view: ConfirmView | null = null;
+  private sent: { of: string; view: ConfirmView } | null = null;
+  /** How it ended, while the confirm that sent it is not there to say so. */
+  private ended: { of: string; state: StartConfirmState } | null = null;
   /** The screen went: what the user sees now, even the same list drawn again, is not where it was sent from (R198). */
   left = false;
   private drawn: ((answer: StartConfirmAction) => void) | null = null;
 
-  /** The confirm drawn now takes the answer. What this returns ends that. */
+  get sending(): boolean {
+    return this.sent !== null;
+  }
+
+  /** `view` is what the confirm showed that is sent. */
+  begin(of: string, view: ConfirmView): void {
+    this.sent = { of, view };
+  }
+
+  /** What the confirm `of` is to draw first when it was sent before; null for one that opens anew. */
+  stateOf(of: string): StartConfirmState | null {
+    if (this.sent?.of === of) return { kind: "sending", view: this.sent.view };
+    return this.ended?.of === of ? this.ended.state : null;
+  }
+
+  /** The confirm drawn now takes the answer, and one that waited for it is said. What this returns ends that. */
   show(take: (answer: StartConfirmAction) => void): () => void {
     this.drawn = take;
+    this.ended = null;
     return () => {
       if (this.drawn === take) this.drawn = null;
     };
   }
 
   /** The answer came: the confirm drawn now gets it. Returns what else it does. `left`: the address is another by now. */
-  end(answer: StartConfirmAction, left: boolean): { navigate: string | null; close: boolean } {
-    this.view = null;
+  end(answer: StartConfirmAction, left: boolean): AfterAnswer {
+    const { sent } = this;
+    this.sent = null;
     const then = afterAnswer(answer, this.drawn !== null, left || this.left);
-    if (!then.close) this.drawn?.(answer);
+    if (then.waits && sent !== null) this.ended = { of: sent.of, state: startConfirmReducer({ kind: "sending", view: sent.view }, answer) };
+    this.drawn?.(answer);
     return then;
   }
 }
 
-/** R196, R391: how a confirm opens: blocked, reading what it shows, or sending when it was drawn anew meanwhile. */
-export const openingState = (blocker: Blocker | null, start: StartOnItsWay): StartConfirmState =>
-  start.view === null ? startConfirmReducer(CLOSED, { type: "open", blocker }) : { kind: "sending", view: start.view };
+/** R196, R391: how a confirm opens: blocked, reading what it shows, or where its start is when it is drawn anew. */
+export const openingState = (blocker: Blocker | null, start: StartOnItsWay, of: string): StartConfirmState =>
+  start.stateOf(of) ?? startConfirmReducer(CLOSED, { type: "open", blocker });
 
 /** R319: a resume leaves something out (later activities) or rests on code that changed: starting over is offered too. */
 export const restartOffered = (view: ConfirmView): boolean => view.kind === "resume" && (view.resume.changedFiles.length > 0 || view.resume.newActivities > 0);
@@ -245,40 +273,43 @@ export function openConfirmOf(slotKey: string | null, base: string): OpenConfirm
 export interface ConfirmSlot {
   key: string | null;
   sending: boolean;
+  /** Its answer came while it was not drawn, and is said once its row is back (R391). */
+  unseen: boolean;
   /** Opened by its button and not focused yet; a confirm that mounts again later (its row came back) leaves the focus. */
   takeFocus: boolean;
   /** Where the row stood when the confirm opened: it is held there while it is open (mergeSessions). Null on the progress screen, which has no rows. */
   held: HeldRow | null;
 }
 
-export const NO_CONFIRM: ConfirmSlot = { key: null, sending: false, takeFocus: false, held: null };
+export const NO_CONFIRM: ConfirmSlot = { key: null, sending: false, unseen: false, takeFocus: false, held: null };
 
 export type ConfirmSlotAction =
   /** The 「분석」, 「다시 분석」 or 「이어서 분석」 button of a row, 「처음부터 분석」 of a resume, or the confirm closing itself. */
   | { type: "toggle"; key: string; open: boolean; held: HeldRow | null }
   /** The confirm took the focus. */
   | { type: "opened"; key: string }
-  /** The confirm started or stopped sending. */
-  | { type: "busy"; key: string; busy: boolean }
+  /** The confirm started or stopped sending; `unseen`: it is not drawn, so that nobody saw how it ended. */
+  | { type: "busy"; key: string; busy: boolean; unseen: boolean }
   /** The filters changed (R187). */
   | { type: "filter" };
 
 /**
  * R195, R198: one confirm at a time. While it sends, nothing takes it away: not its own button, not another row's, not a
- * change of the filters (its answer still has to reach it, and a 202 still goes to the progress).
+ * change of the filters (its answer still has to reach it, and a 202 still goes to the progress). An answer nobody saw keeps
+ * it through a change of the filters too, but not when another one is opened.
  */
 export function confirmSlotReducer(slot: ConfirmSlot, action: ConfirmSlotAction): ConfirmSlot {
   switch (action.type) {
     case "toggle":
       if (slot.sending) return slot;
-      if (action.open) return { key: action.key, sending: false, takeFocus: true, held: action.held };
+      if (action.open) return { key: action.key, sending: false, unseen: false, takeFocus: true, held: action.held };
       return slot.key === action.key ? NO_CONFIRM : slot;
     case "opened":
       return slot.key === action.key && slot.takeFocus ? { ...slot, takeFocus: false } : slot;
     case "busy":
-      return slot.key === action.key && slot.sending !== action.busy ? { ...slot, sending: action.busy } : slot;
+      return slot.key === action.key && (slot.sending !== action.busy || slot.unseen !== action.unseen) ? { ...slot, sending: action.busy, unseen: action.unseen } : slot;
     case "filter":
-      return slot.sending ? (slot.takeFocus ? { ...slot, takeFocus: false } : slot) : slot.key === null ? slot : NO_CONFIRM;
+      return slot.sending || slot.unseen ? (slot.takeFocus ? { ...slot, takeFocus: false } : slot) : slot.key === null ? slot : NO_CONFIRM;
   }
 }
 

@@ -288,7 +288,7 @@ describe("R209: what can be done", () => {
   });
 
   it("R209, R196: failed, 「다시 분석」 opens the start confirm in this screen, named after the session", () => {
-    const aside = asideOf(draw(shown(runDetail("failed", { failureCode: "usage_limit", stoppedPhase: "analyzing" })), { again: { key: "again", sending: false, takeFocus: false, held: null } }));
+    const aside = asideOf(draw(shown(runDetail("failed", { failureCode: "usage_limit", stoppedPhase: "analyzing" })), { again: { key: "again", sending: false, unseen: false, takeFocus: false, held: null } }));
     expect(aside).toContain('<button type="button" aria-expanded="true">다시 분석</button>');
     expect(aside).toContain(">「주문 API에 쿠폰 할인 추가」 분석을 시작할까요?</h4>");
     expect(aside).toContain("예상을 계산하는 중입니다.");
@@ -302,7 +302,7 @@ describe("R209: what can be done", () => {
       items: [item(1, [failed], { title: TITLE }), item(2, [other], { title: "다른 세션" })],
       status: { activeRun: { runId: other.id, workspaceId: 1, sessionId: uuid(2) }, judgeKey: 2 },
     };
-    const aside = asideOf(draw(state, { again: { key: "again", sending: false, takeFocus: false, held: null } }));
+    const aside = asideOf(draw(state, { again: { key: "again", sending: false, unseen: false, takeFocus: false, held: null } }));
     expect(aside).toContain("지금은 분석을 시작할 수 없습니다.");
     expect(aside).toContain("다른 세션을 분석하고 있습니다: 「다른 세션」.");
   });
@@ -338,7 +338,7 @@ describe("R209: what can be done", () => {
       expect(html).toContain(`<p class="steps-note">${note}</p>`);
       expect(asideOf(html)).toContain('<div class="actions"><button type="button" aria-expanded="false">다시 분석</button><a href="#/">세션 목록으로</a></div>');
       // The same start confirm as after a failure (R195-R198).
-      const open = asideOf(draw(shown(r, { kind: "ok", flows: [] }), { again: { key: "again", sending: false, takeFocus: false, held: null } }));
+      const open = asideOf(draw(shown(r, { kind: "ok", flows: [] }), { again: { key: "again", sending: false, unseen: false, takeFocus: false, held: null } }));
       expect(open).toContain(">「주문 API에 쿠폰 할인 추가」 분석을 시작할까요?</h4>");
     }
   });
@@ -360,7 +360,7 @@ describe("R209: what can be done", () => {
 describe("R317, R325: 「이어서 분석」 on the progress screen", () => {
   const kept = { resume: { doneCalls: 3, remainingCalls: 4 } };
   const failed = runDetail("failed", { failureCode: "usage_limit", stoppedPhase: "analyzing", ...kept });
-  const slot = (key: string, sending = false) => ({ key, sending, takeFocus: false, held: null });
+  const slot = (key: string, sending = false) => ({ key, sending, unseen: false, takeFocus: false, held: null });
 
   it("R317: a stopped run that kept results offers it first, and 「다시 분석」 beside; the reason points at it", () => {
     for (const r of [failed, runDetail("cancelled", { failureCode: "cancelled", stoppedPhase: "analyzing", ...kept })]) {
@@ -412,15 +412,15 @@ describe("R317, R325: 「이어서 분석」 on the progress screen", () => {
     const say = (p: StartConfirmProps) => {
       said.length = 0;
       p.onOpened();
-      p.onBusy(true);
+      p.onBusy(true, false);
       p.onClose(how);
       p.onRestart?.();
       return [p.resume, ...said];
     };
     const resume = { key: `again#${failed.id}`, resume: failed.id };
-    expect(say(confirmIn(shown(failed), resume.key))).toEqual([failed.id, ["opened", resume], ["busy", resume, true], ["closed", resume, how], ["toggle", null, true]]);
+    expect(say(confirmIn(shown(failed), resume.key))).toEqual([failed.id, ["opened", resume], ["busy", resume, true, false], ["closed", resume, how], ["toggle", null, true]]);
     const start = { key: "again", resume: null };
-    expect(say(confirmIn(shown(failed), "again")).slice(0, 4)).toEqual([null, ["opened", start], ["busy", start, true], ["closed", start, how]]);
+    expect(say(confirmIn(shown(failed), "again")).slice(0, 4)).toEqual([null, ["opened", start], ["busy", start, true, false], ["closed", start, how]]);
     // Without the session nothing can start over.
     expect(confirmIn(shown(failed, { kind: "none" }, { context: false }), resume.key).onRestart).toBeNull();
   });
@@ -456,7 +456,7 @@ describe("R202, R209: the run's workspace could not be read", () => {
   it("R196: its runs unknown, the start confirm judges its block by the status alone", () => {
     const activeRun = { runId: uuid(8, "a0a0"), workspaceId: 1, sessionId: uuid(2) };
     const state: ProgressState = { ...shown(failedRun), items: null, contextFailedAt: FAILED_AT, status: { activeRun, judgeKey: 2 } };
-    const aside = asideOf(draw(state, { again: { key: "again", sending: false, takeFocus: false, held: null } }));
+    const aside = asideOf(draw(state, { again: { key: "again", sending: false, unseen: false, takeFocus: false, held: null } }));
     expect(aside).toContain("지금은 분석을 시작할 수 없습니다.");
   });
 
@@ -479,7 +479,7 @@ describe("F7: no 「·」 on the progress screen", () => {
       draw(loadOnly({ kind: "not_found" })),
       draw(loadOnly({ kind: "failed", at: FAILED_AT })),
       draw(shown(runDetail("analyzing", { codeBasis: "current_fallback", warnings: ["w"], totalCalls: 7, completedCalls: 3 })), { cancel: { kind: "failed" } }),
-      draw(shown(runDetail("failed", { failureCode: "auth_failed", stoppedPhase: "analyzing", failureDetail: "detail" })), { again: { key: "again", sending: false, takeFocus: false, held: null } }),
+      draw(shown(runDetail("failed", { failureCode: "auth_failed", stoppedPhase: "analyzing", failureDetail: "detail" })), { again: { key: "again", sending: false, unseen: false, takeFocus: false, held: null } }),
       draw(shown(runDetail("completed", { verified: true, flowCount: 1, summary: SUMMARY }), flows)),
       draw(shown(runDetail("cancelled", { stoppedPhase: "queued" }))),
     ];

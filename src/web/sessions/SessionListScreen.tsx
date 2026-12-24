@@ -158,7 +158,7 @@ export function SessionListScreen() {
     },
     toggleConfirm: (key, open, held) => dispatchConfirm({ type: "toggle", key, open, held }),
     confirmOpened: (key) => dispatchConfirm({ type: "opened", key }),
-    confirmBusy: (key, busy) => dispatchConfirm({ type: "busy", key, busy }),
+    confirmBusy: (key, busy, unseen) => dispatchConfirm({ type: "busy", key, busy, unseen }),
     toggleFlows: (key) =>
       setOpenFlows((before) => {
         const next = new Set(before);
@@ -246,7 +246,7 @@ export interface SessionListViewProps {
     /** `held`: where the row stands now. */
     toggleConfirm(key: string, open: boolean, held: HeldRow): void;
     confirmOpened(key: string): void;
-    confirmBusy(key: string, busy: boolean): void;
+    confirmBusy(key: string, busy: boolean, unseen: boolean): void;
     toggleFlows(key: string): void;
     running(): void;
   };
@@ -367,7 +367,7 @@ export function SessionListView(props: SessionListViewProps) {
                     timeZone={timeZone}
                     onToggleConfirm={(resume, open) => on.toggleConfirm(confirmKeyOf(key, resume), open, { row: key, at: lastActivityOf(item) })}
                     onConfirmOpened={() => confirm && on.confirmOpened(confirm.key)}
-                    onConfirmBusy={(busy) => confirm && on.confirmBusy(confirm.key, busy)}
+                    onConfirmBusy={(busy, unseen) => confirm && on.confirmBusy(confirm.key, busy, unseen)}
                     onToggleFlows={() => on.toggleFlows(key)}
                     onReloadList={on.reload}
                     onRunning={on.running}

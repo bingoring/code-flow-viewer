@@ -72,8 +72,8 @@ export interface StartConfirmProps {
   takeFocus: boolean;
   /** The title took the focus. */
   onOpened(): void;
-  /** R198: sending started or its answer came; while it sends, the list keeps this confirm open. */
-  onBusy(busy: boolean): void;
+  /** R198, R391: sending started, its answer came (`unseen`: while this confirm was not drawn), or that answer is said now. */
+  onBusy(busy: boolean, unseen: boolean): void;
   /** The confirm closed. The opener gives the focus back to its button and reads the list again when asked. */
   onClose(how: { returnFocus: boolean; reloadList: boolean }): void;
   /** R319: 「처음부터 분석」 of a resume: its confirm goes and the one of a new analysis opens. null where none can start. */
@@ -112,7 +112,8 @@ export const StartConfirm = (props: StartConfirmProps) => <OpenedConfirm key={pr
 function OpenedConfirm(props: StartConfirmProps) {
   const { workspaceId, session, resume, previousFlows, blockedBy, judgeKey, takeFocus, onOpened, onBusy, onClose, onRestart, onRunning } = props;
   const start = useContext(StartOfScreen);
-  const [state, dispatch] = useReducer(startConfirmReducer, blockedBy, (blocker) => openingState(blocker, start));
+  const reads = readPathOf(workspaceId, session.id, resume);
+  const [state, dispatch] = useReducer(startConfirmReducer, blockedBy, (blocker) => openingState(blocker, start, reads));
   const titleId = useId();
   const title = useRef<HTMLHeadingElement>(null);
   const shown = useRef(state);
@@ -130,7 +131,11 @@ function OpenedConfirm(props: StartConfirmProps) {
     });
   }, []);
 
-  useEffect(() => start.show(dispatch), [start]);
+  // R391: drawn (again): it takes the answer of its start, or has said by now how that ended.
+  useEffect(() => {
+    if (!start.sending) onBusy(false, false);
+    return start.show(dispatch);
+  }, [start]);
 
   // R195, R228: opened by its button, the focus goes to the title (it is there in every state).
   useLayoutEffect(() => {
@@ -155,15 +160,14 @@ function OpenedConfirm(props: StartConfirmProps) {
   useEffect(() => {
     if (!waiting) return;
     let live = true;
-    const path = readPathOf(workspaceId, session.id, resume);
-    const read = resume === null ? requestJson<AnalysisEstimateResponse>(path).then(estimateActionOf) : requestJson<ResumePreviewResponse>(path).then(previewActionOf);
+    const read = resume === null ? requestJson<AnalysisEstimateResponse>(reads).then(estimateActionOf) : requestJson<ResumePreviewResponse>(reads).then(previewActionOf);
     void read.then((action) => {
       if (live) dispatch(action);
     });
     return () => {
       live = false;
     };
-  }, [waiting, workspaceId, session.id, resume]);
+  }, [waiting, reads, resume]);
 
   // R185, R197: a new model setting: the estimate is read again, what is shown stays meanwhile. A resume keeps the model of
   // its run, so the setting changes nothing there.
@@ -183,9 +187,9 @@ function OpenedConfirm(props: StartConfirmProps) {
 
   // Decision 1, R198: only a shown estimate starts, and a second press while sending sends nothing.
   const onStart = useCallback(() => {
-    if (start.view !== null || (state.kind !== "ready" && state.kind !== "send_failed")) return;
-    start.view = state.view;
-    onBusy(true);
+    if (start.sending || (state.kind !== "ready" && state.kind !== "send_failed")) return;
+    start.begin(reads, state.view);
+    onBusy(true, false);
     dispatch({ type: "start" });
     // The screen it is sent from: an answer that comes after the user left it moves nothing (R198).
     const from = screenNow();
@@ -194,12 +198,12 @@ function OpenedConfirm(props: StartConfirmProps) {
       const action = sentActionOf(res);
       // R198, R391: what the answer does does not wait for this confirm to be there (its row may be filtered away, or drawn anew).
       const then = start.end(action, screenNow() !== from);
-      onBusy(false);
+      onBusy(false, then.waits);
       if (action.type === "sent" && action.outcome.kind === "running") onRunning();
       if (then.navigate !== null) location.hash = then.navigate;
       if (then.close) onClose({ returnFocus: false, reloadList: false });
     });
-  }, [start, state, workspaceId, session.id, onBusy, onRunning, onClose]);
+  }, [start, state, reads, workspaceId, session.id, onBusy, onRunning, onClose]);
 
   return (
     <StartConfirmView

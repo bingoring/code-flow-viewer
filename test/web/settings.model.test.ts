@@ -46,6 +46,7 @@ import {
   modelSaveErrorText,
   modelLocalAfterCustom,
   modelLocalAfterRead,
+  modelLocalAfterRefusal,
   modelLocalAfterSave,
   modelViewOf,
   presetOf,
@@ -56,6 +57,7 @@ import {
   shownProbe,
 } from "../../src/web/settings/analyzer";
 import { INITIAL_SETTINGS, retryPart, type Part, type Repo } from "../../src/web/settings/data";
+import type { ModelSettingLocal } from "../../src/web/settings/ModelSetting";
 import { registerFocusStep, SETTINGS_AROUND } from "../../src/web/settings/focus";
 import { fakeTree } from "./focusTree";
 import { NOTES, SHOP } from "./sessionFixtures";
@@ -80,7 +82,7 @@ describe("R214: registering a workspace", () => {
       [refused(400, { error: "invalid_path" }), "쓸 수 없는 경로입니다. /로 시작하는 절대 경로를 적으세요."],
       [refused(404, { error: "path_not_found" }), "그 경로에 폴더가 없습니다."],
       [refused(400, { error: "not_a_directory" }), "파일 경로입니다. 폴더 경로를 적으세요."],
-      [refused(400, { error: "data_folder" }), "이 프로그램의 데이터 폴더(~/.code-flow-viewer)와 겹치는 폴더는 등록할 수 없습니다. 분석기가 접근 키와 저장된 세션을 읽게 되기 때문입니다. 더 좁은 폴더를 적으세요."],
+      [refused(400, { error: "data_folder" }), "이 프로그램의 데이터 폴더(~/.code-flow-viewer)와 겹치는 폴더는 등록할 수 없습니다. 분석기가 접근 키와 저장된 세션을 읽게 되기 때문입니다. 겹치지 않는 폴더를 적으세요."],
       [refused(409, { error: "workspace_overlap", conflictId: 1 }), "이미 등록한 「shop」 작업 폴더와 겹칩니다. 겹치지 않는 폴더를 적으세요."],
       [refused(503, { error: "server_stopping" }), "서버가 멈추는 중이라 등록하지 못했습니다."],
       [refused(500, { error: "workspaces_file_write_failed" }), "작업 폴더를 등록하지 못했습니다. 잠시 뒤 다시 시도하세요."],
@@ -382,7 +384,7 @@ describe("R219: the analysis model", () => {
   });
 
   it("R393: 「직접 입력」 opens its input also while a preset is saved or waits to be read back, and what is typed there stays", () => {
-    const local = { draft: null, pending: { model: "opus" }, sending: false, error: "e", saved: null };
+    const local: ModelSettingLocal = { draft: null, pending: { model: "opus" }, sending: false, error: { at: "select", text: "e" }, saved: null };
     const view = (l: Parameters<typeof modelViewOf>[1]) => modelViewOf("sonnet", l);
     for (const sending of [true, false]) {
       const chosen = modelLocalAfterCustom({ ...local, sending }, "sonnet");
@@ -399,8 +401,30 @@ describe("R219: the analysis model", () => {
     expect(view(modelLocalAfterSave({ ...local, draft: "claude-x", sending: true }, "claude-x", true))).toEqual({ select: CUSTOM_MODEL, custom: "claude-x" });
     // A stored name, and one that is being saved, fill the input.
     expect(modelLocalAfterCustom({ ...local, pending: null }, "claude-y").draft).toBe("claude-y");
+    // So does the name a preset is about to replace; once it is replaced, no name is stored.
+    expect(modelLocalAfterCustom({ ...local, sending: true }, "claude-y").draft).toBe("claude-y");
+    expect(modelLocalAfterCustom(local, "claude-y").draft).toBe("");
     const typed = { ...local, pending: { model: "claude-x", typed: true } };
     expect(modelLocalAfterCustom(typed, "sonnet")).toMatchObject({ draft: "claude-x", pending: typed.pending });
+  });
+
+  it("R393: a name changed after it was sent stays in its input when the save is done", () => {
+    const sent: ModelSettingLocal = { draft: "claude-a-2", pending: { model: "claude-a", typed: true }, sending: true, error: null, saved: null };
+    const done = modelLocalAfterSave(sent, "claude-a", true);
+    expect(modelViewOf("sonnet", done)).toEqual({ select: CUSTOM_MODEL, custom: "claude-a-2" });
+    expect([done.sending, done.saved]).toEqual([false, modelSavedText("claude-a")]);
+    // Spaces around the name are not part of it.
+    expect(modelLocalAfterSave({ ...sent, draft: " claude-a " }, "claude-a", true).draft).toBeNull();
+  });
+
+  it("R219, R393: a refusal is said where what was refused is: a preset's under the select, also with 「직접 입력」 open by now", () => {
+    const sending: ModelSettingLocal = { draft: null, pending: { model: "opus" }, sending: true, error: null, saved: null };
+    const refused = modelLocalAfterRefusal(modelLocalAfterCustom(sending, "sonnet"), "opus", false, "t");
+    expect(refused).toEqual({ draft: "", pending: null, sending: false, error: { at: "select", text: "t" }, saved: null });
+    expect(modelLocalAfterRefusal(sending, "opus", false, "t")).toMatchObject({ draft: null, error: { at: "select", text: "t" } });
+    const typed: ModelSettingLocal = { ...sending, pending: { model: "claude-a", typed: true } };
+    expect(modelLocalAfterRefusal(typed, "claude-a", true, "t")).toMatchObject({ draft: "claude-a", error: { at: "input", text: "t" } });
+    expect(modelLocalAfterRefusal({ ...typed, draft: "claude-a-2" }, "claude-a", true, "t").draft).toBe("claude-a-2");
   });
 
   it("R219: what a save says, and what a typed name must be", () => {

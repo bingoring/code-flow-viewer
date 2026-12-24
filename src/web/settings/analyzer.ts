@@ -41,6 +41,12 @@ export interface ModelLocal {
   pending: { model: string | null; typed?: boolean } | null;
 }
 
+/** R219, R393: a refusal and where it is said: under the input for a typed name, under the select for a preset. */
+export interface ModelError {
+  at: "select" | "input";
+  text: string;
+}
+
 /** R219: what the select shows, and the text of the 「직접 입력」 input (null: no input). */
 export function modelViewOf(saved: string | null, local: ModelLocal): { select: string; custom: string | null } {
   if (local.pending !== null) {
@@ -64,19 +70,28 @@ export function modelLocalAfterRead<L extends ModelLocal & { sending: boolean }>
 
 /**
  * R393: 「직접 입력」 chosen: its input opens, empty unless a name is stored. A preset that is being saved, or was saved and is
- * not read back yet, does not keep it closed.
+ * not read back yet, does not keep it closed; until it is saved, the name it replaces is still the stored one.
  */
-export function modelLocalAfterCustom<L extends ModelLocal & { error: string | null }>(local: L, saved: string | null): L {
-  return { ...local, draft: modelViewOf(saved, local).custom ?? "", pending: local.pending?.typed === true ? local.pending : null, error: null };
+export function modelLocalAfterCustom<L extends ModelLocal & { sending: boolean; error: ModelError | null }>(local: L, saved: string | null): L {
+  const stored = local.pending === null || local.sending ? modelViewOf(saved, { draft: null, pending: null }).custom : null;
+  return { ...local, draft: modelViewOf(saved, local).custom ?? stored ?? "", pending: local.pending?.typed === true ? local.pending : null, error: null };
 }
 
 /**
- * R219, R393: after a save that was done. A name the user began to type meanwhile (「직접 입력」 chosen while a preset was being
- * saved) stays in its input; what was saved is said beside it.
+ * R219, R393: after a save that was done. What the user typed meanwhile (「직접 입력」 chosen while a preset was being saved, or
+ * the name changed after it was sent) stays in its input; what was saved is said beside it.
  */
-export function modelLocalAfterSave<L extends ModelLocal & { sending: boolean; error: string | null; saved: string | null }>(local: L, model: string | null, typed: boolean): L {
-  const typing = !typed && local.draft !== null;
+export function modelLocalAfterSave<L extends ModelLocal & { sending: boolean; error: ModelError | null; saved: string | null }>(local: L, model: string | null, typed: boolean): L {
+  const typing = local.draft !== null && !(typed && local.draft.trim() === model);
   return { ...local, draft: typing ? local.draft : null, pending: typing ? null : { model, typed }, sending: false, error: null, saved: modelSavedText(model) };
+}
+
+/**
+ * R219, R393: after a save that was refused. The select goes back to the saved model; a typed name stays in its input. The
+ * refusal of a preset is said under the select, also when 「직접 입력」 was opened meanwhile: nothing typed was refused.
+ */
+export function modelLocalAfterRefusal<L extends ModelLocal & { sending: boolean; error: ModelError | null; saved: string | null }>(local: L, model: string | null, typed: boolean, text: string): L {
+  return { ...local, draft: local.draft ?? (typed ? model : null), pending: null, sending: false, error: { at: typed ? "input" : "select", text }, saved: null };
 }
 
 /** R219: the model a choice of the select saves at once; null for 「직접 입력」, which waits for its name. */

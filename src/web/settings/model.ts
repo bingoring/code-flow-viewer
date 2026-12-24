@@ -40,7 +40,7 @@ export function registerErrorText(res: HttpResult<unknown>, workspaces: readonly
     case "not_a_directory":
       return "파일 경로입니다. 폴더 경로를 적으세요.";
     case "data_folder":
-      return "이 프로그램의 데이터 폴더(~/.code-flow-viewer)와 겹치는 폴더는 등록할 수 없습니다. 분석기가 접근 키와 저장된 세션을 읽게 되기 때문입니다. 더 좁은 폴더를 적으세요.";
+      return "이 프로그램의 데이터 폴더(~/.code-flow-viewer)와 겹치는 폴더는 등록할 수 없습니다. 분석기가 접근 키와 저장된 세션을 읽게 되기 때문입니다. 겹치지 않는 폴더를 적으세요.";
     case "workspace_overlap": {
       const id = res.ok ? undefined : res.body?.conflictId;
       const other = workspaces.find((w) => w.id === id);
