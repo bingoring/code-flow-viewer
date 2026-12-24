@@ -1,8 +1,7 @@
 import type { NodeKind } from "../../shared/analyzerSchema";
 import { containsNeedle, isParam, METHODS, parseLocator, registrationStrings, stringHolds, type Needle, type ParsedLocator } from "../../shared/locator";
 import { endsPath, pathsOf, routePieces } from "./allRoutes";
-import { argumentsOf, firstTokenAt, isMark, isWord, languageOf, lineUpTo, readAnnotation, scanFile, scanPart, type Language, type Scan, type Token } from "./codeScan";
-import { stripDot } from "./sanitize";
+import { argumentsOf, firstTokenAt, isMark, isWord, languageOfPart, lineUpTo, partOf, readAnnotation, scanFile, scanPart, type Scan, type Token } from "./codeScan";
 import { namesOutside, textOf } from "./unnamedUses";
 import { callOpen, isDot, SAME_ROUTER } from "./useOrder";
 
@@ -49,41 +48,9 @@ interface Place {
   paths: string[] | null;
 }
 
-/** The end of the scripts of a `.vue` file and the like is not read, but their lines are JS. */
-const SCRIPT_FILE = /\.(?:vue|svelte|astro)$/i;
-
-function languageOfStatement(path: string): Language | null {
-  const bare = stripDot(path);
-  return SCRIPT_FILE.test(bare) ? "js" : languageOf(bare);
-}
-
-/** The tokens from `from` up to `to` as a scan of their own. A bracket that closes behind them is closed at their end. */
-function partOf(all: Token[], from: number, to: number): Scan {
-  const tokens = all.slice(from, to);
-  const pair: number[] = [];
-  const parent: number[] = [];
-  const open: number[] = [];
-  for (let i = 0; i < tokens.length || open.length > 0; i++) {
-    const last = open.at(-1) ?? -1;
-    if (i === tokens.length) tokens.push({ kind: "close", text: CLOSES[tokens[last]!.text]!, line: tokens[i - 1]!.line, tight: true });
-    const token = tokens[i]!;
-    pair.push(-1);
-    parent.push(last);
-    if (token.kind === "open") open.push(i);
-    else if (token.kind === "close" && last !== -1 && CLOSES[tokens[last]!.text] === token.text) {
-      open.pop();
-      parent[i] = parent[last]!;
-      pair[i] = last;
-      pair[last] = i;
-    }
-  }
-  return { tokens, pair, parent, sure: true, balanced: true };
-}
-const CLOSES: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
-
 /** The tokens of a statement, and the index of its first one in the tokens of the file (null when the file is not read for sure). */
 function readStatement(path: string, lines: string[], first: number, last: number): { scan: Scan; offset: number | null } | null {
-  const language = languageOfStatement(path);
+  const language = languageOfPart(path);
   if (language === null) return null;
   const file = scanFile(path, lines);
   if (file !== null) {
@@ -435,7 +402,7 @@ const FILTERS_BEHIND = new Set(["middleware"]);
  * without the imports (R113). When no place of the statement tells which call registers, all of it may.
  */
 export function readRegistration(from: StartPoint, lines: string[], masked: string[]): Registration | null {
-  if (from.registrationEnd === null || languageOfStatement(from.path) === null) return null;
+  if (from.registrationEnd === null || languageOfPart(from.path) === null) return null;
   const nothing: Registration = { handler: "", filters: "", opens: null, paths: null };
   const statement = readStatement(from.path, lines, from.lineStart, from.registrationEnd);
   const locator = parseLocator(from.kind, from.locator);

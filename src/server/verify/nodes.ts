@@ -2,11 +2,11 @@ import type { NodeKind } from "../../shared/analyzerSchema";
 import { containsNeedle, isParam, isUnnamedFilter, parseLocator, registrationStrings, type Needle, type ParsedLocator } from "../../shared/locator";
 import type { Verdict } from "../../shared/verdicts";
 import { matchesAllRoute } from "./allRoutes";
-import { stepEnd } from "./bodyEnd";
 import type { CodeReader } from "./codeReader";
 import { methodCalls, receiverOf } from "./codeText";
 import { stripDot } from "./sanitize";
 import { sendsOverLines } from "./sendCalls";
+import { firstCodeLine, ownLines } from "./stepLines";
 import { belongsToOwner, namesInFile } from "./symbolOwner";
 import { argumentNames, unnamedFilter } from "./unnamedUses";
 
@@ -51,10 +51,11 @@ export function closesStatement(lines: string[], lineStart: number, line: number
 export function findRegistrationEnd(lines: string[], lineStart: number, lineEnd: number): number {
   let end = lineStart;
   const last = Math.min(lineEnd, lineStart + MAX_REGISTRATION_LINES - 1, lines.length);
-  for (let i = lineStart; i <= last; i++) {
+  const first = firstCodeLine(lines, lineStart, last);
+  for (let i = first; i <= last; i++) {
     end = i;
     const line = lines[i - 1]!;
-    if (line.includes("=>") || line.includes("function") || line.trimEnd().endsWith("{") || closesStatement(lines, lineStart, i)) break;
+    if (line.includes("=>") || line.includes("function") || line.trimEnd().endsWith("{") || closesStatement(lines, first, i)) break;
   }
   return end;
 }
@@ -224,15 +225,6 @@ function matchesActionFile(action: string, filePath: string, statement: string, 
 /** R116 (2-7): a `$` right before a closing quote ends a route string as a regular-expression mark (`"/pay$"`). */
 const ROUTE_END_MARK = /\$(?=["'`])/g;
 
-/**
- * R297: the lines of a query or an outside call. When the range starts at the function that makes it, the lines below the
- * end of that function are left out.
- */
-function ownLines(path: string, lines: string[], range: string[], lineStart: number, name: Needle[]): string[] {
-  const end = allIn(range[0]!, name) ? stepEnd(path, lines, lineStart) : null;
-  return end === null ? range : range.slice(0, end - lineStart + 1);
-}
-
 /** R116: the location verdict of one node plus the end of its registration statement. */
 export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, pathIssues: Set<string>): Promise<NodeVerdict> {
   const node = step.node;
@@ -272,7 +264,8 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
     case "db_query": {
       const table = p.target.startsWith("db:") ? p.target.slice(3) : "";
       const name = registrationStrings(p, "receive");
-      const text = ownLines(path, lines, range, lineStart, name).join("\n");
+      const own = ownLines(path, lines, lineStart, lineEnd, name[0]?.text ?? "");
+      const text = searched.slice(own.start - 1, own.end).join("\n");
       const needles = [...name, ...(table.length > 0 ? [{ text: table, kind: "name" as const }] : [])];
       return allIn(text, needles) && table.length > 0 ? { verdict: OK, registrationEnd: null } : fail("symbol_missing");
     }

@@ -315,12 +315,12 @@ describe("verifyLink", () => {
       expect(await judge(link("call", [line(11)]), from, await node("w", "screen", "screen:CheckoutPage", "src/c.tsx", 1))).toEqual(ok(line(11)));
     });
 
-    it("R118: a call to a cron start point looks for the job name", async () => {
+    it("R362: a call to a cron start point is no link: the function that it runs is called", async () => {
       useRepos({ w: { "src/a.ts": ["function a() {", "  scheduler.trigger('nightlyClean');", "  x();", "  x();", "  x();", "}"] } });
       const from = await node("w", "function", "src/a.ts#a", "src/a.ts", 1, 6);
       const cron = await node("w", "cron", "cron:nightlyClean", "src/jobs.ts", 1);
-      expect(await judge(link("call", [at("w", "src/a.ts", 2)]), from, cron)).toEqual(ok(at("w", "src/a.ts", 2)));
-      expect(await judge(link("call", [at("w", "src/a.ts", 5)]), from, cron)).toEqual(no("string_missing", 5));
+      expect(await judge(link("call", [at("w", "src/a.ts", 2)]), from, cron)).toEqual(no("link_kind_mismatch", 2));
+      expect(await judge(link("call", [at("w", "src/a.ts", 5)]), from, cron)).toEqual(no("link_kind_mismatch", 5));
     });
 
     it("R114: nothing to look for is string_missing, after the place check", async () => {
@@ -1073,7 +1073,7 @@ describe("verifyLink", () => {
       for (const from of NODE_KINDS) {
         for (const to of NODE_KINDS) {
           const start = START.includes(from);
-          const overBoundary = to === "endpoint" || to === "socket_event" || to === "queue_action"; // R362
+          const overBoundary = to === "endpoint" || to === "socket_event" || to === "queue_action" || to === "cron"; // R362
           expect([from, to, await reasonOf("call", from, to)]).toEqual([from, to, overBoundary ? "link_kind_mismatch" : "no_evidence"]);
           const handler = to === "function" || to === "db_query" || to === "external_call";
           const register = start && to === "filter" ? "no_evidence" : start && handler ? "from_unconfirmed" : "link_kind_mismatch";

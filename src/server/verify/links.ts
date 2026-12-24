@@ -1,6 +1,6 @@
 import type { LinkKey, LinkKind, NodeKind } from "../../shared/analyzerSchema";
 import { HANDLER_KINDS, usesNoEvidence } from "../../shared/evidence";
-import { containsNeedle, isParam, isUnnamedFilter, lastName, needleIndex, normalizeLocator, parseLocator, registrationStrings, stringHolds, type Needle } from "../../shared/locator";
+import { containsNeedle, isParam, isUnnamedFilter, lastName, normalizeLocator, parseLocator, registrationStrings, stringHolds, type Needle } from "../../shared/locator";
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
 import { conditionLines, stepEnd } from "./bodyEnd";
 import type { CodeReader } from "./codeReader";
@@ -8,10 +8,12 @@ import type { Token } from "./codeScan";
 import { GAP, isOpaquePath, leadingLiteral, receiverOf, skipGap, USE_CALL } from "./codeText";
 import { definesFunction, handlesErrors } from "./functions";
 import { coversEndpoint, mountedFilters, type MountGoal } from "./mounts";
+import { hidesFunction, withoutDefinition, withoutNames } from "./namePlaces";
 import { allIn, closesStatement, isStartPoint, START_KINDS } from "./nodes";
 import { lastRegisteringLine, readRegistration, type Registration } from "./registration";
 import { stripDot } from "./sanitize";
 import { sendsByAnnotation, sendsOverLines } from "./sendCalls";
+import { firstCodeLine, ownLines } from "./stepLines";
 import { passesUse } from "./socketEvents";
 import type { VerifiedLink, VerifiedNode } from "./types";
 import { registersOn, runsBefore, type Later } from "./useOrder";
@@ -53,8 +55,8 @@ export function findNearLine(
 
 const LINK_KEY_TARGET: Record<LinkKey["type"], NodeKind> = { action: "queue_action", http: "endpoint", socket: "socket_event" };
 
-/** R362: what a request, an event or an action reaches. Only a boundary leads there, whose link key is compared. */
-const OVER_BOUNDARY = Object.values(LINK_KEY_TARGET);
+/** R362: what a request, an event, an action or a schedule reaches. A call of its function is a link to the function. */
+const OVER_BOUNDARY: readonly NodeKind[] = ["endpoint", "socket_event", "queue_action", "cron"];
 
 /** The rows of the R118 link-kind table. */
 type Row = "call" | "filter" | "handler" | "contain" | "boundary";
@@ -151,7 +153,8 @@ const IS_WHOLE = /^\s*(?:\{|export\s+default\b|(?:module\.exports|exports\.defau
 function beginsAtCode(from: VerifiedNode, firstLine: string): boolean {
   if (from.kind === "send" || from.kind === "screen") return false; // a send may start at any statement
   if (!START_KINDS.includes(from.kind)) return true;
-  if (IS_WHOLE.test(firstLine)) return true;
+  // R400: an annotation belongs to what stands below it.
+  if (IS_WHOLE.test(firstLine) || /^\s*@/.test(firstLine)) return true;
   if (!REGISTERS.test(firstLine) && !NAMES.test(firstLine)) return false;
   return locatorStrings(from, "receive").some((n) => n.kind !== "path" && containsNeedle(firstLine, n)) || (from.kind === "endpoint" && /\.all\b/.test(firstLine));
 }
@@ -171,11 +174,13 @@ function fromRange(from: VerifiedNode, originalLines: string[]): { start: number
   const { lineStart, registrationEnd } = from;
   const body = bodyOfUnnamed(from, originalLines);
   if (body !== null) return { start: body.start, end: Math.min(from.lineEnd, body.end) };
-  const isAtCode = beginsAtCode(from, originalLines[lineStart - 1] ?? "");
-  const branch = isAtCode && registrationEnd !== null ? conditionLines(from.path, originalLines, lineStart, namesOf(from)) : null;
-  const end = branch === null ? (isAtCode ? stepEnd(from.path, originalLines, lineStart, registrationEnd !== null) : null) : branch.end;
+  if (from.kind === "db_query" || from.kind === "external_call") return ownLines(from.path, originalLines, lineStart, from.lineEnd, symbolName(from)[0]?.text ?? "");
+  const first = firstCodeLine(originalLines, lineStart, from.lineEnd);
+  const isAtCode = beginsAtCode(from, originalLines[first - 1] ?? "");
+  const branch = isAtCode && registrationEnd !== null ? conditionLines(from.path, originalLines, first, namesOf(from)) : null;
+  const end = branch === null ? (isAtCode ? stepEnd(from.path, originalLines, first, registrationEnd !== null) : null) : branch.end;
   if (registrationEnd === null) return { start: lineStart, end: Math.min(from.lineEnd, end ?? from.lineEnd) };
-  if (closesStatement(originalLines, lineStart, registrationEnd)) return { start: registrationEnd + 1, end: registrationEnd };
+  if (closesStatement(originalLines, first, registrationEnd)) return { start: registrationEnd + 1, end: registrationEnd };
   if (branch !== null) return { start: Math.max(registrationEnd + 1, branch.start), end: Math.min(from.lineEnd, branch.end) };
   return { start: registrationEnd + 1, end: Math.min(from.lineEnd, end ?? from.lineEnd, lastRegisteringLine(from, originalLines) ?? from.lineEnd) };
 }
@@ -281,40 +286,31 @@ function rangeSearch(range: { start: number; end: number }, lines: string[], nee
   };
 }
 
-/** The text without the from node's definition of itself: its first own name, and one right after `function`. */
-function withoutDefinition(text: string, own: Needle): string {
-  const i = needleIndex(text, own);
-  const rest = i === -1 ? text : text.slice(0, i) + text.slice(i + own.text.length);
-  return rest.replace(new RegExp(String.raw`(?<![\w$])function(?:\s*\*\s*|\s+)${escapeRegExp(own.text)}(?![\w$])`), "function ");
-}
-
-/** Call row: the line that defines a function is no call of it, that of the from node on the first line of the range (R359: and that of the to node in it). */
+/**
+ * Call row: a line that defines a function is no call of it, nor is one with a key or a parameter of that name (R401). A
+ * function of the from node with this name hides one that stands somewhere else.
+ */
 function callSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], originalLines: string[]): Search {
   const range = fromRange(from, originalLines);
   const called = START_KINDS.includes(to.kind) ? locatorStrings(to, "receive") : symbolName(to);
   const own = rangeSearch(range, lines, called);
-  const inside = definedInside(to, from, range, originalLines);
-  const search: Search = inside === null ? own : { ...own, textAt: (j) => inside(j, own.textAt(j)) };
   const body = bodyOfUnnamed(from, originalLines);
-  if (body !== null) return { ...search, textAt: (j) => (j === body.start ? body.head : search.textAt(j)) };
-  const self = symbolName(from)[0];
-  if (self === undefined) return search;
-  return { ...search, textAt: (j) => (j === range.start ? withoutDefinition(search.textAt(j), self) : search.textAt(j)) };
-}
-
-/**
- * R359: the text of a line without the function that the from node defines inside itself: what defines it, and its body,
- * whose calls are its own. null when the to node begins somewhere else, or where it is called.
- */
-function definedInside(to: VerifiedNode, from: VerifiedNode, range: { start: number; end: number }, lines: string[]): ((line: number, text: string) => string) | null {
-  const name = symbolName(to)[0];
-  if (name === undefined || !sameFile(to, from.repoKey, from.path) || to.lineStart <= range.start || to.lineStart > range.end) return null;
-  if (!definesFunction(to.path, lines, to.lineStart, name.text)) return null;
-  const { end } = fromRange(to, lines);
-  return (j, text) => {
-    if (j === to.lineStart) return withoutDefinition(text, name);
-    // The line that closes the body may go on with a call.
-    return j > to.lineStart && (j < end || (j === end && !/^\s*[)\]}]/.test(text))) ? "" : text;
+  const name = called.find((n) => n.kind === "name")?.text;
+  if (name === undefined) return own;
+  const isInside = sameFile(to, from.repoKey, from.path) && to.lineStart >= range.start && to.lineStart <= range.end;
+  const inner = isInside && to.lineStart > range.start && definesFunction(to.path, originalLines, to.lineStart, name) ? fromRange(to, originalLines) : null;
+  const isHidden = !isInside && hidesFunction(from.path, originalLines, range.start, range.end, name);
+  const isSelf = symbolName(from)[0]?.text === name;
+  return {
+    ...own,
+    textAt: (j) => {
+      if (j === body?.start) return body.head;
+      const text = own.textAt(j);
+      // The calls in a function of the from node are its own. The line that closes its body may go on with a call.
+      if (inner !== null && j > inner.start && (j < inner.end || (j === inner.end && !/^\s*[)\]}]/.test(text)))) return "";
+      const rest = withoutNames(from.path, originalLines, j, text, name, isHidden);
+      return isSelf && j === range.start && rest === text ? withoutDefinition(text, name) : rest;
+    },
   };
 }
 

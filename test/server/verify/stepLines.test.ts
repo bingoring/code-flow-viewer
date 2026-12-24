@@ -1,0 +1,204 @@
+import { afterAll, describe, expect, it } from "vitest";
+import { codeRepo } from "../../helpers/codeRepo";
+import { scratch } from "../../helpers/scratch";
+
+// R400-R402 (R-1): the lines that are a step's own, whichever line its range begins at, and what on them is a call.
+
+const s = scratch();
+afterAll(() => s.cleanup());
+
+const OK = "confirmed";
+const SHOP = { "src/shop.ts": ["export function refund(id) {}", "export function charge(m) {}", "export function pay(o) {}", "export function createOrder() {}"] };
+const REFUND = ["function", "src/shop.ts#refund", "src/shop.ts:1"] as const;
+const CHARGE = ["function", "src/shop.ts#charge", "src/shop.ts:2"] as const;
+const PAY = ["function", "src/shop.ts#pay", "src/shop.ts:3"] as const;
+/** A `.tsx` or a `.vue` file with this line is not read for sure. */
+const UNSURE = "const Hint = () => <p>Don't -> b</p>;";
+
+describe("a range that begins above the registration (R400)", () => {
+  /** The first line of each is the first of the range; `charge(1)` is its own call, `refund(id)` that of what stands below. */
+  it.each<[string, string, string, string, string[]]>([
+    ["another decorator", "src/a.ts", "endpoint", "GET /orders", ["  @UseGuards(JwtGuard)", "  @Get('/orders')", "  async list() {", "    return charge(1);", "  }", "", "  @Post('/orders')", "  create(dto) {", "    return refund(id);", "  }"]],
+    ["two decorators", "src/a.ts", "endpoint", "GET /orders", ["  @UseGuards(JwtGuard)", "  @HttpCode(200)", "  @Get('/orders')", "  async list() {", "    return charge(1);", "  }", "  other(dto) {", "    return refund(id);", "  }"]],
+    ["a decorator with an object", "src/a.ts", "endpoint", "GET /orders", ["  @ApiResponse({ status: 200 })", "  @Get('/orders')", "  async list() {", "    return charge(1);", "  }", "  other(dto) {", "    return refund(id);", "  }"]],
+    ["an annotation", "src/A.java", "endpoint", "GET /orders", ["  @Operation(summary = \"list\")", "  @GetMapping(\"/orders\")", "  public List<Order> list() {", "    return svc.charge(1);", "  }", "", "  @PostMapping(\"/orders\")", "  public Order save(@RequestBody Order o) {", "    return svc.refund(id);", "  }"]],
+    ["an annotation in Kotlin", "src/A.kt", "endpoint", "GET /orders", ["  @Operation(summary = \"list\")", "  @GetMapping(\"/orders\")", "  fun list(): List<Order> {", "    return svc.charge(1)", "  }", "", "  fun save(o: Order): Order {", "    return svc.refund(id)", "  }"]],
+    ["a comment", "src/a.ts", "endpoint", "GET /orders", ["  // the orders", "  router.get('/orders', async (req, res) => {", "    await charge(1);", "  });", "  async function other() {", "    await refund(id);", "  }"]],
+    ["a comment of three lines", "src/a.ts", "endpoint", "GET /orders", ["  /**", "   * the orders", "   */", "  router.get('/orders', async (req, res) => {", "    await charge(1);", "  });", "  async function other() {", "    await refund(id);", "  }"]],
+    ["a comment and a decorator", "src/a.ts", "queue_action", "action:paid", ["  /** Paid. */", "  @Priority(1)", "  @OnEvent('paid')", "  async run(m) {", "    await charge(1);", "  }", "  async other(m) {", "    await refund(id);", "  }"]],
+    ["an empty line", "src/a.ts", "queue_action", "action:paid", ["", "  worker.on('paid', async (m) => {", "    await charge(1);", "  });", "  worker.on('late', async (m) => {", "    await refund(id);", "  });"]],
+    ["a decorator in a file that is not read", "src/a.vue", "queue_action", "action:paid", ["  @Priority(1)", "  @OnEvent('paid')", "  async run(m) {", "    await charge(1);", "  }", "  async other(m) {", "    await refund(id);", "  }"]],
+    ["a comment in a file that is not read", "src/a.vue", "endpoint", "GET /orders", ["  // the orders", "  router.get('/orders', async (req, res) => {", "    await charge(1);", "  });", "  async function other() {", "    await refund(id);", "  }"]],
+    ["a comment in Python", "src/a.py", "endpoint", "GET /orders", ["# the orders", "@app.get('/orders')", "def orders():", "    log(1)", "    log(2)", "    log(3)", "    return charge(1)", "", "def other():", "    return refund(id)"]],
+  ])("%s", async (_, path, kind, locator, lines) => {
+    const inClass = lines.some((l) => /^ {2}@/.test(l)) && !path.endsWith(".py");
+    const code = inClass ? ["class Orders {", ...lines, "}"] : ["const first = 1", ...lines];
+    const repo = codeRepo(s, { [path]: code, ...SHOP });
+    const at = (text: string): string => `${path}:${code.findIndex((l) => l.includes(text)) + 1}`;
+    const start = await repo.node(kind as "endpoint", locator, `${path}:2-${lines.length + 1}`);
+    expect.soft(start.verdict).toEqual({ confirmed: true });
+    expect.soft(await repo.link("call", start, await repo.node(...REFUND), at("refund(id)"))).not.toBe(OK);
+    expect.soft(await repo.link("call", start, await repo.node(...CHARGE), at("charge(1)"))).toBe(OK);
+  });
+
+  it.each<[string, string, string[]]>([
+    ["a comment", "src/a.ts", ["/** Finds one. */", "export async function findUser(id) {", "  return db.query('select * from users');", "}", "export async function findOrders() {", "  return db.query('select * from orders');", "}"]],
+    ["a decorator", "src/a.ts", ["  @Cached()", "  async findUser(id) {", "    return db.query('select * from users');", "  }", "  async findOrders() {", "    return db.query('select * from orders');", "  }"]],
+    ["the function above", "src/a.ts", ["export async function findOrders() {", "  return db.query('select * from orders');", "}", "export async function findUser(id) {", "  return db.query('select * from users');", "}"]],
+    ["a comment in a file that is not read", "src/a.vue", ["// finds one", "async function findUser(id) {", "  return db.query('select * from users');", "}", "async function findOrders() {", "  return db.query('select * from orders');", "}"]],
+    ["a comment in Python", "src/a.py", ["# finds one", "def findUser(id):", "    return db.query('select * from users')", "def findOrders():", "    return db.query('select * from orders')"]],
+    ["the function above in Python", "src/a.py", ["def findOrders():", "    return db.query('select * from orders')", "def findUser(id):", "    return db.query('select * from users')"]],
+  ])("the tables of a query are those of its function: %s", async (_, path, lines) => {
+    const inClass = lines[0]!.startsWith("  ");
+    const code = inClass ? ["class Users {", ...lines, "}"] : lines;
+    const repo = codeRepo(s, { [path]: code });
+    const at = `${path}:${inClass ? 2 : 1}-${code.length}`;
+    const symbol = inClass ? "Users.findUser" : "findUser";
+    expect.soft(await repo.step("db_query", `${path}#${symbol}@db:users`, at)).toBe(OK);
+    expect.soft(await repo.step("db_query", `${path}#${symbol}@db:orders`, at)).toBe("symbol_missing");
+  });
+
+  it("the annotation of a query is its own", async () => {
+    const lines = ["interface Orders {", "  @Query(\"select o from orders o\")", "  List<Order> findOpen();", "  @Query(\"select u from users u\")", "  List<User> findUsers();", "}"];
+    const repo = codeRepo(s, { "src/A.java": lines });
+    expect.soft(await repo.step("db_query", "src/A.java#Orders.findOpen@db:orders", "src/A.java:2-5")).toBe(OK);
+    expect.soft(await repo.step("db_query", "src/A.java#Orders.findOpen@db:users", "src/A.java:2-5")).toBe("symbol_missing");
+  });
+
+  it("a query whose range is only a part of the function is judged by its range", async () => {
+    const lines = ["export async function findUser(id) {", "  const a = 1;", "  // findUser reads the table", "  return db.query('select * from users');", "}"];
+    const repo = codeRepo(s, { "src/a.ts": lines });
+    expect(await repo.step("db_query", "src/a.ts#findUser@db:users", "src/a.ts:3-4")).toBe(OK);
+  });
+});
+
+describe("the name of a function where it is no call (R401)", () => {
+  const from = async (lines: string[], path = "src/a.ts") => {
+    const repo = codeRepo(s, { [path]: ["export function checkout(order) {", ...lines, "}"], ...SHOP });
+    const start = await repo.node("function", `${path}#checkout`, `${path}:1-${lines.length + 2}`);
+    return async (line: number): Promise<string> => repo.link("call", start, await repo.node(...PAY), `${path}:${line + 1}`);
+  };
+
+  it.each([
+    ["an arrow function", "  const pay = () => order.total;"],
+    ["a function", "  function pay(x) { return x; }"],
+    ["a function with types", "  function pay<T>(x: T): T { return x; }"],
+    ["an old function", "  const pay = function (x) { return x; };"],
+    ["a wrapped function", "  const pay = useCallback(() => order.total, [order]);"],
+    ["a list that is taken apart", "  const [pay, setPay] = useState(null);"],
+    ["an object that is taken apart", "  const { pay: payNow } = order;"],
+    ["a name out of an object", "  const { total, pay } = order;"],
+    ["a name with a default", "  const { pay = 1 } = order;"],
+    ["a type", "  const t: { pay(): void } = order;"],
+    ["a type of a function", "  const t: { pay: () => void } = order;"],
+    ["a key", "  return { pay: null };"],
+    ["a key in quotes", "  return { 'pay': null };"],
+    ["a method", "  return { pay(x) { return x; } };"],
+    ["a method with types", "  return { async pay<T>(x: T): Promise<T> { return x; } };"],
+    ["a parameter", "  return (pay) => order.total;"],
+    ["a parameter without brackets", "  return pay => order.total;"],
+    ["a parameter among others", "  return items.map((item, pay: number) => item.total);"],
+    ["a parameter of a function", "  return function (pay, b) { return b; };"],
+    ["a variable", "  let pay;"],
+    ["a class", "  class pay {}"],
+  ])("%s", async (_, line) => {
+    const link = await from([line]);
+    expect.soft(await link(1)).toBe("string_missing");
+  });
+
+  it.each([
+    ["a call", "  pay(order);"],
+    ["a call with types", "  pay<Order>(order);"],
+    ["a member", "  shop.pay(order);"],
+    ["a call for a key", "  return { pay: pay(order) };"],
+    ["a call in a default", "  const { total = pay(order) } = order;"],
+    ["a call in a type", "  const paid: Paid = await pay(order);"],
+    ["a call in a choice", "  return order.open ? pay(order) : null;"],
+    ["a call in the other choice", "  return order.open ? pay() : order;"],
+    ["a function that is handed on", "  order.items.forEach(pay);"],
+    ["a function in an object", "  return { pay, total };"],
+    ["a call in a parameter", "  return (total = pay(order)) => total;"],
+    ["a call with a block behind it", "  if (pay(order)) { return; }"],
+    ["a call of the function that a hook gives", "  const { pay } = usePay(); pay(order);"],
+    ["the member of the same name", "  const pay = () => shop.pay(order);"],
+  ])("but %s is one", async (_, line) => {
+    const link = await from([line]);
+    expect.soft(await link(1)).toBe(OK);
+  });
+
+  it("a function of the step hides the one of another file", async () => {
+    for (const own of ["const pay = () => order.total;", "function pay() { return 1; }", "const pay = useCallback(() => 1, []);"]) {
+      const link = await from([`  ${own}`, "  log(1);", "  log(2);", "  log(3);", "  return pay();"]);
+      expect.soft([own, await link(5)]).toEqual([own, "string_missing"]);
+    }
+    const member = await from(["  const pay = () => order.total;", "  log(1);", "  log(2);", "  log(3);", "  return shop.pay();"]);
+    expect.soft(await member(5)).toBe(OK);
+    const hook = await from(["  const { pay } = usePay();", "  log(1);", "  log(2);", "  log(3);", "  return pay();"]);
+    expect.soft(await hook(5)).toBe(OK);
+  });
+
+  it("the method of an object hides nothing", async () => {
+    const link = await from(["  const api = { pay(o) { return o; } };", "  log(1);", "  log(2);", "  log(3);", "  return pay(order);"]);
+    expect(await link(5)).toBe(OK);
+  });
+
+  it("a method with types is defined, not called", async () => {
+    const lines = ["export function createClient(base: string) {", "  return {", "    async get<T>(path: string): Promise<T> {", "      return fetch(base + path);", "    },", "    async post(path: string) {", "      return fetch(base + path);", "    },", "    list<T extends Order>(", "      path: string,", "    ): T[] {", "      return [];", "    },", "  };", "}"];
+    const repo = codeRepo(s, { "src/a.ts": lines });
+    const client = await repo.node("function", "src/a.ts#createClient", "src/a.ts:1-15");
+    expect.soft(await repo.link("call", client, await repo.node("function", "src/a.ts#createClient.get", "src/a.ts:3-5"), "src/a.ts:3")).toBe("string_missing");
+    expect.soft(await repo.link("call", client, await repo.node("function", "src/a.ts#createClient.post", "src/a.ts:6-8"), "src/a.ts:6")).toBe("string_missing");
+    expect.soft(await repo.link("call", client, await repo.node("function", "src/a.ts#createClient.list", "src/a.ts:9-13"), "src/a.ts:9")).toBe("string_missing");
+  });
+
+  it("the step's own definition is no call, whichever line it stands on", async () => {
+    const lines = ["class OrderService {", "  @Transactional()", "  async pay(order: Order) {", "    log(order);", "    log(order);", "    log(order);", "    return this.gateway.pay(order);", "  }", "}"];
+    const repo = codeRepo(s, { "src/a.ts": lines, "src/gateway.ts": ["export class PaymentGateway {", "  pay(o) {}", "}"] });
+    const from = await repo.node("external_call", "src/a.ts#OrderService.pay@http:pay.example.com", "src/a.ts:2-8");
+    expect.soft(from.verdict).toEqual({ confirmed: true });
+    const gateway = await repo.node("function", "src/gateway.ts#PaymentGateway.pay", "src/gateway.ts:2");
+    expect.soft(await repo.link("call", from, gateway, "src/a.ts:3")).toBe("string_missing");
+    expect.soft(await repo.link("call", from, gateway, "src/a.ts:7")).toBe(OK);
+  });
+
+  it("in a file that is not read for sure", async () => {
+    for (const [line, want] of [["  const pay = () => order.total;", "string_missing"], ["  function pay(x) { return x; }", "string_missing"], ["  return { pay: null };", "string_missing"], ["  const [pay, setPay] = useState(null);", "string_missing"], ["  const { pay: now } = order;", "string_missing"], ["  return shop.pay(order);", OK], ["  return { pay: pay(order) };", OK], ["  const { pay } = usePay(); pay(1);", OK]] as const) {
+      const repo = codeRepo(s, { "src/a.tsx": ["export function checkout(order) {", line, "}", UNSURE], ...SHOP });
+      const start = await repo.node("function", "src/a.tsx#checkout", "src/a.tsx:1-3");
+      expect.soft([line, await repo.link("call", start, await repo.node(...PAY), "src/a.tsx:2")]).toEqual([line, want]);
+    }
+  });
+});
+
+describe("a filter with four parameters, whichever line is its place (R402)", () => {
+  const AFTER = ["", "router.get('/orders', createOrder);"];
+
+  it.each<[string, string[], string, number]>([
+    ["the line that uses it", ["function errorHandler(err, req, res, next) {}", "router.use(errorHandler);"], "errorHandler", 2],
+    ["the line that uses an arrow", ["const errorHandler = (err, req, res, next) => {};", "router.use(errorHandler);"], "errorHandler", 2],
+    ["one that is defined below", ["router.use(errorHandler);", "", "", "", "function errorHandler(err, req, res, next) {}"], "errorHandler", 1],
+    ["a function that gives one", ["const makeHandler = () => (err, req, res, next) => {};", "router.use(makeHandler());"], "makeHandler", 1],
+    ["a function that gives one in a body", ["function makeHandler(options) {", "  return function (err, req, res, next) {};", "}", "router.use(makeHandler());"], "makeHandler", 1],
+    ["a method that gives one", ["const makeHandler = function (options) {", "  const a = 1;", "  return async (err, req, res, next) => {};", "};", "router.use(makeHandler());"], "makeHandler", 5],
+  ])("%s", async (_, lines, name, line) => {
+    const code = [...lines, ...AFTER];
+    const repo = codeRepo(s, { "src/a.ts": code, ...SHOP });
+    const start = await repo.node("endpoint", "GET /orders", `src/a.ts:${code.length}`);
+    const filter = await repo.node("filter", `src/a.ts#${name}`, `src/a.ts:${line}`);
+    expect.soft(filter.verdict).toEqual({ confirmed: true });
+    expect.soft(await repo.link("register", start, filter, `src/a.ts:${code.findIndex((l) => l.startsWith("router.use")) + 1}`)).toBe("registration_misplaced");
+  });
+
+  it.each<[string, string[], string]>([
+    ["three parameters", ["function audit(req, res, next) {}", "router.use(audit);"], "audit"],
+    ["a function of four that gives one of three", ["const audit = (a, b, c, d) => (req, res, next) => {};", "router.use(audit(1, 2, 3, 4));"], "audit"],
+    ["one that gives a function of three", ["const audit = () => (req, res, next) => {};", "router.use(audit());"], "audit"],
+    ["one of another file", ["router.use(audit);"], "audit"],
+  ])("but one with %s is a filter", async (_, lines, name) => {
+    const code = [...lines, ...AFTER];
+    const repo = codeRepo(s, { "src/a.ts": code, ...SHOP });
+    const start = await repo.node("endpoint", "GET /orders", `src/a.ts:${code.length}`);
+    const at = code.findIndex((l) => l.startsWith("router.use")) + 1;
+    expect.soft(await repo.link("register", start, await repo.node("filter", `src/a.ts#${name}`, `src/a.ts:${at}`), `src/a.ts:${at}`)).toBe(OK);
+  });
+});

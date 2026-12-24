@@ -12,6 +12,8 @@ export interface Token {
   text: string;
   /** 1-based, where the token starts. */
   line: number;
+  /** 0-based, where the token starts on its line. */
+  col: number;
   /** Nothing stands between this token and the one before. */
   tight: boolean;
   /** R364: of a template the code of its `${…}`, which gives no tokens. */
@@ -265,8 +267,9 @@ function readTokens(text: string, language: Language, firstLine: number, jsx: Js
   let end = -1;
   let regex = false;
   const elements: Element[] = [];
+  let lineStart = 0;
   const push = (kind: Token["kind"], value: string, at: number, next: number, inside = ""): void => {
-    tokens.push({ kind, text: value, line, tight: at === end, ...(regex && { behindRegex: true }), ...(inside !== "" && { inside }) });
+    tokens.push({ kind, text: value, line, col: at - lineStart, tight: at === end, ...(regex && { behindRegex: true }), ...(inside !== "" && { inside }) });
     regex = false;
     pair.push(-1);
     parent.push(open.at(-1) ?? -1);
@@ -280,7 +283,10 @@ function readTokens(text: string, language: Language, firstLine: number, jsx: Js
   /** Moves to `next` and counts the lines on the way. R366: the end of a line is looked for once. */
   const skip = (from: number, next: number): number => {
     if (lineEnd < from) lineEnd = lineEndFrom(from);
-    for (; lineEnd < next; lineEnd = lineEndFrom(lineEnd + 1)) line++;
+    for (; lineEnd < next; lineEnd = lineEndFrom(lineEnd + 1)) {
+      line++;
+      lineStart = lineEnd + 1;
+    }
     return next;
   };
   const begin = (at: number, name: string | undefined, inOther: boolean): number => {
@@ -444,6 +450,40 @@ export function scanPart(path: string, language: Language, lines: string[], firs
   const scan = scanSource(path, language, text, first);
   const part = scan.sure ? scan : scanText(text, language, first);
   return part.sure ? part : null;
+}
+
+/** The scripts of a `.vue` file and the like: the file is not read, but its lines are JS. */
+const SCRIPT_FILE = /\.(?:vue|svelte|astro)$/i;
+
+/** The language of some lines of a file. */
+export function languageOfPart(path: string): Language | null {
+  const bare = stripDot(path);
+  return SCRIPT_FILE.test(bare) ? "js" : languageOf(bare);
+}
+
+const CLOSES: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
+
+/** The tokens from `from` up to `to` as a scan of their own. A bracket that closes behind them is closed at their end. */
+export function partOf(all: Token[], from: number, to: number): Scan {
+  const tokens = all.slice(from, to);
+  const pair: number[] = [];
+  const parent: number[] = [];
+  const open: number[] = [];
+  for (let i = 0; i < tokens.length || open.length > 0; i++) {
+    const last = open.at(-1) ?? -1;
+    if (i === tokens.length) tokens.push({ kind: "close", text: CLOSES[tokens[last]!.text]!, line: tokens[i - 1]!.line, col: 0, tight: true });
+    const token = tokens[i]!;
+    pair.push(-1);
+    parent.push(last);
+    if (token.kind === "open") open.push(i);
+    else if (token.kind === "close" && last !== -1 && CLOSES[tokens[last]!.text] === token.text) {
+      open.pop();
+      parent[i] = parent[last]!;
+      pair[i] = last;
+      pair[last] = i;
+    }
+  }
+  return { tokens, pair, parent, sure: true, balanced: true };
 }
 
 /** The tokens of whole files by their array of lines, which a CodeReader makes once per file. */
