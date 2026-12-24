@@ -83,11 +83,11 @@ describe("scanText (R287)", () => {
   });
 
   it("takes time in line with the length of the text", () => {
-    const n = 50_000;
+    const n = 100_000;
     for (const text of ["(".repeat(n), "'a' ".repeat(n), "=/[".repeat(n), "/*".repeat(n), "`${`".repeat(n), "a<".repeat(n), "\n".repeat(n), "<!--".repeat(n)]) {
       const start = performance.now();
       scanText(text, "js");
-      expect([text.slice(0, 6), performance.now() - start < 1000]).toEqual([text.slice(0, 6), true]);
+      expect([text.slice(0, 6), performance.now() - start < 3000]).toEqual([text.slice(0, 6), true]);
     }
   });
 });

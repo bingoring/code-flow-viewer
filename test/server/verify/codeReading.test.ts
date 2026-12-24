@@ -205,37 +205,39 @@ describe("a file of any shape (R366)", () => {
 });
 
 describe("the time a file takes (R366)", () => {
+  /** Far above what these take alone (0.3 s), as other tests run beside them, and far below a time that grows with the square (10 s). */
+  const LIMIT = 4000;
   const many = (n: number, f: (i: number) => string): string[] => Array.from({ length: n }, (_, i) => f(i));
   const deep = (n: number, open: string, inside: string): string[] => [...many(n, () => open), ...many(n, () => inside), ...many(n, () => "}")];
 
   it.each<[string, string[]]>([
-    ["texts on a line", [`const all = [${many(160_000, (i) => `'name${i}'`).join(", ")}];`]],
-    ["comments on a line", [many(200_000, () => "/* a */").join(" ")]],
-    ["blocks in blocks", deep(40_000, "{", "var a;")],
-    ["conditions in conditions", deep(40_000, "if (on) {", "var a;")],
+    ["texts on a line", [`const all = [${many(320_000, (i) => `'name${i}'`).join(", ")}];`]],
+    ["comments on a line", [many(400_000, () => "/* a */").join(" ")]],
+    ["blocks in blocks", deep(80_000, "{", "var a;")],
+    ["conditions in conditions", deep(80_000, "if (on) {", "var a;")],
   ])("grows with its size: %s", async (_, lines) => {
     const start = performance.now();
     expect(await judge([...HEAD, USE, ...GAP, ...lines, ...ROUTE])).toBe(OK);
-    expect(performance.now() - start).toBeLessThan(1500);
+    expect(performance.now() - start).toBeLessThan(LIMIT);
   });
 
   it("grows with its size: calls in calls of a registration", async () => {
     const start = performance.now();
-    await judge([...HEAD, USE, ...GAP, `router.listen('/:id', get, ${"a.get('x' + ".repeat(40_000)}1${")".repeat(40_000)});`], { mark: "'/:id'" });
-    expect(performance.now() - start).toBeLessThan(1500);
+    await judge([...HEAD, USE, ...GAP, `router.listen('/:id', get, ${"a.get('x' + ".repeat(80_000)}1${")".repeat(80_000)});`], { mark: "'/:id'" });
+    expect(performance.now() - start).toBeLessThan(LIMIT);
   });
 
   it("grows with its size: a chain of members", async () => {
     const start = performance.now();
-    await judge(["wss.use(requireUser);", ...GAP, `${"wss.".repeat(20_000)}wss;`, "wss.on('order.updated', (id) => {", "  log();", "});"], { start: "socket:order.updated", mark: "'order.updated'" });
-    expect(performance.now() - start).toBeLessThan(1500);
+    await judge(["wss.use(requireUser);", ...GAP, `${"wss.".repeat(40_000)}wss;`, "wss.on('order.updated', (id) => {", "  log();", "});"], { start: "socket:order.updated", mark: "'order.updated'" });
+    expect(performance.now() - start).toBeLessThan(LIMIT);
   });
 
   it("grows with its size: open brackets in a registration", async () => {
-    const repo = codeRepo(s, { "src/a.ts": [`const t = { paid: h ${",[".repeat(60_000)}`], "src/h.ts": ["export function h() {}"] });
+    const repo = codeRepo(s, { "src/a.ts": [`const t = { paid: h ${",[".repeat(120_000)}`], "src/h.ts": ["export function h() {}"] });
     const from = await repo.node("queue_action", "action:paid", "src/a.ts:1");
     const start = performance.now();
     await repo.link("register", from, await repo.node("function", "src/h.ts#h", "src/h.ts:1"));
-    expect(performance.now() - start).toBeLessThan(1500);
+    expect(performance.now() - start).toBeLessThan(LIMIT);
   });
 });
