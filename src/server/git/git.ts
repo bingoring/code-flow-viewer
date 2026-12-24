@@ -1,6 +1,7 @@
-import { execFile } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { allowlistedEnv } from "../env";
 import { MAX_CONTENT_BYTES } from "../limits";
+import { groupAlive, signalGroup } from "../processGroup";
 
 /** Default time limit of one git call. */
 export const GIT_TIMEOUT_MS = 10_000;
@@ -8,6 +9,26 @@ export const GIT_TIMEOUT_MS = 10_000;
 type GitFailure = { ok: false; reason: "exit" | "timeout" | "output_limit" | "spawn" | "aborted"; code: number | null };
 export type GitResult = { ok: true; stdout: string } | GitFailure;
 
+/**
+ * R138, R368: no call gets an object that a partial clone lacks. The settings of the repo name the programs that would do
+ * it, and what a fetch leaves running in the background drops worktrees of the user (R349). For a git that does not know
+ * GIT_NO_LAZY_FETCH, the empty GIT_ALLOW_PROTOCOL stops every transport; protocol.allow=never alone gives way to a
+ * protocol.<name>.allow in the settings of the repo or the user.
+ */
+const NO_FETCH = { GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" };
+
+/** How long a call that was ended waits for its processes to be gone. */
+const GONE_WITHIN_MS = 2000;
+
+async function groupGone(pid: number): Promise<void> {
+  const until = Date.now() + GONE_WITHIN_MS;
+  while (groupAlive(pid) && Date.now() < until) await new Promise((r) => setTimeout(r, 5));
+}
+
+/**
+ * Runs git in a process group of its own. A call that is ended takes the processes with it that git started (the files of
+ * `worktree add` are written by one), and answers when they are gone.
+ */
 function execGit(
   args: string[],
   opts: { env: NodeJS.ProcessEnv; timeoutMs?: number; maxBuffer?: number; signal?: AbortSignal },
@@ -16,28 +37,53 @@ function execGit(
   return new Promise((resolve) => {
     // R225: an already aborted signal starts no process.
     if (opts.signal?.aborted) return resolve({ ok: false, reason: "aborted", code: null });
-    execFile(
-      "git",
-      args,
-      {
-        env: { ...allowlistedEnv(opts.env), ...extraEnv, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
-        timeout: opts.timeoutMs ?? GIT_TIMEOUT_MS,
-        maxBuffer: opts.maxBuffer ?? 1024 * 1024,
-        killSignal: "SIGKILL",
-        encoding: "buffer",
-        ...(opts.signal ? { signal: opts.signal } : {}),
-      },
-      (err, stdout) => {
-        if (!err) return resolve({ ok: true, stdout });
-        const e = err as NodeJS.ErrnoException & { killed?: boolean; signal?: string | null };
-        if (e.name === "AbortError" || e.code === "ABORT_ERR") return resolve({ ok: false, reason: "aborted", code: null });
-        if (e.code === "ENOENT") return resolve({ ok: false, reason: "spawn", code: null });
-        if (e.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return resolve({ ok: false, reason: "output_limit", code: null });
-        if (e.killed || e.signal) return resolve({ ok: false, reason: "timeout", code: null });
-        return resolve({ ok: false, reason: "exit", code: typeof e.code === "number" ? e.code : null });
-      },
-    );
+    const env = { ...allowlistedEnv(opts.env), ...extraEnv, ...NO_FETCH, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" };
+    let child: ChildProcess;
+    try {
+      child = spawn("git", args, { env, detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    } catch {
+      return resolve({ ok: false, reason: "spawn", code: null }); // more arguments and environment than the system takes
+    }
+    const maxBuffer = opts.maxBuffer ?? 1024 * 1024;
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let settled = false;
+    const settle = (): boolean => {
+      if (settled) return false;
+      settled = true;
+      clearTimeout(timer);
+      opts.signal?.removeEventListener("abort", onAbort);
+      return true;
+    };
+    const end = (reason: GitFailure["reason"]): void => {
+      if (!settle()) return;
+      child.stdout?.destroy();
+      if (child.pid !== undefined) signalGroup(child.pid, "SIGKILL");
+      void groupGone(child.pid ?? 0).then(() => resolve({ ok: false, reason, code: null }));
+    };
+    const onAbort = (): void => end("aborted");
+    const timer = setTimeout(() => end("timeout"), opts.timeoutMs ?? GIT_TIMEOUT_MS);
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
+    child.stdout?.on("data", (d: Buffer) => {
+      size += d.length;
+      if (size > maxBuffer) end("output_limit");
+      else chunks.push(d);
+    });
+    child.on("error", () => {
+      if (settle()) resolve({ ok: false, reason: "spawn", code: null });
+    });
+    child.on("close", (code) => {
+      if (!settle()) return;
+      if (code === 0) resolve({ ok: true, stdout: Buffer.concat(chunks) });
+      else resolve({ ok: false, reason: code === null ? "timeout" : "exit", code });
+    });
   });
+}
+
+interface GitOptions {
+  env: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 async function execGitText(...args: Parameters<typeof execGit>): Promise<GitResult> {
@@ -45,51 +91,47 @@ async function execGitText(...args: Parameters<typeof execGit>): Promise<GitResu
   return r.ok ? { ok: true, stdout: r.stdout.toString("utf8") } : r;
 }
 
-/** Settings that name a command which `git status` or `git worktree add` runs: content filters and the hooks of git 2.54. */
-const COMMAND_SETTINGS = String.raw`^(filter|hook)\.`;
-/** Settings of a repo that name a command, or allow one, for the time objects are fetched. */
-const FETCH_COMMANDS = String.raw`^(core\.(sshcommand|gitproxy|askpass)|credential\.(.*\.)?helper|remote\..*\.(uploadpack|vcs|url|promisor)|url\..*\.insteadof|protocol\..*)$`;
-/** Those of them that a clone always has; an address counts only when it names a program (`ext::sh -c …`). */
-const HARMLESS = /^(?:remote\..*\.promisor\n|remote\..*\.url\n(?!\w+::))/s;
+/** Settings that name a command which `git status` or `git worktree add` runs, content filters and the hooks of git 2.54, and the includes that hold only in some folders. */
+const COMMAND_SETTINGS = String.raw`^(filter|hook|includeif)\.`;
 
-interface Setting {
-  key: string;
-  value: string;
-}
-
-/** The settings with such names that come from the repo itself, its includes too. */
-async function ownSettings(cwd: string, pattern: string, opts: { env: NodeJS.ProcessEnv; signal?: AbortSignal }): Promise<Setting[] | GitFailure> {
-  const r = await runGit(cwd, ["config", "--includes", "--show-scope", "-z", "--get-regexp", pattern], opts);
+/** The names of such settings, and whether they come from the repo itself (its own includes too). */
+async function commandSettings(cwd: string, opts: GitOptions): Promise<{ key: string; isOwn: boolean }[] | GitFailure> {
+  const r = await runGit(cwd, ["config", "--includes", "--show-scope", "-z", "--get-regexp", COMMAND_SETTINGS], opts);
   if (!r.ok) return r.reason === "exit" && r.code === 1 ? [] : r; // 1: none has such a name
   const parts = r.stdout.split("\0");
-  const out: Setting[] = [];
-  for (let i = 0; i + 1 < parts.length; i += 2) {
-    if (parts[i] !== "local" && parts[i] !== "worktree") continue;
-    const end = parts[i + 1]!.indexOf("\n");
-    out.push(end < 0 ? { key: parts[i + 1]!, value: "" } : { key: parts[i + 1]!.slice(0, end), value: parts[i + 1]!.slice(end + 1) });
-  }
+  const out: { key: string; isOwn: boolean }[] = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) out.push({ key: parts[i + 1]!.split("\n", 1)[0]!, isOwn: parts[i] === "local" || parts[i] === "worktree" });
   return out;
 }
 
+const NOT_CERTAIN: GitFailure = { ok: false, reason: "exit", code: null };
+
 /**
- * R368: the environment in which git runs none of the commands that the settings of the repo itself name (a repo that came
- * as an archive or over a share brings its `.git/config` along). Those of the user's own settings stay. A failure when they cannot be listed.
+ * R368: the environment in which git runs no hook and none of the commands that the settings of the repo itself name (a
+ * repo that came as an archive or over a share brings its `.git/config` along). The filters of the user's own settings
+ * stay. A failure when it is not certain that all of them are off. `elsewhere` is for a call that works in the git folder
+ * of another worktree: which includes hold there cannot be seen from here.
  */
-async function withoutRepoCommands(cwd: string, opts: { env: NodeJS.ProcessEnv; signal?: AbortSignal }): Promise<{ ok: true; env: Record<string, string> } | GitFailure> {
-  const named = await ownSettings(cwd, COMMAND_SETTINGS, opts);
-  if ("ok" in named) return named;
-  const fetching = await ownSettings(cwd, FETCH_COMMANDS, opts);
-  if ("ok" in fetching) return fetching;
+async function withoutRepoCommands(cwd: string, opts: GitOptions, elsewhere = false): Promise<{ ok: true; env: Record<string, string> } | GitFailure> {
+  const named = await commandSettings(cwd, opts);
+  if (!Array.isArray(named)) return named;
+  if (elsewhere && named.some((s) => s.isOwn && s.key.startsWith("includeif."))) return NOT_CERTAIN;
   const off: [string, string][] = [];
   // The name between the first and the last dot can hold dots itself, and any other character.
-  for (const name of new Set(named.map((s) => s.key.slice(0, s.key.lastIndexOf("."))))) {
-    if (name.startsWith("hook.")) off.push([`${name}.enabled`, "false"]);
-    else off.push([`${name}.clean`, ""], [`${name}.smudge`, ""], [`${name}.process`, ""], [`${name}.required`, "false"]);
+  const nameOf = (key: string): string => key.slice(0, key.lastIndexOf("."));
+  for (const name of new Set(named.filter((s) => s.key.startsWith("hook.")).map((s) => nameOf(s.key)))) off.push([`${name}.enabled`, "false"]);
+  for (const name of new Set(named.filter((s) => s.isOwn && s.key.startsWith("filter.")).map((s) => nameOf(s.key)))) {
+    off.push([`${name}.clean`, ""], [`${name}.smudge`, ""], [`${name}.process`, ""], [`${name}.required`, "false"]);
   }
   const env: Record<string, string> = { GIT_CONFIG_COUNT: String(off.length) };
   off.forEach(([key, value], i) => Object.assign(env, { [`GIT_CONFIG_KEY_${i}`]: key, [`GIT_CONFIG_VALUE_${i}`]: value }));
-  // A partial clone may fetch what a checkout needs, unless its own settings say which program does that.
-  if (fetching.some((s) => !HARMLESS.test(`${s.key}\n${s.value}`))) env.GIT_NO_LAZY_FETCH = "1";
+  if (off.length > 0) {
+    // A git before 2.31 does not know these variables.
+    const [key, value] = off[0]!;
+    const seen = await execGitText(["-C", cwd, "config", "--get", key], opts, env);
+    if (!seen.ok) return seen;
+    if (seen.stdout !== `${value}\n`) return NOT_CERTAIN;
+  }
   return { ok: true, env };
 }
 
@@ -97,41 +139,29 @@ async function withoutRepoCommands(cwd: string, opts: { env: NodeJS.ProcessEnv; 
 const NO_WATCHER = ["-c", "core.fsmonitor=false"];
 
 /** R90, R368: `git status --porcelain` that runs no command of the repo. A submodule has settings of its own, so nothing is run inside of one. */
-export async function readGitStatus(cwd: string, opts: { env: NodeJS.ProcessEnv; signal?: AbortSignal }): Promise<GitResult> {
+export async function readGitStatus(cwd: string, opts: GitOptions): Promise<GitResult> {
   const off = await withoutRepoCommands(cwd, opts);
   if (!off.ok) return off;
-  return execGitText(["--no-optional-locks", ...NO_WATCHER, "-C", cwd, "status", "--porcelain", "--ignore-submodules=dirty"], opts, {
-    ...off.env,
-    GIT_OPTIONAL_LOCKS: "0",
-    GIT_NO_LAZY_FETCH: "1",
-  });
+  return execGitText(["--no-optional-locks", ...NO_WATCHER, "-C", cwd, "status", "--porcelain", "--ignore-submodules=dirty"], opts, { ...off.env, GIT_OPTIONAL_LOCKS: "0" });
 }
 
 /** R49: read-only git call without a shell; failures are returned, never thrown. */
-export function runGit(
-  cwd: string,
-  args: string[],
-  opts: { env: NodeJS.ProcessEnv; timeoutMs?: number; signal?: AbortSignal },
-): Promise<GitResult> {
+export function runGit(cwd: string, args: string[], opts: GitOptions): Promise<GitResult> {
   return execGitText(["--no-optional-locks", "-C", cwd, ...args], opts, { GIT_OPTIONAL_LOCKS: "0" });
 }
 
+/** What a repo would get into its own settings, and what older versions of git then cannot open: worktrees by their relative paths. */
+const KEEPS_SETTINGS = ["-c", "worktree.useRelativePaths=false"];
+
 /** R90, R368: git call that may write (worktree add/remove); no shell, no hook, no command of the repo, LFS smudge off, 30 s default timeout. */
-export async function runGitWrite(
-  cwd: string,
-  args: string[],
-  opts: { env: NodeJS.ProcessEnv; timeoutMs?: number; signal?: AbortSignal },
-): Promise<GitResult> {
-  const off = await withoutRepoCommands(cwd, opts);
+export async function runGitWrite(cwd: string, args: string[], opts: GitOptions & { elsewhere?: boolean }): Promise<GitResult> {
+  const off = await withoutRepoCommands(cwd, opts, opts.elsewhere);
   if (!off.ok) return off;
-  return execGitText([...NO_WATCHER, "-c", "core.hooksPath=/dev/null", "-C", cwd, ...args], { ...opts, timeoutMs: opts.timeoutMs ?? 30000 }, { ...off.env, GIT_LFS_SKIP_SMUDGE: "1" });
+  return execGitText([...NO_WATCHER, ...KEEPS_SETTINGS, "-c", "core.hooksPath=/dev/null", "-C", cwd, ...args], { ...opts, timeoutMs: opts.timeoutMs ?? 30000 }, { ...off.env, GIT_LFS_SKIP_SMUDGE: "1" });
 }
 
 /**
  * R138: the bytes of the blob with this hash, or null when the repo at cwd does not give them for any reason.
- * In a partial clone a missing blob is not fetched: GIT_NO_LAZY_FETCH stops git from trying. For a git that does not know
- * that variable, the empty GIT_ALLOW_PROTOCOL stops every transport; protocol.allow=never alone gives way to a
- * protocol.<name>.allow in the settings of the repo or the user.
  * git may answer a replaced object with other bytes, so the caller checks the hash.
  */
 export async function readGitBlob(cwd: string, sha1: string, opts: { env: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<Buffer | null> {
@@ -139,7 +169,7 @@ export async function readGitBlob(cwd: string, sha1: string, opts: { env: NodeJS
   const r = await execGit(
     ["-c", "protocol.allow=never", "--no-optional-locks", "-C", cwd, "cat-file", "blob", sha1],
     { ...opts, maxBuffer: MAX_CONTENT_BYTES },
-    { GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_ALLOW_PROTOCOL: "" },
+    { GIT_OPTIONAL_LOCKS: "0" },
   );
   return r.ok ? r.stdout : null;
 }

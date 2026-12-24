@@ -1,6 +1,6 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scratch } from "../../helpers/scratch";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
@@ -133,6 +133,44 @@ describe("worktree helpers", () => {
     expect(git(repo, env, "worktree", "list", "--porcelain")).not.toContain(join(base, "wt-a"));
   });
 
+  it("R355: an add that is aborted while it writes files leaves no process, and the folder can be removed", async () => {
+    const { env, base, repo } = setup();
+    // The files are written by a child of `git worktree add`, which waits for this filter.
+    const pids = join(base, "pids");
+    writeFileSync(join(env.HOME!, ".gitconfig"), `[filter "slow"]\n\tsmudge = "echo $$ >> '${pids}'; sleep 20; cat"\n`);
+    writeFileSync(join(repo, ".git", "info", "attributes"), "* filter=slow\n");
+    const stop = new AbortController();
+    const wt = join(base, "wt-b");
+    const added = addDetachedWorktree(repo, wt, "main", env, stop.signal);
+    await vi.waitFor(() => expect(existsSync(pids)).toBe(true), { timeout: 10_000, interval: 10 });
+    stop.abort();
+    expect(await added).toBe(false);
+    for (const pid of readFileSync(pids, "utf8").trim().split("\n")) expect(() => process.kill(Number(pid), 0)).toThrow();
+    expect(spawnSync("pgrep", ["-f", wt], { encoding: "utf8" }).stdout).toBe("");
+    expect(await removeTempWorktree(repo, wt, env)).toBe(true);
+    expect(existsSync(wt)).toBe(false);
+  });
+
+  it("R349: a folder that git refuses to remove loses its registration too", async () => {
+    const { env, base, repo } = setup();
+    const wt = join(base, "wt-r");
+    expect(await addDetachedWorktree(repo, wt, "main", env)).toBe(true);
+    // git does not take a folder without its `.git` for a worktree.
+    writeFileSync(join(wt, ".git"), "nothing\n");
+    expect(await removeTempWorktree(repo, wt, env)).toBe(true);
+    expect(git(repo, env, "worktree", "list", "--porcelain")).not.toContain(wt);
+  });
+
+  it("R90: a temporary worktree leaves the settings of the repo as they are", async () => {
+    const { env, base, repo } = setup();
+    writeFileSync(join(env.HOME!, ".gitconfig"), "[worktree]\n\tuseRelativePaths = true\n");
+    const before = readFileSync(join(repo, ".git", "config"), "utf8");
+    const wt = join(base, "wt-s");
+    expect(await addDetachedWorktree(repo, wt, "main", env)).toBe(true);
+    expect(await removeTempWorktree(repo, wt, env)).toBe(true);
+    expect(readFileSync(join(repo, ".git", "config"), "utf8")).toBe(before);
+  });
+
   it("R91: removes a locked worktree registration too (double --force), not only its folder", async () => {
     const { env, base, repo } = setup();
     const wt = join(base, "wt-locked");
@@ -190,6 +228,67 @@ describe("R368 (R-1): commands that the settings of a repo name", () => {
     expect(x.ran()).toBe("");
   });
 
+  it("one that the settings include for other folders only is not run: no worktree is made", async () => {
+    const x = planted();
+    writeFileSync(join(x.repo, ".git", "more"), `[filter "ev=i.l"]\n\tsmudge = "echo ran >> '${join(x.base, "ran")}'; cat"\n`);
+    appendFileSync(join(x.repo, ".git", "config"), '[includeIf "gitdir:**/worktrees/**"]\n\tpath = more\n');
+    expect(await readRepoGitState(x.repo, x.env)).toMatchObject({ branch: "main", dirty: false });
+    expect(await addDetachedWorktree(x.repo, join(x.base, "wt-i"), "side", x.env)).toBe(false);
+    expect(x.ran()).toBe("");
+    spawnSync("git", ["-C", x.repo, "worktree", "add", "--detach", join(x.base, "wt-plain"), "side"], { env: x.env });
+    expect(x.ran()).toContain("ran");
+  });
+
+  it("the same in the settings of the user does not stop it", async () => {
+    const x = planted();
+    writeFileSync(join(x.env.HOME!, ".gitconfig"), '[includeIf "gitdir:**/nowhere/**"]\n\tpath = more\n');
+    expect(await addDetachedWorktree(x.repo, join(x.base, "wt-i"), "side", x.env)).toBe(true);
+  });
+
+  it("one in the settings of one worktree is not run", async () => {
+    const x = planted(["extensions.worktreeConfig", "true"]);
+    git(x.repo, x.env, "config", "--worktree", "filter.ev=i.l.smudge", `echo ran >> '${join(x.base, "ran")}'; cat`);
+    expect(await addDetachedWorktree(x.repo, join(x.base, "wt-w"), "side", x.env)).toBe(true);
+    expect(x.ran()).toBe("");
+    spawnSync("git", ["-C", x.repo, "worktree", "add", "--detach", join(x.base, "wt-plain"), "side"], { env: x.env });
+    expect(x.ran()).toContain("ran");
+  });
+
+  it("a git that cannot list them, or does not turn them off when told to, is not called", async () => {
+    const x = planted(["filter.ev=i.l.smudge", "MARK; cat"]);
+    const real = execFileSync("/bin/sh", ["-c", "command -v git"], { env: x.env, encoding: "utf8" }).trim();
+    const older = (body: string): void => {
+      writeFileSync(join(t!.fakeBin, "git"), `#!/bin/sh\n${body}\nexec "${real}" "$@"\n`);
+      chmodSync(join(t!.fakeBin, "git"), 0o755);
+    };
+    // Before git 2.31 there is no GIT_CONFIG_COUNT, and before 2.26 no --show-scope.
+    for (const body of ["unset GIT_CONFIG_COUNT", 'case "$*" in *--show-scope*) exit 129;; esac']) {
+      older(body);
+      expect(await addDetachedWorktree(x.repo, join(x.base, "wt-o"), "side", x.env)).toBe(false);
+      expect([body, x.ran()]).toEqual([body, ""]);
+    }
+    older("");
+    expect(await addDetachedWorktree(x.repo, join(x.base, "wt-o"), "side", x.env)).toBe(true);
+    expect(x.ran()).toBe("");
+  });
+
+  it("so many that no command can be started with them are a failure, not an exception", async () => {
+    const x = planted();
+    const names = Array.from({ length: 4000 }, (_, i) => `[filter "${String(i).padStart(60, "x")}"]\n\tclean = cat\n`);
+    appendFileSync(join(x.repo, ".git", "config"), names.join(""));
+    expect(await readRepoGitState(x.repo, x.env)).toMatchObject({ branch: "main", dirty: true });
+    expect(await addDetachedWorktree(x.repo, join(x.base, "wt-m"), "side", x.env)).toBe(false);
+  });
+
+  it("a hook in the settings of the user is not run for a temporary worktree either (R90)", async () => {
+    const x = planted();
+    writeFileSync(join(x.env.HOME!, ".gitconfig"), `[hook "x"]\n\tcommand = "echo ran >> '${join(x.base, "ran")}'"\n\tevent = post-checkout\n`);
+    expect(await addDetachedWorktree(x.repo, join(x.base, "wt-h"), "side", x.env)).toBe(true);
+    expect(x.ran()).toBe("");
+    spawnSync("git", ["-C", x.repo, "worktree", "add", "--detach", join(x.base, "wt-plain"), "side"], { env: x.env });
+    expect(x.ran()).toContain("ran");
+  });
+
   it("one of a submodule is not run", async () => {
     const x = planted();
     const sub = join(x.base, "sub-source");
@@ -223,13 +322,21 @@ describe("R368 (R-1): commands that the settings of a repo name", () => {
       return { ...x, clone };
     }
 
-    it("gets them for a worktree", async () => {
+    it("does not get them for a worktree", async () => {
       const x = partial();
+      expect(await addDetachedWorktree(x.clone, join(x.base, "wt-p"), "main", x.env)).toBe(false);
+      expect(await removeTempWorktree(x.clone, join(x.base, "wt-p"), x.env)).toBe(true);
+      expect(spawnSync("git", ["-C", x.clone, "worktree", "add", "--detach", join(x.base, "wt-q"), "main"], { env: x.env }).status).toBe(0);
+    });
+
+    it("one that has them gets its worktree", async () => {
+      const x = partial();
+      git(x.clone, x.env, "checkout", "-q", "main");
       expect(await addDetachedWorktree(x.clone, join(x.base, "wt-p"), "main", x.env)).toBe(true);
       expect(existsSync(join(x.base, "wt-p", "a.txt"))).toBe(true);
     });
 
-    it.each([["core.sshCommand"], ["remote.origin.uploadpack"], ["remote.origin.url"]])("does not when %s of the clone names a program", async (key) => {
+    it.each([["core.sshCommand"], ["remote.origin.uploadpack"], ["remote.origin.url"]])("does not run the program that %s of the clone names", async (key) => {
       const x = partial();
       const mark = `echo ran >> '${join(x.base, "ran")}'`;
       if (key === "core.sshCommand") git(x.clone, x.env, "config", "remote.origin.url", "ssh://nowhere.example.com/x");

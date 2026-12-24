@@ -10,9 +10,10 @@ import {
   parseFlowCallOutput,
 } from "../../shared/analyzerSchema";
 import { claudeVersion, findClaude, isVersionAtLeast, MIN_CLAUDE_VERSION } from "../analyzer/claudeBinary";
-import { killProcessGroup, runClaude, type AnalyzerCall, type AnalyzerOutcome } from "../analyzer/runClaude";
+import { runClaude, type AnalyzerCall, type AnalyzerOutcome } from "../analyzer/runClaude";
 import type { DataDir } from "../dataDir";
 import { allowlistedEnv } from "../env";
+import { killProcessGroup } from "../processGroup";
 import { collectActivities } from "../sessions/activities";
 import { buildFileEdits } from "../sessions/fileEdits";
 import { listSessions } from "../sessions/listSessions";

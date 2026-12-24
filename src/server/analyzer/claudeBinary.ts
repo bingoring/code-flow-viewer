@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
 import { join } from "node:path";
-import { killProcessGroup } from "./runClaude";
+import { killProcessGroup } from "../processGroup";
 
 export const MIN_CLAUDE_VERSION = "2.1.248";
 export const DEFAULT_CLAUDE_FALLBACKS = ["/opt/homebrew/bin/claude", "/usr/local/bin/claude"];

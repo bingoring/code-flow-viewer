@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeGitRepo } from "../../helpers/exampleRepos";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
@@ -63,6 +63,39 @@ describe("runGit (R49)", () => {
     const dir = t.home;
     const r = await runGit(dir, ["status"], { env: { ...t.env, FOO: "leak" } });
     expect(r).toEqual({ ok: true, stdout: `--no-optional-locks -C ${dir} status\n0 0 C \n` });
+  });
+  it("R368: no call gets objects from elsewhere, whatever the caller's environment says", async () => {
+    t = makeTestHome();
+    fakeGit('case "$*" in *get-regexp*) exit 1;; esac\necho "$GIT_NO_LAZY_FETCH [${GIT_ALLOW_PROTOCOL-unset}]"');
+    for (const run of [runGit, runGitWrite]) {
+      expect(await run(t.home, ["x"], { env: { ...t.env, GIT_NO_LAZY_FETCH: "0", GIT_ALLOW_PROTOCOL: "file" } })).toEqual({ ok: true, stdout: "1 []\n" });
+    }
+  });
+  it("R368: a read of a repo with a commit missing does not run the program that would get it", async () => {
+    t = makeTestHome();
+    const repo = join(t.home, "repo");
+    makeGitRepo(repo, { "a.txt": "one\n" }, { env: t.env });
+    const plain = (...args: string[]): string => spawnSync("git", args, { cwd: repo, env: t.env, encoding: "utf8" }).stdout.trim();
+    const head = plain("rev-parse", "HEAD");
+    const ran = join(t.home, "ran");
+    const settings = { "core.repositoryformatversion": "1", "extensions.partialClone": "origin", "remote.origin.promisor": "true", "remote.origin.url": "/nowhere/x.git", "remote.origin.uploadpack": `echo ran >> '${ran}'; false` };
+    for (const [key, value] of Object.entries(settings)) plain("config", key, value);
+    rmSync(join(repo, ".git", "objects", head.slice(0, 2), head.slice(2)));
+    expect(await runGit(repo, ["rev-list", "--max-parents=0", "HEAD"], { env: t.env })).toMatchObject({ ok: false });
+    expect(existsSync(ran)).toBe(false);
+    plain("rev-list", "--max-parents=0", "HEAD");
+    expect(existsSync(ran)).toBe(true);
+  });
+  it("R49: arguments that no process can be started with return reason spawn", async () => {
+    t = makeTestHome();
+    expect(await runGit(t.home, ["x".repeat(4 * 1024 * 1024)], { env: t.env })).toEqual({ ok: false, reason: "spawn", code: null });
+  });
+  it("R49, R355: a slow command is ended together with what it started", async () => {
+    t = makeTestHome();
+    const pids = join(t.home, "pids");
+    fakeGit(`sleep 20 &\necho $! > "${pids}"\nwait`);
+    expect(await runGit(t.home, ["x"], { env: t.env, timeoutMs: 500 })).toEqual({ ok: false, reason: "timeout", code: null });
+    expect(() => process.kill(Number(readFileSync(pids, "utf8")), 0)).toThrow();
   });
   it("R49: a failing command returns ok:false reason exit with its code, without throwing", async () => {
     t = makeTestHome();

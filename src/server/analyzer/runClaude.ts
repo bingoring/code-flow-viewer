@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import type { FailureCode } from "../../shared/api";
 import { allowlistedEnv } from "../env";
+import { groupAlive, killProcessGroup } from "../processGroup";
 import { checkInit, countToolUses, parseStreamLine } from "./streamJson";
 
 export interface AnalyzerCall {
@@ -53,35 +54,7 @@ export function withTail(prefix: string, tail: string, max = 500): string {
 }
 
 const STDERR_TAIL_BYTES = 4096;
-const KILL_GRACE_MS = 3000;
 const RESULT_GRACE_MS = 5000;
-
-function groupAlive(pid: number): boolean {
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code === "EPERM";
-  }
-}
-
-/** SIGTERM the process group, SIGKILL after 3 seconds if it is still alive (R31, R82). Ignores pids that are not a real child group. */
-export function killProcessGroup(pid: number): void {
-  if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return;
-  try {
-    process.kill(-pid, "SIGTERM");
-  } catch {
-    return;
-  }
-  setTimeout(() => {
-    if (!groupAlive(pid)) return;
-    try {
-      process.kill(-pid, "SIGKILL");
-    } catch {
-      // already gone
-    }
-  }, KILL_GRACE_MS); // not unref'd: the process must stay alive until SIGKILL escalation fires (R31)
-}
 
 const DEFAULT_MAX_LINE_BYTES = 64 * 1024 * 1024;
 const AUTH_ERRORS = new Set(["authentication_failed", "oauth_org_not_allowed", "account_on_hold", "verification_required", "cloud_credential_error"]);

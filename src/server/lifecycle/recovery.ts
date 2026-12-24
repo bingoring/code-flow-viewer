@@ -9,7 +9,7 @@ import { allowlistedEnv } from "../env";
 import { runGit } from "../git/git";
 import { isInsideOrEqual, realPathOrSelf } from "../paths";
 import { errorCodeOf, ingestInbox, type IngestResult } from "../inbox";
-import { killProcessGroup } from "../analyzer/runClaude";
+import { killProcessGroup } from "../processGroup";
 import { dropGoneWorktrees, removeTempWorktree } from "../analysis/worktree";
 import { markUnfinishedRunsRestarted, type RecordedGroup } from "../store/analysisStore";
 import { deleteOutsideCopies, listRepos, listWorkspaces } from "../store/workspaceStore";

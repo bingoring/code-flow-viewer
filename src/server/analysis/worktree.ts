@@ -54,7 +54,7 @@ export async function hasLocalBranch(repoPath: string, branch: string, env: Node
 
 /** R89/R90: detached worktree of a local branch. Returns false on any failure. */
 export async function addDetachedWorktree(repoPath: string, wtDir: string, branch: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<boolean> {
-  const r = await runGitWrite(repoPath, ["worktree", "add", "--detach", "--", wtDir, `refs/heads/${branch}`], { env, ...(signal ? { signal } : {}) });
+  const r = await runGitWrite(repoPath, ["worktree", "add", "--detach", "--", wtDir, `refs/heads/${branch}`], { env, elsewhere: true, ...(signal ? { signal } : {}) });
   return r.ok;
 }
 
