@@ -147,6 +147,12 @@ describe("the name of a function where it is no call (R401)", () => {
     ["the parameter of a function that a member takes where there is one", "  return order.each?.((pay) => pay.id);"],
     ["another name for a part of the parameter of such a function", "  return order.items.map(({ paid: pay }) => pay.id);"],
     ["the rest of the parameters of such a function", "  return order.items.map((item, ...pay) => pay.length);"],
+    ["the rest of an object that is taken apart", "  const { total, ...pay } = order;"],
+    ["a method that makes values", "  return new (class { async *pay() {} })();"],
+    ["what a catch gets", "  try { total(1); } catch (pay) { total(2); }"],
+    ["a parameter that may be missing", "  function total(pay?: boolean) { return 1; }"],
+    ["a key of a type that may be missing", "  let paid: { pay?: boolean };"],
+    ["a type of a parameter in a type", "  return (a: Promise<pay>, b: pay | null) => 1;"],
     ["a type that is chosen", "  let paid: Paid<order extends Order ? pay : never>;"],
   ])("%s", async (_, line) => {
     const link = await from([line]);
@@ -228,6 +234,13 @@ describe("the name of a function where it is no call (R401)", () => {
   ])("but %s is one", async (_, line, path = "src/a.ts") => {
     const link = await from([line], path);
     expect.soft(await link(1)).toBe(OK);
+  });
+
+  it("a method that a field of a class in Java gets is one", async () => {
+    const repo = codeRepo(s, { "src/A.java": ["class A {", "  Handler paid = this::pay;", "  Handler undone = this::refund;", "}"], ...SHOP });
+    const paid = await repo.node("function", "src/A.java#A.paid", "src/A.java:2-3");
+    expect.soft(await repo.link("call", paid, await repo.node(...PAY), "src/A.java:2")).toBe(OK);
+    expect.soft(await repo.link("call", paid, await repo.node(...REFUND), "src/A.java:3")).not.toBe(OK);
   });
 
   it("a function of the step hides the one of another file", async () => {

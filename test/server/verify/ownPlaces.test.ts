@@ -207,6 +207,7 @@ describe("the place of an endpoint (R405)", () => {
     ["GET /orders", ["{ method: RequestMethod.GET, path: '/orders', handler: listOrders }, { method: RequestMethod.POST, path: '/orders', handler: createOrder },"], ["listOrders"], ["createOrder"]],
     ["GET /orders", ["if (req.method === 'GET' && req.url === '/orders') return listOrders(req); else return onOther(req);"], ["listOrders"], ["onOther"]],
     ["GET /orders", ["if (req.method !== 'GET' && req.url === '/orders') return onOther(req);"], [], ["onOther"]],
+    ["GET /orders", ["const run = req.method === 'GET' && req.url === '/orders' ? listOrders : onOther;"], ["listOrders"], ["onOther"]],
     ["GET /orders", ["case 'GET /orders': return listOrders(req); case 'GET /carts': return listCarts(req);"], ["listOrders"], ["listCarts"]],
     ["GET /orders/:id", ["app.get('/carts/:id', listCarts).get('/orders/:id', showOrder);"], ["showOrder"], ["listCarts"]],
     ["GET /orders/:id", ["app.get(CART, listCarts).get(ORDER, showOrder);"], [], ["listCarts", "showOrder"]],
@@ -347,6 +348,11 @@ describe("what a name leads to (R406)", () => {
     ["screen:/checkout", ["{ path: '/shop', component: Shop, redirect: '/checkout' }, { path: '/checkout', component: Checkout },"], ["Checkout"], ["Shop"]],
     ["screen:/checkout", ["{ path: '/shop', alias: '/checkout', component: Checkout },"], ["Checkout"], []],
     ["screen:/checkout", ["<Route path=\"/checkout\" element={<Checkout />} />", "<Route path=\"/orders\" element={<Orders />} />"], ["Checkout"], ["Orders"], "src/a.tsx"],
+    ["action:paid", ["if (m.type === 'paid' || m.kind === 'paid') onPaid(m); else onOther(m);"], ["onPaid"], ["onOther"]],
+    ["action:paid", ["const run = { shop: { orders: { paid: onPaid, refunded: onRefunded } } };"], ["onPaid"], ["onRefunded"]],
+    ["action:paid", ["const run = m.type === 'refunded' ? onRefunded : m.type === 'paid' ? onPaid : onOther;"], ["onPaid"], ["onRefunded", "onOther"]],
+    ["action:paid", ["val m = mapOf(\"paid\" to ::onPaid, \"refunded\" to ::onRefunded)"], ["onPaid"], ["onRefunded"], "src/A.kt"],
+    ["screen:/shop/:id", ["const routes = [{ path: '/shop', component: Shop }, { path: '/shop/:id', component: Checkout }];"], ["Checkout"], ["Shop"]],
     ["screen:/checkout", ["<Route path=\"/checkout\"><Checkout /></Route>", "<Route path=\"/orders\"><Orders /></Route>"], ["Checkout"], ["Orders"], "src/a.tsx"],
     ["screen:/shop", ["<Route path=\"/shop\" element={<Shop />}><Route path=\"/checkout\" element={<Checkout />} /></Route>"], ["Shop"], ["Checkout"], "src/a.tsx"],
     ["screen:/checkout", ["{ path: '/checkout', element: <Checkout /> }, { path: '/orders', element: <Orders /> },"], ["Checkout"], ["Orders"], "src/a.tsx"],
@@ -384,6 +390,15 @@ describe("what a name leads to (R406)", () => {
     ["screen:/orders", ["<Route path=\"/login\" element={<Checkout next=\"/orders\" />} />"], "src/a.tsx"],
     ["screen:/orders", ["<Link to=\"/orders\"><Orders /></Link>"], "src/a.tsx"],
     ["screen:/orders", ["navigate('/orders', { state: Orders });"]],
+    ["screen:/shop/:id", ["const routes = [{ path: '/shop', component: Shop, children: [{ path: ':id', component: Checkout }] }];"]],
+    // A comparison that is no condition for it.
+    ["action:paid", ["switch (true) { case m.type !== 'paid': return onOther(m); }"]],
+    ["action:paid", ["if (differs(m.type, 'paid')) return onOther(m);"]],
+    ["action:paid", ["const isPaid = m.type === 'paid';"]],
+    ["action:paid", ["t.takeUnless { it == \"paid\" }?.let { onOther(it) }"], "src/A.kt"],
+    ["action:paid", ["t.takeIf { it != \"paid\" }?.let { onOther(it) }"], "src/A.kt"],
+    ["action:paid", ["when (t) { !in listOf(\"paid\", \"settled\") -> onOther(t) }"], "src/A.kt"],
+    ["action:paid", ["module.exports = paid;"], "src/actions/paid.ts"],
     // What is sent, left, logged or taken away.
     ["action:paid", ["bus.publish('paid', order, onPaid);"]],
     ["action:paid", ["bus.emit('paid', onPaid);"]],
@@ -490,6 +505,9 @@ describe("the filters of a statement (R407)", () => {
     ["one of a choice", ["app.get('/orders', isTest ? limit : auth, listOrders);"], "auth"],
     ["an argument in front of a function", ["app.get('/orders', auth, (req, res) => {", "  res.json([]);", "});"], "auth"],
     ["an argument of a route", ["app.route('/orders').get(auth, listOrders);"], "auth"],
+    ["a list that is spread", ["app.get('/orders', ...auth, listOrders);"], "auth"],
+    ["an option behind the handler", ["app.get('/orders', { handler: listOrders, preHandler: auth });"], "auth"],
+    ["the annotation of a parameter", ["@Get('orders') listOrders(@Query(auth) q) { return q; }"], "auth"],
   ])("takes %s", async (_, lines, name) => {
     expect(await claim("GET /orders", lines).filter(name)).toBe(OK);
   });
