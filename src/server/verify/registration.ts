@@ -37,6 +37,41 @@ export interface StartPoint {
   registrationEnd: number | null;
 }
 
+/** A part of the tokens. */
+interface Range {
+  start: number;
+  end: number;
+}
+
+/**
+ * The names in the parts of a statement. One that ends in the middle of a call, or of another value, does not say what the
+ * last name is of: there the brackets of the file do, and only the names on the lines of the statement count.
+ */
+class Names {
+  private readonly scan: Scan;
+  private readonly part: HandedOver;
+  private readonly whole: HandedOver | null;
+  /** How many tokens of the statement are those of the file: behind them stand the brackets that close what is cut off. */
+  private readonly count: number;
+
+  constructor({ scan, language }: StatementReader, private readonly file: Scan | null, private readonly offset: number | null, lastLine: number, isCode: (t: Token) => boolean, own: string | undefined) {
+    this.scan = scan;
+    this.part = new HandedOver(scan, language, file ?? scan, isCode, own);
+    this.whole = file === null || offset === null ? null : new HandedOver(file, language, file, (t) => isCode(t) && t.line <= lastLine, own);
+    let count = scan.tokens.length;
+    if (this.whole !== null) while (count > 0 && scan.tokens[count - 1] !== file!.tokens[offset! + count - 1]) count--;
+    this.count = count;
+  }
+
+  /** What `read` finds in a part of the statement. */
+  in<T>({ start, end }: Range, read: (names: HandedOver, range: Range) => T): T {
+    if (this.whole === null || end < this.count || (end === this.count && this.scan.tokens[end] === undefined)) return read(this.part, { start, end });
+    const isClose = this.scan.tokens[end] !== undefined;
+    const close = this.file!.pair[this.offset! + this.scan.pair[isClose ? end : end - 1]!]!;
+    return read(this.whole, { start: this.offset! + start, end: isClose ? close : close + 1 });
+  }
+}
+
 /** The calls behind a registration that has no handler in it: `os.route({ … }).input(a).handler(run)`. */
 function callsBehind(reader: StatementReader, { call, start, end, paths }: Place): Call[] {
   if (call === null || reader.isDecorator(call)) return [];
@@ -192,14 +227,13 @@ export function readRegistration(from: StartPoint, lines: string[], masked: stri
   const locator = parseLocator(from.kind, from.locator);
   if (read === null || locator === null) return nothing;
   const { reader, offset, places, isCode } = read;
-  const { scan } = reader;
   const isEndpoint = locator.kind === "endpoint";
-  const handed = new HandedOver(scan, reader.language, scanFile(from.path, lines) ?? scan, isCode, registrationStrings(locator, "receive")[0]?.text);
-  const argumentsIn = (c: Call): { start: number; end: number } => ({ start: c.open + 1, end: c.close });
+  const names = new Names(reader, scanFile(from.path, lines), offset, from.registrationEnd, isCode, registrationStrings(locator, "receive")[0]?.text);
+  const used = (c: Call): string => names.in({ start: c.open + 1, end: c.close }, (n, args) => n.used(args));
   if (places.length === 0) {
     const units = exportedUnits(reader, locator.kind === "endpoint" ? locator.method : null, isCode);
     const read = (u: Unit): { isEndpoint: boolean; runs?: true } => ({ isEndpoint, ...(u.runs === true && { runs: true }) });
-    return { ...nothing, handler: units.map((u) => handed.handlers(u, read(u))).join("\n"), filters: units.flatMap((u) => [handed.filters(u, read(u)), ...filtersInFront(reader, { ...u, rank: RANK.same, paths: null }).map((c) => handed.used(argumentsIn(c)))]).join("\n") };
+    return { ...nothing, handler: units.map((u) => names.in(u, (n, r) => n.handlers(r, read(u)))).join("\n"), filters: units.flatMap((u) => [names.in(u, (n, r) => n.filters(r, read(u))), ...filtersInFront(reader, { ...u, rank: RANK.same, paths: null }).map(used)]).join("\n") };
   }
   const { own, isOnly } = chosen(reader, places, isEndpoint);
   if (own.length === 0) return nothing;
@@ -208,15 +242,15 @@ export function readRegistration(from: StartPoint, lines: string[], masked: stri
   for (const place of own) {
     if (place.annotationsEnd !== undefined) {
       const head = { start: place.annotationsEnd, end: place.end };
-      handler.push(handed.declared(head));
-      filters.push(handed.filtersInAnnotations(place));
+      handler.push(names.in(head, (n, r) => n.declared(r)));
+      filters.push(names.in(place, (n, r) => n.filtersInAnnotations(r)));
       continue;
     }
     const parts = place.parts ?? [place];
     const how = { isEndpoint, runs: place.runs === true };
-    handler.push(...parts.map((p) => handed.handlers(p, how)), ...callsBehind(reader, place).map((c) => handed.behind(reader.nameOf(c), argumentsIn(c))));
-    filters.push(...parts.map((p) => handed.filters(p, how)), ...filtersInFront(reader, place).map((c) => handed.used(argumentsIn(c))));
-    for (let c = place.call === null ? undefined : reader.behind(place.call); c !== undefined && FILTERS_BEHIND.has(reader.nameOf(c)); c = reader.behind(c)) filters.push(handed.used(argumentsIn(c)));
+    handler.push(...parts.map((p) => names.in(p, (n, r) => n.handlers(r, how))), ...callsBehind(reader, place).map((c) => names.in({ start: c.open + 1, end: c.close }, (n, args) => n.behind(reader.nameOf(c), args))));
+    filters.push(...parts.map((p) => names.in(p, (n, r) => n.filters(r, how))), ...filtersInFront(reader, place).map(used));
+    for (let c = place.call === null ? undefined : reader.behind(place.call); c !== undefined && FILTERS_BEHIND.has(reader.nameOf(c)); c = reader.behind(c)) filters.push(used(c));
   }
   const calls = own.map((p) => p.call);
   return {
