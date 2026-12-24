@@ -4,7 +4,7 @@
 
 ## §1. 사본 준비 (리뷰어에게 주지 않는다)
 
-리뷰어마다 사본을 하나씩 만든다. 사본에는 커밋 기록, 스테이지 문서, 결정 로그, 지난 리뷰의 지적과 결과가 없다. `$OUT`은 레포 밖의 임시 폴더다.
+리뷰어마다 사본을 하나씩 만든다. 사본에는 커밋 기록, 스테이지 문서, 결정 로그, 디자인 기록과 배치 시험의 기록이 없다. 뒤의 두 가지는 지난 리뷰의 지적과 시험 결과가 적혀 있어서 지운다. `$OUT`은 레포 밖의 임시 폴더다.
 
 ```sh
 HEAD_UNDER_REVIEW=e38fcb3
@@ -18,7 +18,8 @@ rm -rf CLAUDE.md .claude .githooks \
   docs/waypoint/01-inception docs/waypoint/0R-review \
   docs/waypoint/02-construction/*.md \
   docs/waypoint/02-construction/*/index.md docs/waypoint/02-construction/*/plan.md \
-  docs/waypoint/02-construction/*/result
+  docs/waypoint/02-construction/*/result docs/waypoint/02-construction/*/design.md \
+  docs/waypoint/02-construction/*/layout-reference.md
 # test/web/appCss.test.ts가 2-6 목업의 두 파일을 읽으므로 그 둘만 남긴다
 find docs/waypoint/02-construction/*/mockup -type f \
   ! -path '*/2-6-session-list/mockup/tokens.css' ! -path '*/2-6-session-list/mockup/app.css' -delete
@@ -43,6 +44,7 @@ pnpm install --offline --frozen-lockfile
 
 - 2회차부터는 `HEAD_UNDER_REVIEW`를 고친 뒤의 커밋으로 바꾸고, `focus/`에는 앞 회차가 본 커밋부터의 diff만 넣는다. 앞 회차의 지적은 넣지 않는다.
 - V2의 사본에는 실제로 실행할 `express`와 `socket.io`를 `$OUT/oracle/`에 따로 설치한다.
+- 서브에이전트는 메인 체크아웃에서 시작하므로, 프롬프트의 맨 앞에 사본의 절대 경로를 적고 그 폴더 안에서만 일하라고 한다. 리뷰가 끝나면 그 리뷰어의 도구 호출 기록에서 사본 밖의 경로와 `git log`를 찾는다. 원본 레포의 문서나 커밋 기록, 오너의 DB, 다른 레포를 읽었으면 그 리뷰는 회차로 세지 않고 새 리뷰어로 다시 한다.
 
 ## §2. 모든 리뷰어에게 주는 글
 
@@ -69,7 +71,7 @@ code-flow-viewer는 Claude Code의 디버깅 세션을 읽고, 관련된 기능�
 - `architecture.md`
 - `domain-model.md` §5. **§5.7은 이미 알고 남긴 한계다.** 여기에 적힌 것은 새 결함이 아니다. 적힌 것보다 넓게 틀리면 결함이다.
 - `02-construction/*/`의 `business-rules.md`, `business-logic-model.md`, `domain-entities.md`, `frontend-components.md`와 `rules-2-7.md`(규칙 R1~R348). 코드의 주석과 테스트에 있는 R 번호는 이 규칙을 가리킨다. 규칙이 스스로 틀렸다고 보면 그것도 지적하라. 이 문서들에는 사본에 없는 문서로 가는 링크가 있다. 없는 문서는 찾지 않아도 된다.
-- 규칙 문서에 지난 리뷰를 언급한 줄이 있다. 그 줄은 규칙이 생긴 까닭일 뿐이고, 그 부분이 맞다는 증거로 보지 않는다.
+- 규칙 문서와 테스트 이름에 지난 리뷰를 언급한 곳이 있다(예: 「독립 리뷰 2번」, 「리뷰 지적 4」, `plan review 1`). 그것은 규칙이나 테스트가 생긴 까닭일 뿐이고, 그 부분이 맞다는 증거로 보지 않는다.
 
 ### 지킬 것
 
@@ -145,7 +147,7 @@ code-flow-viewer는 Claude Code의 디버깅 세션을 읽고, 관련된 기능�
 ### A. 분석 실행
 
 - **범위:** `src/server/analysis/`, `src/server/analyzer/`, `src/server/git/`, `src/shared/`의 `analyzerSchema.ts`, `evidence.ts`, `version.ts`.
-- **할 일:** 시작, 취소, 시간 초과, 사용 한도, API 오류, 이어서 하기, 서버 멈춤이 서로 겹칠 때의 상태를 따라간다. 마친 호출의 결과를 잃거나 두 번 부르는 경우, 끝난 실행이 진행 중으로 남는 경우, 자식 프로세스와 임시 worktree가 남는 경우를 찾는다. 규칙 R24~R32, R82~R105, R267~R274, R298~R315, R327, R328, R339를 본다.
+- **할 일:** 시작, 취소, 시간 초과, 사용 한도, API 오류, 이어서 하기, 서버 멈춤이 서로 겹칠 때의 상태를 따라간다. 마친 호출의 결과를 잃거나 두 번 부르는 경우, 끝난 실행이 진행 중으로 남는 경우, 자식 프로세스와 임시 worktree가 남는 경우를 찾는다. 규칙 R24~R32, R82~R105, R267~R274, R298~R315, R326~R328, R339를 본다.
 - **함께 볼 것:** 분석기에 주는 지시와 검증기의 규칙이 서로 다른 곳, 오너의 레포를 바꿀 수 있는 git 호출.
 
 ### S. 세션 읽기
@@ -157,7 +159,7 @@ code-flow-viewer는 Claude Code의 디버깅 세션을 읽고, 관련된 기능�
 ### D. DB와 API
 
 - **범위:** `src/server/store/`, `src/server/http/`, `src/server/flow/`, `src/shared/`의 `api.ts`, `limits.ts`, `noTime.ts`.
-- **할 일:** 마이그레이션 1~8을 빈 DB와 옛 버전의 DB에서 따라간다. 트랜잭션이 중간에 실패할 때, 같은 것을 동시에 쓰거나 지울 때, 읽는 동안 지워질 때를 본다. 응답의 모양이 타입과 다르거나, 실패가 성공으로 답해지는 경우를 찾는다. 규칙 R77, R78, R101~R105, R122~R127, R134~R138, R172, R178~R182, R273~R276, R303~R306을 본다.
+- **할 일:** 마이그레이션 1~8을 빈 DB와 옛 버전의 DB에서 따라간다. 트랜잭션이 중간에 실패할 때, 같은 것을 동시에 쓰거나 지울 때, 읽는 동안 지워질 때를 본다. 응답의 모양이 타입과 다르거나, 실패가 성공으로 답해지는 경우를 찾는다. 규칙 R77, R78, R101~R105, R122~R127, R134~R138, R172, R178~R182, R227, R273~R276, R303~R306을 본다.
 - **함께 볼 것:** 알림 스트림의 연결 수와 버퍼, 큰 분석을 읽을 때의 시간과 메모리.
 
 ### W1. 웹 화면: 흐름
@@ -169,7 +171,7 @@ code-flow-viewer는 Claude Code의 디버깅 세션을 읽고, 관련된 기능�
 ### W2. 웹 화면: 목록, 진행, 설정
 
 - **범위:** `src/web/flow/`를 뺀 `src/web/`, `src/shared/labels.ts`.
-- **할 일:** 화면의 상태를 순서대로 따라간다. 요청을 보내는 중에 알림이 오거나, 답이 순서를 바꿔 오거나, 화면을 옮길 때 잘못된 글이나 버튼이 남는지 본다. 두 번 눌러 두 번 보내지는 경우, 포커스를 잃는 경우, 글이 실제 동작과 다른 경우를 찾는다. 규칙 R173~R221, R228~R234, R237~R240, R316~R324를 본다.
+- **할 일:** 화면의 상태를 순서대로 따라간다. 요청을 보내는 중에 알림이 오거나, 답이 순서를 바꿔 오거나, 화면을 옮길 때 잘못된 글이나 버튼이 남는지 본다. 두 번 눌러 두 번 보내지는 경우, 포커스를 잃는 경우, 글이 실제 동작과 다른 경우를 찾는다. 규칙 R173~R221, R228~R234, R237~R240, R316~R325를 본다.
 
 ### P. 플러그인과 서버의 수명
 
