@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scratch } from "../../helpers/scratch";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
@@ -116,6 +116,74 @@ describe("worktree helpers", () => {
     execFileSync("rm", ["-rf", wt]);
     expect(await removeTempWorktree(repo, wt, env)).toBe(true);
     expect(git(repo, env, "worktree", "list", "--porcelain")).not.toContain(wt);
+  });
+
+  describe("R410 (R-1): a registration that `git worktree add` had only begun when it was ended", () => {
+    /** The files that git writes one after the other, as they are when it ends at each of them. With an empty commondir even `git branch` fails. */
+    const STATES: [string, (reg: string, wt: string) => void][] = [
+      ["an empty folder", (reg) => readdirSync(reg).forEach((f) => rmSync(join(reg, f), { recursive: true }))],
+      ["the lock only", (reg) => readdirSync(reg).forEach((f) => f !== "locked" && rmSync(join(reg, f), { recursive: true }))],
+      ["an empty gitdir", (reg) => writeFileSync(join(reg, "gitdir"), "")],
+      ["no .git in the worktree", (_, wt) => rmSync(join(wt, ".git"))],
+      ["an empty .git in the worktree", (_, wt) => writeFileSync(join(wt, ".git"), "")],
+      ["an empty commondir", (reg) => writeFileSync(join(reg, "commondir"), "")],
+      ["no commondir", (reg) => rmSync(join(reg, "commondir"))],
+      ["an empty HEAD", (reg) => writeFileSync(join(reg, "HEAD"), "")],
+      ["no HEAD", (reg) => rmSync(join(reg, "HEAD"))],
+    ];
+    /** A repo with a worktree of the user whose folder is away, one of ours that is there, and one of ours in this state. */
+    async function begun(state: (reg: string, wt: string) => void) {
+      const x = setup();
+      const ours = join(x.base, "ours");
+      mkdirSync(ours);
+      const users = join(x.base, "hotfix");
+      git(x.repo, x.env, "worktree", "add", "-q", "--detach", users, "main");
+      renameSync(users, `${users}-moved`);
+      expect(await addDetachedWorktree(x.repo, join(ours, "run-1"), "main", x.env)).toBe(true);
+      const wt = join(ours, "run-0");
+      expect(await addDetachedWorktree(x.repo, wt, "main", x.env)).toBe(true);
+      const kept = join(x.repo, ".git", "worktrees");
+      writeFileSync(join(kept, "run-0", "locked"), "initializing");
+      state(join(kept, "run-0"), wt);
+      return { ...x, ours, wt, registered: () => readdirSync(kept).sort() };
+    }
+
+    it.each(STATES)("%s: it goes with the worktree, and the repo works", async (_, state) => {
+      const { env, repo, wt, registered } = await begun(state);
+      expect(await removeTempWorktree(repo, wt, env)).toBe(true);
+      expect(existsSync(wt)).toBe(false);
+      expect(registered()).toEqual(["hotfix", "run-1"]);
+      expect(git(repo, env, "branch", "--list", "main")).toContain("main");
+      expect(git(repo, env, "worktree", "list", "--porcelain")).toContain("run-1");
+    });
+
+    it.each(STATES.slice(3))("%s: the next start removes it when its folder is gone", async (_, state) => {
+      const { env, repo, ours, wt, registered } = await begun(state);
+      rmSync(wt, { recursive: true });
+      expect(await dropGoneWorktrees(repo, ours, env)).toBe(true);
+      expect(registered()).toEqual(["hotfix", "run-1"]);
+      expect(git(repo, env, "branch", "--list", "main")).toContain("main");
+    });
+
+    it("one of the user that is broken in the same way is left as it is", async () => {
+      const { env, repo, ours, wt, registered } = await begun(() => {});
+      writeFileSync(join(repo, ".git", "worktrees", "hotfix", "commondir"), "");
+      expect(await removeTempWorktree(repo, wt, env)).toBe(true);
+      expect(await dropGoneWorktrees(repo, ours, env)).toBe(true);
+      expect(registered()).toEqual(["hotfix", "run-1"]);
+      expect(readFileSync(join(repo, ".git", "worktrees", "hotfix", "commondir"), "utf8")).toBe("");
+    });
+
+    it("a link in place of a registration is removed, not what it leads to", async () => {
+      const { env, base, repo, wt, registered } = await begun((reg) => {
+        renameSync(reg, join(reg, "..", "..", "..", "..", "elsewhere"));
+        symlinkSync(join(reg, "..", "..", "..", "..", "elsewhere"), reg);
+      });
+      writeFileSync(join(wt, ".git"), "");
+      expect(await removeTempWorktree(repo, wt, env)).toBe(true);
+      expect(registered()).toEqual(["hotfix", "run-1"]);
+      expect(existsSync(join(base, "elsewhere", "gitdir")) || existsSync(join(repo, "..", "elsewhere", "gitdir"))).toBe(true);
+    });
   });
 
   it("R90: a status that fails leaves the commit and the branch known, and counts as dirty", async () => {

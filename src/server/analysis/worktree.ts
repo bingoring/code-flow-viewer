@@ -1,7 +1,9 @@
 import { existsSync, realpathSync } from "node:fs";
-import { rm } from "node:fs/promises";
-import { dirname } from "node:path";
+import { readdir, rm } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
 import { readGitStatus, runGit, runGitWrite } from "../git/git";
+import { errorCodeOf } from "../inbox";
+import { readRegularFile } from "../sessions/regularFile";
 
 export interface RepoGitState {
   commit: string;
@@ -63,35 +65,79 @@ export async function addDetachedWorktree(repoPath: string, wtDir: string, branc
 const removeRegistered = (repoPath: string, wtDir: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) =>
   runGitWrite(repoPath, ["worktree", "remove", "--force", "--force", "--", wtDir], { env, ...(signal ? { signal } : {}) });
 
+/** The most bytes of the file that names the worktree of a registration. */
+const MAX_NAMED_BYTES = 64 * 1024;
+
+/** What git keeps of a worktree in its repo: the folder, and the path of the worktree; null when it names none yet. */
+interface Registration {
+  kept: string;
+  worktree: string | null;
+}
+
+/**
+ * R410: the registrations of a repo, read from its files; null when that fails. `git worktree list` does not do: with one
+ * that `git worktree add` had only begun when it was ended, an empty `commondir`, it fails for all of them, and so does
+ * `git branch`.
+ */
+async function registrationsOf(repoPath: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<Registration[] | null> {
+  const r = await runGit(repoPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"], { env, signal });
+  if (!r.ok) return null;
+  const all = join(r.stdout.replace(/\n$/, ""), "worktrees");
+  const out: Registration[] = [];
+  try {
+    for (const id of await readdir(all)) {
+      const kept = join(all, id);
+      const named = (await readRegularFile(join(kept, "gitdir"), MAX_NAMED_BYTES))?.toString("utf8").replace(/\n$/, "") ?? "";
+      out.push({ kept, worktree: named === "" ? null : dirname(resolve(kept, named)) });
+    }
+  } catch (err) {
+    return errorCodeOf(err) === "ENOENT" ? out : null;
+  }
+  return out;
+}
+
+async function removeFolder(path: string): Promise<boolean> {
+  try {
+    await rm(path, { recursive: true, force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * R91, R102, R349: drops the registrations under `dir`, our own folder, whose worktrees are gone. False when git fails.
  * Never `git worktree prune`: that also drops the user's own worktrees whose folder is away for now (moved, or on a disk
- * that is not mounted), with their HEAD and index.
+ * that is not mounted), with their HEAD and index. R410: one that git refuses to remove goes as a folder.
  */
 export async function dropGoneWorktrees(repoPath: string, dir: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<boolean> {
-  const r = await runGit(repoPath, ["worktree", "list", "--porcelain"], { env, signal });
-  if (!r.ok) return false;
+  const registrations = await registrationsOf(repoPath, env, signal);
+  if (registrations === null) return false;
   const ours = realOf(dir);
   let ok = true;
-  for (const p of worktreePaths(r.stdout)) {
-    if (realOf(dirname(p)) !== ours || existsSync(p)) continue;
-    ok = (await removeRegistered(repoPath, p, env, signal)).ok && ok;
+  for (const { kept, worktree } of registrations) {
+    if (worktree === null || realOf(dirname(worktree)) !== ours || existsSync(worktree)) continue;
+    if ((await removeRegistered(repoPath, worktree, env, signal)).ok) continue;
+    if (signal?.aborted) return false;
+    ok = (await removeFolder(kept)) && ok;
   }
   return ok;
+}
+
+/** R410: removes what git keeps of the worktree. One that names no worktree yet is known by its own name: git gives it that of the folder, and ours are used once. */
+async function dropRegistration(repoPath: string, wtDir: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<void> {
+  const at = join(realOf(dirname(wtDir)), basename(wtDir));
+  for (const { kept, worktree } of (await registrationsOf(repoPath, env, signal)) ?? []) {
+    const isIt = worktree === null ? basename(kept) === basename(wtDir) : join(realOf(dirname(worktree)), basename(worktree)) === at;
+    if (isIt) await removeFolder(kept);
+  }
 }
 
 /** R91: removes the worktree and its registration (forced folder delete if git refuses). True when the folder is gone. An abort leaves what is not removed yet. */
 export async function removeTempWorktree(repoPath: string, wtDir: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<boolean> {
   const r = await removeRegistered(repoPath, wtDir, env, signal);
   if (signal?.aborted) return false;
-  if (!r.ok || existsSync(wtDir)) {
-    try {
-      await rm(wtDir, { recursive: true, force: true });
-    } catch {
-      // reported through the return value
-    }
-    // With the folder gone, nothing is left that could make git refuse.
-    if (!r.ok) await removeRegistered(repoPath, wtDir, env, signal);
-  }
+  if (!r.ok || existsSync(wtDir)) await removeFolder(wtDir); // a failure is reported through the return value
+  if (!r.ok) await dropRegistration(repoPath, wtDir, env, signal);
   return !existsSync(wtDir);
 }
