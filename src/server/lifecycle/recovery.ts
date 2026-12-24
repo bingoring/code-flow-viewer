@@ -6,11 +6,12 @@ import type { DatabaseSync } from "node:sqlite";
 import type { DataDir } from "../dataDir";
 import { allowlistedEnv } from "../env";
 import { runGit } from "../git/git";
+import { isInsideOrEqual, realPathOrSelf } from "../paths";
 import { errorCodeOf, ingestInbox, type IngestResult } from "../inbox";
 import { killProcessGroup } from "../analyzer/runClaude";
 import { dropGoneWorktrees, removeTempWorktree } from "../analysis/worktree";
 import { markUnfinishedRunsRestarted } from "../store/analysisStore";
-import { listRepos, listWorkspaces } from "../store/workspaceStore";
+import { deleteOutsideCopies, listRepos, listWorkspaces } from "../store/workspaceStore";
 
 /** The common git dir a leftover worktree names in its `.git` file ("gitdir: <common git dir>/worktrees/<name>"); null when it names none. */
 function commonGitDirOf(wtDir: string): string | null {
@@ -91,6 +92,13 @@ export async function recoverOnStart(
     for (const ws of listWorkspaces(db)) for (const r of listRepos(db, ws.id)) for (const c of r.copies) registeredCopies.push(c.path);
   } catch (err) {
     log(`recovery could not list repos: ${errorCodeOf(err)}`);
+  }
+  try {
+    // R377: versions before 0R-review stored temporary worktrees as copies outside the workspace.
+    const own = await realPathOrSelf(d.worktrees);
+    deleteOutsideCopies(db, (path) => isInsideOrEqual(path, own));
+  } catch (err) {
+    log(`recovery could not clean the outside copies: ${errorCodeOf(err)}`);
   }
   try {
     for (const name of readdirSync(d.worktrees)) {

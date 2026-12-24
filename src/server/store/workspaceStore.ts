@@ -101,6 +101,12 @@ export function listOutsideCopies(db: DatabaseSync): { workspaceId: number; path
   ).map((r) => ({ workspaceId: r.workspace_id, path: r.path, repoKey: r.repo_key }));
 }
 
+/** R377: forgets the outside copies that `gone` says are none. */
+export function deleteOutsideCopies(db: DatabaseSync, gone: (path: string) => boolean): void {
+  const del = db.prepare("DELETE FROM outside_copies WHERE workspace_id = ? AND path = ?");
+  for (const c of listOutsideCopies(db)) if (gone(c.path)) del.run(c.workspaceId, c.path);
+}
+
 /** R210: deletes the workspace row; its repos, copies, outside copies, runs, map and flows go with it (ON DELETE CASCADE). The caller owns the transaction. */
 export function deleteWorkspace(db: DatabaseSync, id: number): boolean {
   return Number(db.prepare("DELETE FROM workspaces WHERE id = ?").run(id).changes) > 0;

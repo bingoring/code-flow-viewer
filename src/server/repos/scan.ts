@@ -8,9 +8,17 @@ import { repoKeyAt } from "./repoKey";
 export type RepoCopyInfo = { path: string; kind: "checkout" | "worktree"; branch: string | null };
 export type { ScanResult };
 
-export type ScanOptions = { maxDepth?: number; maxDirs?: number; ownerDefaults?: Map<string, string> };
+export type ScanOptions = {
+  maxDepth?: number;
+  maxDirs?: number;
+  ownerDefaults?: Map<string, string>;
+  /** R377: the real path of the folder that holds the app's own temporary worktrees; what lies in it is no copy. */
+  appWorktrees?: string;
+};
 export interface ScanOutcome {
   result: ScanResult;
+  /** R378: the real paths of the folders of which git could not say this time what they are. */
+  failed?: string[];
   timedOut: boolean; // R226: the time budget ran out; result.truncated is then true
 }
 
@@ -47,6 +55,49 @@ export function chooseDefaultCopy(
   const named = name === null ? [] : candidates.filter((c) => basename(c.path) === name);
   const pool = named.length > 0 ? named : candidates;
   return { path: [...pool].sort(order)[0]!.path, by: "auto" };
+}
+
+const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** R54, R55: one repo of a scan result, its copies in order and its default copy chosen. */
+function repoOf(key: string, found: Iterable<RepoCopyInfo>, opts: { root: string; ownerPath?: string }): ScanResult["repos"][number] {
+  const copies = [...found].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "checkout" ? -1 : 1) || byText(a.path, b.path));
+  const def = chooseDefaultCopy(key, copies, opts);
+  const name = repoNameOf(key) ?? basename(def.path);
+  return { key, displayName: [...name].slice(0, NAME_LIMIT).join(""), defaultCopyPath: def.path, defaultCopyBy: def.by, copies };
+}
+
+const inOrder = (repos: ScanResult["repos"]): ScanResult["repos"] => [...repos].sort((a, b) => byText(a.displayName, b.displayName) || byText(a.key, b.key));
+
+/**
+ * R378: a stored repo with a copy git failed on this time keeps the copies the scan did not find, and with them the
+ * owner's choice, as long as their folders are there: one failed call does not tell that a copy is gone.
+ */
+export async function keepUnread(
+  { result, failed = [] }: ScanOutcome,
+  stored: ScanResult["repos"],
+  root: string,
+): Promise<ScanResult> {
+  const unread = new Set(failed);
+  const found = new Set(result.repos.flatMap((r) => r.copies.map((c) => c.path)));
+  const repos = new Map(result.repos.map((r) => [r.key, r] as const));
+  for (const old of stored) {
+    if (!old.copies.some((c) => unread.has(c.path))) continue;
+    const kept: RepoCopyInfo[] = [];
+    for (const c of old.copies) if (!found.has(c.path) && (await isFolder(c.path))) kept.push(c);
+    if (kept.length === 0) continue;
+    const ownerPath = old.defaultCopyBy === "owner" ? old.defaultCopyPath : undefined;
+    repos.set(old.key, repoOf(old.key, [...(repos.get(old.key)?.copies ?? []), ...kept], { root, ownerPath }));
+  }
+  return { ...result, repos: inOrder([...repos.values()]) };
+}
+
+async function isFolder(path: string): Promise<boolean> {
+  try {
+    return (await fs.stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /** R52: breadth-first folder walk; returns the folders that hold a .git entry. */
@@ -146,6 +197,7 @@ export async function scanWorkspace(
   const skipped: ScanResult["skipped"] = [];
   const byKey = new Map<string, Map<string, RepoCopyInfo>>();
   const seen = new Set<string>();
+  const failed: string[] = [];
 
   let timedOut = false;
   for (const dir of dirs) {
@@ -158,6 +210,7 @@ export async function scanWorkspace(
     if (seen.has(real)) continue;
     const top = await git(dir, ["rev-parse", "--show-toplevel"]);
     if (!top.ok) {
+      failed.push(real);
       skipped.push({ path: dir, reason: "git_failed" });
       continue;
     }
@@ -169,11 +222,13 @@ export async function scanWorkspace(
     if (!k.ok) {
       if (k.reason === "aborted") throw abortError();
       if (remaining() <= 1) budgetHit = true;
+      if (k.reason === "git_failed") failed.push(real);
       skipped.push({ path: dir, reason: k.reason });
       continue;
     }
     const own = await gitDirsAt(real, git);
     if (!own) {
+      failed.push(real);
       skipped.push({ path: dir, reason: "git_failed" });
       continue;
     }
@@ -184,6 +239,7 @@ export async function scanWorkspace(
 
     const list = await git(real, ["worktree", "list", "--porcelain"]);
     if (!list.ok) {
+      failed.push(real);
       skipped.push({ path: dir, reason: "git_failed" });
       continue;
     }
@@ -194,12 +250,14 @@ export async function scanWorkspace(
       } catch {
         continue; // the folder is gone
       }
-      if (seen.has(wtReal)) continue;
+      if (seen.has(wtReal) || (opts.appWorktrees !== undefined && isInsideOrEqual(wtReal, opts.appWorktrees))) continue;
       // A repo made with --separate-git-dir lists its git dir as the main worktree; that folder has no top level, so it is not a copy.
       const wtTop = await git(wtReal, ["rev-parse", "--show-toplevel"]);
+      if (!wtTop.ok) failed.push(wtReal);
       if (!wtTop.ok || (await realPathOrSelf(wtTop.stdout.replace(/\n$/, ""))) !== wtReal) continue;
       const wtDirs = await gitDirsAt(wtReal, git);
       if (!wtDirs) {
+        failed.push(wtReal);
         skipped.push({ path: wt, reason: "git_failed" });
         continue;
       }
@@ -212,21 +270,6 @@ export async function scanWorkspace(
   }
 
   timedOut ||= budgetHit;
-  const repos: ScanResult["repos"] = [];
-  for (const [key, map] of byKey) {
-    const copies = [...map.values()].sort(
-      (a, b) => (a.kind === b.kind ? 0 : a.kind === "checkout" ? -1 : 1) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
-    );
-    const def = chooseDefaultCopy(key, copies, { root: realRoot, ownerPath: opts.ownerDefaults?.get(key) });
-    const name = repoNameOf(key) ?? basename(def.path);
-    repos.push({
-      key,
-      displayName: [...name].slice(0, NAME_LIMIT).join(""),
-      defaultCopyPath: def.path,
-      defaultCopyBy: def.by,
-      copies,
-    });
-  }
-  repos.sort((a, b) => (a.displayName < b.displayName ? -1 : a.displayName > b.displayName ? 1 : a.key < b.key ? -1 : 1));
-  return { result: { repos, skipped, truncated: walkTruncated || timedOut }, timedOut };
+  const repos = inOrder([...byKey].map(([key, copies]) => repoOf(key, copies.values(), { root: realRoot, ownerPath: opts.ownerDefaults?.get(key) })));
+  return { result: { repos, skipped, truncated: walkTruncated || timedOut }, timedOut, failed };
 }

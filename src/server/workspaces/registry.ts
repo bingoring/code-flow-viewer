@@ -1,12 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { promises as fs, renameSync, rmSync, writeFileSync } from "node:fs";
+import { promises as fs, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { ScanResult, ServerEvent, Workspace, WorkspaceListItem } from "../../shared/api";
 import type { DataDir } from "../dataDir";
 import { runGit, type GitResult } from "../git/git";
 import { isInsideOrEqual, normalizeRoot, pathsOverlap, realPathOrSelf } from "../paths";
-import { chooseDefaultCopy, parseWorktreeList, scanWorkspace, type ScanOutcome } from "../repos/scan";
+import { chooseDefaultCopy, keepUnread, parseWorktreeList, scanWorkspace, type ScanOutcome } from "../repos/scan";
 import {
   deleteWorkspace,
   getWorkspace,
@@ -103,6 +103,8 @@ export class WorkspaceRegistry {
   private readonly abort = new AbortController();
   private stopped = false;
   private readonly lastRefresh = new Map<number, number>();
+  /** R379: the refresh of each workspace that is running, shared by concurrent callers like a scan. */
+  private readonly refreshing = new Map<number, { registeredAt: string; promise: Promise<void> }>();
 
   constructor(opts: WorkspaceRegistryOptions) {
     this.db = opts.db;
@@ -206,7 +208,7 @@ export class WorkspaceRegistry {
   private async runScan(ws: WorkspaceRow, firstScan: boolean): Promise<ScanResult | null> {
     let outcome: ScanOutcome;
     try {
-      outcome = await this.scanFn(ws.root, this.env, { ownerDefaults: ownerDefaults(this.db, ws.id), signal: this.abort.signal });
+      outcome = await this.scanFn(ws.root, this.env, { ownerDefaults: ownerDefaults(this.db, ws.id), appWorktrees: this.appWorktrees(), signal: this.abort.signal });
     } catch (err) {
       // R225: shutdown aborted the scan's git.
       if (this.stopped || (err as { name?: unknown } | null)?.name === "AbortError") throw new RegistryStoppedError();
@@ -216,9 +218,10 @@ export class WorkspaceRegistry {
     if (this.stopped) throw new RegistryStoppedError();
     // R226: the first scan of a registration keeps what it found; a rescan keeps the stored repos instead.
     if (outcome.timedOut && !firstScan) throw new ScanTimeoutError();
+    const result = firstScan ? outcome.result : await keepUnread(outcome, listRepos(this.db, ws.id), ws.root);
+    if (this.stopped) throw new RegistryStoppedError();
     // R211: deleted meanwhile, or a new workspace got the id.
     if (getWorkspace(this.db, ws.id)?.registeredAt !== ws.registeredAt) return null;
-    const { result } = outcome;
     const at = this.now().toISOString();
     // R223: each outside copy with the key of the repo it belongs to.
     const outside = new Map<string, string>();
@@ -314,6 +317,15 @@ export class WorkspaceRegistry {
     return Promise.allSettled([...this.inflight]).then(() => undefined);
   }
 
+  /** R377: the real path of the folder analyses make their temporary worktrees in. */
+  private appWorktrees(): string {
+    try {
+      return realpathSync.native(this.dataDir.worktrees);
+    } catch {
+      return this.dataDir.worktrees;
+    }
+  }
+
   private track(p: Promise<unknown>): void {
     this.inflight.add(p);
     const forget = (): void => {
@@ -362,18 +374,25 @@ export class WorkspaceRegistry {
    * R56: adds worktrees made outside the root since the last look. A new one is added only when its
    * top level is its own folder and its common git dir is the default copy's (R53). Failed calls are
    * skipped; each call gets min(2 s, what is left of 3 s); once per 10 s per workspace. Each copy found is
-   * stored with its repo's key (R223). Rejects with RegistryStoppedError after shutdown() (R225).
+   * stored with its repo's key (R223). Rejects with RegistryStoppedError after shutdown() (R225). A call made while
+   * a refresh runs waits for that one (R379).
    */
   async refreshOutsideCopies(id: number): Promise<void> {
     if (this.stopped) throw new RegistryStoppedError();
-    const run = this.runRefresh(id);
-    this.track(run);
-    return run;
-  }
-
-  private async runRefresh(id: number): Promise<void> {
     const ws = getWorkspace(this.db, id);
     if (!ws) return;
+    const shared = this.refreshing.get(id);
+    if (shared?.registeredAt === ws.registeredAt) return shared.promise;
+    const promise: Promise<void> = this.runRefresh(ws).finally(() => {
+      if (this.refreshing.get(id)?.promise === promise) this.refreshing.delete(id);
+    });
+    this.refreshing.set(id, { registeredAt: ws.registeredAt, promise });
+    this.track(promise);
+    return promise;
+  }
+
+  private async runRefresh(ws: WorkspaceRow): Promise<void> {
+    const { id } = ws;
     const start = this.now().getTime();
     const last = this.lastRefresh.get(id);
     if (last !== undefined && start - last < REFRESH_INTERVAL_MS) return;
@@ -388,6 +407,7 @@ export class WorkspaceRegistry {
       if (!r.ok && r.reason === "aborted") throw new RegistryStoppedError();
       return r;
     };
+    const appWorktrees = this.appWorktrees();
     // path -> stored repo key (null: stored before migration 6)
     const known = new Map(listOutsideCopies(this.db).filter((c) => c.workspaceId === id).map((c) => [c.path, c.repoKey] as const));
     const found = new Map<string, string>(); // path -> repo key
@@ -403,7 +423,7 @@ export class WorkspaceRegistry {
         } catch {
           continue; // the folder is gone
         }
-        if (isInsideOrEqual(real, ws.root)) continue;
+        if (isInsideOrEqual(real, ws.root) || isInsideOrEqual(real, appWorktrees)) continue;
         if (found.has(real)) continue;
         // R223: a stored copy with this repo's key needs no git call. A new one, or a stored one without a key or
         // with another repo's, takes this repo's key only after the R53 check: a deleted worktree's folder reused

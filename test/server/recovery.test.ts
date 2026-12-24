@@ -8,7 +8,7 @@ import { dataDirPaths, ensureDataDir } from "../../src/server/dataDir";
 import { openDatabase, migrate } from "../../src/server/store/db";
 import { makeTestHome } from "../helpers/testHome";
 import { materializeShop, makeGitRepo, exampleGit } from "../helpers/exampleRepos";
-import { insertWorkspace, replaceRepos } from "../../src/server/store/workspaceStore";
+import { insertWorkspace, listOutsideCopies, replaceRepos, upsertOutsideCopies } from "../../src/server/store/workspaceStore";
 import { insertAnalysisRun, updateAnalysisPhase, setAnalysisPgids, failAnalysisRun, getAnalysisRun } from "../../src/server/store/analysisStore";
 import { recoverOnStart } from "../../src/server/lifecycle/recovery";
 
@@ -207,6 +207,17 @@ function registerCopies(db: ReturnType<typeof openDatabase>, root: string, copie
   const wsId = insertWorkspace(db, { root, name: "w", registeredAt: "2026-12-10T00:00:00Z" });
   replaceRepos(db, wsId, { repos: [{ key: "k", displayName: "sub", defaultCopyPath: copies[0]!, defaultCopyBy: "auto", copies: copies.map((path, i) => ({ path, kind: i === 0 ? "checkout" as const : "worktree" as const, branch: null })) }], skipped: [], truncated: false }, "2026-12-10T00:00:00Z");
 }
+
+it("R377: forgets the temporary worktrees that older versions stored as copies outside a workspace, and only those", async () => {
+  const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
+  const db = s.db(openDatabase(d.db)); migrate(db);
+  const base = s.realDir("cfv-rcs-");
+  registerCopies(db, base, [join(base, "sub")]);
+  const at = "2026-12-10T00:00:00Z";
+  upsertOutsideCopies(db, 1, ["/elsewhere/wt", join(d.worktrees, "run1-0"), `${d.worktrees}-mine`].map((path) => ({ path, repoKey: "k" })), at);
+  await recoverOnStart(d, db, () => {});
+  expect(listOutsideCopies(db).map((c) => c.path).sort()).toEqual(["/elsewhere/wt", `${d.worktrees}-mine`].sort());
+});
 
 it("R224: removes a locked temp worktree made from a registered submodule checkout and unregisters it", async () => {
   const t = makeTestHome();
