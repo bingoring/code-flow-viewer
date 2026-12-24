@@ -73,7 +73,7 @@ code-flow-viewer는 Claude Code의 디버깅 세션을 읽고, 관련된 기능�
 - `prd.md` §3(성공 기준), §10(품질 목표)
 - `architecture.md`
 - `domain-model.md` §5. **§5.7은 이미 알고 남긴 한계다.** 여기에 적힌 것은 새 결함이 아니다. 적힌 것보다 넓게 틀리면 결함이다. 「이번에 새로 적음」이라고 표시한 항목은 아직 확정하지 않은 한계다. 거기에 걸리는 틀린 「확인됨」은 흔한 모양에서 나올 때 재현과 함께 보고한다.
-- `02-construction/*/`의 `business-rules.md`, `business-logic-model.md`, `domain-entities.md`, `frontend-components.md`와 `rules-2-7.md`, `rules-R-1.md`(규칙 R1~R394). 번호가 큰 규칙이 작은 규칙과 다르면 큰 것을 따른다. 코드의 주석과 테스트에 있는 R 번호는 이 규칙을 가리킨다. 규칙이 스스로 틀렸다고 보면 그것도 지적하라. 이 문서들에는 사본에 없는 문서로 가는 링크가 있다. 없는 문서는 찾지 않아도 된다.
+- `02-construction/*/`의 `business-rules.md`, `business-logic-model.md`, `domain-entities.md`, `frontend-components.md`와 `rules-2-7.md`, `rules-R-1.md`(규칙 R1~R410). 번호가 큰 규칙이 작은 규칙과 다르면 큰 것을 따른다. 코드의 주석과 테스트에 있는 R 번호는 이 규칙을 가리킨다. 규칙이 스스로 틀렸다고 보면 그것도 지적하라. 이 문서들에는 사본에 없는 문서로 가는 링크가 있다. 없는 문서는 찾지 않아도 된다.
 - 규칙 문서와 테스트 이름에 지난 리뷰를 언급한 곳이 있다(예: 「독립 리뷰 2번」, 「리뷰 지적 4」, `plan review 1`). 그것은 규칙이나 테스트가 생긴 까닭일 뿐이고, 그 부분이 맞다는 증거로 보지 않는다.
 
 ### 지킬 것
