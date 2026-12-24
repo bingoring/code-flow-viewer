@@ -48,6 +48,7 @@ describe("the names around a step (R408)", () => {
     ["what an arrow gives", "src/a.ts", "createOrders.pay", ["export const createOrders = (db): Orders => ({", "  pay: async (id) => { ◆", "  },", "});"]],
     ["a store", "src/a.ts", "useOrders.pay", ["export const useOrders = defineStore('orders', {", "  state: () => ({ list: [] }),", "  actions: {", "    async pay(id) { ◆", "    },", "  },", "});"]],
     ["a store with the key of its part", "src/a.ts", "useOrders.actions.pay", ["export const useOrders = defineStore('orders', {", "  actions: {", "    async pay(id) { ◆", "    },", "  },", "});"]],
+    ["the other part of a slice", "src/a.ts", "orders.pay", ["export const orders = createSlice({", "  name: 'orders',", "  extraReducers: {", "    pay(state) { ◆", "    },", "  },", "});"]],
     ["the endpoints of an api", "src/a.ts", "ordersApi.pay", ["export const ordersApi = createApi({", "  endpoints: (builder) => ({", "    pay: builder.mutation({ ◆", "    }),", "  }),", "});"]],
     ["a module that a function gives", "src/a.js", "Orders.pay", ["var Orders = (function () {", "  function pay() { ◆", "  }", "  return { pay: pay };", "}());"]],
     ["a class with its bracket on the next line", "src/a.ts", "Orders.pay", ["class Orders", "{", "  async *pay() ◆", "  {", "  }", "}"]],

@@ -141,6 +141,13 @@ describe("the name of a function where it is no call (R401)", () => {
     ["a part of the parameter of such a function", "  return order.items.map(({ id, pay }) => id + pay);"],
     ["the parameter of such a function with a type and a value", "  return order.items.reduce((sum, pay: Paid = none) => sum + pay.total, 0);"],
     ["the parameter of a function around another one", "  return order.items.map((pay) => pay.items.map((item) => item.id + pay.id));"],
+    ["the parameter of a function behind another argument", "  return order.on('paid', (pay) => pay.id);"],
+    ["the parameter of a function that a member with types takes", "  return order.items.map<Paid>((pay) => pay.id);"],
+    ["the parameter of a function that a member with types in types takes", "  return order.items.map<Map<string, Paid>>((pay) => pay.id);"],
+    ["the parameter of a function that a member takes where there is one", "  return order.each?.((pay) => pay.id);"],
+    ["another name for a part of the parameter of such a function", "  return order.items.map(({ paid: pay }) => pay.id);"],
+    ["the rest of the parameters of such a function", "  return order.items.map((item, ...pay) => pay.length);"],
+    ["a type that is chosen", "  let paid: Paid<order extends Order ? pay : never>;"],
   ])("%s", async (_, line) => {
     const link = await from([line]);
     expect.soft(await link(1)).toBe("string_missing");
@@ -157,6 +164,14 @@ describe("the name of a function where it is no call (R401)", () => {
     ["the parameter of a block in Kotlin", "src/A.kt", "    order.items.map { pay -> pay.id }"],
     ["the parameter of a function that a member takes in Java", "src/A.java", "    order.items().map(pay -> pay.id());"],
     ["the parameter with a type of such a function in Java", "src/A.java", "    order.items().map((Paid pay) -> pay.id());"],
+    ["the parameter with a type in a type of such a function in Java", "src/A.java", "    order.items().map((List<Paid> pay) -> pay.size());"],
+    ["the parameter with the type of an array of such a function in Java", "src/A.java", "    order.items().map((Paid[] pay) -> pay.length);"],
+    ["the type that a type extends in Java", "src/A.java", "    Map<String, ? extends pay> paid = order.paid();"],
+    ["the type that a type is above in Java", "src/A.java", "    List<? super pay> paid = order.paid();"],
+    ["the type of a list that holds nothing at times in Kotlin", "src/A.kt", "    val paid: Map<String, List<pay?>> = order.paid()"],
+    ["one of the parameters of a block in Kotlin", "src/A.kt", "    order.items.forEach { id, pay -> pay.id }"],
+    ["the parameter with a type of a block in Kotlin", "src/A.kt", "    order.items.map { pay: Paid -> pay.id }"],
+    ["a part of the parameter of a block in Kotlin", "src/A.kt", "    order.items.map { (id, pay) -> pay.id }"],
     ["a constant of an enum in Java", "src/A.java", "    enum Paid implements Kind { OPEN, pay }"],
     ["a constant of an enum in Kotlin", "src/A.kt", "    enum class Paid(val a: Int) : Kind { OPEN(1), pay(2) }"],
   ])("%s", async (_, path, line) => {

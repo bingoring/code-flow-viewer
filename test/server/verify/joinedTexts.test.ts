@@ -36,6 +36,7 @@ describe("a path that goes on behind its text (R403)", () => {
     "(id ? '/orders/' : '/carts/') + id",
     "'/orders'.concat('/', id, '/cancel')",
     "'/orders'.concat('/cancel')",
+    "'/orders'.plus('/cancel')",
     "BASE.concat('/orders', '/cancel')",
     "'/orders'.trim().concat('/', id)",
     "'/orders'.replace('s', '')",

@@ -778,12 +778,12 @@ describe("verifyRun on a run as a whole (R-1)", () => {
     }
   });
 
-  it("R366: a step or a link that cannot be judged is not confirmed, and the others are judged", async () => {
+  it.each([TypeError, RangeError])("R366: a step or a link that cannot be judged is not confirmed, and the others are judged: %s", async (Unread) => {
     const { repos } = copy();
     const flows = [flow({ steps: [step("s1", "alpha", 1), step("s2", "beta", 2), step("s3", "gamma", 3)], links: [link("s1", "s2", 1), link("s1", "s3", 1)] })];
     let seen = 0;
     judged.onLink = () => {
-      if (++seen === 1) throw new TypeError("Cannot read properties of undefined (reading 'text')");
+      if (++seen === 1) throw new Unread("not read");
     };
     const out = await run(flows, repos);
     expect(out.links).toHaveLength(2);
