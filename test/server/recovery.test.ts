@@ -10,7 +10,7 @@ import { makeTestHome } from "../helpers/testHome";
 import { materializeShop, makeGitRepo, exampleGit } from "../helpers/exampleRepos";
 import { insertWorkspace, listOutsideCopies, replaceRepos, upsertOutsideCopies } from "../../src/server/store/workspaceStore";
 import { insertAnalysisRun, updateAnalysisPhase, setAnalysisPgids, failAnalysisRun, getAnalysisRun, type RecordedGroup } from "../../src/server/store/analysisStore";
-import { clearLeftovers, recoverOnStart } from "../../src/server/lifecycle/recovery";
+import { clearLeftovers, elapsedMs, recoverOnStart } from "../../src/server/lifecycle/recovery";
 
 const s = scratch();
 afterEach(() => s.cleanup());
@@ -90,7 +90,7 @@ it("R102: marks unfinished analysis_runs as failed(server_restart), kills record
     renameSync(users, `${users}-moved`);
     mkdirSync(join(d.runs, "run1")); writeFileSync(join(d.runs, "run1", "x"), "1");
 
-    const base0 = (id: string) => ({ id, workspaceId: wsId, sessionId: "11111111-1111-4111-8111-111111111111", sessionFile: "/s.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: "2026-12-10T00:00:00Z" });
+    const base0 = (id: string) => ({ id, workspaceId: wsId, sessionId: "11111111-1111-4111-8111-111111111111", sessionFile: "/s.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: new Date().toISOString() });
     insertAnalysisRun(db, base0("run1"));
     updateAnalysisPhase(db, "run1", "analyzing");
     setAnalysisPgids(db, "run1", [child.pid!, 1, 0, process.pid].map(startedNow));
@@ -159,6 +159,12 @@ it("R371: kills nothing that a run from before the last restart of the computer 
     };
     await restartAfter("before", "2026-12-10T00:00:01Z");
     expect(await alive()).toBe(true);
+    // The time of the last restart is the computer's own when none is given.
+    insertAnalysisRun(db, { id: "long ago", workspaceId: wsId, sessionId: "11111111-1111-4111-8111-111111111111", sessionFile: "/s.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: "2001-01-01T00:00:00Z" });
+    updateAnalysisPhase(db, "long ago", "analyzing");
+    setAnalysisPgids(db, "long ago", [startedNow(child.pid!)]);
+    await recover(d, db, () => {}, undefined, t.env);
+    expect(await alive()).toBe(true);
     await restartAfter("since", "2026-12-09T00:00:00Z");
     expect(await alive()).toBe(false);
   } finally {
@@ -184,13 +190,40 @@ it("R388: a claude that did not start when the recorded one did is another one, 
       return lines;
     };
     const now = Date.now();
-    expect(await restartWith("earlier", { pid: child.pid!, at: now - 60_000 })).toEqual(["recovery skipped a recorded process that is not claude"]);
+    expect(await restartWith("earlier", { pid: child.pid!, at: now - 9000 })).toEqual(["recovery skipped a recorded process that is not claude"]);
     expect(await restartWith("later", { pid: child.pid!, at: now + 60_000 })).toEqual(["recovery skipped a recorded process that is not claude"]);
     expect([child.exitCode, child.signalCode]).toEqual([null, null]);
     expect(await restartWith("ours", { pid: child.pid!, at: now })).toEqual([]);
     expect(child.signalCode).toBe("SIGTERM");
   } finally {
     try { process.kill(-child.pid!, "SIGKILL"); } catch { /* already gone */ }
+    t.cleanup();
+  }
+});
+
+it("R388: reads the elapsed time of ps with hours and days", () => {
+  const s = 1000, m = 60 * s, h = 60 * m;
+  expect(["00:07", "12:34", "03:00:01", "2-03:04:05"].map(elapsedMs)).toEqual([7 * s, 12 * m + 34 * s, 3 * h + s, 51 * h + 4 * m + 5 * s]);
+  expect(elapsedMs("ELAPSED")).toBeNaN();
+});
+
+it("R388: leaves a group whose first process is gone: nothing tells whose it is", async () => {
+  const t = makeTestHome();
+  const leader = spawn("/bin/sh", ["-c", "sleep 60 & echo $!"], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+  const member = Number(await new Promise<string>((r) => leader.stdout.once("data", (b) => r(String(b)))));
+  if (leader.exitCode === null) await new Promise((r) => leader.once("exit", r));
+  try {
+    const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
+    const db = s.db(openDatabase(d.db)); migrate(db);
+    const wsId = insertWorkspace(db, { root: s.realDir("cfv-rcw-"), name: "w", registeredAt: "2026-12-10T00:00:00Z" });
+    insertAnalysisRun(db, { id: "run1", workspaceId: wsId, sessionId: "11111111-1111-4111-8111-111111111111", sessionFile: "/s.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: new Date().toISOString() });
+    updateAnalysisPhase(db, "run1", "analyzing");
+    setAnalysisPgids(db, "run1", [startedNow(leader.pid!)]);
+    await recover(d, db, () => {}, undefined, t.env, 0);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(() => process.kill(member, 0)).not.toThrow();
+  } finally {
+    try { process.kill(member, "SIGKILL"); } catch { /* already gone */ }
     t.cleanup();
   }
 });
@@ -202,7 +235,7 @@ it("R102: does not kill a recorded pid whose live process is not claude (pid reu
     const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
     const db = s.db(openDatabase(d.db)); migrate(db);
     const wsId = insertWorkspace(db, { root: s.realDir("cfv-rcw-"), name: "w", registeredAt: "2026-12-10T00:00:00Z" });
-    insertAnalysisRun(db, { id: "run1", workspaceId: wsId, sessionId: "11111111-1111-4111-8111-111111111111", sessionFile: "/s.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: "2026-12-10T00:00:00Z" });
+    insertAnalysisRun(db, { id: "run1", workspaceId: wsId, sessionId: "11111111-1111-4111-8111-111111111111", sessionFile: "/s.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: new Date().toISOString() });
     updateAnalysisPhase(db, "run1", "analyzing");
     setAnalysisPgids(db, "run1", [startedNow(other.pid!)]);
     const lines: string[] = [];

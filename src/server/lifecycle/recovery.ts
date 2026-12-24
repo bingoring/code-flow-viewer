@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { rm } from "node:fs/promises";
+import { lstat, readdir, rmdir, unlink } from "node:fs/promises";
 import { uptime } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -47,7 +47,7 @@ async function registeredCopyOf(commonGitDir: string, copies: string[], env: Nod
 const START_TOLERANCE_MS = 5000; // ps tells whole seconds, and the record is written just after the start
 
 /** "[[days-]hours:]minutes:seconds" as ps prints an elapsed time; NaN for anything else. */
-const elapsedMs = (text: string): number => {
+export const elapsedMs = (text: string): number => {
   const m = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$/.exec(text);
   return m ? (((Number(m[1] ?? 0) * 24 + Number(m[2] ?? 0)) * 60 + Number(m[3])) * 60 + Number(m[4])) * 1000 : NaN;
 };
@@ -97,6 +97,22 @@ function takeLeftovers(d: DataDir, db: DatabaseSync, log: (line: string) => void
   return out;
 }
 
+/** Like rm -rf, but an abort ends it between two files (R387): a worktree can have hundreds of thousands. */
+async function removeTree(path: string, signal?: AbortSignal): Promise<void> {
+  const st = await lstat(path).catch((err: unknown) => {
+    if (errorCodeOf(err) === "ENOENT") return null;
+    throw err;
+  });
+  if (st === null) return;
+  if (!st.isDirectory()) return unlink(path);
+  for (const e of await readdir(path, { withFileTypes: true })) {
+    if (signal?.aborted) return;
+    const child = join(path, e.name);
+    await (e.isDirectory() ? removeTree(child, signal) : unlink(child));
+  }
+  if (!signal?.aborted) await rmdir(path);
+}
+
 /**
  * R102 ③: removes the leftover temporary worktrees, then the registrations of ours whose folders are gone, in every
  * registered copy. R387: it calls git once or more per repo, so the server listens before it ends; an abort
@@ -117,7 +133,7 @@ export async function clearLeftovers(left: Leftovers, d: DataDir, log: (line: st
         await removeTempWorktree(owner, wt, env, signal);
         if (signal?.aborted) return;
       }
-      await rm(wt, { recursive: true, force: true });
+      await removeTree(wt, signal);
     } catch (err) {
       log(`recovery could not remove worktrees/${name}: ${errorCodeOf(err)}`);
     }
@@ -154,8 +170,8 @@ export async function recoverOnStart(
         const kind = await processKind(group, env);
         // The command line itself is never logged.
         if (kind === "other") log("recovery skipped a recorded process that is not claude");
-        // With the leader gone, its pid cannot be reused while group members live, so the group is still ours.
-        if (kind !== "other") killProcessGroup(pid);
+        // R388: nothing tells whose a group is once its first process is gone.
+        if (kind === "claude") killProcessGroup(pid);
       }
     }
   } catch (err) {

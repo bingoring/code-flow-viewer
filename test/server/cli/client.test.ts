@@ -12,6 +12,7 @@ import { openCommand } from "../../../src/server/cli/open";
 import { statusCommand } from "../../../src/server/cli/status";
 import { stopCommand } from "../../../src/server/cli/stop";
 import { holdInstance } from "../../../src/server/lifecycle/instanceLock";
+import { withStartLock } from "../../../src/server/lifecycle/startLock";
 import { spawnDetachedServer } from "../../../src/server/cli/spawnServer";
 
 const KEY = "k".repeat(43);
@@ -77,11 +78,12 @@ async function open(version = "v1", dataDir: DataDir = d): Promise<{ code: numbe
   return { code, lines };
 }
 
-async function stop(): Promise<{ code: number; lines: string[] }> {
+async function stopCommandLines(opts: { force?: boolean; slowMs?: number } = {}): Promise<{ code: number; lines: string[] }> {
   const lines: string[] = [];
-  const code = await stopCommand({ d, force: false, launcherPath: "/x/cfv", out: (l) => lines.push(l) });
+  const code = await stopCommand({ d, force: false, launcherPath: "/x/cfv", out: (l) => lines.push(l), timeoutMs: 100, ...opts });
   return { code, lines };
 }
+const stop = () => stopCommandLines();
 
 describe("health (R6)", () => {
   it("is a responding server only with status 200, the app name and the instanceId from server.json", async () => {
@@ -137,6 +139,26 @@ describe("a server that holds the data folder without an answer (R382)", () => {
     expect(existsSync(spawned)).toBe(false);
   });
 
+  it("is named by its process number when server.json tells it", async () => {
+    await fakeServer({ healthStatus: 500 });
+    expect((await stopCommandLines({ slowMs: 0 })).lines).toEqual([SILENT_ERROR().replace("실행하세요.", `실행하세요. 계속 응답하지 않으면 프로세스 ${process.pid}번을 끝내세요.`)]);
+  });
+
+  it("is not started a second time by an open that waited for another open", async () => {
+    release?.();
+    const spawned = join(t.home, "spawned");
+    const script = join(t.home, "server.mjs");
+    writeFileSync(script, `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(spawned)}, "");`);
+    const lines: string[] = [];
+    let opening!: Promise<number>;
+    await withStartLock(d.startLock, async () => {
+      opening = openCommand({ d, version: "v1", serverScript: script, env: t.env, out: (l) => lines.push(l), timeouts: { slowMs: 200, readyMs: 1000 } });
+      await new Promise((r) => setTimeout(r, 500));
+      release = holdInstance(d.instanceLock);
+    });
+    expect([await opening, lines, existsSync(spawned)]).toEqual([1, [SILENT_ERROR()], false]);
+  });
+
   it("is used by open and stop as soon as it answers", async () => {
     const late = (routes: Record<string, Route>) => setTimeout(() => void fakeServer({ routes }), 300);
     late({ "/cli/open-token": (_q, r) => r.writeHead(200, { "content-type": "application/json" }).end('{"url":"http://127.0.0.1:1/open?token=t"}') });
@@ -157,7 +179,26 @@ describe("a server that became busy after it was asked (R384)", () => {
   });
 });
 
+describe("what a stop asks for (R384)", () => {
+  it("lets the server refuse unless it is forced", async () => {
+    const asked: string[] = [];
+    await fakeServer({ routes: { "/cli/stop": (q, r) => { asked.push(q.url!); status(200)(q, r); } } });
+    await stop();
+    await stopCommandLines({ force: true });
+    expect(asked).toEqual(["/cli/stop?unless=busy", "/cli/stop"]);
+  });
+});
+
 describe("Korean error descriptions (R38)", () => {
+  it("every command names the lock file that it cannot open", async () => {
+    writeFileSync(d.instanceLock, "not a database, and longer than its header of 100 bytes ".repeat(4));
+    const lines: string[] = [];
+    const codes = [(await open()), (await stop())].map((r) => (lines.push(...r.lines), r.code));
+    codes.push(await statusCommand({ d, out: (l) => lines.push(l) }));
+    expect(codes).toEqual([1, 1, 1]);
+    expect(lines).toEqual(Array(3).fill(`code-flow-viewer 오류: 서버의 잠금 파일을 열지 못했습니다(ERR_SQLITE_ERROR). 이 파일을 확인하세요: ${d.instanceLock}`));
+  });
+
   it("maps request failures to the spec texts", async () => {
     const closed = await closedPortInfo();
     await expect(requestOpenToken(closed)).rejects.toThrow(/^서버에 연결하지 못했습니다\.$/);
