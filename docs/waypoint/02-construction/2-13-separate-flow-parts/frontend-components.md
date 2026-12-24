@@ -23,9 +23,9 @@ FlowScreen
 
 | 부품 | props / 상태 |
 |---|---|
-| `PartTitles` | `parts: FlowPart[]` |
-| `PartJumps` | `parts: FlowPart[]`, `canvas: RefObject<HTMLDivElement \| null>`, `onShow(index: number)`. 상태는 흐름도 상자의 크기와, 포커스가 있는 버튼의 묶음 번호다(R414) |
-| `PartTitle` | `title: FlowPart["title"]`. 제목과 버튼이 함께 쓴다 |
+| `PartTitles` | `parts: LayoutPart[]` |
+| `PartJumps` | `parts: LayoutPart[]`, `canvas: RefObject<HTMLDivElement \| null>`, `onShow(index: number)`. 상태는 흐름도 상자의 크기와, 포커스가 있는 버튼의 묶음 번호다(R414) |
+| `PartTitle` | `title: LayoutPart["title"]`. 제목과 버튼이 함께 쓴다 |
 | `StepNode`, `TriggerNodeView` | 노드 데이터에 `startsPart?: string`(R416의 앞말). 배치가 바뀔 때만 만들어지므로 고를 때 노드가 새로 생기지 않는다(R169) |
 | `cardLabel` | 셋째 인자 `startsPart?: string` |
 | `useCamera` | 돌려주는 값에 `showPart` |
