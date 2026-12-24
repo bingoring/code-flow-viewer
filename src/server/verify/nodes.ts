@@ -7,6 +7,7 @@ import type { CodeReader } from "./codeReader";
 import { methodCalls, receiverOf } from "./codeText";
 import { stripDot } from "./sanitize";
 import { sendsOverLines } from "./sendCalls";
+import { belongsToOwner, namesInFile } from "./symbolOwner";
 import { argumentNames, unnamedFilter } from "./unnamedUses";
 
 // R115, R116: judges where a flow step claims to live against the real code copy.
@@ -58,12 +59,16 @@ export function findRegistrationEnd(lines: string[], lineStart: number, lineEnd:
   return end;
 }
 
+export const START_KINDS: readonly NodeKind[] = ["endpoint", "socket_event", "queue_action", "cron", "screen"];
 const FILE_SLOT_KINDS = new Set<NodeKind>(["function", "filter", "send", "db_query", "external_call"]);
 
 /** An empty needle list never passes (R114). */
 export function allIn(text: string, needles: Needle[]): boolean {
   return needles.length > 0 && needles.every((n) => containsNeedle(text, n));
 }
+
+/** Whether a symbol is the locator of a start point: a send in a handler without a name has it. */
+export const isStartPoint = (symbol: string): boolean => START_KINDS.some((k) => parseLocator(k, symbol) !== null);
 
 function fail(reason: Extract<Verdict, { confirmed: false }>["reason"], registrationEnd: number | null = null): NodeVerdict {
   return { verdict: { confirmed: false, reason }, registrationEnd };
@@ -104,10 +109,23 @@ function sameRoute(fileSegs: string[], route: string): boolean {
   });
 }
 
-/** R116: a route screen without a route string in code is matched against its file path. */
-function matchesScreenFile(filePath: string, route: string): boolean {
+/** A file that a framework can show as a page. */
+const SCREEN_FILE = /^[^.]+\.(?:[jt]sx?|mjs|vue|svelte|astro|mdx?)$/;
+const LAYOUTS = ["tsx", "jsx", "ts", "js"].map((e) => `_layout.${e}`);
+
+/**
+ * R116, R363: a route screen without a route string in code is matched against its file path. Below `app/` it is the file
+ * `page`; any other is one only with a `_layout` in that folder (Expo Router).
+ */
+async function matchesScreenFile(filePath: string, route: string, exists: (path: string) => Promise<boolean>): Promise<boolean> {
   const file = routeFile(filePath);
-  if (file === null) return false;
+  const segs = stripDot(filePath).split("/");
+  if (file === null || !SCREEN_FILE.test(segs.at(-1)!)) return false;
+  if (file.root === "app" && file.name !== "page") {
+    const root = segs.slice(0, segs.lastIndexOf("app") + 1).join("/");
+    const isExpo = !file.name.startsWith("_") && (await Promise.all(LAYOUTS.map((l) => exists(`${root}/${l}`)))).includes(true);
+    if (!isExpo) return false;
+  }
   const named = file.name !== "index" && file.name !== "page" && !isGroup(file.name);
   return sameRoute(named ? [...file.dirs, file.name] : file.dirs, route);
 }
@@ -234,6 +252,8 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
   const { lineStart, lineEnd } = node;
   // 5. range
   if (!(lineStart >= 1 && lineStart <= lineEnd && lineEnd <= lines.length)) return fail("line_out_of_range");
+  // R361: the class or the object that the symbol names has to be the one around the step.
+  if ((p.kind === "function" || p.kind === "db_query" || p.kind === "external_call") && !belongsToOwner(path, lines, p.symbol, lineStart)) return fail("symbol_missing");
   // R113: import lines are never searched; the original lines still decide counts and the registration end.
   const searched = read.masked;
   const range = searched.slice(lineStart - 1, lineEnd);
@@ -263,7 +283,8 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
       if (needles.length === 0) return fail("string_missing"); // R114: an empty list never passes
       // R290: the path and the method of one call may stand on two lines.
       const sends = range.some((l) => allIn(l, needles)) || sendsOverLines(path, lines, lineStart, lineEnd, needles).length > 0;
-      return sends ? { verdict: OK, registrationEnd: null } : fail("not_in_registration");
+      if (!sends) return fail("not_in_registration");
+      return isStartPoint(p.symbol) || namesInFile(path, lines, p.symbol.replace(/#\d+$/, "").split(".")) ? { verdict: OK, registrationEnd: null } : fail("symbol_missing");
     }
     case "screen": {
       if (p.component !== null) {
@@ -272,7 +293,8 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
       const registrationEnd = findRegistrationEnd(lines, lineStart, lineEnd);
       const statement = searched.slice(lineStart - 1, registrationEnd).join("\n");
       if (allIn(statement, registrationStrings(p, "receive"))) return { verdict: OK, registrationEnd };
-      return matchesScreenFile(path, p.route ?? "") ? { verdict: OK, registrationEnd: null } : fail("not_in_registration");
+      const exists = async (other: string): Promise<boolean> => (await reader.peek(node.repo, other)).ok;
+      return (await matchesScreenFile(path, p.route ?? "", exists)) ? { verdict: OK, registrationEnd: null } : fail("not_in_registration");
     }
     case "endpoint":
     case "socket_event":

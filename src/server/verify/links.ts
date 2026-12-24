@@ -5,8 +5,9 @@ import type { ReasonCode, Verdict } from "../../shared/verdicts";
 import { bodyEnd } from "./bodyEnd";
 import type { CodeReader } from "./codeReader";
 import { GAP, isOpaquePath, leadingLiteral, receiverOf, skipBlockGap, skipGap, USE_CALL } from "./codeText";
+import { definesFunction, handlesErrors } from "./functions";
 import { coversEndpoint, mountedFilters, type MountGoal } from "./mounts";
-import { allIn, closesStatement } from "./nodes";
+import { allIn, closesStatement, isStartPoint, START_KINDS } from "./nodes";
 import { readRegistration, type Registration } from "./registration";
 import { stripDot } from "./sanitize";
 import { sendsByAnnotation, sendsOverLines } from "./sendCalls";
@@ -49,8 +50,10 @@ export function findNearLine(
   return line === undefined ? { fail: "string" } : { line };
 }
 
-const START_KINDS: readonly NodeKind[] = ["endpoint", "socket_event", "queue_action", "cron", "screen"];
 const LINK_KEY_TARGET: Record<LinkKey["type"], NodeKind> = { action: "queue_action", http: "endpoint", socket: "socket_event" };
+
+/** R362: what a request, an event or an action reaches. Only a boundary leads there, whose link key is compared. */
+const OVER_BOUNDARY = Object.values(LINK_KEY_TARGET);
 
 /** The rows of the R118 link-kind table. */
 type Row = "call" | "filter" | "handler" | "contain" | "boundary";
@@ -59,7 +62,7 @@ type Row = "call" | "filter" | "handler" | "contain" | "boundary";
 function rowOf(kind: LinkKind, from: NodeKind, to: NodeKind): Row | null {
   switch (kind) {
     case "call":
-      return "call";
+      return OVER_BOUNDARY.includes(to) ? null : "call"; // R362
     case "register":
       if (!START_KINDS.includes(from)) return null;
       return to === "filter" ? "filter" : HANDLER_KINDS.includes(to) ? "handler" : null;
@@ -103,7 +106,7 @@ function symbolName(node: VerifiedNode): Needle[] {
   const p = parseLocator(node.kind, node.locator);
   if (p === null || !("symbol" in p)) return [];
   // A send in an unnamed handler has that start point's locator in the symbol slot: there is no name to call.
-  if (START_KINDS.some((k) => parseLocator(k, p.symbol) !== null)) return [];
+  if (isStartPoint(p.symbol)) return [];
   return [{ text: lastName(p.symbol), kind: "name" }];
 }
 
@@ -265,15 +268,34 @@ function withoutDefinition(text: string, own: Needle): string {
   return rest.replace(new RegExp(String.raw`(?<![\w$])function(?:\s*\*\s*|\s+)${escapeRegExp(own.text)}(?![\w$])`), "function ");
 }
 
-/** Call row: on the first line of the range the from node's own name is its definition, not a call. */
+/** Call row: the line that defines a function is no call of it, that of the from node on the first line of the range (R359: and that of the to node in it). */
 function callSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], originalLines: string[]): Search {
   const range = fromRange(from, originalLines);
-  const search = rangeSearch(range, lines, START_KINDS.includes(to.kind) ? locatorStrings(to, "receive") : symbolName(to));
+  const called = START_KINDS.includes(to.kind) ? locatorStrings(to, "receive") : symbolName(to);
+  const own = rangeSearch(range, lines, called);
+  const inside = definedInside(to, from, range, originalLines);
+  const search: Search = inside === null ? own : { ...own, textAt: (j) => inside(j, own.textAt(j)) };
   const body = bodyOfUnnamed(from, originalLines);
   if (body !== null) return { ...search, textAt: (j) => (j === body.start ? body.head : search.textAt(j)) };
-  const own = symbolName(from)[0];
-  if (own === undefined) return search;
-  return { ...search, textAt: (j) => (j === range.start ? withoutDefinition(search.textAt(j), own) : search.textAt(j)) };
+  const self = symbolName(from)[0];
+  if (self === undefined) return search;
+  return { ...search, textAt: (j) => (j === range.start ? withoutDefinition(search.textAt(j), self) : search.textAt(j)) };
+}
+
+/**
+ * R359: the text of a line without the function that the from node defines inside itself: what defines it, and its body,
+ * whose calls are its own. null when the to node begins somewhere else, or where it is called.
+ */
+function definedInside(to: VerifiedNode, from: VerifiedNode, range: { start: number; end: number }, lines: string[]): ((line: number, text: string) => string) | null {
+  const name = symbolName(to)[0];
+  if (name === undefined || !sameFile(to, from.repoKey, from.path) || to.lineStart <= range.start || to.lineStart > range.end) return null;
+  if (!definesFunction(to.path, lines, to.lineStart, name.text)) return null;
+  const { end } = fromRange(to, lines);
+  return (j, text) => {
+    if (j === to.lineStart) return withoutDefinition(text, name);
+    // The line that closes the body may go on with a call.
+    return j > to.lineStart && (j < end || (j === end && !/^\s*[)\]}]/.test(text))) ? "" : text;
+  };
 }
 
 const registrationOf = (from: VerifiedNode, registration: Registration | null): Later => ({ line: from.lineStart, end: from.registrationEnd ?? from.lineStart, opens: registration?.opens ?? null });
@@ -318,6 +340,13 @@ async function unnamedFilterSearch(from: VerifiedNode, to: VerifiedNode, evidenc
   };
   const line = use !== undefined && (await inPlace(use)) ? use.line : null;
   return { placeOk: (j) => j === line, textAt: () => to.locator, needles: [{ text: to.locator, kind: "name" }] };
+}
+
+/** R332, R367: whether a filter with a name is a function with four parameters: Express calls it for errors only. */
+async function takesErrors(filter: VerifiedNode, reader: CodeReader): Promise<boolean> {
+  const name = symbolName(filter)[0];
+  const read = await reader.read(filter.repoKey, filter.path);
+  return name !== undefined && read.ok && handlesErrors(filter.path, read.lines, filter.lineStart, name.text);
 }
 
 /** Filter row (2-7): the `.use(` lines of another file of the repo that run before the endpoint, near the claimed line. */
@@ -422,6 +451,7 @@ export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: Verifi
     if (line !== undefined) near = { line };
   }
   if ("fail" in near) return fail(near.fail === "place" ? placeFail : "string_missing");
+  if (row === "filter" && (await takesErrors(to, reader))) return fail(placeFail);
   const evidence = { repoKey: claim.repo, path, line: near.line };
 
   // 7. receiving side: its strings were searched when its place was confirmed, and step 3 compared them with the key.

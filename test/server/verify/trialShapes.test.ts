@@ -375,7 +375,7 @@ describe("R290-R292: a send that is written over several lines", () => {
     expect(await at(["const s = `", ...call, "`;"], 2, 5)).toBe("not_in_registration");
     // The text in the markup makes the file unsure: only the lines of the range are read then.
     expect(await at(["const a = <p>Don't</p>;", "/*", ...call, "*/"], 3, 6, "src/a.tsx")).toBe("not_in_registration");
-    expect(await at(["const a = <p>Don't</p>;", "/* b */", ...call], 3, 6, "src/a.tsx")).toBe("ok");
+    expect(await at(["const add = <p>Don't</p>;", "/* b */", ...call], 3, 6, "src/a.tsx")).toBe("ok");
     const nested = ["/* old /* why */", ...call.map((l) => l.replaceAll("'", '"')), "*/"];
     expect(await at(nested, 1, 6, "src/Api.kt")).toBe("not_in_registration");
   });

@@ -101,7 +101,7 @@ function afterTypeArguments(text: string, i: number): number {
 }
 
 /**
- * R116: the calls in a registration statement that are named like the HTTP method, `.get(` or `@Get(`, with the path each
+ * R116: the calls in a registration statement that are named like the HTTP method, `.get(`, `@Get(` or `@GetMapping`, with the path each
  * one registers: the string literal that is its whole first argument, "" for a decorator without arguments, else null.
  * Calls inside the arguments of another call register nothing, and strings and comments are no code.
  */
@@ -120,8 +120,10 @@ export function methodCalls(statement: string, method: string): { decorator: boo
     if (c === "(") depth++;
     else if (c === ")") depth = Math.max(0, depth - 1);
     else if (depth === 0 && (c === "." || c === "@") && statement.slice(i, i + name.length).toLowerCase() === name) {
-      i = afterTypeArguments(statement, i + name.length);
-      if (statement[i] === "(") calls.push({ decorator: c === "@", path: pathArgument(statement.slice(i + 1), c === "@") });
+      const isMapping = c === "@" && /^Mapping\b/.test(statement.slice(i + name.length, i + name.length + 8)); // Spring
+      i = afterTypeArguments(statement, i + name.length + (isMapping ? "Mapping".length : 0));
+      if (isMapping && statement[i] !== "(") calls.push({ decorator: true, path: "" });
+      else if (statement[i] === "(") calls.push({ decorator: c === "@", path: pathArgument(statement.slice(i + 1), c === "@") });
     }
   }
   return calls;

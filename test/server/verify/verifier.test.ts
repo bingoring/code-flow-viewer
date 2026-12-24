@@ -723,3 +723,45 @@ describe("the analyzer's own words (2-9)", () => {
     expect(now).toMatchObject({ nodes: ["yes", "yes"], links: ["file_changed"] });
   });
 });
+
+describe("verifyRun on a run as a whole (R-1)", () => {
+  const link = (from: string, to: string, line: number, path = "src/a.ts"): Flow["links"][number] => ({ from, to, kind: "call", evidence: [{ repo: "app", path, line }] });
+
+  it("R367: a link that is claimed again with a line that holds is confirmed, in either order", async () => {
+    const { root, repos } = copy();
+    writeFileSync(join(root, "src", "a.ts"), "export function alpha() {\n  one();\n  two();\n  three();\n  four();\n  beta();\n}\nexport function beta() {}\n");
+    const steps = [step("s1", "alpha", 1, 7), step("s2", "beta", 8)];
+    const wrong = flow({ steps, links: [link("s1", "s2", 2)] });
+    const right = flow({ steps, links: [link("s1", "s2", 6)] });
+    for (const flows of [[wrong, right], [right, wrong]]) {
+      const out = await run(flows, repos);
+      expect.soft(out.links.map((l) => [l.verdict, l.evidence?.line])).toEqual([[{ confirmed: true }, 6]]);
+    }
+    expect((await run([wrong, wrong], repos)).links.map((l) => l.verdict.confirmed)).toEqual([false]);
+  });
+
+  it("R363: the spelling of a path does not make two files of one", async () => {
+    const { root, repos } = copy();
+    writeFileSync(join(root, "src", "api.ts"), "export async function pay(id) {\n  await axios.post(`/orders/${id}/pay`);\n}\n");
+    for (const path of ["src/api.ts", "./src/api.ts", "src//api.ts", "src/./api.ts"]) {
+      const at = (ref: string, kind: "send" | "endpoint", locator: string, p: string): Step => ({ ref, node: { repo: "app", kind, locator, name: ref, path: p, lineStart: 2, lineEnd: 2, inputs: [], outputs: [] } });
+      const steps = [at("s1", "send", "send:http:POST /orders/:id/pay@src/api.ts#pay", "src/api.ts"), at("s2", "endpoint", "POST /orders/:id/pay", path)];
+      const out = await run([flow({ steps, links: [{ ...link("s1", "s2", 2, "src/api.ts"), kind: "boundary", linkKey: { type: "http", value: "POST /orders/:id/pay" } }] })], repos);
+      expect.soft([path, out.links[0]!.verdict.confirmed]).toEqual([path, false]);
+      expect.soft([path, new Set(out.nodes.map((n) => n.path)).size]).toEqual([path, 1]);
+    }
+  });
+
+  it("R366: a step or a link that cannot be judged is not confirmed, and the others are judged", async () => {
+    const { repos } = copy();
+    const flows = [flow({ steps: [step("s1", "alpha", 1), step("s2", "beta", 2), step("s3", "gamma", 3)], links: [link("s1", "s2", 1), link("s1", "s3", 1)] })];
+    let seen = 0;
+    judged.onLink = () => {
+      if (++seen === 1) throw new TypeError("Cannot read properties of undefined (reading 'text')");
+    };
+    const out = await run(flows, repos);
+    expect(out.links).toHaveLength(2);
+    expect(out.links[0]!.verdict.confirmed).toBe(false);
+    expect(out.warnings.join(" ")).toContain("확인하지 못한");
+  });
+});

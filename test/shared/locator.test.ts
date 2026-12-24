@@ -130,17 +130,17 @@ describe("R114: registrationStrings", () => {
     expect(texts(registrationStrings(ep("POST /orders/:id/items/details"), "receive"))).toEqual(["post", "/items/details"]);
   });
 
-  it("R114: name kinds give one name", () => {
-    expect(registrationStrings(parseLocator("queue_action", "action:paymentRequested")!, "receive")).toEqual([{ text: "paymentRequested", kind: "name" }]);
-    expect(registrationStrings(parseLocator("socket_event", "socket:order.updated")!, "receive")).toEqual([{ text: "order.updated", kind: "name" }]);
-    expect(registrationStrings(parseLocator("cron", "cron:expireCarts")!, "receive")).toEqual([{ text: "expireCarts", kind: "name" }]);
+  it("R114, R357: name kinds give one name", () => {
+    expect(registrationStrings(parseLocator("queue_action", "action:paymentRequested")!, "receive")).toEqual([{ text: "paymentRequested", kind: "key" }]);
+    expect(registrationStrings(parseLocator("socket_event", "socket:order.updated")!, "receive")).toEqual([{ text: "order.updated", kind: "key" }]);
+    expect(registrationStrings(parseLocator("cron", "cron:expireCarts")!, "receive")).toEqual([{ text: "expireCarts", kind: "key" }]);
     expect(registrationStrings(parseLocator("screen", "screen:CheckoutPage")!, "receive")).toEqual([{ text: "CheckoutPage", kind: "name" }]);
     expect(texts(registrationStrings(parseLocator("screen", "screen:/orders/:id/edit")!, "receive"))).toEqual(["/edit"]);
     expect(texts(registrationStrings(parseLocator("screen", "screen:/checkout")!, "receive"))).toEqual(["/checkout"]);
   });
 
   it("R114: link keys use the same rules", () => {
-    expect(registrationStrings({ type: "action", value: "x" }, "send")).toEqual([{ text: "x", kind: "name" }]);
+    expect(registrationStrings({ type: "action", value: "x" }, "send")).toEqual([{ text: "x", kind: "key" }]);
     expect(texts(registrationStrings({ type: "http", value: "POST /orders/:id/pay" }, "receive"))).toEqual(["post", "/pay"]);
     expect(texts(registrationStrings({ type: "socket", value: "order.updated" }, "send"))).toEqual(["order.updated"]);
   });

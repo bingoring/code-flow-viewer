@@ -33,7 +33,7 @@ function afterExpression({ tokens, pair }: Scan, i: number): number {
 }
 
 /** R330: the function that starts at `i`, or null. Every bracket of the scan has its pair. */
-function functionAt(scan: Scan, i: number): FunctionAt | null {
+export function functionAt(scan: Scan, i: number): FunctionAt | null {
   const { tokens, pair } = scan;
   const start = isWord(tokens[i], "async") && !isMark(tokens[i + 1], "=>") ? i + 1 : i;
   if (isWord(tokens[start], "function")) {
@@ -51,7 +51,7 @@ function functionAt(scan: Scan, i: number): FunctionAt | null {
 }
 
 /** The number of parameters; a comma in a type (`Request<A, B>`) parts none, and `this: Server` is no parameter. */
-function parameterCount({ tokens, pair }: Scan, open: number): number {
+export function parameterCount({ tokens, pair }: Scan, open: number): number {
   if (!isMark(tokens[open], "(")) return 1;
   let count = 0;
   let any = false;

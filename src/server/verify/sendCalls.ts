@@ -131,11 +131,12 @@ function addressOf({ tokens, pair }: Scan, { start, end }: Range): string | null
 /** A piece of an address that is a parameter and nothing else: `${}`, `$id`, `{id}`, `42`. */
 const VALUE_PIECE = /^(?:\$\{\}|\$\w+|\{[^{}]+\}|\d+)$/;
 
-/** Whether an address is the path of the needle: one that ends in parameters holds nothing else after its last fixed piece. */
-function leadsTo(address: string, path: Needle): boolean {
+/** Whether an address is the path of the needle: one that ends in parameters holds nothing else after its last fixed piece. R357: its query is none of the path. */
+function leadsTo(whole: string, path: Needle): boolean {
+  const address = whole.split(/[?#]/)[0]!;
   const at = needleIndex(address, path);
   if (at === -1 || path.beforeParam !== true) return at !== -1;
-  const rest = address.slice(at + path.text.length).split(/[?#]/)[0]!.split("/").filter((p) => p.length > 0);
+  const rest = address.slice(at + path.text.length).split("/").filter((p) => p.length > 0);
   return rest.length > 0 && rest.every((p) => VALUE_PIECE.test(p));
 }
 

@@ -1,5 +1,5 @@
 import type { NodeKind } from "../../shared/analyzerSchema";
-import { containsNeedle, isParam, METHODS, parseLocator, registrationStrings, type Needle, type ParsedLocator } from "../../shared/locator";
+import { containsNeedle, isParam, METHODS, parseLocator, registrationStrings, stringHolds, type Needle, type ParsedLocator } from "../../shared/locator";
 import { endsPath, pathsOf, routePieces } from "./allRoutes";
 import { argumentsOf, firstTokenAt, isMark, isWord, languageOf, readAnnotation, scanFile, scanText, type Language, type Scan, type Token } from "./codeScan";
 import { stripDot } from "./sanitize";
@@ -238,7 +238,7 @@ class EndpointPlaces {
     const { reader, method } = this;
     const { tokens, pair, parent } = reader.scan;
     return tokens.flatMap((token, i): Place[] => {
-      if (token.kind !== "string" || !containsNeedle(token.text, { text: method, kind: "method" })) return [];
+      if (token.kind !== "string" || !stringHolds(token.text, { text: method, kind: "method" })) return [];
       const call = reader.callAround(i);
       const name = call === null ? "" : reader.nameOf(call).toLowerCase();
       if (METHODS.has(name.toUpperCase())) return [];
@@ -336,7 +336,7 @@ function namedPlaces(reader: StatementReader, name: Needle): Place[] {
     return depth;
   };
   return tokens.flatMap((token, i): Place[] => {
-    const isIt = token.kind === "string" ? containsNeedle(token.text, name) : token.kind === "word" && token.text === name.text;
+    const isIt = token.kind === "string" ? stringHolds(token.text, name) : token.kind === "word" && token.text === name.text;
     if (!isIt) return [];
     return [{ rank: (token.text === name.text ? 0 : 1000) + depthOf(i), ...unitAt(reader, i), paths: null }];
   });
@@ -421,9 +421,11 @@ export function readRegistration(from: StartPoint, lines: string[], masked: stri
   const reader = new StatementReader(scan);
   // The lines of an import are no part of the statement.
   const isCode = (t: Token): boolean => masked[t.line - 1] !== "";
-  const text = (start: number, end: number): string => textOf(scan.tokens, start, end, isCode);
-  const names = (start: number, end: number): string => namesOutside(scan, start, end, isCode);
   const name = registrationStrings(locator, "receive")[0];
+  // A text names a handler as `"OrderController.show"`. The path and the name of the start point name none, and no text names a filter.
+  const mayName = (t: Token): boolean => isCode(t) && (t.kind !== "string" || (/[.@#:]/.test(t.text) && !t.text.startsWith("/") && t.text !== name?.text));
+  const text = (start: number, end: number): string => textOf(scan.tokens, start, end, mayName);
+  const names = (start: number, end: number): string => namesOutside(scan, start, end, (t) => t.kind !== "string" && isCode(t));
   const places = locator.kind === "endpoint" ? new EndpointPlaces(reader, locator).read() : name === undefined || locator.kind === "screen" ? [] : namedPlaces(reader, name);
   if (places.length === 0) return { ...nothing, handler: text(0, scan.tokens.length), filters: names(0, scan.tokens.length) };
   const { own, isOnly } = chosen(reader, places, locator.kind === "endpoint");
@@ -439,7 +441,7 @@ export function readRegistration(from: StartPoint, lines: string[], masked: stri
     }
     handler.push(text(place.start, place.end), ...callsBehind(reader, place).map((c) => text(c.open + 1, c.close)));
     filters.push(names(place.start, place.end), ...filtersInFront(reader, place).map((c) => names(c.open + 1, c.close)));
-    for (let c = place.call === null ? undefined : reader.behind(place.call); c !== undefined && FILTERS_BEHIND.has(reader.nameOf(c)); c = reader.behind(c)) filters.push(text(c.open + 1, c.close));
+    for (let c = place.call === null ? undefined : reader.behind(place.call); c !== undefined && FILTERS_BEHIND.has(reader.nameOf(c)); c = reader.behind(c)) filters.push(textOf(scan.tokens, c.open + 1, c.close, isCode));
   }
   const calls = own.map((p) => p.call);
   return {

@@ -301,7 +301,7 @@ describe("verifyLink", () => {
       expect(await judge(link("call", [orders(16), orders(11)]), await payRoute(), await payFn())).toEqual(no("evidence_outside_from", 16));
     });
 
-    it("R118: a call to a start point or a screen looks for its receiving-side strings", async () => {
+    it("R118, R362: a call to a screen looks for its receiving-side strings, and none leads to an endpoint", async () => {
       useRepos({
         w: {
           "src/a.tsx": ["function a() {", "  client.get('/stats');", "  x();", "  x();", "  fetch('/stats');", "  x();", "  x();", "  navigate('/checkout');", "  x();", "  x();", "  render(<CheckoutPage />);", "}"],
@@ -310,8 +310,7 @@ describe("verifyLink", () => {
       const from = await node("w", "function", "src/a.tsx#a", "src/a.tsx", 1, 12);
       const line = (n: number) => at("w", "src/a.tsx", n);
       const stats = await node("w", "endpoint", "GET /stats", "src/r.ts", 1);
-      expect(await judge(link("call", [line(2)]), from, stats)).toEqual(ok(line(2)));
-      expect(await judge(link("call", [line(5)]), from, stats)).toEqual(no("string_missing", 5));
+      expect(await judge(link("call", [line(2)]), from, stats)).toEqual(no("link_kind_mismatch", 2));
       expect(await judge(link("call", [line(8)]), from, await node("w", "screen", "screen:/checkout", "src/c.tsx", 1))).toEqual(ok(line(8)));
       expect(await judge(link("call", [line(11)]), from, await node("w", "screen", "screen:CheckoutPage", "src/c.tsx", 1))).toEqual(ok(line(11)));
     });
@@ -1074,7 +1073,8 @@ describe("verifyLink", () => {
       for (const from of NODE_KINDS) {
         for (const to of NODE_KINDS) {
           const start = START.includes(from);
-          expect([from, to, await reasonOf("call", from, to)]).toEqual([from, to, "no_evidence"]);
+          const overBoundary = to === "endpoint" || to === "socket_event" || to === "queue_action"; // R362
+          expect([from, to, await reasonOf("call", from, to)]).toEqual([from, to, overBoundary ? "link_kind_mismatch" : "no_evidence"]);
           const handler = to === "function" || to === "db_query" || to === "external_call";
           const register = start && to === "filter" ? "no_evidence" : start && handler ? "from_unconfirmed" : "link_kind_mismatch";
           expect([from, to, await reasonOf("register", from, to)]).toEqual([from, to, register]);
