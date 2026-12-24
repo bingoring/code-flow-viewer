@@ -7,7 +7,7 @@ import { allowlistedEnv } from "../env";
 import { runGit } from "../git/git";
 import { errorCodeOf, ingestInbox, type IngestResult } from "../inbox";
 import { killProcessGroup } from "../analyzer/runClaude";
-import { pruneWorktrees, removeTempWorktree } from "../analysis/worktree";
+import { dropGoneWorktrees, removeTempWorktree } from "../analysis/worktree";
 import { markUnfinishedRunsRestarted } from "../store/analysisStore";
 import { listRepos, listWorkspaces } from "../store/workspaceStore";
 
@@ -79,7 +79,7 @@ export async function recoverOnStart(
     log(`recovery could not mark unfinished analyses: ${errorCodeOf(err)}`);
   }
 
-  // R102 ③: leftover temporary worktrees, then prune every registered default copy.
+  // R102 ③: leftover temporary worktrees, then the registrations of ours whose folders are gone, in every registered default copy.
   const repos = new Set<string>();
   // R326: every copy of every registered repo (default and other copies), the only ones a leftover worktree may lead git to.
   const registeredCopies: string[] = [];
@@ -114,7 +114,7 @@ export async function recoverOnStart(
   }
   for (const repo of repos) {
     if (!existsSync(repo)) continue;
-    if (!(await pruneWorktrees(repo, env))) log("recovery could not prune worktrees of a repo");
+    if (!(await dropGoneWorktrees(repo, d.worktrees, env))) log("recovery could not clean worktree registrations of a repo");
   }
 
   // R13, R102 ④

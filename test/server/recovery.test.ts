@@ -1,6 +1,6 @@
 import { it, expect, afterEach } from "vitest";
 import { spawn, execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DataDir } from "../../src/server/dataDir";
 import { scratch } from "../helpers/scratch";
@@ -54,7 +54,7 @@ function spawnFakeClaude(): ReturnType<typeof spawn> {
   return spawn(fake, [], { detached: true, stdio: "ignore" });
 }
 
-it("R102: marks unfinished analysis_runs as failed(server_restart), kills recorded live pgids (ignoring pid<=1/self), removes leftover worktrees/ and runs git worktree prune", async () => {
+it("R102: marks unfinished analysis_runs as failed(server_restart), kills recorded live pgids (ignoring pid<=1/self), removes leftover worktrees/ with their registrations, and no other", async () => {
   const t = makeTestHome();
   const child = spawnFakeClaude();
   try {
@@ -75,6 +75,10 @@ it("R102: marks unfinished analysis_runs as failed(server_restart), kills record
     git("worktree", "add", "-q", "--detach", gone, "main");
     rmSync(gone, { recursive: true, force: true });
     writeFileSync(join(d.worktrees, "stray-file"), "1");
+    // R349: a worktree of the user whose folder is away while the server starts.
+    const users = join(base, "hotfix");
+    git("worktree", "add", "-q", "--detach", users, "main");
+    renameSync(users, `${users}-moved`);
     mkdirSync(join(d.runs, "run1")); writeFileSync(join(d.runs, "run1", "x"), "1");
 
     const base0 = (id: string) => ({ id, workspaceId: wsId, sessionId: "11111111-1111-4111-8111-111111111111", sessionFile: "/s.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: "2026-12-10T00:00:00Z" });
@@ -101,6 +105,8 @@ it("R102: marks unfinished analysis_runs as failed(server_restart), kills record
     expect(listed).not.toContain("run1-0");
     expect(listed).not.toContain("run1-1");
     expect(existsSync(leftover)).toBe(false);
+    renameSync(`${users}-moved`, users);
+    expect(execFileSync("git", ["-C", users, "status", "--porcelain"], { env: { ...t.env, GIT_CONFIG_GLOBAL: "/dev/null" }, encoding: "utf8" })).toBe("");
     expect(lines.join("\n")).not.toContain("could not");
   } finally {
     try { process.kill(-child.pid!, "SIGKILL"); } catch { /* already gone */ }

@@ -1,4 +1,5 @@
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, realpathSync, rmSync } from "node:fs";
+import { dirname } from "node:path";
 import { runGit, runGitWrite } from "../git/git";
 
 export interface RepoGitState {
@@ -18,19 +19,30 @@ export async function readRepoGitState(copyPath: string, env: NodeJS.ProcessEnv)
   if (!br.ok && !(br.reason === "exit" && br.code === 1)) return null;
   const branch = br.ok ? br.stdout.trim() || null : null;
   const st = await runGit(copyPath, ["status", "--porcelain"], { env });
-  // A listing too long to hold is certainly not empty.
-  if (!st.ok) return st.reason === "output_limit" ? { commit, branch, dirty: true } : null;
+  // A listing too long to hold is certainly not empty. One that could not be read says nothing: not known to be clean.
+  if (!st.ok) return { commit, branch, dirty: true };
   return { commit, branch, dirty: st.stdout.trim() !== "" };
+}
+
+const worktreePaths = (porcelain: string): string[] =>
+  porcelain
+    .split("\n")
+    .filter((l) => l.startsWith("worktree "))
+    .map((l) => l.slice("worktree ".length));
+
+function realOf(p: string): string {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return p;
+  }
 }
 
 /** R87: every worktree path git lists for a repo, prunable ones (folder gone) included; [] when git fails. */
 export async function listWorktreePaths(repoPath: string, env: NodeJS.ProcessEnv): Promise<string[]> {
   const r = await runGit(repoPath, ["worktree", "list", "--porcelain"], { env });
   if (!r.ok) return [];
-  return r.stdout
-    .split("\n")
-    .filter((l) => l.startsWith("worktree "))
-    .map((l) => l.slice("worktree ".length));
+  return worktreePaths(r.stdout);
 }
 
 /** R89: whether refs/heads/<branch> exists. */
@@ -40,34 +52,47 @@ export async function hasLocalBranch(repoPath: string, branch: string, env: Node
 }
 
 /** R89/R90: detached worktree of a local branch; hooks are disabled before the subcommand. Returns false on any failure. */
-export async function addDetachedWorktree(repoPath: string, wtDir: string, branch: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+export async function addDetachedWorktree(repoPath: string, wtDir: string, branch: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<boolean> {
   const r = await runGitWrite(
     repoPath,
     ["-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "--", wtDir, `refs/heads/${branch}`],
-    { env },
+    { env, ...(signal ? { signal } : {}) },
   );
   return r.ok;
 }
 
-/** R89/R102: drops registrations whose folders are gone. */
-export async function pruneWorktrees(repoPath: string, env: NodeJS.ProcessEnv): Promise<boolean> {
-  const r = await runGitWrite(repoPath, ["worktree", "prune"], { env });
-  return r.ok;
-}
+/** The worktree with its registration, locked or not, and whether its folder is there or not: --force twice also removes the "initializing" lock an interrupted `worktree add` leaves. */
+const removeRegistered = (repoPath: string, wtDir: string, env: NodeJS.ProcessEnv) =>
+  runGitWrite(repoPath, ["worktree", "remove", "--force", "--force", "--", wtDir], { env });
 
 /**
- * R91: removes the worktree (forced folder delete if git refuses), then prunes. True when the folder is gone.
- * --force twice also removes a locked registration, such as the "initializing" lock an interrupted `worktree add` leaves.
+ * R91, R102, R349: drops the registrations under `dir`, our own folder, whose worktrees are gone. False when git fails.
+ * Never `git worktree prune`: that also drops the user's own worktrees whose folder is away for now (moved, or on a disk
+ * that is not mounted), with their HEAD and index.
  */
+export async function dropGoneWorktrees(repoPath: string, dir: string, env: NodeJS.ProcessEnv): Promise<boolean> {
+  const r = await runGit(repoPath, ["worktree", "list", "--porcelain"], { env });
+  if (!r.ok) return false;
+  const ours = realOf(dir);
+  let ok = true;
+  for (const p of worktreePaths(r.stdout)) {
+    if (realOf(dirname(p)) !== ours || existsSync(p)) continue;
+    ok = (await removeRegistered(repoPath, p, env)).ok && ok;
+  }
+  return ok;
+}
+
+/** R91: removes the worktree and its registration (forced folder delete if git refuses). True when the folder is gone. */
 export async function removeTempWorktree(repoPath: string, wtDir: string, env: NodeJS.ProcessEnv): Promise<boolean> {
-  const r = await runGitWrite(repoPath, ["worktree", "remove", "--force", "--force", "--", wtDir], { env });
+  const r = await removeRegistered(repoPath, wtDir, env);
   if (!r.ok || existsSync(wtDir)) {
     try {
       rmSync(wtDir, { recursive: true, force: true });
     } catch {
       // reported through the return value
     }
+    // With the folder gone, nothing is left that could make git refuse.
+    if (!r.ok) await removeRegistered(repoPath, wtDir, env);
   }
-  await pruneWorktrees(repoPath, env);
   return !existsSync(wtDir);
 }

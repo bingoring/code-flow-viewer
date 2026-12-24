@@ -54,7 +54,7 @@ export function runGit(
   return execGitText(["--no-optional-locks", "-C", cwd, ...args], opts, { GIT_OPTIONAL_LOCKS: "0" });
 }
 
-/** R90: git call that may write (worktree add/remove/prune); no shell, LFS smudge off, 30 s default timeout. Callers put any `-c` options first in args. */
+/** R90: git call that may write (worktree add/remove); no shell, LFS smudge off, 30 s default timeout. Callers put any `-c` options first in args. */
 export function runGitWrite(
   cwd: string,
   args: string[],

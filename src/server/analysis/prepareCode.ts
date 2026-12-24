@@ -219,9 +219,10 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
           const baseCopy = copyOf.get(repoKey)!;
           if (!(await hasLocalBranch(baseCopy, branch, env))) continue;
           const wtDir = join(dataDir.worktrees, `${runId}-${nextWt++}`);
-          if (!(await addDetachedWorktree(baseCopy, wtDir, branch, env))) {
+          if (!(await addDetachedWorktree(baseCopy, wtDir, branch, env, signal))) {
             // A failed or timed-out add can leave a partial folder and a locked registration behind.
             await removeTempWorktree(baseCopy, wtDir, env);
+            if (signal?.aborted) break;
             continue;
           }
           created.push({ repoKey, baseCopy, wtDir, branch });
