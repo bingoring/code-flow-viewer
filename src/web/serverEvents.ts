@@ -253,13 +253,16 @@ export class LiveConnection {
 export const STATUS_CHECK_TIMEOUT_MS = 10_000;
 
 /**
- * R184: GET /api/status for the connection: 401 is no session, a failed request is the network, any answer is a server.
+ * R184: GET /api/status for the connection: 401 is no session, a failed request is the network, an answer of our server,
+ * its 5xx too, is a server. That of another program is the network: it has got the port of a server that ended (R395).
  * A request that hangs ends at STATUS_CHECK_TIMEOUT_MS as the network, so the header never stays in `checking`.
  */
-export async function checkServer(fetchFn: (url: string, init?: RequestInit) => Promise<{ status: number }> = (url, init) => fetch(url, init)): Promise<"ok" | "unauthorized" | "network"> {
+export async function checkServer(fetchFn: (url: string, init?: RequestInit) => Promise<Pick<Response, "status" | "json">> = (url, init) => fetch(url, init)): Promise<"ok" | "unauthorized" | "network"> {
   try {
     const res = await fetchFn("/api/status", { credentials: "same-origin", headers: pageHeaders(), signal: AbortSignal.timeout(STATUS_CHECK_TIMEOUT_MS) });
-    return res.status === 401 ? "unauthorized" : "ok";
+    if (res.status === 401) return "unauthorized";
+    const body = (await res.json()) as { app?: unknown; error?: unknown } | null;
+    return body?.app === "code-flow-viewer" || (res.status >= 500 && typeof body?.error === "string") ? "ok" : "network";
   } catch {
     return "network";
   }

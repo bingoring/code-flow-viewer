@@ -524,20 +524,26 @@ describe("R185: LiveConnection asks the screens to read again", () => {
 });
 
 describe("R184: the status check of the browser", () => {
-  const fakeFetch = (answer: number | "throw") => {
+  const fakeFetch = (answer: number | "throw", body = "") => {
     const calls: [string, RequestInit | undefined][] = [];
     const fn = async (url: string, init?: RequestInit) => {
       calls.push([url, init]);
       if (answer === "throw") throw new TypeError("Failed to fetch");
-      return { status: answer } as Response;
+      return new Response(body, { status: answer });
     };
     return { fn, calls };
   };
 
-  it("R184: 401 is no session, a network failure is network, any other answer means the server is there", async () => {
-    for (const [answer, outcome] of [[401, "unauthorized"], [200, "ok"], [503, "ok"], [500, "ok"], ["throw", "network"]] as const) {
-      const f = fakeFetch(answer);
-      expect([answer, await checkServer(f.fn)]).toEqual([answer, outcome]);
+  it("R184: 401 is no session, a network failure is network, any other answer of our server means that it is there", async () => {
+    const ours = '{"app":"code-flow-viewer","version":"v"}';
+    const cases = [
+      [401, "", "unauthorized"], [200, ours, "ok"], [503, '{"error":"server_stopping"}', "ok"], [500, '{"error":"internal"}', "ok"], ["throw", "", "network"],
+      // Another program under the port of a server that ended (R395).
+      [200, "<!doctype html><title>x</title>", "network"], [200, '{"app":"other"}', "network"], [200, "null", "network"], [404, '{"error":"not_found"}', "network"], [502, "bad gateway", "network"],
+    ] as const;
+    for (const [answer, body, outcome] of cases) {
+      const f = fakeFetch(answer, body);
+      expect([answer, body, await checkServer(f.fn)]).toEqual([answer, body, outcome]);
       expect(f.calls).toEqual([["/api/status", { credentials: "same-origin", headers: { "x-cfv-page": "" }, signal: expect.any(AbortSignal) }]]);
     }
   });
