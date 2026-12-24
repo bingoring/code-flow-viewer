@@ -314,9 +314,9 @@ describe("R290-R292: a send that is written over several lines", () => {
 
   it("reads a range that begins in the middle of a chain", async () => {
     const at = async (file: string, lines: string[], start: number, end: number): Promise<string> => said(await repo({ [file]: lines }).node("send", `send:http:POST /orders@${file}#save`, file, start, end));
-    // Neither file is read as a whole: a template, and an apostrophe in JSX text.
+    // Neither file is read as a whole: a template, and a text of JSX with a sign that ends none.
     const vue = ["<script>", "export default { methods: { async save() {", "  await this.$http", "    .post(", "      '/orders', this.form);", "} } };", "</script>"];
-    const jsx = ["const Hint = () => <p>Don't</p>;", "async function save(form) {", "  await axios", "    .post(", "      '/orders', form);", "}"];
+    const jsx = ["const Hint = () => <p>Don't -> b</p>;", "async function save(form) {", "  await axios", "    .post(", "      '/orders', form);", "}"];
     expect([await at("src/A.vue", vue, 3, 5), await at("src/A.vue", vue, 4, 5)]).toEqual(["ok", "not_in_registration"]);
     expect([await at("src/a.tsx", jsx, 3, 5), await at("src/a.tsx", jsx, 4, 5)]).toEqual(["ok", "not_in_registration"]);
   });

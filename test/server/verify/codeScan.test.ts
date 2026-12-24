@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { bodyEnd } from "../../../src/server/verify/bodyEnd";
-import { afterTypes, scanFile, scanText, type Language } from "../../../src/server/verify/codeScan";
+import { afterTypes, scanFile, scanSource, scanText, type Language } from "../../../src/server/verify/codeScan";
 
 const words = (text: string, language: Language = "js"): string[] => scanText(text, language).tokens.map((t) => (t.kind === "string" ? `"${t.text}"` : t.text));
 
@@ -33,6 +33,34 @@ describe("scanText (R287)", () => {
 
   it("is not sure of a quote, a comment or a template that stays open", () => {
     for (const text of ["a = 'b\nc", "<p>Don't</p>", "/* a", "`a", "`${a", "`${'}`", "`${".repeat(200)]) expect([text.slice(0, 20), scanText(text, "js").sure]).toEqual([text.slice(0, 20), false]);
+  });
+
+  it("the text of an element is no code (R364)", () => {
+    const jsx = (text: string, path = "a.tsx"): string => scanSource(path, "js", text).tokens.map((t) => (t.kind === "string" ? `"${t.text}"` : t.text)).join(" ");
+    expect(jsx("a = <p class='x'>Don't {b('c')} <br/> stop; d()</p>; e()")).toBe('a = < p class = "x" > { b ( "c" ) } < br / > < / p > ; e ( )');
+    expect(jsx("return <>a // b\n</>")).toBe("return < > < / >");
+    expect(jsx("a = <A b={<C>x</C>} {...d} e-f:g='h\ni' // j\n k />")).toBe('a = < A b = { < C > < / C > } { . . . d } e - f : g = "h\ni" k / >');
+    expect(jsx("export default <a.b>x</a.b>")).toBe("export default < a . b > < / a . b >");
+    expect(jsx("a = <p>it's</p>", "a.js")).toBe("a = < p > < / p >");
+    // No elements: types, comparisons, casts, and what does not close.
+    expect(jsx("a = <T,>(b: T) => c; d = <T extends U>(b: T) => c")).toBe("a = < T , > ( b : T ) => c ; d = < T extends U > ( b : T ) => c");
+    expect(jsx("if (a < b && c > d) e(f < g, h > i)")).toBe("if ( a < b && c > d ) e ( f < g , h > i )");
+    expect(jsx("a = <B>c; d = <E>f", "a.ts")).toBe("a = < B > c ; d = < E > f");
+    expect(jsx("a = <T = b>(c) => d; e()")).toBe("a = < T = b > ( c ) => d ; e ( )");
+    expect(scanSource("a.tsx", "js", "a = <p>Don't</b>").sure).toBe(false);
+    expect(scanSource("a.tsx", "js", "a = <p>Don't -> b</p>").sure).toBe(false);
+  });
+
+  it("a sign that ends a value and a member are followed by a division (R364)", () => {
+    expect(words("a! / b / c; d++ / e / f; g-- / h / i")).toEqual(["a", "!", "/", "b", "/", "c", ";", "d", "+", "+", "/", "e", "/", "f", ";", "g", "-", "-", "/", "h", "/", "i"]);
+    expect(words("a.in / b / c")).toEqual(["a", ".", "in", "/", "b", "/", "c"]);
+    expect(words("!/a/.test(b); c + /d/.source; return !/e/.test(f)")).toEqual(["!", ".", "test", "(", "b", ")", ";", "c", "+", ".", "source", ";", "return", "!", ".", "test", "(", "f", ")"]);
+  });
+
+  it("keeps the code of a template, and reads the patterns in it (R364)", () => {
+    const { tokens, sure } = scanText('a(`"${b.replace(/"/g, \'""\')}" ${(c = d)}`); e', "js");
+    expect([sure, tokens.length, tokens[2]!.text, tokens[2]!.inside]).toEqual([true, 6, '"${}" ${}', "b.replace(/\"/g, '\"\"')\n(c = d)\n"]);
+    expect(words("`${/}`/.test(a) ? b / c : /`/}` + d")).toEqual(['"${}"', "+", "d"]);
   });
 
   it("knows whether the brackets pair", () => {
@@ -121,7 +149,7 @@ describe("bodyEnd (R296)", () => {
     expect(end(["a() {", "}", "  b();"])).toBeNull();
     expect(end(["function a() {", "  b();", "}"], ["  c();"])).toBeNull();
     expect(end(["const a = () => {", "}"], ["} // of another block"])).toBeNull();
-    expect(end(["function a() {", "  return <p>Don't</p>;", "}"], undefined, "src/a.tsx")).toBeNull();
+    expect(end(["function a() {", "  return <p>Don't -> b</p>;", "}"], undefined, "src/a.tsx")).toBeNull();
     expect(end(["function a() {", "}"], ["b(;"])).toBeNull();
     expect(end(["def a():", "  b()"], undefined, "a.py")).toBeNull();
     expect(end(["<Route path='/a' element={<A/>}", "/>"], undefined, "src/a.tsx")).toBeNull();

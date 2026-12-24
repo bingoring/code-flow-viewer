@@ -1,6 +1,6 @@
 import { posix } from "node:path";
 import type { CodeReader } from "./codeReader";
-import { firstTokenAt, scanJs, scanText, type Scan, type Token } from "./codeScan";
+import { firstTokenAt, scanJs, scanSource, type Scan, type Token } from "./codeScan";
 import { callArguments, isOpaquePath, USE_CALL } from "./codeText";
 import { exportsAs } from "./exports";
 import { beginsUse, runsBefore, standsBesideDeclaration } from "./useOrder";
@@ -514,7 +514,7 @@ export async function mountedFilters(reader: CodeReader, goal: MountGoal, path: 
  * lack some where a text or a pattern looks like a comment, and a mount may be among them.
  */
 function readsWhole(file: RouterFile): boolean {
-  return (file.whole ??= sameTokens(scanJs(file.path, file.lines), scanText(file.code.join("\n"), "js")));
+  return (file.whole ??= sameTokens(scanJs(file.path, file.lines), scanSource(file.path, "js", file.code.join("\n"))));
 }
 
 /** Whether two texts have the same words and signs on the same lines. What their strings hold is not compared. */

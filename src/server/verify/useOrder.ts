@@ -10,16 +10,42 @@ const HEADS = new Set(["if", "while", "for", "with"]);
 /** Words that a statement does not end with. A `return` does when the line ends there. */
 const LEADING = new Set(["else", "do", "throw", "case", "default", "await", "yield", "void", "typeof", "delete", "new", "in", "of", "instanceof", "extends"]);
 
-/** The most tokens of a type or of a tag that are read back. */
+/** The most tokens of a type, of a tag or of a loop that are read back. */
 const MAX_BACK = 100;
 
+/** Whether the name that ends at `i` is a type: `let a: B`, `c as B`, `type A = B`. */
+function isType({ tokens }: Scan, i: number): boolean {
+  let first = i;
+  while (isMark(tokens[first - 1], ".") && isWord(tokens[first - 2])) first -= 2;
+  const before = tokens[first - 1];
+  if (["as", "satisfies"].some((w) => isWord(before, w))) return true;
+  if (isMark(before, ":")) return isWord(tokens[first - 2]) && ["const", "let", "var"].some((w) => isWord(tokens[first - 3], w));
+  if (!isMark(before, "=")) return false;
+  let start = first - 1;
+  while (tokens[start - 1]?.line === before!.line) start--;
+  while (isWord(tokens[start], "export") || isWord(tokens[start], "declare")) start++;
+  return isWord(tokens[start], "type") && isWord(tokens[start + 1]);
+}
+
 /** Whether the `>` in front of `end` closes the types of a name (`let a: Map<B, C>`) or a tag (`</a>`, `<a />`). Any other one compares, or casts what follows. */
-function closesTypes({ tokens, pair }: Scan, end: number): boolean {
+function closesTypes(scan: Scan, end: number): boolean {
+  const { tokens, pair } = scan;
   if (isMark(tokens[end - 2], "/")) return true;
   for (let i = end - 2; i > 0 && i > end - MAX_BACK; i--) {
     if (tokens[i]!.kind === "open") return false;
     if (tokens[i]!.kind === "close") i = pair[i]!;
-    else if (isMark(tokens[i], "<") && afterTypes(tokens, i) === end) return isWord(tokens[i - 1]) || isMark(tokens[i + 1], "/");
+    else if (isMark(tokens[i], "<") && afterTypes(tokens, i) === end) return isMark(tokens[i + 1], "/") || (tokens[i]!.tight && isWord(tokens[i - 1]) && isType(scan, i - 1));
+  }
+  return false;
+}
+
+/** Whether the `while` at `i` ends a `do` without braces: `do a(); while (b)`. */
+function closesLoop({ tokens, pair }: Scan, i: number): boolean {
+  if (!isMark(tokens[i - 1], ";")) return false;
+  for (let j = i - 2; j >= 0 && j > i - MAX_BACK; j--) {
+    if (tokens[j]!.kind === "close") j = pair[j]!;
+    else if (isWord(tokens[j], "do")) return !isDot(tokens[j - 1]);
+    else if (tokens[j]!.kind === "open" || isMark(tokens[j], ";") || isWord(tokens[j], "while")) return false;
   }
   return false;
 }
@@ -42,6 +68,8 @@ function beginsStatement(scan: Scan, i: number): boolean {
   if (isMark(before, ">")) return before.line < tokens[end]!.line && closesTypes(scan, end);
   if (!isMark(before, ")")) return false;
   const head = pair[end - 1]! - 1;
+  if (isDot(tokens[head - 1])) return true; // `list.with(0, 1)`
+  if (isWord(tokens[head], "while") && closesLoop(scan, head)) return true;
   if (isWord(tokens[head], "while") && isMark(tokens[head - 1], "}")) return isWord(tokens[pair[head - 1]! - 1], "do"); // `do { … } while (a)`
   return !HEADS.has(tokens[head]?.text ?? "") && !(isWord(tokens[head], "await") && isWord(tokens[head - 1], "for"));
 }
@@ -61,8 +89,11 @@ export function callOpen(tokens: Token[], i: number): number {
 }
 
 /** Whether the bracket at `open` holds one argument: `app.get("name")` reads a setting, and what it gives is no router. */
-function holdsOne({ tokens, pair, parent }: Scan, open: number): boolean {
-  for (let i = open + 1; i < pair[open]!; i++) if (parent[i] === open && isMark(tokens[i], ",")) return false;
+function holdsOne({ tokens, pair }: Scan, open: number): boolean {
+  for (let i = open + 1; i < pair[open]!; i++) {
+    if (isMark(tokens[i], ",")) return false;
+    if (tokens[i]!.kind === "open") i = pair[i]!;
+  }
   return true;
 }
 

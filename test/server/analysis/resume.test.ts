@@ -293,8 +293,8 @@ describe("resuming an analysis", () => {
     writeFileSync(join(x.shop.api, OTHER_FILE), `// a\n// b\n${readFileSync(join(x.shop.api, OTHER_FILE), "utf8")}`);
     git("commit", "-q", "-am", "two lines more");
     git("checkout", "-q", "main");
-    // git knows the file by one path only, so the way through the link does not show here; no verdict leans on that.
-    expect((await preview(x.runner, first.id)).changedFiles.map((f) => f.path).sort()).toEqual(paths.slice(0, 2).sort());
+    // Two spellings of one path are one file (R363). git knows the file by that path only, so the way through the link does not show here; no verdict leans on that.
+    expect((await preview(x.runner, first.id)).changedFiles.map((f) => f.path).sort()).toEqual([OTHER_FILE]);
     const second = await resume(x, first.id);
     expect(second).toMatchObject({ status: "completed", codeState: { basis: "temp_worktree" } });
     expect(causes(second.id)).toEqual(["file_changed", "file_changed", "file_changed"]);

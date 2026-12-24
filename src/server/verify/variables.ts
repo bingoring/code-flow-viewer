@@ -1,5 +1,5 @@
-import { isMark, isWord, type Scan } from "./codeScan";
-import { blockOf, isDeclared, isMember, madeIn, wordsOf } from "./scopes";
+import { isMark, isWord, scanText, type Scan, type Token } from "./codeScan";
+import { blockOf, isDeclared, isMember, keysOf, madeIn, wordsOf } from "./scopes";
 
 // R335, R344, R346 (2-12): where a file declares a variable, and where the variable gets a value. Both are read from the tokens.
 
@@ -61,6 +61,34 @@ export function getsValue(scan: Scan, first: number, last: number): boolean {
   return answer;
 }
 
+/** R364: the code in the `${…}` of a template as tokens. */
+const insides = new WeakMap<Token, Scan>();
+/** The templates of a file that hold code. */
+const templates = new WeakMap<Scan, number[]>();
+
+/** Whether the code in a template gives a value to the variable: `log(`${(router = Router())}`)`. It does too when that code is not read. */
+function setsInside(token: Token, variable: string): boolean {
+  const name = variable.split(".").pop()!;
+  if (token.inside === undefined || !token.inside.includes(name)) return false;
+  const scan = insides.get(token) ?? scanText(token.inside, "js");
+  insides.set(token, scan);
+  return !scan.sure || !scan.balanced || (placesOf(scan, variable).given.get(-1) ?? []).length > 0;
+}
+
+function templatesOf(scan: Scan): number[] {
+  const found = templates.get(scan) ?? scan.tokens.flatMap((t, i) => (t.inside === undefined ? [] : [i]));
+  templates.set(scan, found);
+  return found;
+}
+
+/** Whether what is in front of a member may be `this`: `(this as A).app`, `this!["app"]`, `self.app` with `const self = this`. A name that is something else is not. */
+function mayBeThis(scan: Scan, before: number): boolean {
+  const { tokens } = scan;
+  const receiver = tokens[before];
+  if (!isWord(receiver) || isWord(receiver, "this")) return true;
+  return wordsOf(scan, "this").some((i) => isMark(tokens[i - 1], "=") && isWord(tokens[i - 2], receiver!.text));
+}
+
 /** The places of a variable: `router`, or `this.router` for the member of a class. */
 function placesOf(scan: Scan, variable: string): Places {
   const places = files.get(scan) ?? new Map<string, Places>();
@@ -70,17 +98,22 @@ function placesOf(scan: Scan, variable: string): Places {
   const { tokens } = scan;
   const name = variable.split(".").pop()!;
   const ofThis = name !== variable;
-  const own = wordsOf(scan, name).filter((i) => (isMember(tokens, i) ? ofThis && isWord(tokens[i - 2], "this") : !ofThis));
+  const own = wordsOf(scan, name).filter((i) => (isMember(tokens, i) ? ofThis && mayBeThis(scan, i - 2) : !ofThis));
   const given = new Map<number, number[]>();
+  const give = (i: number, block: number): void => {
+    const same = given.get(block);
+    if (same === undefined) given.set(block, [i]);
+    else same.push(i);
+  };
   for (const i of own) {
     const made = madeIn(scan, i);
     // `(a = 1) => b(a)`: nothing else sees that variable.
     if (made === null || !(isWord(tokens[i - 1], "var") || getsValue(scan, i, i))) continue;
-    const block = made ?? blockOf(scan, variable, i);
-    const same = given.get(block);
-    if (same === undefined) given.set(block, [i]);
-    else same.push(i);
+    give(i, made ?? blockOf(scan, variable, i));
   }
+  if (ofThis) for (const i of keysOf(scan, name)) if (mayBeThis(scan, isMark(tokens[i - 2], "?.") ? i - 3 : i - 2) && getsValue(scan, i - 1, i + 1)) give(i, -1);
+  for (const i of templatesOf(scan)) if (setsInside(tokens[i]!, variable)) give(i, blockOf(scan, variable, i));
+  for (const places of given.values()) places.sort((a, b) => a - b);
   const found: Places = { declared: own.filter((i) => isDeclared(tokens, i)), given };
   places.set(variable, found);
   return found;
