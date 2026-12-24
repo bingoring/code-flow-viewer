@@ -36,7 +36,7 @@ updated: 2026-12-14
    - `mergeAnalysisResults({ flows, batches, sessionFileEdits, repoCopies, truncatedFields })`로 셸 수정(`kind === "edit"`) 파일을 절대 경로 정규화해 `fileEdits`에 보충.
    - `analysis_runs`에 `session_snapshot_json`, `output_json`, `status = "completed"`, `finished_at`, `duration_ms = Math.trunc(...)` 저장.
 8. **정리 (`finally`, R91~R92):**
-   - 생성한 모든 임시 worktree 제거(`git worktree remove --force` + `prune`) 및 `runs/<runId>/` 폴더 삭제, `pgids_json = "[]"`.
+   - 생성한 모든 임시 worktree 제거(`git worktree remove --force --force`, R-1 R349) 및 `runs/<runId>/` 폴더 삭제, `pgids_json = "[]"`.
    - `runController.signal.aborted`였으면 `status = "cancelled"` 저장을 보장한 뒤 `activePromise`를 완료한다(`shutdown()`/`cancel()`은 이 프로미스가 끝날 때까지 `await`한다, R103).
 
 ### W3. 코드 준비 (`prepareCode`, R87~R91)
@@ -83,7 +83,7 @@ updated: 2026-12-14
 1. DB에서 `status NOT IN ('completed', 'failed', 'cancelled')`인 `analysis_runs` 행을 조회한다.
 2. 각 행의 `pgids_json`에 남은 pid마다 `killProcessGroup(pid)`(가드: `Integer && pid > 1 && pid !== process.pid`) 호출.
 3. 해당 행들을 `status = 'failed'`, `failure_code = 'server_restart'`, `pgids_json = '[]'`, `finished_at = now`, `duration_ms = null`로 업데이트한다.
-4. `dataDir.worktrees` 아래 남은 폴더마다 git worktree 정리(`git worktree remove --force` + `prune` 또는 폴더 삭제) 후 등록된 레포 기본 사본들에 `git worktree prune` 실행.
+4. `dataDir.worktrees` 아래 남은 폴더마다 git worktree 정리(`git worktree remove --force --force` 또는 폴더 삭제) 후 등록된 레포 기본 사본들에서, 그 폴더 아래를 가리키는데 폴더가 없는 등록 제거(R-1 R349).
 5. `dataDir.runs` 비우기 + `ingestInbox` 실행(기존 R13).
 
 ## 2. 알고리즘

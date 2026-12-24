@@ -27,7 +27,10 @@ const status = (outcome: "ok" | "unauthorized" | "network"): LiveInput => ({ typ
 const HIDDEN: LiveInput = { type: "hidden" };
 const VISIBLE: LiveInput = { type: "visible" };
 const RETRY: LiveInput = { type: "retry_now" };
-const ALL_INPUTS: LiveInput[] = [OPEN, ERROR_CONNECTING, ERROR_CLOSED, status("ok"), status("unauthorized"), status("network"), HIDDEN, VISIBLE, RETRY];
+const WAIT_OVER: LiveInput = { type: "wait_over" };
+/** The same state while it tries again by itself. */
+const waited = (s: LiveState): LiveState => ({ ...s, waited: true }) as LiveState;
+const ALL_INPUTS: LiveInput[] = [OPEN, ERROR_CONNECTING, ERROR_CLOSED, status("ok"), status("unauthorized"), status("network"), HIDDEN, VISIBLE, RETRY, WAIT_OVER];
 
 const NOTHING = { reread: false, openSource: false, closeSource: false, checkStatus: false, checkAfterMs: null };
 
@@ -82,6 +85,21 @@ describe("R183, R184: nextLiveState, every row of the table", () => {
   it("R184: the end of the wait and the button open the source at once, keeping the count of attempts", () => {
     expect(nextLiveState(stopped(2), RETRY)).toEqual({ ...NOTHING, state: connecting(0, 2), openSource: true });
     expect(nextLiveState(offline(1), RETRY)).toEqual({ ...NOTHING, state: connecting(0, 1), openSource: true });
+    expect(nextLiveState(stopped(2), WAIT_OVER)).toEqual({ ...NOTHING, state: waited(connecting(0, 2)), openSource: true });
+  });
+
+  it("R392: a try of its own is known as one until it opens or fails, and the button ends that without a second source", () => {
+    const trying = waited(connecting(0, 1));
+    expect(nextLiveState(trying, OPEN).state).toEqual(LIVE);
+    const once = nextLiveState(trying, ERROR_CONNECTING).state;
+    expect(once).toEqual(waited(connecting(1, 1)));
+    const checked = nextLiveState(once, ERROR_CONNECTING).state;
+    expect(checked).toEqual(waited(checking(1)));
+    expect(nextLiveState(checked, status("ok")).state).toEqual(stopped(2));
+    expect(nextLiveState(checked, status("network")).state).toEqual(offline(1));
+    expect(nextLiveState(once, RETRY)).toEqual({ ...NOTHING, state: connecting(1, 1) });
+    // While it reads the status there is no source to end: a new one is opened at once, as from the stop.
+    expect(nextLiveState(checked, RETRY)).toEqual({ ...NOTHING, state: connecting(0, 1), openSource: true });
   });
 
   it("R184: no session is the end, whatever comes", () => {
@@ -110,7 +128,7 @@ describe("R183, R184: nextLiveState, every row of the table", () => {
       s = nextLiveState(s, status("ok")).state;
       if (s.kind !== "stopped") throw new Error(s.kind);
       waits.push(s.retryInMs);
-      s = nextLiveState(s, RETRY).state; // the wait ended
+      s = nextLiveState(s, WAIT_OVER).state;
     }
     expect(waits).toEqual([5_000, 10_000, 30_000, 30_000]);
     s = nextLiveState(s, OPEN).state;
@@ -125,7 +143,7 @@ describe("R183, R184: nextLiveState, every row of the table", () => {
       if (s.kind === "connecting" || s.kind === "live") return i.type === "open" || i.type === "error";
       if (s.kind === "checking") return i.type === "status_checked";
       if (s.kind === "offline") return i.type === "status_checked" || i.type === "retry_now";
-      return i.type === "retry_now"; // stopped
+      return i.type === "retry_now" || i.type === "wait_over"; // stopped
     };
     for (const s of [OFF, connecting(0), connecting(1, 1), LIVE, checking(1), stopped(1), offline(1)]) {
       for (const input of ALL_INPUTS) {
@@ -334,7 +352,19 @@ describe("R184: LiveConnection when the stream fails", () => {
     expect(t.sources).toHaveLength(1);
     t.fireTimer();
     expect(t.sources).toHaveLength(2);
+    expect(t.conn.state).toEqual(waited(connecting(0, 1)));
+    // Pressed while the check of that try is on its way: a source is opened at once, and the answer counts no more.
+    t.last().fail(2);
+    expect([t.conn.state, t.checks.length]).toEqual([waited(checking(1)), 3]);
+    t.conn.retryNow();
+    expect([t.conn.state, t.checks.length, t.sources.length]).toEqual([connecting(0, 1), 3, 3]);
+    t.checks[2]!("network");
+    await settle();
     expect(t.conn.state).toEqual(connecting(0, 1));
+    t.last().fail(2);
+    t.checks[3]!("ok");
+    await settle();
+    expect(t.conn.state).toEqual(stopped(2));
     t.conn.stop();
   });
 
@@ -496,21 +526,27 @@ describe("R185: LiveConnection asks the screens to read again", () => {
 });
 
 describe("R184: the status check of the browser", () => {
-  const fakeFetch = (answer: number | "throw") => {
+  const fakeFetch = (answer: number | "throw", body = "") => {
     const calls: [string, RequestInit | undefined][] = [];
     const fn = async (url: string, init?: RequestInit) => {
       calls.push([url, init]);
       if (answer === "throw") throw new TypeError("Failed to fetch");
-      return { status: answer } as Response;
+      return new Response(body, { status: answer });
     };
     return { fn, calls };
   };
 
-  it("R184: 401 is no session, a network failure is network, any other answer means the server is there", async () => {
-    for (const [answer, outcome] of [[401, "unauthorized"], [200, "ok"], [503, "ok"], [500, "ok"], ["throw", "network"]] as const) {
-      const f = fakeFetch(answer);
-      expect([answer, await checkServer(f.fn)]).toEqual([answer, outcome]);
-      expect(f.calls).toEqual([["/api/status", { credentials: "same-origin", signal: expect.any(AbortSignal) }]]);
+  it("R184: 401 is no session, a network failure is network, any other answer of our server means that it is there", async () => {
+    const ours = '{"app":"code-flow-viewer","version":"v"}';
+    const cases = [
+      [401, "", "unauthorized"], [200, ours, "ok"], [503, '{"error":"server_stopping"}', "ok"], [500, '{"error":"internal"}', "ok"], ["throw", "", "network"],
+      // Another program under the port of a server that ended (R395).
+      [200, "<!doctype html><title>x</title>", "network"], [200, '{"app":"other"}', "network"], [200, "null", "network"], [404, '{"error":"not_found"}', "network"], [502, "bad gateway", "network"],
+    ] as const;
+    for (const [answer, body, outcome] of cases) {
+      const f = fakeFetch(answer, body);
+      expect([answer, body, await checkServer(f.fn)]).toEqual([answer, body, outcome]);
+      expect(f.calls).toEqual([["/api/status", { credentials: "same-origin", headers: { "x-cfv-page": "" }, signal: expect.any(AbortSignal) }]]);
     }
   });
 

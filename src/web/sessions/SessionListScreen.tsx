@@ -40,6 +40,7 @@ import { RunningBand } from "./RunningBand";
 import { SessionDay } from "./SessionDay";
 import { SessionFilters, type SessionFilter } from "./SessionFilters";
 import { sessionHeadingId, SessionRow } from "./SessionRow";
+import { StartOfScreen, useStartOfScreen } from "./StartConfirm";
 import { confirmKeyOf, confirmSlotReducer, NO_CONFIRM, openConfirmOf } from "./startConfirmState";
 import { listMemory, useListPlace } from "./useListPlace";
 
@@ -54,6 +55,7 @@ export function SessionListScreen() {
   const [filter, setFilter] = useState(() => listMemory.filter);
   const [pages, setPages] = useState(() => listMemory.pages);
   const [confirm, dispatchConfirm] = useReducer(confirmSlotReducer, NO_CONFIRM);
+  const start = useStartOfScreen();
   const [openFlows, setOpenFlows] = useState(() => listMemory.openFlows);
   const [now, setNow] = useState(() => Date.now());
   const [focusRow, setFocusRow] = useState<string | null>(null);
@@ -156,7 +158,7 @@ export function SessionListScreen() {
     },
     toggleConfirm: (key, open, held) => dispatchConfirm({ type: "toggle", key, open, held }),
     confirmOpened: (key) => dispatchConfirm({ type: "opened", key }),
-    confirmBusy: (key, busy) => dispatchConfirm({ type: "busy", key, busy }),
+    confirmBusy: (key, busy, unseen) => dispatchConfirm({ type: "busy", key, busy, unseen }),
     toggleFlows: (key) =>
       setOpenFlows((before) => {
         const next = new Set(before);
@@ -172,24 +174,26 @@ export function SessionListScreen() {
   return (
     <FocusKeeper keeper={keeper}>
       <FocusAfterMore id={focusRow} setId={setFocusRow} />
-      <SessionListView
-        load={load}
-        activeRun={status.activeRun}
-        judgeKey={status.judgeKey}
-        filter={filter}
-        pages={pages}
-        openConfirm={confirm.key}
-        confirmTakesFocus={confirm.takeFocus}
-        confirmSending={confirm.sending}
-        heldRow={confirm.held}
-        openFlows={openFlows}
-        now={now}
-        on={on}
-        headingRef={heading}
-        queryRef={query}
-        onFocus={keeper.onFocus}
-        onBlur={keeper.onBlur}
-      />
+      <StartOfScreen value={start}>
+        <SessionListView
+          load={load}
+          activeRun={status.activeRun}
+          judgeKey={status.judgeKey}
+          filter={filter}
+          pages={pages}
+          openConfirm={confirm.key}
+          confirmTakesFocus={confirm.takeFocus}
+          confirmSending={confirm.sending}
+          heldRow={confirm.held}
+          openFlows={openFlows}
+          now={now}
+          on={on}
+          headingRef={heading}
+          queryRef={query}
+          onFocus={keeper.onFocus}
+          onBlur={keeper.onBlur}
+        />
+      </StartOfScreen>
     </FocusKeeper>
   );
 }
@@ -242,7 +246,7 @@ export interface SessionListViewProps {
     /** `held`: where the row stands now. */
     toggleConfirm(key: string, open: boolean, held: HeldRow): void;
     confirmOpened(key: string): void;
-    confirmBusy(key: string, busy: boolean): void;
+    confirmBusy(key: string, busy: boolean, unseen: boolean): void;
     toggleFlows(key: string): void;
     running(): void;
   };
@@ -363,7 +367,7 @@ export function SessionListView(props: SessionListViewProps) {
                     timeZone={timeZone}
                     onToggleConfirm={(resume, open) => on.toggleConfirm(confirmKeyOf(key, resume), open, { row: key, at: lastActivityOf(item) })}
                     onConfirmOpened={() => confirm && on.confirmOpened(confirm.key)}
-                    onConfirmBusy={(busy) => confirm && on.confirmBusy(confirm.key, busy)}
+                    onConfirmBusy={(busy, unseen) => confirm && on.confirmBusy(confirm.key, busy, unseen)}
                     onToggleFlows={() => on.toggleFlows(key)}
                     onReloadList={on.reload}
                     onRunning={on.running}

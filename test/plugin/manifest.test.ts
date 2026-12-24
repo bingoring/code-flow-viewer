@@ -12,7 +12,8 @@ it("keeps plugin files consistent (R36, R39)", () => {
     const md = readFileSync(`plugin/skills/${cmd}/SKILL.md`, "utf8");
     expect(md).toContain("disable-model-invocation: true");
     expect(md).toContain("allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfv:*)");
-    expect(md).toMatch(new RegExp(`^!\`"\\$\\{CLAUDE_PLUGIN_ROOT\\}/bin/cfv" ${cmd}\`$`, "m"));
+    // R385: a command that ends with another code than 0 stops the whole skill, and its message is not passed on.
+    expect(md).toMatch(new RegExp(`^!\`"\\$\\{CLAUDE_PLUGIN_ROOT\\}/bin/cfv" ${cmd} \\|\\| true\`$`, "m"));
   }
   for (const f of ["plugin/bin/cfv", "plugin/hooks/session-start.sh"]) expect(statSync(f).mode & 0o111).not.toBe(0);
 });

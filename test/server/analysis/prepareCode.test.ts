@@ -1,10 +1,11 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scratch } from "../../helpers/scratch";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
 import { materializeShop } from "../../helpers/exampleRepos";
+import { makeGitRepo } from "../../helpers/exampleRepos";
 import { dataDirPaths, ensureDataDir } from "../../../src/server/dataDir";
 import { identifyRepoAt } from "../../../src/server/repos/repoKey";
 import { prepareCode, PrepareCodeError } from "../../../src/server/analysis/prepareCode";
@@ -162,6 +163,127 @@ describe("prepareCode", () => {
     expect(p.codeState.repos.find((r) => r.repoKey === x.repos[1]!.key)!.dirty).toBe(true);
   });
 
+  it("R369: a FIFO where a session edited a file does not stop the run; the edit counts as missing", async () => {
+    const x = await setup();
+    const file = join(x.shop.api, API_FILE);
+    const text = readFileSync(file, "utf8");
+    rmSync(file);
+    execFileSync("mkfifo", [file]);
+    try {
+      const r = await Promise.race([
+        prepareCode({ runId: "r1", workspace: x.workspace, repos: x.repos, outsideCopies: [], session: session([x.shop.api], [edit(file, text)], ["none"]), dataDir: x.dataDir, env: x.env }),
+        new Promise<"waits">((done) => setTimeout(() => done("waits"), 5000)),
+      ]);
+      expect(r).toMatchObject({ codeState: { basis: "current_fallback", missingEditFiles: [file] } });
+    } finally {
+      // Lets a read that waits for a writer go on, so that the test process can end.
+      execFileSync("sh", ["-c", `(: <> "$1") 2>/dev/null`, "sh", file]);
+    }
+  });
+
+  it("R369: a file of more than the reader keeps, and one with a zero byte, still count as the session left them", async () => {
+    const x = await setup();
+    const files = [["big.txt", "가나다\n".repeat(900_000)], ["nul.txt", "a\0b\n"]] as const;
+    for (const [name, text] of files) writeFileSync(join(x.shop.api, name), text);
+    const run = (change: string) =>
+      prepareCode({ runId: "r1", workspace: x.workspace, repos: x.repos, outsideCopies: [], session: session([x.shop.api], files.map(([n, text]) => edit(join(x.shop.api, n), text + change)), ["none"]), dataDir: x.dataDir, env: x.env });
+    expect((await run("")).codeState).toMatchObject({ basis: "session_copy", missingEditFiles: [] });
+    expect((await run("x")).codeState).toMatchObject({ basis: "current_fallback", missingEditFiles: files.map(([n]) => join(x.shop.api, n)) });
+  });
+
+  it("R376: a file with CRLF line ends counts as the session left it, a large one too", async () => {
+    const x = await setup();
+    const files = [["small.txt", "a\nb\n"], ["large.txt", "가나다\n".repeat(900_000)]] as const;
+    for (const [name, text] of files) writeFileSync(join(x.shop.api, name), text.replaceAll("\n", "\r\n"));
+    const run = (change: string) =>
+      prepareCode({ runId: "r1", workspace: x.workspace, repos: x.repos, outsideCopies: [], session: session([x.shop.api], files.map(([n, text]) => edit(join(x.shop.api, n), text + change)), ["none"]), dataDir: x.dataDir, env: x.env });
+    expect((await run("")).codeState).toMatchObject({ basis: "session_copy", missingEditFiles: [] });
+    expect((await run("c\n")).codeState).toMatchObject({ missingEditFiles: expect.arrayContaining(files.map(([n]) => join(x.shop.api, n))) });
+  });
+
+  it("R376: bytes that are no UTF-8 are not taken for the character they are read as", async () => {
+    const x = await setup();
+    const p = join(x.shop.api, "latin.txt");
+    const run = async (bytes: Buffer, after = "a\uFFFD\n") => {
+      writeFileSync(p, bytes);
+      return (await prepareCode({ runId: "r1", workspace: x.workspace, repos: x.repos, outsideCopies: [], session: session([x.shop.api], [edit(p, after)], ["none"]), dataDir: x.dataDir, env: x.env })).codeState.missingEditFiles;
+    };
+    expect(await run(Buffer.from([0x61, 0xe9, 0x0a]))).toEqual([p]);
+    expect(await run(Buffer.from("a\uFFFD\r\n"))).toEqual([]);
+    expect(await run(Buffer.from("a\r\nb\n\uFFFD\r\n"), "a\nb\n\uFFFD\n")).toEqual([]); // both line ends in one file
+    expect(await run(Buffer.from("a\r\nb\n\uFFFD\r\n"), "a\nb\n\n\uFFFD\n")).toEqual([p]);
+  });
+
+  it("R370: refuses to read a folder that holds the data folder: the workspace itself, or a copy outside of it", async () => {
+    const x = await setup();
+    const common = { runId: "r1", repos: x.repos, outsideCopies: [], dataDir: x.dataDir, env: x.env };
+    await expect(prepareCode({ ...common, workspace: { ...x.workspace, root: x.home }, session: session([], []) })).rejects.toThrow(/데이터 폴더/);
+    makeGitRepo(x.home, { ".gitignore": "*\n" }, { env: x.env });
+    const id = await identifyRepoAt(x.home, x.env);
+    if (!id.ok) throw new Error("not a repo");
+    const home: ScanResult["repos"][number] = { key: id.key, displayName: "home", defaultCopyPath: x.home, defaultCopyBy: "auto", copies: [{ path: x.home, kind: "checkout", branch: "main" }] };
+    const err = await prepareCode({ ...common, repos: [...x.repos, home], workspace: x.workspace, session: session([], []) }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PrepareCodeError);
+    expect((err as Error).message).toMatch(/데이터 폴더/);
+    // Registered as a plain folder, and a link to the home folder by now.
+    const link = join(x.base, "linked");
+    symlinkSync(x.home, link);
+    await expect(prepareCode({ ...common, workspace: { ...x.workspace, root: link }, session: session([], []) })).rejects.toThrow(/데이터 폴더/);
+    const linked = { ...home, defaultCopyPath: link, copies: [{ ...home.copies[0]!, path: link }] };
+    await expect(prepareCode({ ...common, repos: [...x.repos, linked], workspace: x.workspace, session: session([], []) })).rejects.toThrow(/데이터 폴더/);
+  });
+
+  it("R103: once cancelled, no further git call is started, and the one that runs is ended", async () => {
+    const x = await setup();
+    const real = execFileSync("/bin/sh", ["-c", "command -v git"], { env: x.env, encoding: "utf8" }).trim();
+    const calls = join(x.home, "calls");
+    writeFileSync(join(t!.fakeBin, "git"), `#!/bin/sh\ncase "$*" in *" status "*) echo status >> "${calls}"; sleep 20;; esac\nexec "${real}" "$@"\n`);
+    chmodSync(join(t!.fakeBin, "git"), 0o755);
+    const stop = new AbortController();
+    const done = prepareCode({ runId: "r1", workspace: x.workspace, repos: x.repos, outsideCopies: [], session: session([], []), dataDir: x.dataDir, env: x.env, signal: stop.signal });
+    await vi.waitFor(() => expect(existsSync(calls)).toBe(true), { timeout: 10_000, interval: 10 });
+    const at = Date.now();
+    stop.abort();
+    await done;
+    expect(Date.now() - at).toBeLessThan(3000);
+    expect(readFileSync(calls, "utf8")).toBe("status\n");
+  });
+
+  it("R355: an abort while the folders of a session are looked up starts no git call for the rest of them", async () => {
+    const x = await setup();
+    const real = execFileSync("/bin/sh", ["-c", "command -v git"], { env: x.env, encoding: "utf8" }).trim();
+    const calls = join(x.home, "calls");
+    writeFileSync(join(t!.fakeBin, "git"), `#!/bin/sh\necho x >> "${calls}"\nsleep 0.2\nexec "${real}" "$@"\n`, { mode: 0o755 });
+    const dirs = Array.from({ length: 40 }, (_, i) => join(x.shop.api, `d${i}`));
+    for (const dir of dirs) mkdirSync(dir);
+    const count = (): number => (existsSync(calls) ? readFileSync(calls, "utf8").length / 2 : 0);
+    for (const at of [1, 6]) {
+      rmSync(calls, { force: true });
+      const stop = new AbortController();
+      const done = prepareCode({ runId: "r1", workspace: x.workspace, repos: x.repos, outsideCopies: [], session: session(dirs.slice(0, 2), dirs.map((dir) => edit(join(dir, "a.ts"), "x\n")), ["main"]), dataDir: x.dataDir, env: x.env, signal: stop.signal });
+      await vi.waitFor(() => expect(count()).toBeGreaterThanOrEqual(at), { timeout: 10_000, interval: 5 });
+      stop.abort();
+      const before = count();
+      await done;
+      expect(count() - before).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("R91: a temporary worktree that could not be removed is left to the end of the run", async () => {
+    const x = await setup();
+    git(x.shop.api, x.env, "checkout", "-q", "-b", "feature");
+    git(x.shop.api, x.env, "checkout", "-q", "main");
+    const real = execFileSync("/bin/sh", ["-c", "command -v git"], { env: x.env, encoding: "utf8" }).trim();
+    // The add fails after it made a folder that cannot be removed.
+    const wt = join(x.dataDir.worktrees, "r1-0");
+    writeFileSync(join(t!.fakeBin, "git"), `#!/bin/sh\ncase "$*" in *" checkout "*) mkdir -p "${wt}/a/b" && chmod 500 "${wt}/a"; exit 1;; esac\nexec "${real}" "$@"\n`);
+    chmodSync(join(t!.fakeBin, "git"), 0o755);
+    const r = await prepareCode({ runId: "r1", workspace: x.workspace, repos: x.repos, outsideCopies: [], session: session([x.shop.api], [edit(join(x.shop.api, API_FILE), "other\n")], ["feature"]), dataDir: x.dataDir, env: x.env });
+    chmodSync(join(wt, "a"), 0o700);
+    expect(r.codeState.basis).toBe("current_fallback");
+    expect(r.tempWorktrees).toEqual([wt]);
+  });
+
   it("R89/R90: creates temp worktree on last session branch when copy lacks edits -> temp_worktree with wtDir in addDirs", async () => {
     const x = await setup();
     const text = "export const onFeature = true;\n";
@@ -181,7 +303,7 @@ describe("prepareCode", () => {
     const wtDir = join(x.dataDir.worktrees, "run4-0");
     expect(p.codeState.basis).toBe("temp_worktree");
     expect(p.warnings).toEqual(["세션 브랜치의 임시 worktree에서 분석합니다."]);
-    expect(p.tempWorktrees).toEqual([{ baseCopy: x.shop.api, wtDir }]);
+    expect(p.tempWorktrees).toEqual([wtDir]);
     expect(p.addDirs).toEqual([wtDir]);
     expect(readFileSync(join(wtDir, API_FILE), "utf8")).toBe(text);
     const api = p.codeState.repos.find((r) => r.repoKey === x.repos[1]!.key)!;
@@ -213,7 +335,7 @@ describe("prepareCode", () => {
     expect(p.codeState.basis).toBe("temp_worktree");
     expect(p.warnings).toEqual(["세션 브랜치의 임시 worktree에서 분석합니다."]);
     expect(p.codeState.missingEditFiles).toEqual([]);
-    expect(p.tempWorktrees).toEqual([{ baseCopy: x.shop.api, wtDir }]);
+    expect(p.tempWorktrees).toEqual([wtDir]);
     const api = p.codeState.repos.find((r) => r.repoKey === x.repos[1]!.key)!;
     expect(api).toMatchObject({ copyPath: wtDir, baseCopyPath: x.shop.api, usedTempWorktree: true, targetBranch: "wt-x" });
     expect(existsSync(api.copyPath)).toBe(true);
@@ -240,7 +362,7 @@ describe("prepareCode", () => {
       const wtDir = join(x.dataDir.worktrees, "runG1-0");
       expect(p.codeState.basis).toBe("temp_worktree");
       expect(p.codeState.missingEditFiles).toEqual([]);
-      expect(p.tempWorktrees).toEqual([{ baseCopy: x.shop.api, wtDir }]);
+      expect(p.tempWorktrees).toEqual([wtDir]);
       expect(readFileSync(join(wtDir, API_FILE), "utf8")).toBe(text);
     });
 
@@ -307,7 +429,7 @@ describe("prepareCode", () => {
     const wtDir = join(x.dataDir.worktrees, "runO-0");
     expect(p.codeState.basis).toBe("temp_worktree");
     expect(p.warnings).toEqual(["세션 브랜치의 임시 worktree에서 분석합니다."]);
-    expect(p.tempWorktrees).toEqual([{ baseCopy: x.shop.api, wtDir }]);
+    expect(p.tempWorktrees).toEqual([wtDir]);
     const api = p.codeState.repos.find((r) => r.repoKey === x.repos[1]!.key)!;
     expect(api).toMatchObject({ copyPath: wtDir, baseCopyPath: x.shop.api, usedTempWorktree: true });
     expect(existsSync(api.copyPath)).toBe(true);
@@ -391,7 +513,7 @@ describe("prepareCode", () => {
       const wtDir = join(x.dataDir.worktrees, "runK1-0");
       expect(p.codeState.basis).toBe("temp_worktree");
       expect(p.codeState.missingEditFiles).toEqual([]);
-      expect(p.tempWorktrees).toEqual([{ baseCopy: x.shop.api, wtDir }]);
+      expect(p.tempWorktrees).toEqual([wtDir]);
       expect(p.codeState.repos.find((r) => r.repoKey === x.repos[1]!.key)).toMatchObject({ copyPath: wtDir, baseCopyPath: x.shop.api, usedTempWorktree: true, targetBranch: "feature2" });
     });
 
@@ -465,17 +587,16 @@ describe("prepareCode", () => {
       expect(existsSync(wtDir("runB"))).toBe(false);
       expect(b.tempWorktrees).toEqual([]);
 
-      // (3) aborted while the worktree exists.
+      // (3) aborted: the run ends as cancelled whatever this answers (R355), so only what is left behind counts.
       const ac = new AbortController();
       ac.abort();
       const c = await prepareCode({ ...common, runId: "runC", session: session([x.shop.api], [edit(apiFile, text)], ["feature"]), signal: ac.signal });
-      expect(c.codeState.basis).toBe("current_fallback");
       expect(existsSync(wtDir("runC"))).toBe(false);
       expect(c.tempWorktrees).toEqual([]);
       expect(git(x.shop.api, x.env, "worktree", "list", "--porcelain")).not.toContain("worktrees");
     });
 
-    it("R89: cleans up after a failed worktree add and gives the next repo a fresh folder name", async () => {
+    it("R89: cleans up after a copy that could not be made and gives the next repo a fresh folder name", async () => {
       const x = await setup();
       // Both api and worker hold the session's edit only on branch "feature".
       const text = "export const onFeature = true;\n";
@@ -486,13 +607,13 @@ describe("prepareCode", () => {
         git(repo, x.env, "commit", "-q", "-am", "feature work");
         git(repo, x.env, "checkout", "-q", "main");
       }
-      // A leftover folder at the first name makes the api `worktree add` fail.
+      // A leftover folder at the first name makes the copy of api fail.
       const first = join(x.dataDir.worktrees, "runE-0");
       mkdirSync(first, { recursive: true });
       writeFileSync(join(first, "debris"), "x");
-      // Record every git command line the server runs (trace2 is read from the global config under HOME).
-      const trace = join(x.home, "git-trace.log");
-      writeFileSync(join(x.home, ".gitconfig"), `[trace2]\n\tnormalTarget = ${trace}\n`);
+      const real = execFileSync("/bin/sh", ["-c", "command -v git"], { env: x.env, encoding: "utf8" }).trim();
+      const calls = join(x.home, "calls");
+      writeFileSync(join(t!.fakeBin, "git"), `#!/bin/sh\necho "$*" >> "${calls}"\nexec "${real}" "$@"\n`, { mode: 0o755 });
 
       const p = await prepareCode({
         runId: "runE",
@@ -504,8 +625,8 @@ describe("prepareCode", () => {
         env: x.env,
       });
       expect(p.codeState.basis).toBe("current_fallback");
-      const adds = readFileSync(trace, "utf8").split("\n").filter((l) => / start .*worktree add /.test(l)).map((l) => /(runE-\d+)/.exec(l)?.[1]);
-      expect(adds).toEqual(["runE-0", "runE-1"]);
+      const made = readFileSync(calls, "utf8").split("\n").filter((l) => l.includes(" checkout ")).map((l) => /(runE-\d+)/.exec(l)?.[1]);
+      expect(made).toEqual(["runE-1"]);
       expect(readdirSync(x.dataDir.worktrees)).toEqual([]);
       for (const repo of [x.shop.api, x.shop.worker]) expect(git(repo, x.env, "worktree", "list", "--porcelain")).not.toContain("runE-");
     });

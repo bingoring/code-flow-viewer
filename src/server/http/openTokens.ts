@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { keysEqual } from "./security";
 
 export interface OpenTokensOptions {
   ttlMs?: number;
@@ -42,6 +43,11 @@ export class OpenTokens {
 
 export class WebSessions {
   private readonly ids = new Set<string>();
+  /**
+   * R373: a browser sends the cookie to every port of 127.0.0.1, so whoever serves another port can learn it. This goes
+   * only to the page that /open leads to, which stores it where pages of other ports cannot read it.
+   */
+  readonly pageKey = randomBytes(32).toString("base64url");
 
   create(): string {
     const id = randomBytes(32).toString("base64url");
@@ -49,7 +55,11 @@ export class WebSessions {
     return id;
   }
 
-  has(id: string | null): boolean {
-    return id !== null && this.ids.has(id);
+  has(ids: readonly string[]): boolean {
+    return ids.some((id) => this.ids.has(id));
+  }
+
+  isPageKey(given: unknown): boolean {
+    return typeof given === "string" && keysEqual(given, this.pageKey);
   }
 }

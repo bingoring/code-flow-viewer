@@ -1,6 +1,6 @@
 // test/server/http/security.test.ts
 import { it, expect } from "vitest";
-import { isAllowedHost, isAllowedOrigin, keysEqual, readCookie } from "../../../src/server/http/security";
+import { isAllowedHost, isAllowedOrigin, keysEqual, readCookies } from "../../../src/server/http/security";
 
 it("allows only loopback Host on the real port (R14)", () => {
   expect(isAllowedHost("127.0.0.1:47310", 47310)).toBe(true);
@@ -19,7 +19,9 @@ it("compares keys and reads the session cookie (R15, R16)", () => {
   expect(keysEqual("abd", "abc")).toBe(false);
   expect(keysEqual("ab", "abc")).toBe(false);
   expect(keysEqual(undefined, "abc")).toBe(false);
-  expect(readCookie("a=1; cfv_session=xyz; b=2", "cfv_session")).toBe("xyz");
-  expect(readCookie("a=1", "cfv_session")).toBeNull();
-  expect(readCookie("cfv_session=", "cfv_session")).toBeNull();
+  expect(readCookies("a=1; cfv_session=xyz; b=2", "cfv_session")).toEqual(["xyz"]);
+  expect(readCookies("cfv_session=x; cfv_session=y", "cfv_session")).toEqual(["x", "y"]);
+  expect(readCookies("a=1", "cfv_session")).toEqual([]);
+  expect(readCookies(undefined, "cfv_session")).toEqual([]);
+  expect(readCookies("cfv_session=", "cfv_session")).toEqual([]);
 });

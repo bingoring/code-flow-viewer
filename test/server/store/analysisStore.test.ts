@@ -66,8 +66,8 @@ describe("analysisStore", () => {
     updateAnalysisPhase(db, "a", "preparing_code");
     updateAnalysisPhase(db, "a", "analyzing", { codeState, warnings: ["w1"], totalCalls: 3, claudePath: "/bin/claude", claudeVersion: "2.0.0" });
     updateAnalysisProgress(db, "a", { completedCalls: 2, toolCalls: 7 });
-    setAnalysisPgids(db, "a", [101, 102]);
-    expect(getAnalysisRun(db, "a")).toMatchObject({ status: "analyzing", codeBasis: "session_copy", codeState, warnings: ["w1"], totalCalls: 3, completedCalls: 2, toolCalls: 7, pgids: [101, 102], claudePath: "/bin/claude", claudeVersion: "2.0.0" });
+    setAnalysisPgids(db, "a", [{ pid: 101, at: 1 }, { pid: 102, at: 2 }]);
+    expect(getAnalysisRun(db, "a")).toMatchObject({ status: "analyzing", codeBasis: "session_copy", codeState, warnings: ["w1"], totalCalls: 3, completedCalls: 2, toolCalls: 7, pgids: [{ pid: 101, at: 1 }, { pid: 102, at: 2 }], claudePath: "/bin/claude", claudeVersion: "2.0.0" });
 
     const snapshot = { summary: { sessionId: "x" }, instructions: [], activities: [], fileEdits: [], info: {} } as unknown as SessionRead;
     const output = { flows: [], activities: [], truncatedFields: [] };
@@ -102,7 +102,7 @@ describe("analysisStore", () => {
     const { db, workspaceId } = setup();
     insertAnalysisRun(db, base(workspaceId, "f", "2026-12-10T00:00:01Z"));
     insertAnalysisRun(db, base(workspaceId, "c", "2026-12-10T00:00:02Z"));
-    setAnalysisPgids(db, "f", [5]);
+    setAnalysisPgids(db, "f", [{ pid: 5, at: 1 }]);
     failAnalysisRun(db, "f", { failureCode: "timeout", failureDetail: "too slow", finishedAt: "2026-12-10T00:01:00Z", durationMs: 59000.5 });
     cancelAnalysisRun(db, "c", { finishedAt: "2026-12-10T00:01:00Z", durationMs: 10 });
     expect(getAnalysisRun(db, "f")).toMatchObject({ status: "failed", failureCode: "timeout", failureDetail: "too slow", output: null, pgids: [], durationMs: 59000 });
@@ -116,14 +116,14 @@ describe("analysisStore", () => {
     statuses.forEach((st, i) => {
       insertAnalysisRun(db, base(workspaceId, st, `2026-12-10T00:00:0${i}Z`));
       if (st !== "queued") updateAnalysisPhase(db, st, st);
-      setAnalysisPgids(db, st, [100 + i]);
+      setAnalysisPgids(db, st, [{ pid: 100 + i, at: i }]);
     });
     insertAnalysisRun(db, base(workspaceId, "done", "2026-12-10T00:00:09Z"));
     completeAnalysisRun(db, "done", { sessionSnapshot: {} as SessionRead, output: {}, finishedAt: "2026-12-10T00:00:10Z", durationMs: 1 });
 
     expect(listUnfinishedRuns(db).map((r) => r.id).sort()).toEqual([...statuses].sort());
     const old = markUnfinishedRunsRestarted(db, "2026-12-11T00:00:00Z");
-    expect(old.flatMap((r) => r.pgids).sort()).toEqual([100, 101, 102, 103]);
+    expect(old.flatMap((r) => r.pgids.map((g) => g.pid)).sort()).toEqual([100, 101, 102, 103]);
     expect(old.map((r) => r.id).sort()).toEqual([...statuses].sort());
     for (const st of statuses) {
       expect(getAnalysisRun(db, st)).toMatchObject({ status: "failed", failureCode: "server_restart", failureDetail: "서버가 다시 시작되어 분석이 중단되었습니다.", pgids: [], finishedAt: "2026-12-11T00:00:00Z", durationMs: null });

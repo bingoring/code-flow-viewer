@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildApp, type AppDeps } from "../../../src/server/http/app";
 import { OpenTokens, WebSessions } from "../../../src/server/http/openTokens";
 import { ProbeBusyError } from "../../../src/server/analyzer/probe";
+import { screenHeaders } from "../../helpers/appSession";
 
 const KEY = "k".repeat(43);
 let port = 0;
@@ -14,10 +15,10 @@ let app: ReturnType<typeof buildApp>;
 
 function makeDeps(): AppDeps {
   return {
-    key: KEY, port: () => port, tokens: new OpenTokens(), sessions: new WebSessions(),
+    key: KEY, port: () => port, tokens: new OpenTokens(), sessions: new WebSessions(), stopping: () => false,
     health: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", pid: 1, port, startedAt: "s", busy: false }),
     status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 1, sessionStartEvents: 0, probeRunning: false, lastProbe: null, activeRun: null }),
-    assets: new Map([["/index.html", { body: Buffer.from("<p>x</p>"), contentType: "text/html; charset=utf-8" }]]),
+    assets: new Map([["/index.html", { body: Buffer.from("<title>x</title>"), contentType: "text/html; charset=utf-8" }]]),
     probe: { run: vi.fn(async () => { throw new ProbeBusyError(); }) }, onStopRequested: vi.fn(), log: (l) => logs.push(l),
   };
 }
@@ -53,12 +54,13 @@ function raw(lines: string[]): Promise<RawResponse> {
 
 const good = () => `Host: 127.0.0.1:${port}`;
 const origin = () => `Origin: http://127.0.0.1:${port}`;
-const SEC = { "content-security-policy": "default-src 'self'", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
+const SEC = { "content-security-policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'", "x-frame-options": "DENY", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
 
 async function cookie() {
   const t = new URL((await app.inject({ method: "POST", url: "/cli/open-token", headers: { host: `127.0.0.1:${port}`, "x-cfv-key": KEY } })).json().url).search;
   const res = await app.inject({ url: `/open${t}`, headers: { host: `127.0.0.1:${port}` } });
-  return { res, cookie: String(res.headers["set-cookie"]).split(";")[0]! };
+  const screen = screenHeaders(res.headers["set-cookie"], res.body);
+  return { res, screen, cookie: screen.cookie };
 }
 
 beforeEach(() => { logs = []; deps = makeDeps(); });
@@ -113,7 +115,7 @@ describe("framework-generated responses (R14, R21, R23)", () => {
     const inHandler = new Promise<void>((r) => (entered = r));
     deps.probe = { run: async () => { entered(); await gate; return { startedAt: "", finishedAt: "", claudePath: null, claudeVersion: null, outcome: "ok", detail: null, durationMs: 0, toolCalls: 0, login: null }; } };
     await start(deps);
-    const a = raw([`POST /api/analyzer/probe HTTP/1.1`, good(), origin(), `Cookie: cfv_session=${deps.sessions.create()}`, `Content-Length: 0`, `Connection: close`]);
+    const a = raw([`POST /api/analyzer/probe HTTP/1.1`, good(), origin(), `Cookie: cfv_session=${deps.sessions.create()}`, `x-cfv-page: ${deps.sessions.pageKey}`, `Content-Length: 0`, `Connection: close`]);
     await inHandler;
     const b = connect(port, "127.0.0.1");
     let data = "";
@@ -174,30 +176,30 @@ describe("requests the HTTP parser rejects (R14, R21, R23)", () => {
 describe("fixed bodies and headers (R21, R34)", () => {
   it("answers unhandled errors with 500 internal and logs only name and message", async () => {
     deps.probe = { run: async () => { throw new Error("boom"); } };
-    await start(deps); const { cookie: c } = await cookie();
-    const res = await app.inject({ method: "POST", url: "/api/analyzer/probe", headers: { host: `127.0.0.1:${port}`, cookie: c, origin: `http://127.0.0.1:${port}` } });
+    await start(deps); const { screen } = await cookie();
+    const res = await app.inject({ method: "POST", url: "/api/analyzer/probe", headers: { host: `127.0.0.1:${port}`, ...screen, origin: `http://127.0.0.1:${port}` } });
     expect([res.statusCode, res.json()]).toEqual([500, { error: "internal" }]);
     expect(res.headers).toMatchObject(SEC);
     expect(logs.some((l) => l.includes("Error") && l.includes("boom"))).toBe(true);
-    expect(logs.join("\n")).not.toContain(c.split("=")[1]!);
+    expect(logs.join("\n")).not.toContain(screen.cookie.split("=")[1]!);
   });
 
   it("answers unregistered routes with 404 not_found without echoing the URL", async () => {
-    await start(deps); const { cookie: c } = await cookie();
-    const res = await app.inject({ method: "POST", url: "/zzz-marker", headers: { host: `127.0.0.1:${port}`, cookie: c, origin: `http://127.0.0.1:${port}` } });
+    await start(deps); const { screen } = await cookie();
+    const res = await app.inject({ method: "POST", url: "/zzz-marker", headers: { host: `127.0.0.1:${port}`, ...screen, origin: `http://127.0.0.1:${port}` } });
     expect([res.statusCode, res.json()]).toEqual([404, { error: "not_found" }]);
     expect(res.body).not.toContain("zzz-marker");
   });
 
-  it("adds security headers to 403, 409, 503 and 303 responses; OPTIONS with foreign Origin is 403", async () => {
+  it("adds security headers to 403, 409 and 503 responses and to the page of the link; OPTIONS with foreign Origin is 403", async () => {
     deps.assets = new Map();
-    await start(deps); const { res: opened, cookie: c } = await cookie();
-    const h = { host: `127.0.0.1:${port}`, cookie: c };
+    await start(deps); const { res: opened, screen } = await cookie();
+    const h = { host: `127.0.0.1:${port}`, ...screen };
     const responses = [
       [403, await app.inject({ url: "/api/status", headers: { host: `evil.test:${port}` } })],
       [409, await app.inject({ method: "POST", url: "/api/analyzer/probe", headers: { ...h, origin: `http://127.0.0.1:${port}` } })],
       [503, await app.inject({ url: "/", headers: h })],
-      [303, opened],
+      [503, opened],
       [403, await app.inject({ method: "OPTIONS", url: "/api/status", headers: { ...h, origin: "http://evil.test" } })],
     ] as const;
     for (const [status, r] of responses) { expect(r.statusCode).toBe(status); expect(r.headers).toMatchObject(SEC); }
@@ -220,11 +222,11 @@ describe("in-flight counter (R11)", () => {
     const inHandler = new Promise<void>((r) => (entered = r));
     deps.probe = { run: async () => { entered(); await gate; return { startedAt: "", finishedAt: "", claudePath: null, claudeVersion: null, outcome: "ok", detail: null, durationMs: 0, toolCalls: 0, login: null }; } };
     await start(deps);
-    const cookie = `cfv_session=${deps.sessions.create()}`;
+    const screen = { cookie: `cfv_session=${deps.sessions.create()}`, "x-cfv-page": deps.sessions.pageKey };
     const ac = new AbortController();
     const req = fetch(`http://127.0.0.1:${port}/api/analyzer/probe`, {
       method: "POST", body: "{}", signal: ac.signal,
-      headers: { cookie, origin: `http://127.0.0.1:${port}`, "content-type": "application/json" },
+      headers: { ...screen, origin: `http://127.0.0.1:${port}`, "content-type": "application/json" },
     }).catch(() => {});
     await inHandler;
     expect(app.inFlight()).toBe(1);

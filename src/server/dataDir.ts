@@ -6,6 +6,8 @@ export interface DataDir {
   db: string;
   serverJson: string;
   startLock: string;
+  /** R382. */
+  instanceLock: string;
   inbox: string;
   inboxRejected: string;
   workspaces: string;
@@ -25,6 +27,7 @@ export function dataDirPaths(home: string): DataDir {
     db: join(root, "cfv.db"),
     serverJson: join(root, "server.json"),
     startLock: join(root, "start.lock"),
+    instanceLock: join(root, "server.lock"),
     inbox,
     inboxRejected: join(inbox, "rejected"),
     workspaces: join(root, "workspaces"),

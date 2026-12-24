@@ -3,7 +3,7 @@ import type { ActivityKind, NodeKind } from "../../shared/analyzerSchema";
 import type { AnalysisRunDetail, CodeStatusResponse, FlowGraph, FlowGraphLink, FlowGraphStep, StepVerdicts, Trigger } from "../../shared/api";
 import { computeStepVerdicts } from "../../shared/flowVerdicts";
 import { REASON_LABELS } from "../../shared/verdicts";
-import { CARD_H, cardHeight, layoutFlow, OUTSIDE_LANE, wireIdOf, type CardScope, type FlowLayout, type LayoutWire } from "./layout";
+import { CARD_H, cardHeight, layoutFlow, OUTSIDE_LANE, wireIdOf, type CardScope, type FlowLayout, type LayoutParts, type LayoutWire } from "./layout";
 
 export type StepMark = "confirmed" | "unconfirmed" | "detached";
 export type StaleMark = "changed" | "missing" | "repo_missing";
@@ -293,12 +293,15 @@ export function visibleFlow(model: FlowModel, show: { showOther: boolean; showDe
 
 /** The places of what is on the screen. The triggers lie in a lane of their own above the repos, which is there only with them (2-9 R281). */
 export function layoutOf(model: FlowModel, { openGroups, ...show }: { openGroups: ReadonlySet<number>; showOther: boolean; showDetached: boolean }): FlowLayout {
-  const { cards, wires, triggers } = visibleFlow(model, show);
-  const boxes = [
-    ...triggers.map((t) => ({ id: t.id, lane: OUTSIDE_LANE, scope: t.scope, height: CARD_H })),
-    ...cards.map((c) => ({ id: c.id, lane: c.lane, scope: c.scope, height: cardHeight(c.children.length, openGroups.has(c.id)) })),
-  ];
-  return layoutFlow([OUTSIDE_LANE, ...model.lanes], boxes, [...triggers.map(triggerWire), ...wires]);
+  const partsOf = ({ cards, wires, triggers }: ReturnType<typeof visibleFlow>): LayoutParts => ({
+    cards: [
+      ...triggers.map((t) => ({ id: t.id, lane: OUTSIDE_LANE, scope: t.scope, height: CARD_H })),
+      ...cards.map((c) => ({ id: c.id, lane: c.lane, scope: c.scope, height: cardHeight(c.children.length, openGroups.has(c.id)) })),
+    ],
+    wires: [...triggers.map(triggerWire), ...wires],
+  });
+  const { cards, wires } = partsOf(visibleFlow(model, show));
+  return layoutFlow([OUTSIDE_LANE, ...model.lanes], cards, wires, partsOf(model));
 }
 
 /**

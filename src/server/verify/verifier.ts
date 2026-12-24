@@ -27,6 +27,17 @@ export interface VerifyRunArgs {
 
 const position = (n: { path: string; lineStart: number; lineEnd: number }): string => `${n.path}\0${n.lineStart}\0${n.lineEnd}`;
 
+/** R366: what is said of a step or a link when the code that reads its file fails. An error of the system still ends the run. */
+const UNREAD: Verdict = { confirmed: false, reason: "file_unreadable" };
+async function orUnread<T>(judge: () => Promise<T>, unread: () => T): Promise<T> {
+  try {
+    return await judge();
+  } catch (err) {
+    if (!(err instanceof TypeError || err instanceof RangeError) || "code" in err) throw err;
+    return unread();
+  }
+}
+
 /** Throws when the run was cancelled or the server is stopping; the pipeline then reports `cancelled`. */
 function ensureLive(signal: AbortSignal): void {
   if (signal.aborted) throw new Error("verification aborted");
@@ -61,6 +72,7 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
   const firstAt = new Map<string, string>(); // node key to "flows[i].steps[j]" of its first step
   const keyOfStep = new Map<string, string>(); // "flowIndex\0stepRef" to node key
   let notesOut = 0;
+  let unread = 0;
   let notesMoved = 0;
   /** R270: the notes on lines of the place that is stored for the node, which is the first one. R327: none in a changed file. */
   const notesAt = async (place: { path: string; lineStart: number; lineEnd: number }, repo: string, path: string, notes: LineText[] = []): Promise<LineText[]> => {
@@ -94,7 +106,10 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
         continue;
       }
       ensureLive(signal);
-      const { verdict, registrationEnd } = await verifyNode({ node: { ...n, path } }, reader, pathIssues);
+      const { verdict, registrationEnd } = await orUnread(
+        () => verifyNode({ node: { ...n, path } }, reader, pathIssues),
+        () => (unread++, { verdict: UNREAD, registrationEnd: null }),
+      );
       nodes.set(key, {
         key,
         repoKey: n.repo,
@@ -119,9 +134,10 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
     warnings.push(`같은 단계가 다른 위치 ${set.size}곳에도 나와 ${firstAt.get(key)}의 위치를 썼습니다.`);
   }
   if (notesOut > 0) warnings.push(`단계의 줄 범위 밖에 있는 줄 설명 ${notesOut}개를 뺐습니다.`);
-  if (notesMoved > 0) warnings.push(`흐름을 찾은 뒤 바뀐 파일의 줄 설명 ${notesMoved}개를 뺐습니다.`);
+  if (notesMoved > 0) warnings.push(`분석을 시작한 뒤 바뀐 파일의 줄 설명 ${notesMoved}개를 뺐습니다.`);
 
-  // W2 step 2: one verdict per (from key, to key, kind), from the first link; every flow link points at that entry.
+  // W2 step 2: one verdict per (from key, to key, kind), from the first link; every flow link points at that entry. R367,
+  // R409: when that one does not hold, from the first later one that does, in the same flow or in another one.
   const links: VerifiedLink[] = [];
   const linkIndex = new Map<string, number>();
   const flowLinks: VerifiedFlow["links"][] = [];
@@ -133,22 +149,33 @@ export async function verifyRun(args: VerifyRunArgs): Promise<VerifiedRun> {
       if (fromKey === undefined || toKey === undefined) throw new Error("link refers to a step without a node");
       const id = `${fromKey}\0${toKey}\0${l.kind}`;
       let idx = linkIndex.get(id);
-      if (idx === undefined) {
+      for (const claim of [l, ...(l.again ?? []).map((a) => ({ ...l, ...a }))]) {
+        const known = idx === undefined ? undefined : links[idx]!;
+        if (known !== undefined && (known.verdict.confirmed || claim.evidence.length === 0)) continue;
         ensureLive(signal);
         const to = nodes.get(toKey)!;
-        const { verdict: found, evidence, claimedLine } = await verifyLink(l, nodes.get(fromKey)!, to, reader, pathIssues);
+        const { verdict: found, evidence, claimedLine } = await orUnread(
+          () => verifyLink(claim, nodes.get(fromKey)!, to, reader, pathIssues),
+          () => (unread++, { verdict: UNREAD, evidence: null, claimedLine: claim.evidence[0]?.line ?? null }),
+        );
         // The from step's own file was judged with that step. The evidence can be in another one (R294, 2-7), and most kinds do not look at the to step.
         const there = await stillSure(found, to.repoKey, to.path);
         const verdict = evidence === null ? there : await stillSure(there, evidence.repoKey, evidence.path);
-        idx = links.length;
-        linkIndex.set(id, idx);
-        links.push({ fromKey, toKey, kind: l.kind, evidence, claimedLine, claimed: claimedEvidence(l, to, pathIssues), linkKey: l.linkKey ?? null, why: l.why ?? null, verdict });
+        const judged: VerifiedLink = { fromKey, toKey, kind: l.kind, evidence, claimedLine, claimed: claimedEvidence(claim, to, pathIssues), linkKey: claim.linkKey ?? null, why: known?.why ?? l.why ?? null, verdict };
+        if (idx === undefined) {
+          idx = links.length;
+          linkIndex.set(id, idx);
+          links.push(judged);
+        } else if (verdict.confirmed) links[idx] = judged;
         await nextTurn();
-      } else links[idx]!.why ??= l.why ?? null; // R269
-      mine.push({ fromRef: l.from, toRef: l.to, linkIdx: idx });
+      }
+      links[idx!]!.why ??= l.why ?? null; // R269
+      mine.push({ fromRef: l.from, toRef: l.to, linkIdx: idx! });
     }
     flowLinks.push(mine);
   }
+
+  if (unread > 0) warnings.push(`코드를 읽다가 오류가 나서 확인하지 못한 단계와 연결이 ${unread}개 있습니다.`);
 
   // Steps 3 and 4 judge against what is stored: a repeated node key or link pair has the first occurrence's position and link key (R122).
   const storedFlows: SanitizedFlow[] = flows.map((flow, fi) => ({

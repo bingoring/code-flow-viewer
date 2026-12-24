@@ -104,10 +104,11 @@ export async function readActiveRun(get: Get): Promise<StatusResponse["activeRun
   return r.kind === "ok" ? (r.value.activeRun ?? null) : undefined;
 }
 
-export type FlowsLoad = { kind: "loading" } | { kind: "failed"; at: number } | { kind: "ok"; flows: FlowListItem[] };
+export type FlowsLoad = { kind: "loading" } | { kind: "failed"; at: number } | { kind: "no_session" } | { kind: "ok"; flows: FlowListItem[] };
 
 /** R193: the flows of a session, latest and replaced. */
 export async function readSessionFlows(get: Get, workspaceId: number, sessionId: string): Promise<FlowsLoad> {
   const r = await get<FlowListResponse>(`/api/workspaces/${workspaceId}/sessions/${sessionId}/flows`);
+  if (r.kind === "no_session") return r;
   return r.kind === "ok" ? { kind: "ok", flows: r.value.flows } : { kind: "failed", at: triedAt(r) };
 }

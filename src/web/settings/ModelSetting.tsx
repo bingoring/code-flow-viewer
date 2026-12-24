@@ -15,12 +15,15 @@ import {
   MODEL_LOADING_TEXT,
   MODEL_RETRY_TEXT,
   modelInputError,
+  modelLocalAfterCustom,
   modelLocalAfterRead,
-  modelSavedText,
+  modelLocalAfterRefusal,
+  modelLocalAfterSave,
   modelSaveErrorText,
   modelViewOf,
   presetOf,
   SAVE_MODEL_BUTTON,
+  type ModelError,
   type ModelLocal,
 } from "./analyzer";
 import { scopeOf, type Part } from "./data";
@@ -30,7 +33,7 @@ import { WarnBand } from "./WarnBand";
 /** What the section holds of its own: ModelLocal, whether its save is on its way, the last refusal and the last save done. */
 export interface ModelSettingLocal extends ModelLocal {
   sending: boolean;
-  error: string | null;
+  error: ModelError | null;
   saved: string | null;
 }
 
@@ -76,11 +79,12 @@ export function ModelSetting({ model, on }: ModelSettingProps) {
       if (!res.ok && res.status === 401) return on.noSession();
       on.request(MODEL_ONLY);
       if (!mounted.current || mine !== seq.current) return;
-      if (res.ok) setLocal({ draft: null, pending: { model: next, typed }, sending: false, error: null, saved: modelSavedText(next) });
+      if (res.ok) setLocal((l) => modelLocalAfterSave(l, next, typed));
       else {
-        // R219: the select goes back to the saved model; a typed name stays in its input, which takes the focus.
+        // R219: the input of a typed name takes the focus.
         focusInput.current = typed;
-        setLocal((l) => ({ ...l, pending: null, sending: false, draft: l.draft ?? (typed ? next : null), error: modelSaveErrorText(res), saved: null }));
+        const isInInput = customInput.current !== null && document.activeElement === customInput.current;
+        setLocal((l) => modelLocalAfterRefusal(l, next, typed, modelSaveErrorText(res), isInInput));
       }
     });
   };
@@ -88,9 +92,7 @@ export function ModelSetting({ model, on }: ModelSettingProps) {
   const onSelect = (value: string) => {
     const preset = presetOf(value);
     if (preset === null) {
-      // 「직접 입력」: an input to type the name in, empty unless a name is stored.
-      const view = modelViewOf(model.value?.model ?? null, local);
-      setLocal((l) => ({ ...l, draft: view.custom ?? "", error: null }));
+      setLocal((l) => modelLocalAfterCustom(l, model.value?.model ?? null));
       return;
     }
     setLocal((l) => ({ ...l, draft: null }));
@@ -103,7 +105,7 @@ export function ModelSetting({ model, on }: ModelSettingProps) {
     const invalid = modelInputError(text);
     if (invalid !== null) {
       focusInput.current = true;
-      setLocal((l) => ({ ...l, draft: text, error: invalid, saved: null }));
+      setLocal((l) => ({ ...l, draft: text, error: { at: "input", text: invalid }, saved: null }));
       return;
     }
     save(text.trim(), true);
@@ -115,7 +117,7 @@ export function ModelSetting({ model, on }: ModelSettingProps) {
       local={local}
       customRef={customInput}
       onSelect={onSelect}
-      onDraft={(text) => setLocal((l) => ({ ...l, draft: text }))}
+      onDraft={(text) => setLocal((l) => ({ ...l, draft: text, filled: undefined }))}
       onSave={onSave}
       onRetry={on.retry}
     />
@@ -136,9 +138,8 @@ export function ModelSettingView({ model, local, customRef, onSelect, onDraft, o
   if (model.value === null && model.failedAt !== null) return <WarnBand text={MODEL_FAILED_TEXT} at={model.failedAt} retryText={MODEL_RETRY_TEXT} onRetry={onRetry} />;
   const view = model.value !== null ? modelViewOf(model.value.model, local) : null;
   const custom = view?.custom ?? null;
-  // A refusal is said under the input when there is one, under the select otherwise.
-  const selectError = custom === null ? local.error : null;
-  const inputError = custom !== null ? local.error : null;
+  const selectError = local.error?.at === "select" ? local.error.text : null;
+  const inputError = local.error?.at === "input" ? local.error : null;
   return (
     <div className="model">
       {model.failedAt !== null && <WarnBand text={MODEL_FAILED_TEXT} at={model.failedAt} retryText={MODEL_RETRY_TEXT} onRetry={onRetry} />}
@@ -166,7 +167,8 @@ export function ModelSettingView({ model, local, customRef, onSelect, onDraft, o
         {MODEL_HINT}
       </p>
       {selectError !== null && (
-        <p className="field-error" id="model-err">
+        // The focus may be elsewhere by now: said on its own.
+        <p className="field-error" id="model-err" role="alert">
           <Icon name="error" />
           {selectError}
         </p>
@@ -188,13 +190,13 @@ export function ModelSettingView({ model, local, customRef, onSelect, onDraft, o
                 onChange={(e) => onDraft(e.target.value)}
               />
               {inputError !== null && (
-                <p className="field-error" id="model-custom-err">
+                <p className="field-error" id="model-custom-err" role={inputError.alert ? "alert" : undefined}>
                   <Icon name="error" />
-                  {inputError}
+                  {inputError.text}
                 </p>
               )}
             </div>
-            <button className="secondary" type="button" onClick={onSave}>
+            <button className="secondary" type="button" aria-disabled={local.sending ? "true" : undefined} onClick={onSave}>
               {SAVE_MODEL_BUTTON}
             </button>
           </div>

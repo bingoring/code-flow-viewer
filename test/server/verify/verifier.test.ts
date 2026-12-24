@@ -66,7 +66,7 @@ const run = async (flows: Flows, repos: RepoCodeState[], sess = session(), signa
     output: { flows, activities: activities as never, truncatedFields: [] },
     session: sess,
     repos,
-    texts: texts ?? (await readFileTexts(flowFiles(flows), new Map(repos.map((r) => [r.repoKey, r.copyPath])))),
+    texts: texts ?? (await readFileTexts(flowFiles(flows), new Map(repos.map((r) => [r.repoKey, r.copyPath])), Infinity)),
     signal,
   });
 
@@ -466,8 +466,8 @@ describe("verifyRun on plausible output that breaks the prompt's rules", () => {
     const { graph, verdicts } = stored(out, sess);
     const refOf = new Map(graph.steps.map((st) => [st.id, st.ref]));
 
-    // Every place exists in the code; what is wrong is how the steps are connected.
-    expect(graph.steps.filter((st) => st.node?.verdict.confirmed === false)).toEqual([]);
+    // The line that sends registers no consumer; every other place exists, and what is wrong is how the steps are connected.
+    expect(graph.steps.filter((st) => st.node?.verdict.confirmed === false).map((st) => [st.ref, st.node!.verdict])).toEqual([["consumer", { confirmed: false, reason: "not_in_registration" }]]);
     const reasons = graph.links.flatMap((l) => (l.verdict.confirmed ? [] : [`${refOf.get(l.fromStepId)}>${refOf.get(l.toStepId)}: ${l.verdict.reason}`]));
     expect(reasons.sort()).toEqual(["rateLimit>orderPay: evidence_outside_from", "sendPay>consumer: not_in_registration"]);
 
@@ -588,7 +588,7 @@ describe("the analyzer's own words (2-9)", () => {
   async function thenAndNow(flows: Flows, bench: ReturnType<typeof copy>, after: (write: (path: string, text: string) => void) => void) {
     const { root, repos } = bench;
     const roots = new Map([["app", root]]);
-    const texts = await readFileTexts(flowFiles(flows), roots);
+    const texts = await readFileTexts(flowFiles(flows), roots, Infinity);
     const seen = async () => {
       const out = await run(flows, repos, session(), live, [], texts);
       const why = (v: VerifiedRun["nodes"][number]["verdict"]): string => (v.confirmed ? "yes" : v.reason);
@@ -626,7 +626,7 @@ describe("the analyzer's own words (2-9)", () => {
       notes: [0, 1, 0],
       triggers: [null, "src/b.ts", null],
       causes: ["file_changed", "yes"],
-      warnings: ["흐름을 찾은 뒤 바뀐 파일의 줄 설명 1개를 뺐습니다.", "외부 트리거의 코드 줄 1개를 뺐습니다."],
+      warnings: ["분석을 시작한 뒤 바뀐 파일의 줄 설명 1개를 뺐습니다.", "외부 트리거의 코드 줄 1개를 뺐습니다."],
     });
   });
 
@@ -721,5 +721,73 @@ describe("the analyzer's own words (2-9)", () => {
     const [was, now] = await thenAndNow(flows, bench, (write) => write("src/a.ts", app("./d")));
     expect(was).toMatchObject({ nodes: ["yes", "yes"], links: ["yes"] });
     expect(now).toMatchObject({ nodes: ["yes", "yes"], links: ["file_changed"] });
+  });
+});
+
+describe("verifyRun on a run as a whole (R-1)", () => {
+  const link = (from: string, to: string, line: number, path = "src/a.ts"): Flow["links"][number] => ({ from, to, kind: "call", evidence: [{ repo: "app", path, line }] });
+
+  it("R367: a link that is claimed again with a line that holds is confirmed, in either order", async () => {
+    const { root, repos } = copy();
+    writeFileSync(join(root, "src", "a.ts"), "export function alpha() {\n  one();\n  two();\n  three();\n  four();\n  beta();\n}\nexport function beta() {}\n");
+    const steps = [step("s1", "alpha", 1, 7), step("s2", "beta", 8)];
+    const wrong = flow({ steps, links: [link("s1", "s2", 2)] });
+    const right = flow({ steps, links: [link("s1", "s2", 6)] });
+    for (const flows of [[wrong, right], [right, wrong]]) {
+      const out = await run(flows, repos);
+      expect.soft(out.links.map((l) => [l.verdict, l.evidence?.line])).toEqual([[{ confirmed: true }, 6]]);
+    }
+    expect((await run([wrong, wrong], repos)).links.map((l) => l.verdict.confirmed)).toEqual([false]);
+  });
+
+  it("R409: so is one that a flow claims twice, and it stays one link", async () => {
+    const { root, repos } = copy();
+    writeFileSync(join(root, "src", "a.ts"), "export function alpha() {\n  one();\n  two();\n  three();\n  four();\n  beta();\n}\nexport function beta() {}\n");
+    const steps = [step("s1", "alpha", 1, 7), step("s2", "beta", 8)];
+    const [wrong, right] = [link("s1", "s2", 2), link("s1", "s2", 6)];
+    for (const links of [[wrong, right], [right, wrong], [wrong, wrong, right], [{ ...wrong, evidence: [] }, right]]) {
+      const out = await run([flow({ steps, links })], repos);
+      expect.soft(out.links.map((l) => [l.verdict, l.evidence?.line])).toEqual([[{ confirmed: true }, 6]]);
+      expect.soft(out.flows[0]!.links).toHaveLength(1);
+    }
+    const out = await run([flow({ steps, links: [wrong, { ...wrong, evidence: [{ repo: "app", path: "src/a.ts", line: 3 }] }] })], repos);
+    expect(out.links.map((l) => [l.verdict.confirmed, l.claimedLine])).toEqual([[false, 2]]);
+  });
+
+  it("R409: a link key of the later one counts too, and a place outside the copies does not", async () => {
+    const { root, repos } = copy();
+    writeFileSync(join(root, "src", "api.ts"), "export async function pay(id) {\n  await axios.post(`/orders/${id}/pay`);\n}\n");
+    writeFileSync(join(root, "src", "r.ts"), "router.post('/orders/:id/pay', settle);\n");
+    const at = (ref: string, kind: "send" | "endpoint", locator: string, path: string, line: number): Step => ({ ref, node: { repo: "app", kind, locator, name: ref, path, lineStart: line, lineEnd: line, inputs: [], outputs: [] } });
+    const steps = [at("s1", "send", "send:http:POST /orders/:id/pay@src/api.ts#pay", "src/api.ts", 2), at("s2", "endpoint", "POST /orders/:id/pay", "src/r.ts", 1)];
+    const to = (value: string, path = "src/api.ts"): Flow["links"][number] => ({ ...link("s1", "s2", 2, path), kind: "boundary", linkKey: { type: "http", value } });
+    const verdicts = async (links: Flow["links"]) => (await run([flow({ steps, links })], repos)).links.map((l) => l.verdict.confirmed);
+    expect.soft(await verdicts([to("POST /orders/:id/refund"), to("POST /orders/:id/pay")])).toEqual([true]);
+    expect.soft(await verdicts([to("POST /orders/:id/refund"), to("POST /orders/:id/pay", "../api.ts")])).toEqual([false]);
+  });
+
+  it("R363: the spelling of a path does not make two files of one", async () => {
+    const { root, repos } = copy();
+    writeFileSync(join(root, "src", "api.ts"), "export async function pay(id) {\n  await axios.post(`/orders/${id}/pay`);\n}\n");
+    for (const path of ["src/api.ts", "./src/api.ts", "src//api.ts", "src/./api.ts"]) {
+      const at = (ref: string, kind: "send" | "endpoint", locator: string, p: string): Step => ({ ref, node: { repo: "app", kind, locator, name: ref, path: p, lineStart: 2, lineEnd: 2, inputs: [], outputs: [] } });
+      const steps = [at("s1", "send", "send:http:POST /orders/:id/pay@src/api.ts#pay", "src/api.ts"), at("s2", "endpoint", "POST /orders/:id/pay", path)];
+      const out = await run([flow({ steps, links: [{ ...link("s1", "s2", 2, "src/api.ts"), kind: "boundary", linkKey: { type: "http", value: "POST /orders/:id/pay" } }] })], repos);
+      expect.soft([path, out.links[0]!.verdict.confirmed]).toEqual([path, false]);
+      expect.soft([path, new Set(out.nodes.map((n) => n.path)).size]).toEqual([path, 1]);
+    }
+  });
+
+  it.each([TypeError, RangeError])("R366: a step or a link that cannot be judged is not confirmed, and the others are judged: %s", async (Unread) => {
+    const { repos } = copy();
+    const flows = [flow({ steps: [step("s1", "alpha", 1), step("s2", "beta", 2), step("s3", "gamma", 3)], links: [link("s1", "s2", 1), link("s1", "s3", 1)] })];
+    let seen = 0;
+    judged.onLink = () => {
+      if (++seen === 1) throw new Unread("not read");
+    };
+    const out = await run(flows, repos);
+    expect(out.links).toHaveLength(2);
+    expect(out.links[0]!.verdict.confirmed).toBe(false);
+    expect(out.warnings.join(" ")).toContain("확인하지 못한");
   });
 });

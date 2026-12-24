@@ -10,14 +10,16 @@ import {
   parseFlowCallOutput,
 } from "../../shared/analyzerSchema";
 import { claudeVersion, findClaude, isVersionAtLeast, MIN_CLAUDE_VERSION } from "../analyzer/claudeBinary";
-import { killProcessGroup, runClaude, type AnalyzerCall, type AnalyzerOutcome } from "../analyzer/runClaude";
+import { runClaude, type AnalyzerCall, type AnalyzerOutcome } from "../analyzer/runClaude";
 import type { DataDir } from "../dataDir";
 import { allowlistedEnv } from "../env";
+import { killProcessGroup } from "../processGroup";
 import { collectActivities } from "../sessions/activities";
 import { buildFileEdits } from "../sessions/fileEdits";
 import { listSessions } from "../sessions/listSessions";
 import { scanSession, type ScanResult } from "../sessions/readSession";
 import type { SessionIndex } from "../sessions/sessionIndex";
+import { isDirectory } from "../flow/copies";
 import {
   cancelAnalysisRun,
   failAnalysisRun,
@@ -26,6 +28,7 @@ import {
   listAnalysisRuns,
   listAnalysisRunSummaries,
   setAnalysisPgids,
+  type RecordedGroup,
   updateAnalysisPhase,
   updateAnalysisProgress,
   type AnalysisRunRow,
@@ -58,7 +61,7 @@ import { ANALYZER_VERSION, buildBatchPrompt, buildFlowPrompt } from "./prompts";
 import { readResume, type ReadResumeResult } from "./resume";
 import { changedSince, flowFiles, hashFiles, preparedSource } from "./resumeFiles";
 import { decodeSession, encodeSession, withoutTempPaths, type SessionInputs } from "./storedSession";
-import { removeTempWorktree } from "./worktree";
+import { removeTempCopy } from "./worktree";
 
 // W1~W2 (R97, R99~R101, R103): one analysis run at a time; a flow call, then concurrent batch calls. 2-10: a run that
 // stopped can be gone on from (R303~R313).
@@ -84,6 +87,8 @@ export interface AnalysisRunnerDeps {
   dataDir: DataDir;
   registry: WorkspaceRegistry;
   env: NodeJS.ProcessEnv;
+  /** R387: what earlier runs left in worktrees/ and in the repos is cleared; no run touches either before that. Never rejects. */
+  cleared?: Promise<void>;
   timeouts?: { flowMs?: number; batchMs?: number };
   batchSize?: number;
   concurrency?: number;
@@ -192,6 +197,18 @@ const errCode = (e: unknown): string => {
   return typeof c === "string" && /^[A-Z0-9_]+$/.test(c) ? c : ((e as Error | null)?.name ?? "unknown");
 };
 
+/** Settles with `work`, or as soon as the signal aborts. */
+const untilAborted = (work: Promise<void>, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const done = (): void => {
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    signal.addEventListener("abort", done);
+    work.then(done, done);
+  });
+
 export class AnalysisRunner {
   private readonly batchSize: number;
   private readonly concurrency: number;
@@ -222,6 +239,11 @@ export class AnalysisRunner {
   /** R103: true while a run (including its cleanup) is in progress. */
   get running(): boolean {
     return this.active !== null;
+  }
+
+  /** R384: true also while a start is prepared: it would be lost as well. */
+  get busy(): boolean {
+    return this.starting || this.active !== null;
   }
 
   get activeRunId(): string | null {
@@ -459,12 +481,18 @@ export class AnalysisRunner {
 
   /** R103: aborts the run and waits until cleanup and the cancelled row are written. */
   async cancel(runId: string): Promise<CancelAnalysisResult> {
-    const active = this.active;
-    if (active === null || active.runId !== runId) {
-      return getAnalysisRun(this.deps.db, runId) ? { ok: false, error: "analysis_not_running" } : { ok: false, error: "analysis_not_found" };
+    const active = this.active?.runId === runId ? this.active : null;
+    if (active !== null) {
+      active.controller.abort();
+      await active.promise;
     }
-    active.controller.abort();
-    await active.promise;
+    const run = getAnalysisRun(this.deps.db, runId);
+    if (run === null) return { ok: false, error: "analysis_not_found" };
+    if (run.finishedAt !== null) return active !== null ? { ok: true, run } : { ok: false, error: "analysis_not_running" };
+    // Its end could not be written (R100), and nothing works on it any more: this write ends it, or throws.
+    const finishedAt = new Date();
+    cancelAnalysisRun(this.deps.db, runId, { finishedAt: finishedAt.toISOString(), durationMs: finishedAt.getTime() - Date.parse(run.startedAt) });
+    this.emit({ kind: "analysis", data: { runId, workspaceId: run.workspaceId, sessionId: run.sessionId } }, { terminal: true });
     return { ok: true, run: getAnalysisRun(this.deps.db, runId)! };
   }
 
@@ -504,7 +532,7 @@ export class AnalysisRunner {
   private async execute(ctx: RunContext, controller: AbortController): Promise<void> {
     const { db, dataDir, env } = this.deps;
     const runDir = join(dataDir.runs, ctx.runId);
-    const pgids = new Set<number>();
+    const pgids = new Map<number, RecordedGroup>();
     const state: { prepared: PreparedCode | null } = { prepared: null };
     let outcome: Outcome;
     try {
@@ -515,13 +543,9 @@ export class AnalysisRunner {
     }
 
     // R91, R92: cleanup first, so a terminal row means nothing is left behind.
-    for (const pid of pgids) killProcessGroup(pid);
-    for (const w of state.prepared?.tempWorktrees ?? []) {
-      try {
-        if (!(await removeTempWorktree(w.baseCopy, w.wtDir, env))) this.log("temp worktree cleanup failed");
-      } catch (e) {
-        this.log(`temp worktree cleanup failed ${errCode(e)}`);
-      }
+    for (const pid of pgids.keys()) killProcessGroup(pid);
+    for (const dir of state.prepared?.tempWorktrees ?? []) {
+      if (!(await removeTempCopy(dir))) this.log("temp worktree cleanup failed");
     }
     try {
       await fs.rm(runDir, { recursive: true, force: true });
@@ -551,7 +575,8 @@ export class AnalysisRunner {
       this.log(`analysis run final write failed ${errCode(e)}`);
       // One more try with the smallest write, so the row does not stay unfinished until the next restart.
       try {
-        failAnalysisRun(db, ctx.runId, { failureCode: "process_exit", failureDetail: `분석 결과를 저장하지 못했습니다(${errCode(e)}).`, ...timing });
+        if (controller.signal.aborted || outcome.kind === "cancelled") cancelAnalysisRun(db, ctx.runId, timing);
+        else failAnalysisRun(db, ctx.runId, { failureCode: "process_exit", failureDetail: `분석 결과를 저장하지 못했습니다(${errCode(e)}).`, ...timing });
       } catch (e2) {
         this.log(`analysis run final write failed again ${errCode(e2)}`);
       }
@@ -596,13 +621,16 @@ export class AnalysisRunner {
     ctx: RunContext,
     controller: AbortController,
     runDir: string,
-    pgids: Set<number>,
+    pgids: Map<number, RecordedGroup>,
     state: { prepared: PreparedCode | null },
   ): Promise<Outcome> {
     const { db, env, registry, dataDir } = this.deps;
     const signal = controller.signal;
     const CANCELLED: Outcome = { kind: "cancelled" };
     const failed = (code: FailureCode, detail: string): Outcome => ({ kind: "failed", code, detail });
+
+    // spawn() in a folder that is gone fails with the ENOENT of a missing program.
+    if (!(await isDirectory(ctx.workspaceRoot))) return failed("start_check_failed", "작업 폴더가 없습니다. 지웠거나 옮겼는지 확인하세요.");
 
     // W2 step 1 (queued): claude path and version.
     const claudePath = findClaude(env, this.deps.claudeFallbacks);
@@ -623,6 +651,8 @@ export class AnalysisRunner {
     // W2 step 3 / W3.
     updateAnalysisPhase(db, ctx.runId, "preparing_code");
     this.emitRun(ctx);
+    if (this.deps.cleared) await untilAborted(this.deps.cleared, signal);
+    if (signal.aborted) return CANCELLED;
     const repos = registry.repos(ctx.workspaceId) ?? [];
     const ws = getWorkspace(db, ctx.workspaceId);
     if (!ws) return failed("start_check_failed", "작업 폴더를 찾지 못했습니다.");
@@ -701,8 +731,8 @@ export class AnalysisRunner {
             maxOutputTokens: this.maxOutputTokens,
             onSpawn: (pid) => {
               spawned = pid;
-              pgids.add(pid);
-              setAnalysisPgids(db, ctx.runId, [...pgids]);
+              pgids.set(pid, { pid, at: Date.now() });
+              setAnalysisPgids(db, ctx.runId, [...pgids.values()]);
             },
             onProgress: ({ toolCalls }) => {
               inFlight.set(id, toolCalls);
@@ -716,7 +746,7 @@ export class AnalysisRunner {
         inFlight.delete(id);
         if (spawned !== null) {
           pgids.delete(spawned);
-          setAnalysisPgids(db, ctx.runId, [...pgids]);
+          setAnalysisPgids(db, ctx.runId, [...pgids.values()]);
         }
         writeProgress();
       }
@@ -747,6 +777,7 @@ export class AnalysisRunner {
     // W2 step 5: the flow call (never retried). What it found is kept at once (R303).
     let storing = kept !== null;
     if (kept === null) {
+      const askedAt = Date.now();
       const found = await ask<StoredFlow>({
         kind: "flow",
         batchIndex: null,
@@ -763,7 +794,7 @@ export class AnalysisRunner {
       kept = { flow: found.value, batches: new Map() };
       const flow = found.value;
       const named = flowFiles(flow.flows).filter((f) => sources.has(f.repoKey));
-      texts = await readFileTexts(named, new Map(copies.map((c) => [c.repoKey, c.copyPath])));
+      texts = await readFileTexts(named, new Map(copies.map((c) => [c.repoKey, c.copyPath])), askedAt);
       storing = await this.attempt("flow result", async () => {
         const files = await hashFiles(named, sources, env);
         const sessionGz = await encodeSession(inputs);

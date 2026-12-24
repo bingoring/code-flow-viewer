@@ -31,6 +31,8 @@ updated: 2026-12-10
 | R47 | `workspaces` 파일은 `workspaces` 표의 사본이다. 원본은 표다. 등록이 표에 들어간 뒤 같은 트랜잭션 안에서 표의 `root`를 모두 정렬해 한 줄에 하나씩(줄마다 `\n`) `workspaces.<pid>.<난수>.tmp`에 0600으로 쓰고 `rename`한다. `rename`이 실패하면 임시 파일을 지운다. 서버가 시작할 때도 표에서 다시 쓴다 | `writeWorkspacesFile` | 등록 중 쓰기가 실패하면 트랜잭션을 되돌리고 500 `workspaces_file_write_failed`. `COMMIT`이 실패하면 `ROLLBACK`하고(이미 되돌려져 `ROLLBACK`이 실패하면 무시한다) 표에서 파일을 다시 쓰고(실패하면 로그) 500 `internal_error`. 시작할 때 실패하면 로그 한 줄을 남기고 계속한다 | architecture §3.1 |
 | R48 | 훅(2-1 R36)은 세션 폴더(`CLAUDE_PROJECT_DIR` 또는 `PWD`)를 이 파일의 줄과 글자 그대로 비교한다. 파일에는 실제 경로를 쓰므로, 심볼릭 링크를 거친 경로에서 시작한 세션은 훅이 작업 폴더 안으로 보지 않는다. 파일에는 작업 폴더 밖의 사본(R63)도 쓰지 않으므로, 밖 사본에서 시작한 세션도 훅이 보지 않는다 | 훅 | 해당 없음(남는 위험. 훅의 기록은 v2의 세션 시작 커밋에만 쓴다) | 2-1 R36 |
 
+> R-1 계약 확장: 데이터 폴더와 겹치는 폴더는 400 `data_folder`로 거절한다. macOS에서 이름이 둘인 폴더는 짧은 이름으로 저장한다(R44). [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R370
+
 ### 1.3 레포 식별과 사본
 
 | ID | 규칙 | 적용 대상 | 위반 시 동작 | 근거 |
@@ -43,6 +45,8 @@ updated: 2026-12-10
 | R54 | 같은 작업 폴더에서 키가 같은 사본을 한 레포로 묶는다. 표시 이름은 원격 키의 마지막 조각이고, 루트 키면 기본 사본 폴더의 이름이다. 40자에서 자른다 | `scanWorkspace` | 해당 없음 | domain-model §3 |
 | R55 | 기본 사본: 오너가 고른 사본(`defaultCopyBy: owner`)이 이번 찾기에도 있으면 그것이다. 없으면 작업 폴더 안의 사본 가운데에서 고르고, 밖 사본(R53)은 안에 사본이 없을 때만 고른다(구현 중 고침, 2026-12-11). 그 안에서 원격 키의 레포는 폴더 이름이 레포 이름(원격 키의 마지막 조각)과 같은 사본이고, 여럿이면 경로가 가장 짧은 것, 그다음 사전순이다. 그런 사본이 없거나 루트 키면 경로가 가장 짧은 사본, 그다음 사전순이다 | `chooseDefaultCopy` | 오너가 고른 사본이 없어졌으면 `auto`로 돌아간다 | prd §5, domain-model §3 |
 | R56 | 레포 찾기는 등록할 때와 `POST /api/workspaces/:id/scan`을 받았을 때만 돈다. 같은 작업 폴더의 찾기가 돌고 있으면 새 요청은 그 결과를 함께 기다린다. 결과는 한 트랜잭션으로 그 작업 폴더의 레포와 사본을 바꾸고, 찾은 밖 사본을 `outside_copies`에 더한다(지우지 않는다). 세션 목록을 만들 때는 레포 찾기를 다시 돌리지 않고, 그 작업 폴더의 레포마다 기본 사본에서 `git worktree list --porcelain`만 불러 새 밖 사본을 `outside_copies`에 더한다(git이 실패하거나 시간이 다 된 레포는 이번에는 건너뛴다. 호출마다 2초와 남은 예산 가운데 짧은 쪽을 시간 제한으로 두어 합쳐 3초까지 쓰고, 같은 작업 폴더는 10초 안에 다시 부르지 않는다). 새 밖 사본은 R53과 같이 그 폴더의 `--show-toplevel`이 그 폴더이고 `--git-common-dir`이 기본 사본의 것과 같을 때만 더한다(호출 시간 제한과 이 확인은 구현 중 고침, 2026-12-11). 등록 뒤에 만든 worktree의 세션도 다음 목록에 나오게 하려는 것이다 | `WorkspaceRegistry.scan`, `WorkspaceRegistry.refreshOutsideCopies` | 해당 없음 | AI 판단 |
+
+> R-1 계약 확장: 레포 자신의 git 설정이 이름을 댄 명령은 실행하지 않는다(R49). 분석의 임시 worktree는 사본이 아니다(R53, R56). 확인하지 못한 폴더는 저장된 사본과 고른 기본 사본을 지키고, 읽지 못한 폴더는 건너뛴 폴더로 알린다(R52, R53, R55). 겹친 새로 고침은 하나로 돈다(R56). [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R368, R377~R379
 
 ### 1.4 세션 파일과 세션 목록
 
@@ -57,6 +61,8 @@ updated: 2026-12-10
 | R63 | 세션의 시작 폴더는 `cwds[0]`이다. 경로 주인 목록(`owners`)은 등록 작업 폴더마다 `root`와 밖 사본이다. 밖 사본은 `outside_copies`에 남은 경로(레포 찾기나 세션 목록 때 한 번이라도 본, 작업 폴더 밖의 사본. worktree를 지워도 남는다, R56) 가운데 어느 등록 작업 폴더의 `root` 안에도 없는 것이다. 같은 밖 사본이 여러 작업 폴더에 남아 있으면 id가 가장 작은 작업 폴더의 것으로 한다. 밖 사본은 그 작업 폴더의 목록을 만들 때만 더하므로, 두 작업 폴더가 같은 레포를 가진 드문 경우에는 id가 작은 작업 폴더가 나중에 그 사본을 보는 순간 그 사본의 세션이 그쪽 목록으로 옮겨 간다. 지운 worktree의 경로를 나중에 다른 폴더가 쓰면 그 폴더에서 시작한 세션도 그 작업 폴더의 것으로 본다(남는 위험). 세션은 시작 폴더를 품는(같거나 그 안에 있는) 주인 경로 가운데 가장 긴 경로의 작업 폴더 하나에만 속한다(같은 길이면 id가 작은 쪽). 비교는 기록된 경로 그대로 한다. 세션 파일은 기록된 경로 이름의 폴더에 있으므로, 경로를 실제 경로로 바꿔 맞춰도 그 파일은 후보 폴더(R57)에 없기 때문이다. `cwds`가 빈 세션은 주인이 없다. 세션 파일은 시작 폴더의 프로젝트 폴더에 있고, 세션이 worktree로 들어가면 Claude Code가 그 worktree의 프로젝트 폴더로 옮긴다(`relocated` 레코드, 계획 중 실험 8). 그래서 작업 폴더와 그 밖 사본 밖에서 시작한 세션은 나중에 안으로 들어와도 목록에 나오지 않는다(남는 위험). `startedAt`이 null인 세션(읽을 레코드가 없음)은 목록에 넣지 않는다. 목록은 `endedAt`이 늦은 순서, 같으면 id 순서다 | `ownerOf`, `listSessions` | 해당 없음 | domain-model §7.1. AI 판단: 세션 하나가 작업 폴더 하나에만 속하게 한다(R45와 같은 이유). 거친 폴더 가운데 하나라도 안에 있으면 속하게 하면, 이름 앞부분이 같은 두 작업 폴더에 한 세션이 함께 속한다 |
 | R64 | 세션 목록 응답은 `{ sessions, skippedFiles }`이다. `skippedFiles`는 R62에서 건너뛴 파일 수다 | `GET /api/workspaces/:id/sessions` | 해당 없음 | |
 
+> R-1 계약 확장: 심볼릭 링크를 따라가지 않는다(R57). 색인은 읽은 부분의 끝 4096바이트도 확인한다(R62). [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R380, R381
+
 ### 1.5 세션 하나 읽기
 
 | ID | 규칙 | 적용 대상 | 위반 시 동작 | 근거 |
@@ -64,6 +70,8 @@ updated: 2026-12-10
 | R65 | 사용자 지시는 본 세션 파일에서 다음 둘이다. ① `user` 레코드 가운데 `isSidechain`이 참이 아니고, 내용에 `tool_result` 블록이 없고, `isMeta`와 `isCompactSummary`가 참이 아니고, 글(문자열 내용이나 `text` 블록을 이은 것)이 비어 있지 않거나 `image` 블록이 있는 것. ② `attachment` 레코드 가운데 `attachment.type`이 `queued_command`이고 `commandMode`가 `prompt`이고 `isMeta`가 참이 아니고 `prompt`가 비어 있지 않은 것. 두 경우 모두 글이 `<task-notification>`, `<bash-input>`, `<bash-stdout>`, `<bash-stderr>`, `<local-command-stdout>`, `<local-command-stderr>`, `<local-command-caveat>`, `<system-reminder>`로 시작하면 지시가 아니다. ①의 레코드가 Claude Code가 끼워 넣은 표식 답이어도 지시가 아니다. 표식 답은 내용이 표식 글로 시작하는 문자열이거나, 블록이 하나 이상이고 모든 블록이 표식 글로 시작하는 `text` 블록이나 `is_error`가 참인 `tool_result` 블록인 것이다. 표식 글은 Agent SDK 0.3.337이 같은 판단에 쓰는 11개(`[Request interrupted by user]`, `[Request interrupted by user for tool use]`, `[This turn ended before it finished.]` 등, 목록은 `records.ts`)다(표식 답은 구현 중 고침, 2026-12-11). 순번은 파일 순서로 1부터 매긴다. 시각은 그 레코드의 `timestamp`이고, 없으면 파일에서 그 앞의 마지막 `timestamp`, 그것도 없으면 null이다. 미리보기는 글의 공백을 한 칸으로 줄여 80자에서 자른 것이다. 글이 `<command-name>`이나 `<command-message>`로 시작하고 `<command-name>…</command-name>` 쌍이 있으면 슬래시 명령이고, 미리보기는 `<command-name>`의 값에, `<command-args>…</command-args>` 쌍이 있고 그 값이 비어 있지 않으면 공백과 그 값을 붙인 것이다(값은 앞뒤 공백을 지우고, 미리보기는 일반 글처럼 80자에서 자른다). 쌍이 완전하지 않으면 일반 글처럼 미리보기를 만든다. 글이 없고 이미지만 있으면 「(이미지)」다 (2-3 계약 확장, 2-3 구현 중 판정 16) 글이 완전한 `<system-reminder>…</system-reminder>` 블록으로 시작하면 앞쪽 블록을 떼고 남은 글에 위 검사를 적용한다. 남은 글이 비었거나 블록이 닫히지 않았으면 지시가 아니다 | `instructionOf` | 해당 없음 | domain-model §6.1, §9, 계획 중 실험 5 |
 | R66 | 작업은 본 세션 파일과 서브에이전트 파일의 `assistant` 레코드에 든 `tool_use` 블록 하나다. 같은 `id`가 다시 나오면 처음 것만 쓴다. 순번은 시각 순서로 매기고, 시각이 같으면 본 세션 파일이 먼저, 그다음 서브에이전트 id 순서, 같은 파일 안에서는 줄 순서와 블록 순서다. 결과는 같은 파일의 `tool_result` 블록(`tool_use_id`가 같은 것)으로 정한다: `is_error`가 참이면 `error`, 아니면 `ok`, 없으면 `missing`. `inputPreview`는 입력의 JSON을 200자(코드 포인트)에서 자른 것이다. `instructionIndex`는 시각이 작업의 시각 이하인 마지막 사용자 지시의 순번이고(시각이 null인 지시는 모든 작업보다 앞으로 본다), 없으면 0이다 | `collectActivities` | 시각을 읽지 못한 작업은 앞 작업의 시각을 쓴다(파일의 첫 작업이면 세션의 `startedAt`) | domain-model §7.2 |
 | R67 | 서브에이전트 정보는 `agent-<id>.meta.json`의 `agentType`과 `description`(문자열일 때만, 각각 40자, 80자에서 자른다)이다. 파일이 없거나 읽지 못하면 null이다. 서브에이전트 파일의 사용자 레코드는 지시가 아니다 | `readSubagentMeta` | 해당 없음 | 계획 중 확인 |
+
+> R-1 계약 확장: 슬래시 명령은 글 길이에 비례하는 시간에 읽는다(R65). 서브에이전트 정보를 읽을 때 링크를 따라가지 않는다(R67). [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R374, R381
 
 ### 1.6 파일 수정 (architecture §4.4의 답)
 
@@ -78,6 +86,8 @@ updated: 2026-12-10
 | R74 | diff: `before`와 `after`를 모두 알면 `diff` 패키지의 `structuredPatch`로 앞뒤 3줄을 붙인 hunk를 만든다. `text: null`은 빈 문자열로 본다. 시간 제한은 파일마다 2000ms이고 세션 하나에 합쳐 5000ms다. 파일 사이에서는 이벤트 루프에 한 번 양보한다(`setImmediate`). 제한을 넘기거나 합계를 다 쓴 뒤의 파일은 `hunks: null`, `diffTimedOut: true`다. `before`와 `after`의 길이(UTF-16 단위)를 합쳐 800만을 넘으면 diff를 계산하지 않고 같은 값을 둔다(줄 나누기와 hunk 만들기는 시간 제한 밖에서 돌기 때문이다. 구현 중 고침, 2026-12-11) | `diffContents`, `buildFileEdits` | 해당 없음 | domain-model §7.4 「앞뒤 몇 줄을 남길지는 구현에서 정한다」. diff는 동기 계산이라 서버를 오래 멈추지 않게 한다 |
 | R75 | 수정 뒤 줄 범위(`afterRanges`): hunk가 있으면 hunk마다 이어진 `+` 줄을 수정 뒤 줄 번호의 범위로 만들고, `+` 없이 `-`만 있는 자리는 그 자리 바로 뒤 줄 하나로 만든다. 그 줄 번호는 1과 수정 뒤 줄 수 사이로 자르고, 수정 뒤 내용이 비어 있으면 범위를 만들지 않는다. 겹치거나 맞닿은 범위는 합친다. hunk가 없고 `after`를 알면, 마지막 `Write` 뒤의 `Edit`마다 `new_string`이 `after`에 정확히 한 번 나오면 그 줄 범위를 쓰고, 마지막 작업이 `Write`면 파일 전체다. `after`를 모르면 null이다 | `afterRangesOf` | 해당 없음 | domain-model §7.4 |
 | R76 | 파일 수정 목록은 결과가 `ok`나 `missing`인 수정 작업(R68)이 하나라도 있는 파일만 담고, 경로 순서로 정렬한다. 셸 명령으로만 고친 파일은 2-2가 알 수 없으므로 담지 않는다(분석기가 주장한 수정 대상을 2-3이 출처 `none`으로 더한다) | `buildFileEdits` | 해당 없음 | domain-model §7.4 |
+
+> R-1 계약 확장: 백업을 읽을 때 링크를 따라가지 않는다(R69). 재생은 결과에 적힌 실제 수정을 쓰고, 줄 끝을 LF로 맞춘다(R71). [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R375, R376, R381
 
 ### 1.7 API
 

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
 import { SessionBuilder } from "../../helpers/sessionBuilder";
@@ -101,6 +101,17 @@ describe("subagentFilesOf", () => {
       { agentId: "top", file: join(sub, "agent-top.jsonl"), metaFile: join(sub, "agent-top.meta.json") },
       { agentId: "wf", file: join(sub, "workflows/run-1/agent-wf.jsonl"), metaFile: join(sub, "workflows/run-1/agent-wf.meta.json") },
     ]);
+  });
+
+  it.each(["the session's folder", "its subagents folder"])("R381: %s is not read when it is a link to another place", async (which) => {
+    const { sessionFile, sub } = layout(["agent-top.jsonl"]);
+    expect(await subagentFilesOf(sessionFile)).toHaveLength(1);
+    const moved = which === "its subagents folder" ? sub : dirname(sub);
+    renameSync(moved, join(t.home, "elsewhere"));
+    symlinkSync(join(t.home, "elsewhere"), moved);
+    expect(await subagentFilesOf(sessionFile)).toEqual([]);
+    const r = await sessionFilesIn(dirname(sessionFile));
+    expect(r.ok && r.files.map((f) => f.hasSubagents)).toEqual([false]);
   });
 
   it("R57: a duplicate id keeps the shallower file, then the lexicographically first relative path", async () => {

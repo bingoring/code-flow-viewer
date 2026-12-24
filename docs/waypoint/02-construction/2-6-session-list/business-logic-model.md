@@ -184,10 +184,10 @@ for each leftover dir wt in worktrees/:
   if owner: removeTempWorktree(owner, wt)  // --force --force: also a locked entry
   else if basename(common) != ".git": log "recovery left the worktree registration of an unregistered repo"
   rmSync(wt)
-then prune every registered default copy (as before)
+then remove the registrations below worktrees/ whose folder is gone, in every registered default copy (R-1 R349)
 ```
 
-계획 중 확인 4: 서브모듈 레포가 등록돼 있으면 폴더가 지워진 등록은 기존의 prune이 정리하지만, 잠긴 등록(`git worktree add` 도중 멈춤)은 남는다. 등록된 사본으로 이중 force를 부르면 지워진다. 서브모듈 갈래에서는 `.git` 파일의 경로를 git에 직접 넘기지 않고 등록된 사본과 맞춰 본 것만 쓴다.
+계획 중 확인 4: 서브모듈 레포가 등록돼 있으면 폴더가 지워진 등록은 시작할 때의 정리(R-1 R349)가 지우지만, 잠긴 등록(`git worktree add` 도중 멈춤)은 남는다. 등록된 사본으로 이중 force를 부르면 지워진다. 서브모듈 갈래에서는 `.git` 파일의 경로를 git에 직접 넘기지 않고 등록된 사본과 맞춰 본 것만 쓴다.
 
 ## 2. 알고리즘
 

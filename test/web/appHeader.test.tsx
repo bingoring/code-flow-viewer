@@ -182,6 +182,17 @@ describe("R183: the live state in the header", () => {
     expect(log).toEqual(["focus", "retry", "retry"]);
   });
 
+  it("R392: the header is watched for the focus, since the band also goes by itself when the connection opens again", () => {
+    const [onFocus, onBlur] = [() => {}, () => {}];
+    const header = AppHeaderView({ route: SESSIONS, live: STATES.stopped!, onRetry: () => {}, onFocus, onBlur });
+    expect(header.props).toMatchObject({ onFocus, onBlur });
+  });
+
+  it("R392: while it tries again by itself, the band and its button are as they were", () => {
+    const was = draw(STATES.stopped!);
+    for (const s of [{ kind: "connecting", errors: 0, attempt: 1, waited: true }, { kind: "connecting", errors: 1, attempt: 1, waited: true }, { kind: "checking", attempt: 1, waited: true }] as const) expect(draw(s)).toBe(was);
+  });
+
   it("R190: no 「·」 in the header, in any state", () => {
     for (const s of Object.values(STATES)) for (const route of [SESSIONS, { page: "settings" } as Route]) expect(draw(s, route)).not.toContain("·");
   });

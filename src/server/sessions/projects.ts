@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { isOwnFolder } from "./regularFile";
 
 const UUID_FILE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$/i;
 const LONG_NAME = 200;
@@ -39,12 +40,15 @@ const MAX_SUBAGENT_FILES = 10_000; // R57: per session
 type AgentFileFound = { agentId: string; folder: string; rel: string; depth: number };
 
 /**
- * R57: walks `subagents/` breadth-first, names in sorted order, down to 3 folder levels below it,
+ * R57: walks the `subagents/` of a session's folder breadth-first, names in sorted order, down to 3 folder levels below it,
  * without following symbolic links, and calls `onFile` for each `agent-<id>.jsonl` regular file
  * (`rel` is its path relative to `subagents/`) until `onFile` returns false. Meta (`.meta.json`)
  * and `journal` files do not match. Folders that cannot be read are skipped.
  */
-async function walkSubagentFiles(dir: string, onFile: (f: AgentFileFound) => boolean): Promise<void> {
+async function walkSubagentFiles(sessionDir: string, onFile: (f: AgentFileFound) => boolean): Promise<void> {
+  const dir = join(sessionDir, "subagents");
+  // R381: no link is followed on the way to the first folder either.
+  if (!(await isOwnFolder(sessionDir)) || !(await isOwnFolder(dir))) return;
   let level: { abs: string; rel: string }[] = [{ abs: dir, rel: "" }];
   for (let depth = 0; level.length > 0; depth++) {
     const next: { abs: string; rel: string }[] = [];
@@ -72,7 +76,7 @@ async function walkSubagentFiles(dir: string, onFile: (f: AgentFileFound) => boo
 
 async function hasSubagentFiles(dir: string, id: string): Promise<boolean> {
   let found = false;
-  await walkSubagentFiles(join(dir, id, "subagents"), () => {
+  await walkSubagentFiles(join(dir, id), () => {
     found = true;
     return false; // the first one is enough
   });
@@ -107,7 +111,7 @@ export async function subagentFilesOf(
   sessionFile: string,
   opts: { maxFiles?: number } = {},
 ): Promise<{ agentId: string; file: string; metaFile: string }[]> {
-  const dir = join(dirname(sessionFile), basename(sessionFile, ".jsonl"), "subagents");
+  const dir = join(dirname(sessionFile), basename(sessionFile, ".jsonl"));
   const max = opts.maxFiles ?? MAX_SUBAGENT_FILES;
   const best = new Map<string, AgentFileFound>();
   let count = 0;

@@ -1,15 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { once } from "node:events";
+import { spawn } from "node:child_process";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { chmodSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
 import { dataDirPaths, ensureDataDir, type DataDir } from "../../../src/server/dataDir";
 import { writeServerInfo, type ServerInfo } from "../../../src/server/lifecycle/serverInfo";
-import { health, requestOpenToken, requestStop } from "../../../src/server/cli/client";
+import { requestOpenToken, requestStop } from "../../../src/server/cli/client";
 import { openCommand } from "../../../src/server/cli/open";
+import { statusCommand } from "../../../src/server/cli/status";
 import { stopCommand } from "../../../src/server/cli/stop";
+import { health } from "../../../src/server/lifecycle/serverHealth";
+import { holdInstance } from "../../../src/server/lifecycle/instanceLock";
+import { withStartLock } from "../../../src/server/lifecycle/startLock";
 import { spawnDetachedServer } from "../../../src/server/cli/spawnServer";
 
 const KEY = "k".repeat(43);
@@ -45,7 +50,7 @@ async function fakeServer(opts: { version?: string; healthBody?: object; healthS
       res.end(JSON.stringify(opts.healthBody ?? { app: "code-flow-viewer", version: info.version, instanceId: INSTANCE, pid: info.pid, port: info.port, startedAt: info.startedAt, busy: false }));
       return;
     }
-    const route = opts.routes?.[req.url ?? ""];
+    const route = opts.routes?.[(req.url ?? "").split("?")[0]!];
     if (route) return route(req, res);
     res.writeHead(404).end();
   });
@@ -75,11 +80,12 @@ async function open(version = "v1", dataDir: DataDir = d): Promise<{ code: numbe
   return { code, lines };
 }
 
-async function stop(): Promise<{ code: number; lines: string[] }> {
+async function stopCommandLines(opts: { force?: boolean; slowMs?: number } = {}): Promise<{ code: number; lines: string[] }> {
   const lines: string[] = [];
-  const code = await stopCommand({ d, force: false, launcherPath: "/x/cfv", out: (l) => lines.push(l) });
+  const code = await stopCommand({ d, force: false, launcherPath: "/x/cfv", out: (l) => lines.push(l), timeoutMs: 100, ...opts });
   return { code, lines };
 }
+const stop = () => stopCommandLines();
 
 describe("health (R6)", () => {
   it("is a responding server only with status 200, the app name and the instanceId from server.json", async () => {
@@ -114,14 +120,182 @@ describe("health (R6)", () => {
   });
 });
 
+describe("another program under the port of a server that ended", () => {
+  it("is no server when it resets the connection right away, and the error reaches the caller", async () => {
+    // Another process: only then can the reset come before the connection is set up here.
+    const child = spawn(process.execPath, ["-e", `const s = require("node:net").createServer((c) => { c.on("error", () => {}); c.resetAndDestroy(); }); s.listen(0, "127.0.0.1", () => console.log(s.address().port));`], { stdio: ["ignore", "pipe", "ignore"] });
+    const lost: unknown[] = [];
+    const onLost = (err: unknown): void => void lost.push(err);
+    process.on("uncaughtException", onLost);
+    try {
+      const [port] = (await once(child.stdout, "data")) as [Buffer];
+      const info: ServerInfo = { ...(await closedPortInfo()), port: Number(String(port)) };
+      for (let i = 0; i < 40; i++) {
+        expect(await health(info)).toBeNull();
+        await expect(requestStop(info, { force: true })).rejects.toThrow("서버에 연결하지 못했습니다.");
+      }
+      await new Promise((r) => setTimeout(r, 50));
+      expect(lost).toEqual([]);
+    } finally {
+      process.off("uncaughtException", onLost);
+      child.kill("SIGKILL");
+    }
+  });
+
+  it("is no server when it answers without an end, too slowly or with too much", async () => {
+    const info = await fakeServer();
+    const answers: Route[] = [
+      (_q, r) => void r.writeHead(200).write("{"),
+      (_q, r) => { r.writeHead(200).write("{"); setTimeout(() => r.destroy(), 20); },
+      (_q, r) => { r.writeHead(200); const more = (): void => void (r.destroyed || (r.write("x".repeat(65536), more))); more(); },
+      (_q, r) => r.writeHead(302, { location: `http://127.0.0.1:${info.port}/cli/health` }).end(),
+    ];
+    for (const answer of answers) {
+      const srv = http.createServer(answer).listen(0, "127.0.0.1");
+      servers.push(srv);
+      await once(srv, "listening");
+      expect(await health({ ...info, port: (srv.address() as AddressInfo).port }, 300)).toBeNull();
+    }
+  });
+});
+
+describe("a server that holds the data folder without an answer (R382)", () => {
+  const SILENT_ERROR = (): string => `code-flow-viewer 오류: 서버가 켜져 있지만 응답하지 않습니다. 잠시 뒤 다시 실행하세요. 로그: ${d.serverLog}`;
+  let release: (() => void) | null = null;
+  beforeEach(() => {
+    release = holdInstance(d.instanceLock);
+  });
+  afterEach(() => release?.());
+
+  it("is neither started a second time by open, nor called off by stop and status", async () => {
+    const spawned = join(t.home, "spawned");
+    const script = join(t.home, "server.mjs");
+    writeFileSync(script, `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(spawned)}, "");`);
+    const lines: string[] = [];
+    const out = (l: string): number => lines.push(l);
+    expect(await openCommand({ d, version: "v1", serverScript: script, env: t.env, out, timeouts: { slowMs: 200, readyMs: 1000 } })).toBe(1);
+    expect(await stopCommand({ d, force: true, launcherPath: "/x/cfv", out, slowMs: 200 })).toBe(1);
+    expect(await statusCommand({ d, out })).toBe(0);
+    expect(lines).toEqual([SILENT_ERROR(), SILENT_ERROR(), "서버가 켜져 있지만 응답하지 않습니다."]);
+    expect(existsSync(spawned)).toBe(false);
+  });
+
+  it("is named by its process number when server.json tells it, and no other program is", async () => {
+    const info = await fakeServer({ healthStatus: 500 });
+    const script = join(t.home, "server.mjs");
+    writeFileSync(script, "setInterval(() => {}, 1000);");
+    for (const [args, isServer] of [[[script, "serve"], true], [[script, "serve", "--other"], false], [["-e", "setInterval(() => {}, 1000)", "serve"], false]] as const) {
+      const child = spawn(process.execPath, args, { stdio: "ignore" });
+      await once(child, "spawn");
+      writeServerInfo(d.serverJson, { ...info, pid: child.pid! });
+      const { lines } = await stopCommandLines({ slowMs: 0 });
+      child.kill("SIGKILL");
+      expect(lines).toEqual([isServer ? SILENT_ERROR().replace("실행하세요.", `실행하세요. 계속 응답하지 않으면 프로세스 ${child.pid}번을 끝내세요.`) : SILENT_ERROR()]);
+    }
+  });
+
+  it("is not started a second time by an open that waited for another open", async () => {
+    release?.();
+    const spawned = join(t.home, "spawned");
+    const script = join(t.home, "server.mjs");
+    writeFileSync(script, `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(spawned)}, "");`);
+    const lines: string[] = [];
+    let opening!: Promise<number>;
+    await withStartLock(d.startLock, async () => {
+      opening = openCommand({ d, version: "v1", serverScript: script, env: t.env, out: (l) => lines.push(l), timeouts: { slowMs: 200, readyMs: 1000 } });
+      await new Promise((r) => setTimeout(r, 500));
+      release = holdInstance(d.instanceLock);
+    });
+    expect([await opening, lines, existsSync(spawned)]).toEqual([1, [SILENT_ERROR()], false]);
+  });
+
+  it("is used by open and stop as soon as it answers", async () => {
+    const late = (routes: Record<string, Route>) => setTimeout(() => void fakeServer({ routes }), 300);
+    late({ "/cli/open-token": (_q, r) => r.writeHead(200, { "content-type": "application/json" }).end('{"url":"http://127.0.0.1:1/open?token=t"}') });
+    expect(await open()).toEqual({ code: 0, lines: [expect.stringContaining("http://127.0.0.1:1/open?token=t")] });
+    rmSync(d.serverJson);
+    late({ "/cli/stop": status(500) });
+    expect(await stop()).toEqual({ code: 1, lines: ["code-flow-viewer 오류: 서버에 멈춤을 요청하지 못했습니다(상태 500)."] });
+  });
+});
+
+describe("a server that begins to stop while a command is at work (R397)", () => {
+  /** Answers health `answers` times, then nothing but 503, and ends 400 ms later. */
+  async function stoppingServer(answers: number): Promise<void> {
+    const release = holdInstance(d.instanceLock)!;
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+    await once(child, "spawn");
+    let left = answers;
+    let info!: ServerInfo;
+    const srv = http.createServer((q, r) => {
+      if (q.url !== "/cli/health" || left === 0) return void r.writeHead(503).end("{}");
+      r.end(JSON.stringify({ app: "code-flow-viewer", version: "v1", instanceId: INSTANCE, busy: false }));
+      if (--left === 0) setTimeout(() => { rmSync(d.serverJson); child.kill("SIGKILL"); srv.close(); srv.closeAllConnections(); release(); }, 400);
+    }).listen(0, "127.0.0.1");
+    await once(srv, "listening");
+    info = { app: "code-flow-viewer", version: "v1", instanceId: INSTANCE, pid: child.pid!, port: (srv.address() as AddressInfo).port, key: KEY, startedAt: "2026-01-01T00:00:00.000Z" };
+    writeServerInfo(d.serverJson, info);
+  }
+
+  it.each([["the first look", 1], ["the look under the start lock", 2]])("is waited for by open when it began after %s, and a new one is started", async (_when, answers) => {
+    await stoppingServer(answers);
+    const script = join(t.home, "server.mjs");
+    writeFileSync(script, `
+import http from "node:http"; import { writeFileSync } from "node:fs";
+const s = http.createServer((q, r) => r.end(JSON.stringify(q.url === "/cli/health" ? { app: "code-flow-viewer", version: "v1", instanceId: "new" } : { url: "http://new/" })));
+s.listen(0, "127.0.0.1", () => writeFileSync(${JSON.stringify(d.serverJson)}, JSON.stringify({ app: "code-flow-viewer", version: "v1", instanceId: "new", pid: process.pid, port: s.address().port, key: ${JSON.stringify(KEY)}, startedAt: "2026-01-01T00:00:00.000Z" })));
+setTimeout(() => process.exit(), 2000);
+`);
+    const lines: string[] = [];
+    const code = await openCommand({ d, version: "v1", serverScript: script, env: t.env, out: (l) => lines.push(l) });
+    expect([code, lines]).toEqual([0, ["code-flow-viewer 화면: http://new/"]]);
+  });
+
+  it("is waited for by stop", async () => {
+    await stoppingServer(1);
+    const lines: string[] = [];
+    const code = await stopCommand({ d, force: false, launcherPath: "/x/cfv", out: (l) => lines.push(l) });
+    expect([code, lines]).toEqual([0, ["서버를 멈췄습니다."]]);
+  });
+});
+
+describe("a server that became busy after it was asked (R384)", () => {
+  it("is kept by an open of another version, and stop says how to end it", async () => {
+    const routes = { "/cli/stop": status(409), "/cli/open-token": (_q: IncomingMessage, r: ServerResponse) => r.writeHead(200, { "content-type": "application/json" }).end('{"url":"http://127.0.0.1:1/open?token=t"}') };
+    await fakeServer({ version: "v0", routes });
+    const opened = await open("v1");
+    expect([opened.code, opened.lines.join("\n")]).toEqual([0, expect.stringContaining("옛 버전 서버(v0)가 분석 중이라 그대로 씁니다.")]);
+    expect(await stop()).toEqual({ code: 3, lines: ['분석이 진행 중입니다. 그래도 멈추려면 다음 명령을 실행하세요: "/x/cfv" stop --force'] });
+  });
+});
+
+describe("what a stop asks for (R384)", () => {
+  it("lets the server refuse unless it is forced", async () => {
+    const asked: string[] = [];
+    await fakeServer({ routes: { "/cli/stop": (q, r) => { asked.push(q.url!); status(200)(q, r); } } });
+    await stop();
+    await stopCommandLines({ force: true });
+    expect(asked).toEqual(["/cli/stop?unless=busy", "/cli/stop"]);
+  });
+});
+
 describe("Korean error descriptions (R38)", () => {
+  it("every command names the lock file that it cannot open", async () => {
+    writeFileSync(d.instanceLock, "not a database, and longer than its header of 100 bytes ".repeat(4));
+    const lines: string[] = [];
+    const codes = [(await open()), (await stop())].map((r) => (lines.push(...r.lines), r.code));
+    codes.push(await statusCommand({ d, out: (l) => lines.push(l) }));
+    expect(codes).toEqual([1, 1, 1]);
+    expect(lines).toEqual(Array(3).fill(`code-flow-viewer 오류: 서버의 잠금 파일을 열지 못했습니다(ERR_SQLITE_ERROR). 이 파일을 확인하세요: ${d.instanceLock}`));
+  });
+
   it("maps request failures to the spec texts", async () => {
     const closed = await closedPortInfo();
     await expect(requestOpenToken(closed)).rejects.toThrow(/^서버에 연결하지 못했습니다\.$/);
-    await expect(requestStop(closed)).rejects.toThrow(/^서버에 연결하지 못했습니다\.$/);
+    await expect(requestStop(closed, { force: false })).rejects.toThrow(/^서버에 연결하지 못했습니다\.$/);
     const info = await fakeServer({ routes: { "/cli/open-token": status(500), "/cli/stop": status(503) } });
     await expect(requestOpenToken(info)).rejects.toThrow(/^서버에 열기 링크를 요청하지 못했습니다\(상태 500\)\.$/);
-    await expect(requestStop(info)).rejects.toThrow(/^서버에 멈춤을 요청하지 못했습니다\(상태 503\)\.$/);
+    await expect(requestStop(info, { force: true })).rejects.toThrow(/^서버에 멈춤을 요청하지 못했습니다\(상태 503\)\.$/);
   });
 
   it("open prints the spec text when the open-token request fails", async () => {

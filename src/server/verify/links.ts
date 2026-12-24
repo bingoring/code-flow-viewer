@@ -1,17 +1,24 @@
 import type { LinkKey, LinkKind, NodeKind } from "../../shared/analyzerSchema";
 import { HANDLER_KINDS, usesNoEvidence } from "../../shared/evidence";
-import { containsNeedle, isParam, isUnnamedFilter, lastName, needleIndex, normalizeLocator, parseLocator, registrationStrings, type Needle } from "../../shared/locator";
+import { containsNeedle, isParam, isUnnamedFilter, lastName, normalizeLocator, parseLocator, registrationStrings, stringHolds, type Needle } from "../../shared/locator";
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
-import { bodyEnd } from "./bodyEnd";
+import { conditionLines, stepEnd } from "./bodyEnd";
 import type { CodeReader } from "./codeReader";
-import { GAP, isOpaquePath, leadingLiteral, receiverOf, skipBlockGap, skipGap, USE_CALL } from "./codeText";
+import { scanFile, wholeOf, type Token } from "./codeScan";
+import { GAP, isOpaquePath, leadingLiteral, receiverOf, skipGap, USE_CALL } from "./codeText";
+import { definesFunction, handlesErrors } from "./functions";
 import { coversEndpoint, mountedFilters, type MountGoal } from "./mounts";
-import { allIn, closesStatement } from "./nodes";
+import { UNKNOWN } from "./joinedTexts";
+import { hidesFunction, withoutDefinition, withoutNames } from "./namePlaces";
+import { allIn, closesStatement, isStartPoint, START_KINDS } from "./nodes";
+import { tokensOfOthers } from "./otherMethods";
+import { lastRegisteringLine, linesOfName, readRegistration, type Registration } from "./registration";
 import { stripDot } from "./sanitize";
 import { sendsByAnnotation, sendsOverLines } from "./sendCalls";
+import { firstCodeLine, ownLines } from "./stepLines";
 import { passesUse } from "./socketEvents";
 import type { VerifiedLink, VerifiedNode } from "./types";
-import { registersOn, runsBefore } from "./useOrder";
+import { registersOn, runsBefore, type Later } from "./useOrder";
 import { argumentNames, unnamedBody, unnamedFilter, type UnnamedUse } from "./unnamedUses";
 import { pointsTo, splitTemplate, usesName } from "./vueTemplate";
 
@@ -48,8 +55,10 @@ export function findNearLine(
   return line === undefined ? { fail: "string" } : { line };
 }
 
-const START_KINDS: readonly NodeKind[] = ["endpoint", "socket_event", "queue_action", "cron", "screen"];
 const LINK_KEY_TARGET: Record<LinkKey["type"], NodeKind> = { action: "queue_action", http: "endpoint", socket: "socket_event" };
+
+/** R362: what a request, an event, an action or a schedule reaches. A call of its function is a link to the function. */
+const OVER_BOUNDARY: readonly NodeKind[] = ["endpoint", "socket_event", "queue_action", "cron"];
 
 /** The rows of the R118 link-kind table. */
 type Row = "call" | "filter" | "handler" | "contain" | "boundary";
@@ -58,7 +67,7 @@ type Row = "call" | "filter" | "handler" | "contain" | "boundary";
 function rowOf(kind: LinkKind, from: NodeKind, to: NodeKind): Row | null {
   switch (kind) {
     case "call":
-      return "call";
+      return OVER_BOUNDARY.includes(to) ? null : "call"; // R362
     case "register":
       if (!START_KINDS.includes(from)) return null;
       return to === "filter" ? "filter" : HANDLER_KINDS.includes(to) ? "handler" : null;
@@ -102,7 +111,7 @@ function symbolName(node: VerifiedNode): Needle[] {
   const p = parseLocator(node.kind, node.locator);
   if (p === null || !("symbol" in p)) return [];
   // A send in an unnamed handler has that start point's locator in the symbol slot: there is no name to call.
-  if (START_KINDS.some((k) => parseLocator(k, p.symbol) !== null)) return [];
+  if (isStartPoint(p.symbol)) return [];
   return [{ text: lastName(p.symbol), kind: "name" }];
 }
 
@@ -132,8 +141,12 @@ function startsInside(node: VerifiedNode, outer: VerifiedNode): boolean {
   return sameFile(outer, node.repoKey, node.path) && node.lineStart >= outer.lineStart && node.lineStart <= outer.lineEnd;
 }
 
-/** `router.post(`, `on(`, `@Post(`: a line that registers, not one that asks (`if (action !== "paid") {`). */
-const REGISTERS = /^\s*(?:@|(?!(?:import|if|for|while|switch|catch|return|await)\b)[\w$.]+\s*(?:<[^(]*>)?\()/;
+/** `router.post(`, `on(`, `@Post(`: a line that registers. */
+const REGISTERS = /^\s*(?:@|(?:(?:return|await|void|async)\s+)*(?!(?:import|if|for|while|switch|catch|return|await|void)\b)[\w$.]+\s*(?:<[^(]*>)?\()/;
+/** R358: `case "paid":`, `if (action === "paid") {`, `paid: run,`, `"paid" -> run()`, `const worker = new Worker("paid",`, `export function GET(`. */
+const NAMES = /^\s*(?:case\b|(?:\}\s*)?(?:else\s+)?if\b|(?:[\w$.-]+|(["'`])(?:(?!\1).)*\1|\[[^\]]*\])\s*(?::|->)|(?:export\s+)?(?:(?:const|let|var)\b|(?:async\s+)?function\b))/;
+/** The start of an entry in a list, whose bracket ends it, and a default export, which is the start point of a file. */
+const IS_WHOLE = /^\s*(?:\{|export\s+default\b|(?:module\.exports|exports\.default)\s*=)/;
 
 /**
  * R297: whether a node is what begins on its first line. A function is (R116 found its name there). A start point is only
@@ -142,23 +155,45 @@ const REGISTERS = /^\s*(?:@|(?!(?:import|if|for|while|switch|catch|return|await)
 function beginsAtCode(from: VerifiedNode, firstLine: string): boolean {
   if (from.kind === "send" || from.kind === "screen") return false; // a send may start at any statement
   if (!START_KINDS.includes(from.kind)) return true;
-  if (!REGISTERS.test(firstLine)) return false;
+  // R400: an annotation belongs to what stands below it.
+  if (IS_WHOLE.test(firstLine) || /^\s*@/.test(firstLine)) return true;
+  if (!REGISTERS.test(firstLine) && !NAMES.test(firstLine)) return false;
   return locatorStrings(from, "receive").some((n) => n.kind !== "path" && containsNeedle(firstLine, n)) || (from.kind === "endpoint" && /\.all\b/.test(firstLine));
+}
+
+/** What tells the tokens that are a name of the start point: its method, its path, its action. */
+function namesOf(from: VerifiedNode): ((t: Token) => boolean)[] {
+  return locatorStrings(from, "receive").map((n) => (t) => (t.kind === "string" ? stringHolds(wholeOf(t), n) : t.kind === "word" && t.text === n.text));
 }
 
 /**
  * The from range: the node's range without its registration statement. It is empty (end before start) when that
  * statement closes itself, because the lines after it are not the start point's body. R297: nor are the lines below the
- * end of the function or registration that begins on the first line. R338: of an unnamed filter it is the body of the function.
+ * end of the function or registration that begins on the first line, or (R358) below the calls of a chain that register the
+ * start point. R399: behind a condition it is what runs for the name. R338: of an unnamed filter it is the body of the function.
  */
 function fromRange(from: VerifiedNode, originalLines: string[]): { start: number; end: number } {
   const { lineStart, registrationEnd } = from;
   const body = bodyOfUnnamed(from, originalLines);
   if (body !== null) return { start: body.start, end: Math.min(from.lineEnd, body.end) };
-  const end = beginsAtCode(from, originalLines[lineStart - 1] ?? "") ? bodyEnd(from.path, originalLines, lineStart) : null;
-  const lineEnd = end === null || end < (registrationEnd ?? 0) ? from.lineEnd : Math.min(from.lineEnd, end);
-  if (registrationEnd === null) return { start: lineStart, end: lineEnd };
-  return { start: registrationEnd + 1, end: closesStatement(originalLines, lineStart, registrationEnd) ? registrationEnd : lineEnd };
+  if (from.kind === "db_query" || from.kind === "external_call") return ownLines(from.path, originalLines, lineStart, from.lineEnd, symbolName(from)[0]?.text ?? "");
+  const first = firstCodeLine(originalLines, lineStart, from.lineEnd);
+  const isAtCode = beginsAtCode(from, originalLines[first - 1] ?? "");
+  const branch = isAtCode && registrationEnd !== null ? conditionLines(from.path, originalLines, first, namesOf(from)) : null;
+  const end = branch === null ? (isAtCode ? stepEnd(from.path, originalLines, first, registrationEnd !== null) : null) : branch.end;
+  if (registrationEnd === null) return { start: lineStart, end: Math.min(from.lineEnd, end ?? from.lineEnd) };
+  // What the name leads to may begin in the lines of the statement and goes on below them: `if (a !== "paid") return;`.
+  const own = linesOfName({ ...from, lineStart: first }, originalLines);
+  if (branch === null && own === null && closesStatement(from.path, originalLines, first, registrationEnd)) return { start: registrationEnd + 1, end: registrationEnd };
+  const ends = [from.lineEnd, end, own?.end, branch === null ? lastRegisteringLine(from, originalLines) : null].filter((l) => l != null);
+  const starts = [branch?.start, own?.start].filter((l) => l !== undefined);
+  return { start: Math.max(starts.length === 0 ? registrationEnd + 1 : first + 1, ...starts), end: Math.min(...ends) };
+}
+
+/** R399: the tokens of an endpoint that run for other methods only. */
+function ofOthers(from: VerifiedNode, originalLines: string[]): ReadonlySet<Token> {
+  const p = parseLocator(from.kind, from.locator);
+  return p?.kind === "endpoint" ? tokensOfOthers(from.path, originalLines, from.lineStart, from.lineEnd, p.method) : new Set();
 }
 
 /** The registration statement as one text; `lines` are the masked lines of the node's file. */
@@ -171,25 +206,42 @@ async function readStatement(node: VerifiedNode, reader: CodeReader): Promise<st
   return read.ok ? statementOf(node, read.masked) : null;
 }
 
+/** R356: what the registration statement says of the start point; null when the node has none or its language is not read. */
+async function registrationIn(from: VerifiedNode, reader: CodeReader): Promise<Registration | null> {
+  const read = await reader.read(from.repoKey, from.path);
+  return read.ok ? readRegistration(from, read.lines, read.masked) : null;
+}
+
 const FIRST_PAREN = /^[^(]*\(/;
 
 function pathSegments(path: string): string[] {
   return path.split("/").filter((seg) => seg.length > 0);
 }
 
-/** The router of a `<router>.use(` line that covers the statement: same router variable, and its path (if any) leads the route path. */
-function usedRouter(line: string, statement: string): string | null {
-  const use = USE_CALL.exec(line);
+/** The paths that a statement registers: those of its calls, or in a language that is not read the first argument. None when they are not known. */
+function routePaths(statement: string, registration: Registration | null): string[] {
+  if (registration !== null) return registration.paths ?? [];
+  const first = leadingLiteral(skipGap(statement.slice(FIRST_PAREN.exec(statement)?.[0].length ?? statement.length)));
+  return first === null ? [] : [first.value];
+}
+
+/** How many lines below `<router>.use(` the first argument is looked for. */
+const MAX_BEFORE_ARGUMENT = 5;
+
+/** The router of a `<router>.use(` line that covers the statement: same router variable, and its path (if any) leads the route paths. */
+function usedRouter(lines: string[], line: number, statement: string, registration: Registration | null): string | null {
+  const use = USE_CALL.exec(lines[line - 1]!);
   if (use === null || receiverOf(statement.split("\n")[0]!) !== use[1]) return null;
-  const firstArg = skipBlockGap(line.slice(use[0].length));
+  // The first argument may stand on a line below.
+  const firstArg = skipGap([lines[line - 1]!.slice(use[0].length), ...lines.slice(line, line + MAX_BEFORE_ARGUMENT)].join("\n"));
+  if (firstArg === "") return null;
   if (isOpaquePath(firstArg)) return null;
   if (!/^["'`]/.test(firstArg)) return use[1]!; // not a string literal: no path to compare
   const mount = leadingLiteral(firstArg);
-  const route = leadingLiteral(skipGap(statement.slice(FIRST_PAREN.exec(statement)?.[0].length ?? statement.length)));
-  if (mount === null || route === null) return null;
-  if (mount.quote === "`" && mount.value.includes("${")) return null;
-  const routeSegs = pathSegments(route.value);
-  return pathSegments(mount.value).every((seg, i) => seg === routeSegs[i]) ? use[1]! : null;
+  const routes = routePaths(statement, registration).map(pathSegments);
+  if (mount === null || routes.length === 0) return null;
+  if (mount.value.includes(mount.quote === "`" ? "${" : UNKNOWN)) return null;
+  return routes.every((route) => pathSegments(mount.value).every((seg, i) => seg === route[i])) ? use[1]! : null;
 }
 
 function escapeRegExp(text: string): string {
@@ -199,9 +251,9 @@ function escapeRegExp(text: string): string {
 /** Start points registered by name: in a table, their handler is the value of their own key. */
 const NAMED_KINDS: readonly NodeKind[] = ["queue_action", "socket_event", "cron"];
 /** A comma and the next object key: plain, quoted or computed. */
-const NEXT_KEY = new RegExp(String.raw`,${GAP}(?:[\w$]+|(["'\`])(?:\\.|(?!\1)[^\\\n])*\1|\[[^\]]*\]+)${GAP}:`);
+const NEXT_KEY = new RegExp(String.raw`,${GAP}(?:[\w$]+|(["'\`])(?:\\.|(?!\1)[^\\\n])*\1|\[[^[\]]{0,200}\]+)${GAP}:`);
 
-/** Handler row: the part of the registration statement that can name the handler. */
+/** Handler row: the part of the registration statement that can name the handler, in a language that is not read. */
 function handlerText(from: VerifiedNode, statement: string): string {
   const name = NAMED_KINDS.includes(from.kind) ? locatorStrings(from, "receive")[0]?.text : undefined;
   if (name === undefined) return statement;
@@ -222,7 +274,10 @@ function containsSend(from: VerifiedNode, to: VerifiedNode, originalLines: strin
   const inFile = sameFile(from, to.repoKey, to.path) && sameFile(from, to.repoKey, send.file);
   const range = fromRange(from, originalLines);
   if (!inFile || send.symbol !== ownerSymbol || to.lineEnd > range.end) return false;
-  if (to.lineStart >= range.start) return true;
+  if (to.lineStart >= range.start) {
+    const others = ofOthers(from, originalLines);
+    return others.size === 0 || !(scanFile(from.path, originalLines)?.tokens.some((t) => t.line >= to.lineStart && t.line <= to.lineEnd && others.has(t)) ?? false);
+  }
   // R293: or it starts above the function, at the annotation that makes the function send.
   const method = registrationStrings(send.linkKey, "receive").find((n) => n.kind === "method");
   const path = registrationStrings(send.linkKey, "send").find((n) => n.kind === "path");
@@ -245,37 +300,49 @@ function rangeSearch(range: { start: number; end: number }, lines: string[], nee
   };
 }
 
-/** The text without the from node's definition of itself: its first own name, and one right after `function`. */
-function withoutDefinition(text: string, own: Needle): string {
-  const i = needleIndex(text, own);
-  const rest = i === -1 ? text : text.slice(0, i) + text.slice(i + own.text.length);
-  return rest.replace(new RegExp(String.raw`(?<![\w$])function(?:\s*\*\s*|\s+)${escapeRegExp(own.text)}(?![\w$])`), "function ");
-}
-
-/** Call row: on the first line of the range the from node's own name is its definition, not a call. */
+/**
+ * Call row: a line that defines a function is no call of it, nor is one with a key or a parameter of that name (R401). A
+ * function of the from node with this name hides one that stands somewhere else.
+ */
 function callSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], originalLines: string[]): Search {
   const range = fromRange(from, originalLines);
-  const search = rangeSearch(range, lines, START_KINDS.includes(to.kind) ? locatorStrings(to, "receive") : symbolName(to));
+  const called = START_KINDS.includes(to.kind) ? locatorStrings(to, "receive") : symbolName(to);
+  const own = rangeSearch(range, lines, called);
   const body = bodyOfUnnamed(from, originalLines);
-  if (body !== null) return { ...search, textAt: (j) => (j === body.start ? body.head : search.textAt(j)) };
-  const own = symbolName(from)[0];
-  if (own === undefined) return search;
-  return { ...search, textAt: (j) => (j === range.start ? withoutDefinition(search.textAt(j), own) : search.textAt(j)) };
+  const name = called.find((n) => n.kind === "name")?.text;
+  if (name === undefined) return own;
+  const isInside = sameFile(to, from.repoKey, from.path) && to.lineStart >= range.start && to.lineStart <= range.end;
+  const inner = isInside && to.lineStart > range.start && definesFunction(to.path, originalLines, to.lineStart, name) ? fromRange(to, originalLines) : null;
+  const isHidden = !isInside && hidesFunction(from.path, originalLines, range.start, range.end, name);
+  const isSelf = symbolName(from)[0]?.text === name;
+  const others = ofOthers(from, originalLines);
+  return {
+    ...own,
+    textAt: (j) => {
+      if (j === body?.start) return body.head;
+      const text = own.textAt(j);
+      // The calls in a function of the from node are its own. The line that closes its body may go on with a call.
+      if (inner !== null && j > inner.start && (j < inner.end || (j === inner.end && !/^\s*[)\]}]/.test(text)))) return "";
+      const rest = withoutNames(from.path, originalLines, j, text, name, { isHidden, others });
+      return isSelf && j === range.start && rest === text ? withoutDefinition(text, name) : rest;
+    },
+  };
 }
 
-const registrationOf = (from: VerifiedNode): { line: number; end: number } => ({ line: from.lineStart, end: from.registrationEnd ?? from.lineStart });
+const registrationOf = (from: VerifiedNode, registration: Registration | null): Later => ({ line: from.lineStart, end: from.registrationEnd ?? from.lineStart, opens: registration?.opens ?? null });
 
 /** Filter row: the registration statement itself, or a `.use(` line of the same file that runs before it (R342). */
 function filterSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], originalLines: string[]): Search {
   const statement = statementOf(from, lines);
+  const registration = readRegistration(from, originalLines, lines);
   const inStatement = (j: number): boolean => from.registrationEnd !== null && j >= from.lineStart && j <= from.registrationEnd;
   const isUse = (j: number): boolean => {
-    const receiver = statement === null ? null : usedRouter(lines[j - 1]!, statement);
-    return receiver !== null && passesUse(from.path, originalLines, from.locator, receiver) && runsBefore(from.path, originalLines, { line: j, receiver }, registrationOf(from));
+    const receiver = statement === null ? null : usedRouter(lines, j, statement, registration);
+    return receiver !== null && passesUse(from.path, originalLines, from.locator, receiver) && runsBefore(from.path, originalLines, { line: j, receiver }, registrationOf(from, registration));
   };
   return {
     placeOk: (j) => inStatement(j) || isUse(j),
-    textAt: (j) => (inStatement(j) ? statement! : (argumentNames(from.path, originalLines, j) ?? lines[j - 1]!)),
+    textAt: (j) => (inStatement(j) ? (registration?.filters ?? statement!) : (argumentNames(from.path, originalLines, j) ?? lines[j - 1]!)),
     // The start point's own strings were searched when its place was confirmed (step 4).
     needles: symbolName(to),
   };
@@ -285,7 +352,7 @@ function filterSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], ori
 async function mountGoal(from: VerifiedNode, reader: CodeReader): Promise<MountGoal | null> {
   const router = receiverOf((await readStatement(from, reader)) ?? "");
   const read = await reader.read(from.repoKey, from.path);
-  if (router === null || !read.ok || !registersOn(from.path, read.lines, registrationOf(from), router)) return null;
+  if (router === null || !read.ok || !registersOn(from.path, read.lines, registrationOf(from, readRegistration(from, read.lines, read.masked)), router)) return null;
   return { repoKey: from.repoKey, path: stripDot(from.path), line: from.lineStart, router };
 }
 
@@ -298,12 +365,19 @@ async function unnamedFilterSearch(from: VerifiedNode, to: VerifiedNode, evidenc
   const known = to.verdict.confirmed || to.verdict.reason === "file_changed";
   const use = known && sameFile(to, evidence.repo, evidence.path) ? unnamedStatement(to, lines) : undefined;
   const inPlace = async (u: UnnamedUse): Promise<boolean> => {
-    if (sameFile(from, evidence.repo, evidence.path)) return passesUse(evidence.path, lines, from.locator, u.receiver) && runsBefore(evidence.path, lines, u, registrationOf(from));
+    if (sameFile(from, evidence.repo, evidence.path)) return passesUse(evidence.path, lines, from.locator, u.receiver) && runsBefore(evidence.path, lines, u, registrationOf(from, await registrationIn(from, reader)));
     const goal = await mountGoal(from, reader);
     return goal !== null && coversEndpoint(reader, goal, evidence.path, u);
   };
   const line = use !== undefined && (await inPlace(use)) ? use.line : null;
   return { placeOk: (j) => j === line, textAt: () => to.locator, needles: [{ text: to.locator, kind: "name" }] };
+}
+
+/** R332, R367: whether a filter with a name is a function with four parameters: Express calls it for errors only. */
+async function takesErrors(filter: VerifiedNode, reader: CodeReader): Promise<boolean> {
+  const name = symbolName(filter)[0];
+  const read = await reader.read(filter.repoKey, filter.path);
+  return name !== undefined && read.ok && handlesErrors(filter.path, read.lines, filter.lineStart, name.text);
 }
 
 /** Filter row (2-7): the `.use(` lines of another file of the repo that run before the endpoint, near the claimed line. */
@@ -376,7 +450,8 @@ export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: Verifi
     if (statement === null) return fail("not_in_registration");
     const handlerName = symbolName(to);
     if (handlerName.length === 0) return fail("string_missing"); // R114: an empty list never passes
-    return allIn(handlerText(from, statement), handlerName) ? confirmed(null) : fail("not_in_registration");
+    const text = (await registrationIn(from, reader))?.handler ?? handlerText(from, statement);
+    return allIn(text, handlerName) ? confirmed(null) : fail("not_in_registration");
   }
 
   // 5, 6. place and search (R117). Evidence outside the from file is judged without reading it, except for the filters of
@@ -407,6 +482,7 @@ export async function verifyLink(link: LinkClaim, from: VerifiedNode, to: Verifi
     if (line !== undefined) near = { line };
   }
   if ("fail" in near) return fail(near.fail === "place" ? placeFail : "string_missing");
+  if (row === "filter" && (await takesErrors(to, reader))) return fail(placeFail);
   const evidence = { repoKey: claim.repo, path, line: near.line };
 
   // 7. receiving side: its strings were searched when its place was confirmed, and step 3 compared them with the key.

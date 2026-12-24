@@ -169,7 +169,8 @@ export function lastName(symbol: string): string {
 
 export interface Needle {
   text: string;
-  kind: "name" | "method" | "path";
+  /** `key` is the name of an event, an action or a job; `name` is one of the code. */
+  kind: "name" | "key" | "method" | "path";
   /** A path piece with a parameter right after it in the locator: in code a `/` and another piece may follow it. */
   beforeParam?: true;
 }
@@ -214,17 +215,17 @@ export function registrationStrings(p: ParsedLocator | LinkKey, side: "receive" 
       const ep = parseEndpoint(p.value);
       return ep === null ? [] : routeStrings(ep.method, ep.path, side);
     }
-    return p.value.length > 0 ? [{ text: p.value, kind: "name" }] : [];
+    return p.value.length > 0 ? [{ text: p.value, kind: "key" }] : [];
   }
   switch (p.kind) {
     case "endpoint":
       return routeStrings(p.method, p.path, side);
     case "socket_event":
-      return [{ text: p.event, kind: "name" }];
+      return [{ text: p.event, kind: "key" }];
     case "queue_action":
-      return [{ text: p.action, kind: "name" }];
+      return [{ text: p.action, kind: "key" }];
     case "cron":
-      return [{ text: p.job, kind: "name" }];
+      return [{ text: p.job, kind: "key" }];
     case "screen": {
       if (p.component !== null) return [{ text: p.component, kind: "name" }];
       const segs = (p.route ?? "").split("/").filter((s) => s.length > 0);
@@ -242,35 +243,97 @@ export function registrationStrings(p: ParsedLocator | LinkKey, side: "receive" 
   }
 }
 
-const IDENT = /[A-Za-z0-9_$]/;
-/** What may stand after the `/` that ends a path; anything else is another piece of it. */
+const IDENT = /[\p{L}\p{N}_$]/u;
+/** What may stand behind a path; anything else is more of it. */
 const AFTER_PATH = /[\s"'`?#),;<>}\]|&]/;
+/** Signs that join the words of one name in a text: `order.paid`, `order:paid`, `refund-requested`, `@shop/paid`. */
+const JOINS = /[.\-:/@#]/;
+/** Behind a method in a text: its end, more methods, or an address: `"GET, POST"`, `"GET /orders"`. */
+const AFTER_METHOD = /^\s*(?:$|["'`,|]|(?:get|post|put|patch|delete|head|options)\b)|^(?:\s+|:)(?:\/|\{|\$\{|\*|https?:)/i;
+const ONLY_METHODS = /^\s*(?:(?:get|post|put|patch|delete|head|options)[\s,|]+)*$/i;
+/** A text in front of a path that goes on with it and has begun a query or a fragment: `"/login?next=" + `. */
+const QUERY_IN_FRONT = /[?&#][^"'`]*["'`]\s*\+[^"'`;,]*$/;
+/** The most characters in front of a path that are read for it. */
+const MAX_FRONT = 500;
+/** What a language puts into a text: `${id}`, `#{id}`. */
+const INSERTED = /[$#]\{[^{}]*\}/g;
 
-/** R113: whether the path piece that ends at `end` is a whole piece there. */
-function endsPiece(text: string, end: number, n: Needle): boolean {
-  const next = text.charAt(end);
-  if (next !== "/") return next === "" || !(IDENT.test(next) || next === "-");
-  const after = text.charAt(end + 1);
-  return n.beforeParam === true || after === "" || AFTER_PATH.test(after);
+/** Tells for places of a text, asked for from the left to the right, whether they are in a string of the code. */
+class Quotes {
+  private at = 0;
+  private open = -1;
+
+  constructor(private readonly text: string) {}
+
+  /** The index of the quote that opens the string around `i`, or -1. */
+  before(i: number): number {
+    const { text } = this;
+    for (; this.at < i; this.at++) {
+      const c = text[this.at]!;
+      if (this.open === -1) {
+        const isLetter = c === "'" && IDENT.test(text.charAt(this.at - 1)) && IDENT.test(text.charAt(this.at + 1)); // `don't` in a comment
+        if ((c === '"' || c === "'" || c === "`") && !isLetter) this.open = this.at;
+      } else if (c === "\\") this.at++;
+      else if (c === text[this.open] || (c === "\n" && text[this.open] !== "`")) this.open = -1;
+    }
+    return this.open;
+  }
 }
 
-// R113: identifier-boundary search; the index of the first match or -1. Names and methods need non-identifier chars on
-// both sides and no `/` right before (that is a path piece); methods ignore case. Path pieces need a char after that is
-// neither an identifier char nor `-`, and no `/` with another piece unless a parameter follows them in the locator.
+/** Whether the path piece that ends at `end` is a whole piece there. */
+function endsPiece(text: string, end: number, n: Needle): boolean {
+  const slash = text.startsWith("\\/", end) ? end + 1 : end; // in a regular expression
+  const next = text.charAt(slash);
+  if (next === "/") {
+    const after = text.charAt(slash + 1);
+    return n.beforeParam === true || after === "" || (AFTER_PATH.test(after) && !text.startsWith("#{", slash + 1));
+  }
+  // `/orders(/:id)?`, `/orders{/:id}`
+  return next === "" || (AFTER_PATH.test(next) && !text.startsWith("#{", slash)) || ((next === "(" || next === "{") && text[end + 1] === "/");
+}
+
+/** Whether a path that starts at `i` is one of a query or a fragment: `"/login?next=/orders"`, `"/login#/orders"`. */
+function isInQuery(text: string, i: number, quote: number): boolean {
+  const start = quote === -1 ? Math.max(...[" ", "\n", '"', "'", "`"].map((c) => text.lastIndexOf(c, i - 1))) : quote;
+  const front = text.slice(start + 1, i).replace(INSERTED, "");
+  return front.includes("#") || /[?&].*=/s.test(front) || (quote !== -1 && QUERY_IN_FRONT.test(text.slice(Math.max(0, quote - MAX_FRONT), quote)));
+}
+
+/** R357: whether the text at `i` is the needle, and no part of something longer. */
+function standsAlone(text: string, i: number, n: Needle, quotes: Quotes): boolean {
+  const end = i + n.text.length;
+  const [prev, next] = [text.charAt(i - 1), text.charAt(end)];
+  if (n.kind === "path") return prev !== "/" && endsPiece(text, end, n) && !isInQuery(text, i, quotes.before(i));
+  if (IDENT.test(prev) || prev === "/") return false;
+  if (n.kind === "method" && prev === "@" && /^mapping\b/i.test(text.slice(end, end + 8))) return true; // Spring
+  if (IDENT.test(next)) return false;
+  const quote = quotes.before(i);
+  const isInserted = prev === "}"; // `${PREFIX}paid`
+  if (n.kind === "name") return quote === -1 || (prev !== "-" && next !== "-" && !isInserted);
+  if (n.kind === "method") {
+    if (prev === "-" || next === "-") return false;
+    return quote === -1 || (ONLY_METHODS.test(text.slice(quote + 1, i)) && AFTER_METHOD.test(text.slice(end, end + 20)));
+  }
+  if (quote !== -1) return !JOINS.test(prev) && !JOINS.test(next) && !isInserted;
+  if (/[\-/@#]/.test(prev) || /[\-/@#]/.test(next)) return false;
+  // `Actions.paid` and `queues.paid.process(run)`, but not `Actions.paid.late`.
+  return next !== "." || /^\.[\p{L}\p{N}_$]+\s*\(/u.test(text.slice(end, end + 100));
+}
+
+/** The most places of a needle in one text that are looked at (R366). */
+const MAX_PLACES = 1000;
+
+/**
+ * R113, R357: the index of the first place of the text that holds the needle by itself, or -1. Methods ignore case. In a
+ * string a sign may join more words to a name, which the code would tell apart.
+ */
 export function needleIndex(text: string, n: Needle): number {
   if (n.text.length === 0) return -1;
   const hay = n.kind === "method" ? text.toLowerCase() : text;
   const needle = n.kind === "method" ? n.text.toLowerCase() : n.text;
-  for (let i = hay.indexOf(needle); i !== -1; i = hay.indexOf(needle, i + 1)) {
-    const end = i + needle.length;
-    if (n.kind === "path") {
-      if (endsPiece(hay, end, n)) return i;
-    } else {
-      const next = hay.charAt(end);
-      const prev = i > 0 ? hay[i - 1]! : "";
-      if ((prev === "" || !(IDENT.test(prev) || prev === "/")) && (next === "" || !IDENT.test(next))) return i;
-    }
-  }
+  const quotes = new Quotes(text);
+  let places = 0;
+  for (let i = hay.indexOf(needle); i !== -1 && places < MAX_PLACES; i = hay.indexOf(needle, i + 1), places++) if (standsAlone(text, i, n, quotes)) return i;
   return -1;
 }
 
@@ -278,49 +341,92 @@ export function containsNeedle(text: string, n: Needle): boolean {
   return needleIndex(text, n) !== -1;
 }
 
+/** The same for what a string holds, without its quotes. */
+export function stringHolds(value: string, n: Needle): boolean {
+  return containsNeedle(`"${value.replaceAll('"', " ")}"`, n);
+}
+
 const IMPORT_SCAN_LIMIT = 100;
 const STATIC_IMPORT = /^import(?:\s+(?!\()|(?=["'{*]))/;
 const MODULE_STRING = /\bfrom\s*["']/;
 const EXPORT_FROM_START = /^export\s*(?:type\s*)?[{*]/;
-const REQUIRE_LINE = /^(?:const|let|var)\s.*=\s*require\(/;
+/** What gives a module, or a member of it, and nothing else: `require("a")`, `(await import("a")).b`. A call of what it gives is one. */
+const GIVES_MODULE = String.raw`=\s*(?:\(\s*)?(?:require|await\s+import)\([^()]*\)(?:\s*\))?(?:\s*\.\w+)*(?:\s*;)?(?:\s*//.*)?\s*$`;
+const REQUIRE_LINE = new RegExp(String.raw`^(?:const|let|var)\s.*${GIVES_MODULE}`);
+const REQUIRE_LIST_START = /^(?:const|let|var)\s*\{[^}]*$/;
+const REQUIRE_LIST_END = new RegExp(String.raw`^\}.*${GIVES_MODULE}`);
+/** Python. */
+const FROM_IMPORT = /^from\s+[\w.]+\s+import\b/;
+/** The names that a static import binds, and the part of such a statement that a line below the first one may be. */
+const IMPORT_CLAUSE = /^import\s+(?:type\s+)?[\w$\s{},*]*$/;
+const CLAUSE_PART = /^[\w$\s{},*"'-]*$/;
 
-// R113: lines of module-import statements are never searched. Returns an array of the same length with those lines
-// replaced by "": static imports (through the line holding the module string, or only the first line when none is
-// found within 100 lines), `export ... from '...'`, and `const|let|var ... = require(` lines.
+/** The lines from `i` on that an import may take, without their comments. */
+function withoutComments(lines: string[], i: number): string[] {
+  const text = lines.slice(i, i + IMPORT_SCAN_LIMIT).join("\n");
+  return text.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, "")).split("\n").map((l) => l.replace(/\/\/.*$/, (c) => (MODULE_STRING.test(c) ? c : "")).trim());
+}
+
+/** The last line of the static import that begins at `i`: the one with the module, or `i` when no module follows its names. */
+function staticImportEnd(lines: string[], i: number): number {
+  const first = lines[i]!.trimStart();
+  if (MODULE_STRING.test(first) || /^import\s*["']/.test(first)) return i;
+  const parts = withoutComments(lines, i);
+  if (!IMPORT_CLAUSE.test(parts[0]!)) return i;
+  let text = parts[0]!;
+  for (let j = 1; j < parts.length; j++) {
+    const part = parts[j]!;
+    if (part === "") continue;
+    const isOpen = text.lastIndexOf("{") > text.lastIndexOf("}") || text.endsWith(",") || text.endsWith("*");
+    if (!isOpen && !/^(?:[{},*]|from\b|as\b)/.test(part)) return i;
+    if (MODULE_STRING.test(part) && CLAUSE_PART.test(part.slice(0, part.search(MODULE_STRING)))) return i + j;
+    if (!CLAUSE_PART.test(part)) return i;
+    text += ` ${part}`;
+  }
+  return i;
+}
+
+/** The last line of the Python import that begins at `i`: a bracket or a `\` lets it go on. */
+function fromImportEnd(lines: string[], i: number): number {
+  const last = Math.min(lines.length - 1, i + IMPORT_SCAN_LIMIT - 1);
+  let j = i;
+  if (/\(\s*(?:#.*)?$|\([^)]*$/.test(lines[i]!)) while (j < last && !lines[j]!.includes(")")) j++;
+  else while (j < last && lines[j]!.trimEnd().endsWith("\\")) j++;
+  return j;
+}
+
+/**
+ * R113, R360: lines of module-import statements are never searched. Returns an array of the same length with those lines
+ * replaced by "": static imports, `export ... from '...'`, `const|let|var ... = require(` and `= await import(`, also with
+ * a list of names over several lines, and `from ... import ...` of Python.
+ */
 export function maskImports(lines: string[]): string[] {
   const out = lines.slice();
-  const mask = (from: number, to: number): void => {
+  const mask = (from: number, to: number): number => {
     for (let k = from; k <= to; k++) out[k] = "";
+    return to;
   };
   for (let i = 0; i < lines.length; i++) {
     const t = lines[i]!.trimStart();
-    if (STATIC_IMPORT.test(t)) {
-      let end = -1;
-      const last = Math.min(lines.length - 1, i + IMPORT_SCAN_LIMIT - 1);
-      for (let j = i; j <= last; j++) {
-        const lt = lines[j]!.trimStart();
-        if (MODULE_STRING.test(lt) || (j === i && /^import\s*["']/.test(lt))) {
-          end = j;
-          break;
-        }
-      }
-      if (end === -1) end = i;
-      mask(i, end);
-      i = end;
-    } else if (EXPORT_FROM_START.test(t)) {
+    if (STATIC_IMPORT.test(t)) i = mask(i, staticImportEnd(lines, i));
+    else if (FROM_IMPORT.test(t)) i = mask(i, fromImportEnd(lines, i));
+    else if (EXPORT_FROM_START.test(t)) {
       const last = Math.min(lines.length - 1, i + IMPORT_SCAN_LIMIT - 1);
       for (let j = i; j <= last; j++) {
         const lt = lines[j]!;
         if (MODULE_STRING.test(lt)) {
-          mask(i, j);
-          i = j;
+          i = mask(i, j);
           break;
         }
         // The export list ended without a module string: a plain `export { a };`.
         if (lt.includes("}") || lt.includes(";")) break;
       }
-    } else if (REQUIRE_LINE.test(t)) {
-      out[i] = "";
+    } else if (REQUIRE_LINE.test(t)) out[i] = "";
+    else if (REQUIRE_LIST_START.test(t)) {
+      const last = Math.min(lines.length - 1, i + IMPORT_SCAN_LIMIT - 1);
+      let j = i + 1;
+      while (j < last && !lines[j]!.trimStart().startsWith("}")) j++;
+      if (j <= last && REQUIRE_LIST_END.test(lines[j]!.trimStart())) i = mask(i, j);
     }
   }
   return out;

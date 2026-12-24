@@ -301,7 +301,7 @@ describe("verifyLink", () => {
       expect(await judge(link("call", [orders(16), orders(11)]), await payRoute(), await payFn())).toEqual(no("evidence_outside_from", 16));
     });
 
-    it("R118: a call to a start point or a screen looks for its receiving-side strings", async () => {
+    it("R118, R362: a call to a screen looks for its receiving-side strings, and none leads to an endpoint", async () => {
       useRepos({
         w: {
           "src/a.tsx": ["function a() {", "  client.get('/stats');", "  x();", "  x();", "  fetch('/stats');", "  x();", "  x();", "  navigate('/checkout');", "  x();", "  x();", "  render(<CheckoutPage />);", "}"],
@@ -310,18 +310,17 @@ describe("verifyLink", () => {
       const from = await node("w", "function", "src/a.tsx#a", "src/a.tsx", 1, 12);
       const line = (n: number) => at("w", "src/a.tsx", n);
       const stats = await node("w", "endpoint", "GET /stats", "src/r.ts", 1);
-      expect(await judge(link("call", [line(2)]), from, stats)).toEqual(ok(line(2)));
-      expect(await judge(link("call", [line(5)]), from, stats)).toEqual(no("string_missing", 5));
+      expect(await judge(link("call", [line(2)]), from, stats)).toEqual(no("link_kind_mismatch", 2));
       expect(await judge(link("call", [line(8)]), from, await node("w", "screen", "screen:/checkout", "src/c.tsx", 1))).toEqual(ok(line(8)));
       expect(await judge(link("call", [line(11)]), from, await node("w", "screen", "screen:CheckoutPage", "src/c.tsx", 1))).toEqual(ok(line(11)));
     });
 
-    it("R118: a call to a cron start point looks for the job name", async () => {
+    it("R362: a call to a cron start point is no link: the function that it runs is called", async () => {
       useRepos({ w: { "src/a.ts": ["function a() {", "  scheduler.trigger('nightlyClean');", "  x();", "  x();", "  x();", "}"] } });
       const from = await node("w", "function", "src/a.ts#a", "src/a.ts", 1, 6);
       const cron = await node("w", "cron", "cron:nightlyClean", "src/jobs.ts", 1);
-      expect(await judge(link("call", [at("w", "src/a.ts", 2)]), from, cron)).toEqual(ok(at("w", "src/a.ts", 2)));
-      expect(await judge(link("call", [at("w", "src/a.ts", 5)]), from, cron)).toEqual(no("string_missing", 5));
+      expect(await judge(link("call", [at("w", "src/a.ts", 2)]), from, cron)).toEqual(no("link_kind_mismatch", 2));
+      expect(await judge(link("call", [at("w", "src/a.ts", 5)]), from, cron)).toEqual(no("link_kind_mismatch", 5));
     });
 
     it("R114: nothing to look for is string_missing, after the place check", async () => {
@@ -464,7 +463,7 @@ describe("verifyLink", () => {
     it("R118: the .use( path is compared piece by piece", async () => {
       const verdictOf = async (useArgs: string, route: string) => {
         useRepos({ w: { "src/r.ts": [`r.use(${useArgs});`, "", "", `r.get(${route}, async (req, res) => {`, "});"] } });
-        const from = await node("w", "endpoint", "GET /x/:id", "src/r.ts", 4, 5);
+        const from = await node("w", "endpoint", `GET /x${/^["'`](?:\$\{BASE\})?(\/.*)["'`]$/.exec(route)?.[1] ?? "/:id"}`, "src/r.ts", 4, 5);
         return judge(link("register", [at("w", "src/r.ts", 1)]), from, await node("w", "filter", "src/auth.ts#guard", "src/auth.ts", 1));
       };
       const yes = ok(at("w", "src/r.ts", 1));
@@ -480,8 +479,8 @@ describe("verifyLink", () => {
       // A comment in front does not hide the path.
       expect(await verdictOf("/* all days */ '/daily', guard", "'/daily/:day'")).toEqual(yes);
       expect(await verdictOf("/* other */ '/other', guard", "'/daily/:day'")).toEqual(misplaced);
-      // No route string to compare with.
-      expect(await verdictOf("'/daily', guard", "ROUTE")).toEqual(misplaced);
+      // No route string to compare with: the endpoint itself is not confirmed.
+      expect(await verdictOf("'/daily', guard", "ROUTE")).toEqual(no("from_unconfirmed", 1));
       // A first argument that is not a string literal has no path to compare.
       expect(await verdictOf("guard", "'/daily/:day'")).toEqual(yes);
       expect(await verdictOf("BASE, guard", "'/daily/:day'")).toEqual(yes);
@@ -491,7 +490,7 @@ describe("verifyLink", () => {
     it("R118: a .use( path that cannot be compared is misplaced, an array of filters has no path", async () => {
       const verdictOf = async (useArgs: string, route = "'/daily/:day'") => {
         useRepos({ w: { "src/r.ts": [`r.use(${useArgs});`, "", "", `r.get(${route}, async (req, res) => {`, "});"] } });
-        const from = await node("w", "endpoint", "GET /x/:id", "src/r.ts", 4, 5);
+        const from = await node("w", "endpoint", `GET /x${/^["'`](?:\$\{BASE\})?(\/.*)["'`]$/.exec(route)?.[1] ?? "/:id"}`, "src/r.ts", 4, 5);
         return judge(link("register", [at("w", "src/r.ts", 1)]), from, await node("w", "filter", "src/auth.ts#guard", "src/auth.ts", 1));
       };
       const yes = ok(at("w", "src/r.ts", 1));
@@ -599,13 +598,13 @@ describe("verifyLink", () => {
     it("R118: the .use( path is compared with the first argument of the registration only", async () => {
       const verdictOf = async (args: string, use = "'/reports', guard") => {
         useRepos({ w: { "src/r.ts": [`r.use(${use});`, "", "", `r.get${args}, async (req, res) => {`, "});"] } });
-        const from = await node("w", "endpoint", "GET /x/:id", "src/r.ts", 4, 5);
+        const from = await node("w", "endpoint", `GET /x${/['"](\/\w+\/:id)/.exec(args)?.[1] ?? "/:id"}`, "src/r.ts", 4, 5);
         return judge(link("register", [at("w", "src/r.ts", 1)]), from, await node("w", "filter", "src/auth.ts#guard", "src/auth.ts", 1));
       };
       const yes = ok(at("w", "src/r.ts", 1));
       const misplaced = no("registration_misplaced", 1);
-      expect(await verdictOf("(ROUTES.daily, can('/reports')")).toEqual(misplaced);
-      expect(await verdictOf("(ROUTES.daily, can('/reports')", "guard")).toEqual(yes);
+      expect(await verdictOf("(ROUTES.daily, can('/reports')")).toEqual(no("from_unconfirmed", 1));
+      expect(await verdictOf("('/daily/:id', can('/reports')")).toEqual(misplaced);
       expect(await verdictOf("('/reports/:id', can('/other')")).toEqual(yes);
       expect(await verdictOf("(/* list */ '/reports/:id'")).toEqual(yes);
       // A string in the type arguments is not the path.
@@ -1039,12 +1038,19 @@ describe("verifyLink", () => {
     });
 
     it("R118: the sender's own line is not the receiver", async () => {
-      // The worker repo is not registered, so the send line is claimed as the consumer. The place itself passes R116.
+      // The worker repo is not registered, so the send line is claimed as the consumer: what is sent registers nothing (R406).
       const consumer = (from: number, to: number) => node("api", "queue_action", "action:paymentRequested", SERVICE, from, to);
       for (const to of [await consumer(6, 6), await consumer(6, 7)]) {
-        expect(to.verdict.confirmed).toBe(true);
-        expect(await judge(link("boundary", [service(6)], PAY_KEY), await paySend(), to)).toEqual(no("not_in_registration", 6, service(6)));
+        expect(to.verdict).toEqual({ confirmed: false, reason: "not_in_registration" });
+        expect((await judge(link("boundary", [service(6)], PAY_KEY), await paySend(), to)).verdict.confirmed).toBe(false);
       }
+      // One line does both: the place passes, and is still the sender's own.
+      useRepos({ both: { "src/jobs.ts": ["function start() {", "  queue.on('paymentRequested', run); queue.send({ action: 'paymentRequested' });", "}"] } });
+      const start = await node("both", "send", "send:action:paymentRequested@src/jobs.ts#start", "src/jobs.ts", 1, 3);
+      const own = await node("both", "queue_action", "action:paymentRequested", "src/jobs.ts", 2);
+      const line = at("both", "src/jobs.ts", 2);
+      expect([start.verdict.confirmed, own.verdict.confirmed]).toEqual([true, true]);
+      expect(await judge(link("boundary", [line], PAY_KEY), start, own)).toEqual(no("not_in_registration", 2, line));
       // Another file or repo at the same lines, and a consumer below the sender in one file, are real receivers.
       useRepos({
         one: { "src/jobs.ts": ["function requestPayment() {", "  queue.send({ action: 'paymentRequested' });", "}", "queue.on('paymentRequested', (job) => {", "});"], "src/consumer.ts": ["", "queue.on('paymentRequested', (job) => {", "});"] },
@@ -1074,7 +1080,8 @@ describe("verifyLink", () => {
       for (const from of NODE_KINDS) {
         for (const to of NODE_KINDS) {
           const start = START.includes(from);
-          expect([from, to, await reasonOf("call", from, to)]).toEqual([from, to, "no_evidence"]);
+          const overBoundary = to === "endpoint" || to === "socket_event" || to === "queue_action" || to === "cron"; // R362
+          expect([from, to, await reasonOf("call", from, to)]).toEqual([from, to, overBoundary ? "link_kind_mismatch" : "no_evidence"]);
           const handler = to === "function" || to === "db_query" || to === "external_call";
           const register = start && to === "filter" ? "no_evidence" : start && handler ? "from_unconfirmed" : "link_kind_mismatch";
           expect([from, to, await reasonOf("register", from, to)]).toEqual([from, to, register]);

@@ -58,8 +58,8 @@ export interface WorkspaceCardProps {
   on: DeleteWorkspaceOn & { retryRepos(id: number): void };
 }
 
-/** A change of the default copy being saved: `seq` tells a later change of the same repo from it; `done` once saved. */
-type Pending = { value: string; seq: number; done: boolean };
+/** A change of the default copy being saved; `done` once saved. */
+type Pending = { value: string; done: boolean };
 
 export function WorkspaceCard({ workspace, repos, activeRun, timeZone, on }: WorkspaceCardProps) {
   const [scanning, setScanning] = useState(false);
@@ -71,6 +71,8 @@ export function WorkspaceCard({ workspace, repos, activeRun, timeZone, on }: Wor
   // A second press before the card draws again sends nothing (R228).
   const scanBusy = useRef(false);
   const seq = useRef(0);
+  /** The last change of each repo, by its number: only its answer counts. */
+  const latestChange = useRef(new Map<string, number>());
   const id = workspace.id;
 
   // R185, R216: once the repos are read again, the saved changes are theirs to show (not after a read that failed, nor
@@ -105,23 +107,23 @@ export function WorkspaceCard({ workspace, repos, activeRun, timeZone, on }: Wor
   const changeCopy = (repo: Repo, value: string) => {
     if (deleted || value === (pending.get(repo.key)?.value ?? copyValueOf(repo))) return;
     const mine = ++seq.current;
+    latestChange.current.set(repo.key, mine);
     setCopyError(null);
     setNote(null);
-    setPending((p) => new Map(p).set(repo.key, { value, seq: mine, done: false }));
+    setPending((p) => new Map(p).set(repo.key, { value, done: false }));
     const body: SetDefaultCopyRequest = { repoKey: repo.key, path: value === AUTO_COPY ? null : value };
     void requestJson<WorkspaceReposResponse>(`/api/workspaces/${id}/default-copy`, { method: "POST", body }).then((res) => {
       if (!res.ok && res.status === 401) return on.noSession();
       on.request(scopeOf({ reposOf: new Set([id]) }));
       if (!mounted.current) return;
-      // A later change of the same repo answers for itself.
-      const latest = (p: ReadonlyMap<string, Pending>) => p.get(repo.key)?.seq === mine;
+      // A later change of the same repo answers for itself, in what it says too.
+      if (latestChange.current.get(repo.key) !== mine) return;
       if (res.ok) {
-        setPending((p) => (latest(p) ? new Map(p).set(repo.key, { value, seq: mine, done: true }) : p));
+        setPending((p) => (p.has(repo.key) ? new Map(p).set(repo.key, { value, done: true }) : p));
         setNote({ kind: "done", text: copyChangedText(repo, value, workspace), memo: [] });
       } else {
         // R216: the choice goes back to what the server has, and says why under it.
         setPending((p) => {
-          if (!latest(p)) return p;
           const next = new Map(p);
           next.delete(repo.key);
           return next;
@@ -193,7 +195,7 @@ export function WorkspaceCardView({ workspace, repos, activeRun, local, timeZone
           >
             {scanning ? SCANNING_TEXT : RESCAN_BUTTON}
           </button>
-          <button ref={refs?.trigger} className="secondary small danger-trigger" type="button" aria-expanded={open} aria-disabled={inert ? "true" : undefined} aria-describedby={headingId} onClick={on.toggleDelete}>
+          <button ref={refs?.trigger} className="secondary small danger-trigger" type="button" aria-expanded={open} aria-disabled={inert || confirm.kind === "sending" ? "true" : undefined} aria-describedby={headingId} onClick={on.toggleDelete}>
             {DELETE_TRIGGER}
           </button>
         </div>

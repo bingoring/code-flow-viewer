@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
@@ -84,6 +85,21 @@ describe("SessionIndex", () => {
     expect(calls.at(-1)!.offset).toBe(0);
   });
 
+  it("R380: a file whose last read line was taken back is read from zero, though its first 4096 bytes are the same", async () => {
+    const { index, calls } = setup();
+    const b = new SessionBuilder({ home: t.home, cwd: CWD });
+    for (let i = 0; i < 40; i++) b.assistant(`${i} ${"y".repeat(200)}`);
+    b.user("taken back");
+    const w = b.write();
+    await index.refresh([w.projectDir]);
+    const kept = readFileSync(w.file, "utf8").trimEnd().split("\n").slice(0, -1).join("\n") + "\n";
+    const more = new SessionBuilder({ home: t.home, cwd: CWD }).user(`new ${"z".repeat(600)}`).user("newer").content();
+    writeFileSync(w.file, kept + more);
+    const r = await index.refresh([w.projectDir]);
+    expect(calls.at(-1)!.offset).toBe(0);
+    expect(r.summaries[0]).toMatchObject({ instructionCount: 2 });
+  });
+
   it("R62: two refreshes started together summarize each file once", async () => {
     const { index, calls } = setup();
     const w = sessionIn(new SessionBuilder({ home: t.home, cwd: CWD }).user("one"));
@@ -124,6 +140,34 @@ describe("SessionIndex", () => {
       chmodSync(w.file, 0o644);
     }
   });
+
+  it.each([["a link", "before"], ["a FIFO", "before"], ["a link", "after"], ["a FIFO", "after"]])("R381: a session file that became %s after its folder was listed, %s it was read, is skipped and its row stays", async (kind, when) => {
+    const t2 = makeTestHome();
+    try {
+      const db2 = s.db(openDatabase(join(s.dir("cfv-ix-"), "i.db")));
+      migrate(db2);
+      const b = new SessionBuilder({ home: t2.home, cwd: "/w" });
+      b.user("go");
+      const { file } = b.write();
+      const index = new SessionIndex(db2);
+      expect((await index.refresh([join(file, "..")])).summaries).toHaveLength(1);
+      const changed = new SessionIndex(db2, {
+        summarize: async (...args) => {
+          const read = when === "after" ? await continueSummary(...args) : null;
+          rmSync(file);
+          if (kind === "a link") symlinkSync(join(t2.home, "x.jsonl"), file);
+          else execFileSync("mkfifo", [file]);
+          return read ?? continueSummary(...args);
+        },
+      });
+      writeFileSync(join(t2.home, "x.jsonl"), readFileSync(file));
+      appendFileSync(file, "{}\n");
+      expect(await changed.refresh([join(file, "..")])).toEqual({ summaries: [], skippedFiles: 1 });
+      expect(db2.prepare("SELECT count(*) AS n FROM session_index").get()).toEqual({ n: 1 });
+    } finally {
+      t2.cleanup();
+    }
+  }, 5000);
 
   it("R62: a refresh whose index write throws rejects, and the next refresh still runs", async () => {
     let boom = true;

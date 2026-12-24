@@ -1,7 +1,7 @@
 // R195-R198, R318-R320: the confirm of a new analysis or of a resume, inside a session row and in the progress screen. The machine and every
 // decision it takes (where the focus goes, what an answer does) are in startConfirmState.ts; this file draws it and does
 // its requests.
-import { useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, type FocusEvent, type KeyboardEvent, type Ref } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useReducer, useRef, type FocusEvent, type KeyboardEvent, type Ref } from "react";
 import type { AnalysisEstimateResponse, AnalyzerLogin, ResumePreview, ResumePreviewResponse, StartAnalysisResponse } from "../../shared/api";
 import { loginText } from "../../shared/labels";
 import { requestJson } from "../api";
@@ -13,7 +13,6 @@ import { parseRoute, routeKey } from "../route";
 import { useServerEvent } from "../serverEvents";
 import type { Blocker } from "./model";
 import {
-  afterAnswer,
   awaitsEstimate,
   BLOCKED_LEAD,
   blockedText,
@@ -31,6 +30,7 @@ import {
   KEPT_TEXT,
   newActivitiesText,
   NOT_FOUND_TEXT,
+  openingState,
   overThresholdText,
   previewActionOf,
   readPathOf,
@@ -39,7 +39,7 @@ import {
   restartOffered,
   RESUME_BUTTON,
   saysKept,
-  RESUME_CHANGED_TEXT,
+  REFUSED_TEXT,
   resumeText,
   resumeTitleText,
   SEND_FAILED_TEXT,
@@ -48,6 +48,7 @@ import {
   startButtonText,
   startConfirmReducer,
   STARTING_TEXT,
+  StartOnItsWay,
   timeText,
   unavailableText,
   type ConfirmView,
@@ -71,14 +72,31 @@ export interface StartConfirmProps {
   takeFocus: boolean;
   /** The title took the focus. */
   onOpened(): void;
-  /** R198: sending started or its answer came; while it sends, the list keeps this confirm open. */
-  onBusy(busy: boolean): void;
+  /** R198, R391: sending started, or its answer came (`unseen`: while this confirm was not drawn). */
+  onBusy(busy: boolean, unseen: boolean): void;
   /** The confirm closed. The opener gives the focus back to its button and reads the list again when asked. */
   onClose(how: { returnFocus: boolean; reloadList: boolean }): void;
   /** R319: 「처음부터 분석」 of a resume: its confirm goes and the one of a new analysis opens. null where none can start. */
   onRestart: (() => void) | null;
   /** 409 analysis_running: the screen reads the status and the analyses again (R198). */
   onRunning(): void;
+}
+
+/** R391: what the confirms of a screen send. The screen gives its own; without one (a confirm drawn alone) this one does. */
+export const StartOfScreen = createContext(new StartOnItsWay());
+
+/** R391: the start of a screen, for StartOfScreen. */
+export function useStartOfScreen(): StartOnItsWay {
+  const start = useRef<StartOnItsWay | null>(null);
+  start.current ??= new StartOnItsWay();
+  const own = start.current;
+  useEffect(() => {
+    own.left = false;
+    return () => {
+      own.left = true;
+    };
+  }, [own]);
+  return own;
 }
 
 /** R173: the screen the address shows now (its route key: another run is another screen). */
@@ -93,11 +111,11 @@ export const StartConfirm = (props: StartConfirmProps) => <OpenedConfirm key={pr
 /** Opens blocked or reading the estimate; the focus goes to its title. */
 function OpenedConfirm(props: StartConfirmProps) {
   const { workspaceId, session, resume, previousFlows, blockedBy, judgeKey, takeFocus, onOpened, onBusy, onClose, onRestart, onRunning } = props;
-  const [state, dispatch] = useReducer(startConfirmReducer, blockedBy, (blocker) => startConfirmReducer(CLOSED, { type: "open", blocker }));
+  const start = useContext(StartOfScreen);
+  const reads = readPathOf(workspaceId, session.id, resume);
+  const [state, dispatch] = useReducer(startConfirmReducer, blockedBy, (blocker) => openingState(blocker, start, reads, takeFocus));
   const titleId = useId();
   const title = useRef<HTMLHeadingElement>(null);
-  const sending = useRef(false);
-  const mounted = useRef(false);
   const shown = useRef(state);
   // R228: the element of the confirm that has the focus, or had it when a step took it away (confirmFocusLost). One the
   // user left for another place while it is still drawn is forgotten (keptAfterBlur).
@@ -113,12 +131,13 @@ function OpenedConfirm(props: StartConfirmProps) {
     });
   }, []);
 
+  // R391: drawn (again): it takes the answer of its start, or says how that ended.
   useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+    const gone = start.show(reads, dispatch, takeFocus);
+    // The model may have changed while it was not drawn (R197).
+    if (!takeFocus && resume === null) dispatch({ type: "refresh" });
+    return gone;
+  }, [start]);
 
   // R195, R228: opened by its button, the focus goes to the title (it is there in every state).
   useLayoutEffect(() => {
@@ -143,15 +162,14 @@ function OpenedConfirm(props: StartConfirmProps) {
   useEffect(() => {
     if (!waiting) return;
     let live = true;
-    const path = readPathOf(workspaceId, session.id, resume);
-    const read = resume === null ? requestJson<AnalysisEstimateResponse>(path).then(estimateActionOf) : requestJson<ResumePreviewResponse>(path).then(previewActionOf);
+    const read = resume === null ? requestJson<AnalysisEstimateResponse>(reads).then(estimateActionOf) : requestJson<ResumePreviewResponse>(reads).then(previewActionOf);
     void read.then((action) => {
       if (live) dispatch(action);
     });
     return () => {
       live = false;
     };
-  }, [waiting, workspaceId, session.id, resume]);
+  }, [waiting, reads, resume]);
 
   // R185, R197: a new model setting: the estimate is read again, what is shown stays meanwhile. A resume keeps the model of
   // its run, so the setting changes nothing there.
@@ -171,25 +189,23 @@ function OpenedConfirm(props: StartConfirmProps) {
 
   // Decision 1, R198: only a shown estimate starts, and a second press while sending sends nothing.
   const onStart = useCallback(() => {
-    if (sending.current || (state.kind !== "ready" && state.kind !== "send_failed")) return;
-    sending.current = true;
-    onBusy(true);
+    if (start.sending || (state.kind !== "ready" && state.kind !== "send_failed")) return;
+    start.begin(reads, state.view);
+    onBusy(true, false);
     dispatch({ type: "start" });
     // The screen it is sent from: an answer that comes after the user left it moves nothing (R198).
     const from = screenNow();
     const { path, body } = sendRequestOf(workspaceId, session.id, state.view);
     void requestJson<StartAnalysisResponse>(path, { method: "POST", body }).then((res) => {
-      sending.current = false;
       const action = sentActionOf(res);
-      // R198: what the answer does does not wait for this confirm to be there (its row may be filtered away meanwhile).
-      const then = afterAnswer(action, mounted.current, screenNow() !== from);
-      onBusy(false);
+      // R198, R391: what the answer does does not wait for this confirm to be there (its row may be filtered away, or drawn anew).
+      const then = start.end(action, screenNow() !== from);
+      onBusy(false, then.waits);
       if (action.type === "sent" && action.outcome.kind === "running") onRunning();
       if (then.navigate !== null) location.hash = then.navigate;
       if (then.close) onClose({ returnFocus: false, reloadList: false });
-      else dispatch(action);
     });
-  }, [state, workspaceId, session.id, onBusy, onRunning, onClose]);
+  }, [start, state, reads, workspaceId, session.id, onBusy, onRunning, onClose]);
 
   return (
     <StartConfirmView
@@ -306,7 +322,7 @@ export function StartConfirmView({ state, titleId, titleRef, title, previousFlow
       )}
       {(state.kind === "ready" || state.kind === "sending" || state.kind === "send_failed" || state.kind === "started") && (
         <>
-          {state.kind === "ready" && state.changed && <p role="alert">{RESUME_CHANGED_TEXT}</p>}
+          {state.kind === "ready" && state.refused !== undefined && <p role="alert">{REFUSED_TEXT[state.refused]}</p>}
           <WhatItDoes view={state.view} previousFlows={previousFlows} />
           {state.kind === "send_failed" && <p role="alert">{SEND_FAILED_TEXT[state.error]}</p>}
           <div className="actions">

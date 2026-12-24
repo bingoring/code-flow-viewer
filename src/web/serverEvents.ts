@@ -2,28 +2,32 @@
 // timers and the visibility, all injected so that it is tested without a DOM; the hooks only wrap it for React.
 import { createContext, createElement, useCallback, useContext, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { SERVER_EVENT_KINDS, type ServerEvent } from "../shared/api";
+import { pageHeaders } from "./pageKey";
 
 /**
  * `attempt` counts the times since the last open that the server answered the status check while the stream would not open;
  * it sets the wait before the next source (R184). It survives the connecting and checking in between, and an open ends it.
+ * `waited`: tried again by itself after the wait of `stopped`. The live updates are still stopped until it opens, and the
+ * header goes on saying so (R392).
  */
 export type LiveState =
   | { kind: "off" } // the document is hidden, or not started
-  | { kind: "connecting"; errors: number; attempt: number } // first connection or browser reconnect; errors since the last open (R184: 2 -> check status)
+  | { kind: "connecting"; errors: number; attempt: number; waited?: true } // first connection or browser reconnect; errors since the last open (R184: 2 -> check status)
   | { kind: "live" }
-  | { kind: "checking"; attempt: number } // the source is closed and GET /api/status is in flight
+  | { kind: "checking"; attempt: number; waited?: true } // the source is closed and GET /api/status is in flight
   | { kind: "stopped"; retryInMs: number; attempt: number } // status answered (R184): 5 s, 10 s, 30 s...
   | { kind: "offline"; attempt: number } // /api/status failed on the network; checks again after 10 s
   | { kind: "no_session" }; // /api/status gave 401; terminal (hidden/visible do not leave it)
 
-/** `retry_now` is the button 「다시 연결」 and also the end of the wait in `stopped` (the same transition, R184). */
+/** `retry_now` is the button 「다시 연결」; `wait_over` is the end of the wait in `stopped`, which connects the same way (R184). */
 export type LiveInput =
   | { type: "open" }
   | { type: "error"; readyState: 0 | 2 }
   | { type: "status_checked"; outcome: "ok" | "unauthorized" | "network" }
   | { type: "hidden" }
   | { type: "visible" }
-  | { type: "retry_now" };
+  | { type: "retry_now" }
+  | { type: "wait_over" };
 
 export interface LiveStep {
   state: LiveState;
@@ -63,12 +67,15 @@ export function nextLiveState(s: LiveState, input: LiveInput): LiveStep {
     case "connecting":
     case "live": {
       if (input.type === "open") return step({ kind: "live" }, { reread: true });
+      // R392: pressed while it already tries by itself: the band goes, as at any press.
+      if (input.type === "retry_now" && s.kind === "connecting" && s.waited) return step({ kind: "connecting", errors: s.errors, attempt: s.attempt });
       if (input.type !== "error") return stay;
       const attempt = s.kind === "connecting" ? s.attempt : 0;
+      const waited = s.kind === "connecting" && s.waited ? { waited: s.waited } : {};
       const errors = s.kind === "connecting" ? s.errors + 1 : 1;
       // CLOSED: the browser gave up. CONNECTING twice without an open: the server may be gone.
-      if (input.readyState === 2 || errors >= 2) return step({ kind: "checking", attempt }, { closeSource: true, checkStatus: true });
-      return step({ kind: "connecting", errors, attempt });
+      if (input.readyState === 2 || errors >= 2) return step({ kind: "checking", attempt, ...waited }, { closeSource: true, checkStatus: true });
+      return step({ kind: "connecting", errors, attempt, ...waited });
     }
     case "checking":
     case "offline":
@@ -78,9 +85,11 @@ export function nextLiveState(s: LiveState, input: LiveInput): LiveStep {
         const attempt = s.attempt + 1;
         return step({ kind: "stopped", attempt, retryInMs: RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length) - 1]! });
       }
-      if (s.kind === "offline" && input.type === "retry_now") return step({ kind: "connecting", errors: 0, attempt: s.attempt }, { openSource: true });
+      // While it checks, the button is there only when it tries by itself (R392).
+      if ((s.kind === "offline" || s.waited) && input.type === "retry_now") return step({ kind: "connecting", errors: 0, attempt: s.attempt }, { openSource: true });
       return stay;
     case "stopped":
+      if (input.type === "wait_over") return step({ kind: "connecting", errors: 0, attempt: s.attempt, waited: true }, { openSource: true });
       return input.type === "retry_now" ? step({ kind: "connecting", errors: 0, attempt: s.attempt }, { openSource: true }) : stay;
   }
 }
@@ -174,7 +183,7 @@ export class LiveConnection {
     this.#state = r.state;
     if (r.openSource) this.#openSource();
     if (r.checkStatus) this.#runCheck();
-    if (changed && r.state.kind === "stopped") this.#setTimer(r.state.retryInMs, () => this.#dispatch({ type: "retry_now" }));
+    if (changed && r.state.kind === "stopped") this.#setTimer(r.state.retryInMs, () => this.#dispatch({ type: "wait_over" }));
     if (r.checkAfterMs !== null) this.#setTimer(r.checkAfterMs, () => this.#runCheck());
     if (changed) for (const w of [...this.#watchers]) w(r.state);
     if (r.reread) for (const h of [...this.#rereads]) h();
@@ -243,13 +252,16 @@ export class LiveConnection {
 export const STATUS_CHECK_TIMEOUT_MS = 10_000;
 
 /**
- * R184: GET /api/status for the connection: 401 is no session, a failed request is the network, any answer is a server.
+ * R184: GET /api/status for the connection: 401 is no session, a failed request is the network, an answer of our server,
+ * its 5xx too, is a server. That of another program is the network: it has got the port of a server that ended (R395).
  * A request that hangs ends at STATUS_CHECK_TIMEOUT_MS as the network, so the header never stays in `checking`.
  */
-export async function checkServer(fetchFn: (url: string, init?: RequestInit) => Promise<{ status: number }> = (url, init) => fetch(url, init)): Promise<"ok" | "unauthorized" | "network"> {
+export async function checkServer(fetchFn: (url: string, init?: RequestInit) => Promise<Pick<Response, "status" | "json">> = (url, init) => fetch(url, init)): Promise<"ok" | "unauthorized" | "network"> {
   try {
-    const res = await fetchFn("/api/status", { credentials: "same-origin", signal: AbortSignal.timeout(STATUS_CHECK_TIMEOUT_MS) });
-    return res.status === 401 ? "unauthorized" : "ok";
+    const res = await fetchFn("/api/status", { credentials: "same-origin", headers: pageHeaders(), signal: AbortSignal.timeout(STATUS_CHECK_TIMEOUT_MS) });
+    if (res.status === 401) return "unauthorized";
+    const body = (await res.json()) as { app?: unknown; error?: unknown } | null;
+    return body?.app === "code-flow-viewer" || (res.status >= 500 && typeof body?.error === "string") ? "ok" : "network";
   } catch {
     return "network";
   }

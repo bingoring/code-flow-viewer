@@ -16,7 +16,7 @@ import { mergeProgressScopes, ReloadQueue, reloadPlanOf, serverEventOf, type Pro
 import { documentTitleOf } from "../route";
 import { useReread, useServerEvent } from "../serverEvents";
 import { blockerOf, confirmedStepsText, latestVerifiedFlows, markKindOf, resumeOfferedFor, runStateOf } from "../sessions/model";
-import { StartConfirm } from "../sessions/StartConfirm";
+import { StartConfirm, StartOfScreen, useStartOfScreen } from "../sessions/StartConfirm";
 import { confirmKeyOf, confirmSlotReducer, NO_CONFIRM, openConfirmOf, RESUME_BUTTON, type ConfirmSlot, type OpenConfirm } from "../sessions/startConfirmState";
 import { CANCEL_CLOSED, cancelAnswerOf, cancelOpen, cancelReducer, type CancelAction, type CancelState } from "./cancel";
 import { CancelConfirm } from "./CancelConfirm";
@@ -52,6 +52,7 @@ export function ProgressScreen({ runId }: { runId: string }) {
   const [state, setState] = useState<ProgressState>(INITIAL_PROGRESS);
   const [cancel, dispatchCancel] = useReducer(cancelReducer, CANCEL_CLOSED);
   const [again, dispatchAgain] = useReducer(confirmSlotReducer, NO_CONFIRM);
+  const start = useStartOfScreen();
   const [now, setNow] = useState(() => Date.now());
   const heading = useRef<HTMLHeadingElement>(null);
   const status = useRef<HTMLParagraphElement>(null);
@@ -163,7 +164,7 @@ export function ProgressScreen({ runId }: { runId: string }) {
     sendCancel,
     toggleAgain: (resume, open) => dispatchAgain({ type: "toggle", key: confirmKeyOf(AGAIN, resume), open, held: null }),
     againOpened: ({ key }) => dispatchAgain({ type: "opened", key }),
-    againBusy: ({ key }, busy) => dispatchAgain({ type: "busy", key, busy }),
+    againBusy: ({ key }, busy, unseen) => dispatchAgain({ type: "busy", key, busy, unseen }),
     againClosed: ({ key, resume }, { returnFocus, reloadList }) => {
       // R195, R228: the button that opened it takes the focus back before the confirm goes. 「이어서 분석」 may be gone by then
       // (another run of the session started meanwhile): the status sentence takes it.
@@ -179,19 +180,21 @@ export function ProgressScreen({ runId }: { runId: string }) {
   };
 
   return (
-    <ProgressScreenView
-      state={state}
-      cancel={cancel}
-      again={again}
-      now={now}
-      on={on}
-      headingRef={heading}
-      statusRef={status}
-      cancelTitleRef={cancelTitle}
-      cancelTriggerRef={cancelTrigger}
-      againTriggerRef={againTrigger}
-      resumeTriggerRef={resumeTrigger}
-    />
+    <StartOfScreen value={start}>
+      <ProgressScreenView
+        state={state}
+        cancel={cancel}
+        again={again}
+        now={now}
+        on={on}
+        headingRef={heading}
+        statusRef={status}
+        cancelTitleRef={cancelTitle}
+        cancelTriggerRef={cancelTrigger}
+        againTriggerRef={againTrigger}
+        resumeTriggerRef={resumeTrigger}
+      />
+    </StartOfScreen>
   );
 }
 
@@ -233,7 +236,7 @@ export interface ProgressScreenViewProps {
     /** `resume`: the run of 「이어서 분석」, or null for 「다시 분석」. */
     toggleAgain(resume: string | null, open: boolean): void;
     againOpened(confirm: OpenConfirm): void;
-    againBusy(confirm: OpenConfirm, busy: boolean): void;
+    againBusy(confirm: OpenConfirm, busy: boolean, unseen: boolean): void;
     againClosed(confirm: OpenConfirm, how: { returnFocus: boolean; reloadList: boolean }): void;
     /** R198: a start was refused because another run is in progress. */
     running(): void;
@@ -393,7 +396,7 @@ function RunAside(props: ProgressScreenViewProps & { run: AnalysisRunDetail; ses
   const runs = runsOf(state);
   const actions = [
     running && cancel.kind !== "answered" && (
-      <button key="cancel" className="secondary" type="button" aria-expanded={confirmOpen} ref={cancelTriggerRef} onClick={() => on.cancel({ type: confirmOpen ? "close" : "open" })}>
+      <button key="cancel" className="secondary" type="button" aria-expanded={confirmOpen} aria-disabled={cancel.kind === "sending" ? "true" : undefined} ref={cancelTriggerRef} onClick={() => on.cancel({ type: confirmOpen ? "close" : "open" })}>
         분석 취소
       </button>
     ),
@@ -447,7 +450,7 @@ function RunAside(props: ProgressScreenViewProps & { run: AnalysisRunDetail; ses
           judgeKey={state.status.judgeKey}
           takeFocus={again.takeFocus}
           onOpened={() => on.againOpened(shown)}
-          onBusy={(busy) => on.againBusy(shown, busy)}
+          onBusy={(busy, unseen) => on.againBusy(shown, busy, unseen)}
           onClose={(how) => on.againClosed(shown, how)}
           onRestart={canAgain ? () => on.toggleAgain(null, true) : null}
           onRunning={on.running}

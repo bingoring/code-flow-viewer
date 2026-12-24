@@ -1,10 +1,12 @@
-import { existsSync, promises as fs } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import type { CodeBasis, CodeState, FileEdit, RepoCodeState, ScanResult, SessionRead, Workspace } from "../../shared/api";
 import type { DataDir } from "../dataDir";
-import { isInsideOrEqual, realPathWithMissingTail } from "../paths";
+import { foldersOverlap, isInsideOrEqual, realPathOrSelf, realPathWithMissingTail } from "../paths";
 import { identifyRepoAt, type IdentifyResult } from "../repos/repoKey";
-import { addDetachedWorktree, hasLocalBranch, listWorktreePaths, readRepoGitState, removeTempWorktree } from "./worktree";
+import { toLf } from "../sessions/fileEdits";
+import { blobSha1OfBytes, readBlob } from "../verify/codeReader";
+import { hasLocalBranch, listWorktreePaths, makeTempCopy, readRepoGitState, removeTempCopy } from "./worktree";
 
 export class PrepareCodeError extends Error {
   readonly failureCode = "start_check_failed" as const;
@@ -18,18 +20,14 @@ export interface RepoCopy {
   usedTempWorktree: boolean;
 }
 
-export interface TempWorktree {
-  baseCopy: string;
-  wtDir: string;
-}
-
 export interface PreparedCode {
   codeState: CodeState;
   repoCopies: RepoCopy[];
   /** R90: final copy paths outside the workspace root (after temp worktrees and fallbacks are decided). */
   addDirs: string[];
   warnings: string[];
-  tempWorktrees: TempWorktree[];
+  /** The temporary copies that the end of the run removes. */
+  tempWorktrees: string[];
 }
 
 export interface PrepareCodeInput {
@@ -51,18 +49,26 @@ interface Mapped {
 }
 
 const EMPTY_REPOS_MESSAGE = "등록된 레포가 없습니다. 먼저 작업 폴더 레포를 찾으세요.";
+const DATA_FOLDER_MESSAGE = "분석기가 읽을 폴더에 이 프로그램의 데이터 폴더(~/.code-flow-viewer)가 들어 있습니다. 데이터 폴더를 품지 않는 더 좁은 폴더를 작업 폴더로 등록하세요.";
 
 /** R88: target edits whose selected-copy file differs (or cannot be read). Paths are FileEdit.path values. */
-async function findMismatches(mapped: Mapped[], copyOf: Map<string, string>): Promise<string[]> {
+async function findMismatches(mapped: Mapped[], copyOf: Map<string, string>, signal?: AbortSignal): Promise<string[]> {
   const out: string[] = [];
   for (const m of mapped) {
+    if (signal?.aborted) break;
     const after = m.edit.after;
     if (after.state !== "known") continue;
     const file = join(copyOf.get(m.repoKey)!, m.relPath);
     let ok: boolean;
     try {
-      const text = await fs.readFile(file, "utf8");
-      ok = after.text !== null && text === after.text;
+      // R369: not readFile, which waits forever on a FIFO, and with it the run, its cancel and the stop of the server.
+      const blob = await readBlob(file);
+      // R376: `after` has LF line ends, whichever the file has. The bytes are compared: those that are no UTF-8 all read as
+      // U+FFFD, so a text with one says nothing about them. A file whose bytes are not kept is told by its hash.
+      const sameHash = (text: string): boolean => blob.sha1 === blobSha1OfBytes(Buffer.from(text));
+      const isSame = (text: string): boolean =>
+        blob.content ? Buffer.from(toLf(blob.content.toString("latin1")), "latin1").equals(Buffer.from(text)) : sameHash(text) || sameHash(text.replaceAll("\n", "\r\n"));
+      ok = after.text !== null && isSame(after.text);
     } catch (e) {
       ok = after.text === null && (e as NodeJS.ErrnoException).code === "ENOENT";
     }
@@ -81,16 +87,22 @@ function goneClaudeWorktree(topLevel: string, real: string): string | null {
   return existsSync(dir) ? null : dir;
 }
 
-/** W3, R87~R90. Throws PrepareCodeError for a workspace without repos; other thrown errors have already cleaned up temp worktrees. */
+/**
+ * W3, R87~R90. Throws PrepareCodeError for a workspace without repos; other thrown errors have already cleaned up temp
+ * copies. R355: an abort ends the call of git that runs and starts no further one. What it answers then is of no use, but
+ * for the copies to remove.
+ */
 export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode> {
   const { runId, workspace, repos, session, dataDir, env, signal } = input;
   if (repos.length === 0) throw new PrepareCodeError(EMPTY_REPOS_MESSAGE);
+  // R370: the analyzer reads these folders, and the data folder holds the access key and every stored session.
+  if (await foldersOverlap(workspace.root, dataDir.root)) throw new PrepareCodeError(DATA_FOLDER_MESSAGE);
 
   const registered = new Set(repos.map((r) => r.key));
   const identCache = new Map<string, IdentifyResult>();
   const identify = async (dir: string): Promise<IdentifyResult> => {
     let r = identCache.get(dir);
-    if (!r) identCache.set(dir, (r = await identifyRepoAt(dir, env)));
+    if (!r) identCache.set(dir, (r = await identifyRepoAt(dir, env, { signal })));
     return r;
   };
 
@@ -105,6 +117,7 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
   // registered (R223); otherwise only by the worktree list of a repo that still names it.
   const goneOutside: string[] = [];
   for (const { path: p, repoKey } of input.outsideCopies) {
+    if (signal?.aborted) break;
     if (!existsSync(p)) {
       if (repoKey !== null && registered.has(repoKey)) known.push({ path: p, repoKey });
       else goneOutside.push(p);
@@ -115,8 +128,9 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
   }
   if (goneOutside.length > 0) {
     for (const r of repos) {
+      if (signal?.aborted) break;
       if (!existsSync(r.defaultCopyPath)) continue;
-      const listed = new Set(await listWorktreePaths(r.defaultCopyPath, env));
+      const listed = new Set(await listWorktreePaths(r.defaultCopyPath, env, signal));
       for (const p of goneOutside) if (listed.has(p)) known.push({ path: p, repoKey: r.key });
     }
   }
@@ -154,6 +168,7 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
     per.set(topLevel, { count: cur.count + 1, last: ++tick });
   };
   for (const cwd of session.summary.cwds) {
+    if (signal?.aborted) break;
     const loc = await locate(await realPathWithMissingTail(cwd), false);
     if (loc) note(loc.repoKey, loc.base);
   }
@@ -164,6 +179,7 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
   // 2-3 ruling: a target edit outside the workspace root that maps to no repo (a plan or settings file) is skipped, not missing.
   let skippedOutside = 0;
   for (const edit of session.fileEdits) {
+    if (signal?.aborted) break;
     const isTarget = edit.after.state === "known" && !edit.shellMentionAfterLastEdit;
     const real = await realPathWithMissingTail(edit.path);
     const loc = await locate(real, true);
@@ -191,9 +207,14 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
   }
   const copyOf = new Map(baseOf);
 
-  const created: { repoKey: string; baseCopy: string; wtDir: string; branch: string }[] = [];
+  const created: { repoKey: string; dir: string; branch: string; commit: string }[] = [];
+  /** What could not be removed: the end of the run tries again. */
+  const stuck: string[] = [];
+  const remove = async (dir: string): Promise<void> => {
+    if (!(await removeTempCopy(dir))) stuck.push(dir);
+  };
   const cleanup = async (): Promise<void> => {
-    for (const w of created.splice(0)) await removeTempWorktree(w.baseCopy, w.wtDir, env);
+    for (const c of created.splice(0)) await remove(c.dir);
     for (const [k, v] of baseOf) copyOf.set(k, v);
   };
 
@@ -204,32 +225,32 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
   let targetBranch: string | null = null;
   let repoStates: RepoCodeState[];
   try {
-    const mismatches = await findMismatches(mapped, copyOf);
+    const mismatches = await findMismatches(mapped, copyOf, signal);
     if (mismatches.length === 0 && unmapped.length === 0) {
       basis = "session_copy";
     } else {
       const branch = [...session.summary.branches].reverse().find((b) => b !== "") ?? null;
-      // A temp worktree cannot fix an edit that maps to no repo, so none is made then.
+      // A temp copy cannot fix an edit that maps to no repo, so none is made then.
       if (branch !== null && mismatches.length > 0 && unmapped.length === 0) {
         const mismatchSet = new Set(mismatches);
         const wanted = [...new Set(mapped.filter((m) => mismatchSet.has(m.edit.path)).map((m) => m.repoKey))];
         // Folder names never repeat within a run, even after a failed add.
-        let nextWt = 0;
+        let next = 0;
         for (const repoKey of wanted) {
+          if (signal?.aborted) break;
           const baseCopy = copyOf.get(repoKey)!;
-          if (!(await hasLocalBranch(baseCopy, branch, env))) continue;
-          const wtDir = join(dataDir.worktrees, `${runId}-${nextWt++}`);
-          if (!(await addDetachedWorktree(baseCopy, wtDir, branch, env))) {
-            // A failed or timed-out add can leave a partial folder and a locked registration behind.
-            await removeTempWorktree(baseCopy, wtDir, env);
+          if (!(await hasLocalBranch(baseCopy, branch, env, signal))) continue;
+          const dir = join(dataDir.worktrees, `${runId}-${next++}`);
+          const commit = await makeTempCopy(baseCopy, dir, branch, env, signal);
+          if (commit === null) {
+            await remove(dir);
             continue;
           }
-          created.push({ repoKey, baseCopy, wtDir, branch });
-          copyOf.set(repoKey, wtDir);
-          if (signal?.aborted) break;
+          created.push({ repoKey, dir, branch, commit });
+          copyOf.set(repoKey, dir);
         }
       }
-      const after = created.length > 0 && !signal?.aborted ? await findMismatches(mapped, copyOf) : mismatches;
+      const after = created.length > 0 && !signal?.aborted ? await findMismatches(mapped, copyOf, signal) : mismatches;
       if (created.length > 0 && after.length === 0 && unmapped.length === 0 && !signal?.aborted) {
         basis = "temp_worktree";
         targetBranch = created[0]!.branch;
@@ -245,21 +266,26 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
     // R90: commit, branch, dirty of the final copies.
     repoStates = [];
     for (const r of repos) {
+      if (signal?.aborted) break; // R103: nothing reads what a cancelled run prepared
       const copyPath = copyOf.get(r.key)!;
-      const used = created.some((w) => w.repoKey === r.key);
-      const st = await readRepoGitState(copyPath, env);
+      const temp = created.find((c) => c.repoKey === r.key);
+      const st = temp ? { commit: temp.commit, branch: null, dirty: false } : await readRepoGitState(copyPath, env, signal);
       if (!st) warnings.push(`코드 상태를 읽지 못했습니다: ${r.displayName}`);
       repoStates.push({
         repoKey: r.key,
         displayName: r.displayName,
         copyPath,
         baseCopyPath: baseOf.get(r.key)!,
-        usedTempWorktree: used,
+        usedTempWorktree: temp !== undefined,
         commit: st?.commit ?? "",
         branch: st?.branch ?? null,
-        targetBranch: used ? targetBranch : null,
+        targetBranch: temp ? targetBranch : null,
         dirty: st?.dirty ?? false,
       });
+    }
+    // R370: a copy outside the workspace can hold the data folder too. Only a temporary copy lies in it on purpose.
+    for (const r of repoStates) {
+      if (!r.usedTempWorktree && (await foldersOverlap(r.copyPath, dataDir.root))) throw new PrepareCodeError(DATA_FOLDER_MESSAGE);
     }
   } catch (err) {
     await cleanup();
@@ -273,6 +299,6 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
     repoCopies: repoStates.map(({ repoKey, displayName, copyPath, baseCopyPath, usedTempWorktree }) => ({ repoKey, displayName, copyPath, baseCopyPath, usedTempWorktree })),
     addDirs,
     warnings,
-    tempWorktrees: created.map((w) => ({ baseCopy: w.baseCopy, wtDir: w.wtDir })),
+    tempWorktrees: [...created.map((c) => c.dir), ...stuck],
   };
 }

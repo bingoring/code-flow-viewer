@@ -1,5 +1,5 @@
 import { containsNeedle, METHODS, needleIndex, type Needle } from "../../shared/locator";
-import { argumentsOf, firstTokenAt, isMark, languageOf, readAnnotation, scanFile, scanSure, scanText, type Scan } from "./codeScan";
+import { argumentsOf, firstTokenAt, isMark, languageOf, readAnnotation, scanFile, scanPart, scanSure, wholeOf, type Scan } from "./codeScan";
 import { stripDot } from "./sanitize";
 
 // 2-10: sends whose path and method are not on one line. R290-R292 a call over several lines, R293 an annotation.
@@ -18,7 +18,7 @@ interface Range {
 /** Words before a `(` that is no call. */
 const NO_CALL = new Set(["if", "for", "while", "switch", "catch", "return", "function", "fun", "await", "typeof", "in", "of", "when", "with"]);
 const DEFINES = new Set(["function", "fun"]);
-const URL_KEYS = new Set(["url", "uri"]);
+export const URL_KEYS = new Set(["url", "uri"]);
 /** `/orders/:id` as it is written in a route: nothing is sent there. */
 const ROUTE_PARAM = /\/:[A-Za-z_]/;
 
@@ -26,7 +26,7 @@ const ROUTE_PARAM = /\/:[A-Za-z_]/;
 // counts only when every word of its names is one of these. `httpClient` is `http` and `client`; `clientRoutes` is not known.
 
 /** Calls that do nothing but send. */
-const SENDS = new Set(["fetch", "$fetch", "ofetch", "ajax", "request", "axios"]);
+export const SENDS = new Set(["fetch", "$fetch", "ofetch", "ajax", "request", "axios"]);
 /** Words of a variable that is an HTTP client. */
 const CLIENT_WORDS = new Set(["axios", "fetch", "fetcher", "ajax", "request", "superagent", "ky", "got"]);
 /** Words of a variable that may be a router or a mock just as well. */
@@ -48,7 +48,7 @@ const READS_ANSWER = new Set(["then", "catch", "finally", "subscribe", "pipe", "
 const MAX_TYPES = 500;
 
 /** The index of the name a call has: the word before its `(` or before its type arguments. */
-function calleeOf({ tokens }: Scan, open: number): number | null {
+export function calleeOf({ tokens, pair }: Scan, open: number): number | null {
   let i = open - 1;
   if (isMark(tokens[i], ">")) {
     let depth = 0;
@@ -56,6 +56,7 @@ function calleeOf({ tokens }: Scan, open: number): number | null {
     for (; i >= last; i--) {
       if (isMark(tokens[i], ">")) depth++;
       else if (isMark(tokens[i], "<") && --depth === 0) break;
+      else if (tokens[i]!.kind === "close") i = pair[i]!; // `api<{ id: number; name: string }>(`
       else if (isMark(tokens[i], ";")) return null;
     }
     i--;
@@ -66,7 +67,7 @@ function calleeOf({ tokens }: Scan, open: number): number | null {
 }
 
 /** The names a call is made on, `this` and `http` for `this.http.post(`, and where they begin; null when one is no plain name. */
-function ownersOf({ tokens }: Scan, callee: number): { start: number; owners: string[] } | null {
+export function ownersOf({ tokens }: Scan, callee: number): { start: number; owners: string[] } | null {
   const owners: string[] = [];
   let start = callee;
   while (isMark(tokens[start - 1], ".") || isMark(tokens[start - 1], "?.")) {
@@ -131,16 +132,17 @@ function addressOf({ tokens, pair }: Scan, { start, end }: Range): string | null
 /** A piece of an address that is a parameter and nothing else: `${}`, `$id`, `{id}`, `42`. */
 const VALUE_PIECE = /^(?:\$\{\}|\$\w+|\{[^{}]+\}|\d+)$/;
 
-/** Whether an address is the path of the needle: one that ends in parameters holds nothing else after its last fixed piece. */
-function leadsTo(address: string, path: Needle): boolean {
+/** Whether an address is the path of the needle: one that ends in parameters holds nothing else after its last fixed piece. R357: its query is none of the path. */
+function leadsTo(whole: string, path: Needle): boolean {
+  const address = whole.split(/[?#]/)[0]!;
   const at = needleIndex(address, path);
   if (at === -1 || path.beforeParam !== true) return at !== -1;
-  const rest = address.slice(at + path.text.length).split(/[?#]/)[0]!.split("/").filter((p) => p.length > 0);
+  const rest = address.slice(at + path.text.length).split("/").filter((p) => p.length > 0);
   return rest.length > 0 && rest.every((p) => VALUE_PIECE.test(p));
 }
 
 /** The entries of an object with their key; no key for a shorthand or a spread, whose value starts at the entry. */
-function entriesOf(scan: Scan, open: number): { key: string | null; start: number; end: number }[] {
+export function entriesOf(scan: Scan, open: number): { key: string | null; start: number; end: number }[] {
   return argumentsOf(scan, open).map(({ start, end }) => {
     const keyed = isMark(scan.tokens[start + 1], ":") && (scan.tokens[start]!.kind === "word" || scan.tokens[start]!.kind === "string");
     return keyed ? { key: scan.tokens[start]!.text, start: start + 2, end } : { key: null, start, end };
@@ -209,8 +211,7 @@ function scanLines(file: string, lines: string[], lineStart: number, lineEnd: nu
   if (language === null) return null;
   const above = lines.slice(0, lineStart - 1).join("\n");
   if (above.lastIndexOf("/*") > above.lastIndexOf("*/")) return null;
-  const scan = scanText(lines.slice(lineStart - 1, lineEnd).join("\n"), language, lineStart);
-  return scan.sure ? scan : null;
+  return scanPart(file, language, lines, lineStart, lineEnd);
 }
 
 /**
@@ -228,7 +229,7 @@ export function sendsOverLines(file: string, lines: string[], lineStart: number,
   const last = firstTokenAt(scan.tokens, lineEnd + 1);
   for (let i = firstTokenAt(scan.tokens, lineStart); i < last; i++) {
     const t = scan.tokens[i]!;
-    if (t.kind !== "string" || scan.parent[i] === -1 || !containsNeedle(t.text, path)) continue;
+    if (t.kind !== "string" || scan.parent[i] === -1 || !containsNeedle(wholeOf(t), path)) continue;
     const call = sendAround(scan, i, method, path);
     if (call !== null && call.from >= lineStart && call.to <= lineEnd) out.push(call);
   }
@@ -244,7 +245,7 @@ function hasSendAnnotation(scan: Scan, sendStart: number, fnStart: number, metho
     const a = readAnnotation(scan, i);
     if (a === null) return false;
     if (a.open !== -1 && a.name.toUpperCase() === method) {
-      found ||= tokens.slice(a.open, a.end).some((t) => t.kind === "string" && leadsTo(t.text, path));
+      found ||= tokens.slice(a.open, a.end).some((t) => t.kind === "string" && leadsTo(wholeOf(t), path));
     }
     i = a.end;
   }

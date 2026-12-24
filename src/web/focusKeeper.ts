@@ -3,7 +3,7 @@
 // around that control that is still drawn, else the screen's h1. Each screen names its containers and their headings
 // (AroundTable): the settings their confirm, card and section, the session list its confirm, row and day. The choice is
 // pure; the hook only records where the focus was and applies the choice after a change.
-import { createContext, createElement, useCallback, useContext, useLayoutEffect, useRef, type FocusEvent, type ReactNode, type RefObject } from "react";
+import { createContext, createElement, useCallback, useContext, useLayoutEffect, useRef, type FocusEvent, type ReactNode } from "react";
 import { focusFell } from "./focusLoss";
 
 /** What the choice needs of an element (an HTMLElement is one). */
@@ -60,7 +60,7 @@ const KeeperContext = createContext<Keeper | null>(null);
  * The screen's keeper: put `onFocus` and `onBlur` on its main and give `keeper` to its parts (FocusKeeper). `around` is
  * read once, so it is a constant of the screen.
  */
-export function useFocusKeeper(h1: RefObject<HTMLElement | null>, around: AroundTable): Keeper {
+export function useFocusKeeper(h1: { readonly current: { focus(): void } | null }, around: AroundTable): Keeper {
   const last = useRef<{ el: HTMLElement; anchors: FocusNode[] } | null>(null);
   const onFocus = useCallback(
     (e: FocusEvent<HTMLElement>) => {
@@ -83,7 +83,7 @@ export function useFocusKeeper(h1: RefObject<HTMLElement | null>, around: Around
     last.current = null;
     // The headings are HTML elements, as above.
     const page = document as unknown as { getElementById(id: string): FocusNode | null };
-    fallbackOf<FocusNode>(was.anchors, h1.current as unknown as FocusNode | null, page)?.focus();
+    (fallbackOf<FocusNode>(was.anchors, null, page) ?? h1.current)?.focus();
   }, [h1]);
   // One object for the life of the screen, so that its parts do not draw again because of it.
   const keeper = useRef<Keeper>({ onFocus, onBlur, check });

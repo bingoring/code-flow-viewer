@@ -14,8 +14,9 @@ import { installFakeClaude, readFakeClaudeLast } from "../helpers/fakeClaude";
 import { dataDirPaths, ensureDataDir, type DataDir } from "../../src/server/dataDir";
 import { ENV_ALLOWLIST } from "../../src/server/env";
 import { readServerInfo, writeServerInfo } from "../../src/server/lifecycle/serverInfo";
-import { health } from "../../src/server/cli/client";
+import { health } from "../../src/server/lifecycle/serverHealth";
 import { openCommand } from "../../src/server/cli/open";
+import { screenHeadersOf, type ScreenHeaders } from "../helpers/appSession";
 import { stopCommand } from "../../src/server/cli/stop";
 
 // macOS adds this key to every process on its own; it is not passed by us.
@@ -52,18 +53,18 @@ afterEach(async () => {
 
 const run = (bundle: string, ...args: string[]) => runProcess(process.execPath, [bundle, ...args], { env: t.env });
 
-async function openAndLogin(bundle: string, extraEnv: NodeJS.ProcessEnv = {}): Promise<string> {
+async function openAndLogin(bundle: string, extraEnv: NodeJS.ProcessEnv = {}): Promise<ScreenHeaders> {
   const r = await runProcess(process.execPath, [bundle, "open"], { env: { ...t.env, ...extraEnv } });
   const url = r.stdout.match(URL_LINE)![1]!;
   lastIssuedToken = new URL(url).searchParams.get("token")!;
   const res = await fetch(url, { redirect: "manual" });
-  return String(res.headers.get("set-cookie")).split(";")[0]!;
+  return screenHeadersOf(res);
 }
 
-async function postProbe(cookie: string): Promise<Response> {
+async function postProbe(screen: ScreenHeaders): Promise<Response> {
   const info = readServerInfo(d.serverJson)!;
   const origin = `http://127.0.0.1:${info.port}`;
-  return fetch(`${origin}/api/analyzer/probe`, { method: "POST", headers: { cookie, origin } });
+  return fetch(`${origin}/api/analyzer/probe`, { method: "POST", headers: { ...screen, origin } });
 }
 
 describe("open and stop", () => {
@@ -73,12 +74,24 @@ describe("open and stop", () => {
     const url = r.stdout.split("\n")[0]!.match(URL_LINE)![1]!;
     const firstInstanceId = readServerInfo(d.serverJson)!.instanceId;
     const res = await fetch(url, { redirect: "manual" });
-    expect(res.status).toBe(303);
-    const cookie = String(res.headers.get("set-cookie")).split(";")[0]!;
-    expect(await (await fetch(new URL("/", url), { headers: { cookie } })).text()).toContain("<title>fixture</title>");
+    expect(res.status).toBe(200);
+    const screen = await screenHeadersOf(res);
+    expect(await (await fetch(new URL("/", url), { headers: { ...screen } })).text()).toContain("<title>fixture</title>");
     const again = await run(b1, "open");
     expect(readServerInfo(d.serverJson)!.instanceId).toBe(firstInstanceId);
     expect(again.stdout).toMatch(URL_LINE);
+  });
+
+  it("the commands reach the server also when the environment sends requests through a proxy (R6)", async () => {
+    const env = { ...t.env, NODE_USE_ENV_PROXY: "1", HTTP_PROXY: "http://127.0.0.1:9", HTTPS_PROXY: "http://127.0.0.1:9", http_proxy: "http://127.0.0.1:9" };
+    const lines: string[] = [];
+    for (const command of ["open", "status", "stop"]) {
+      const r = await runProcess(process.execPath, [b1, command], { env });
+      expect([command, r.code]).toEqual([command, 0]);
+      lines.push(r.stdout);
+    }
+    expect(lines[0]).toMatch(URL_LINE);
+    expect(lines[2]).toContain("멈췄습니다");
   });
 
   it("two concurrent opens start exactly one server (R5)", async () => {
@@ -99,11 +112,21 @@ describe("open and stop", () => {
     expect(isAlive(old.pid)).toBe(false);
   });
 
+  it("R383: keeps an idle server of a later version", async () => {
+    await run(b2, "open");
+    const later = readServerInfo(d.serverJson)!;
+    const r = await run(b1, "open");
+    expect([r.code, r.stdout]).toEqual([0, expect.stringContaining(`더 새 버전의 서버(${later.version})가 켜져 있어 그대로 씁니다.`)]);
+    expect(r.stdout).toMatch(URL_LINE);
+    expect(readServerInfo(d.serverJson)!.instanceId).toBe(later.instanceId);
+    expect((await run(b1, "stop")).stdout).toContain("서버를 멈췄습니다.");
+  });
+
   it("keeps a busy server of another version and stop needs --force (R7, R11, R38)", async () => {
     installFakeClaude(t, { name: "hang" });
-    const cookie = await openAndLogin(b1);
+    const screen = await openAndLogin(b1);
     const info = readServerInfo(d.serverJson)!;
-    void postProbe(cookie).catch(() => {});
+    void postProbe(screen).catch(() => {});
     expect(await waitFor(async () => (await health(info))?.busy === true, 5000)).toBe(true);
     // busy is true from the --version stage on; wait until the analyzer process itself has started.
     expect(await waitFor(() => readFakeClaudeLast(t) !== null, 5000)).toBe(true);
@@ -119,8 +142,8 @@ describe("open and stop", () => {
   });
 
   it("passes only allowlisted env to the analyzer through a real server (R4)", async () => {
-    const cookie = await openAndLogin(b1, { CFV_SENTINEL: "1", CLAUDECODE: "1" });
-    const res = await postProbe(cookie);
+    const screen = await openAndLogin(b1, { CFV_SENTINEL: "1", CLAUDECODE: "1" });
+    const res = await postProbe(screen);
     expect(res.status).toBe(200);
     for (const k of readFakeClaudeLast(t)!.envKeys.filter((k) => !OS_INJECTED.has(k))) expect(ENV_ALLOWLIST as readonly string[]).toContain(k);
   });
@@ -170,11 +193,11 @@ describe("open and stop", () => {
   });
 
   it("server log has no key, token or cookie (R23)", async () => {
-    const cookie = await openAndLogin(b1);
+    const screen = await openAndLogin(b1);
     const info = readServerInfo(d.serverJson)!;
     await run(b1, "stop");
     const log = readFileSync(d.serverLog, "utf8");
-    for (const s of [info.key, cookie.split("=")[1]!, lastIssuedToken]) expect(log).not.toContain(s);
+    for (const s of [info.key, screen.cookie.split("=")[1]!, screen["x-cfv-page"], lastIssuedToken]) expect(log).not.toContain(s);
   });
 
   it("prints a Korean error when the data folder cannot be made (R38)", async () => {

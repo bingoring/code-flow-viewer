@@ -54,7 +54,7 @@ export interface SessionRowProps {
    */
   onToggleConfirm(resume: string | null, open: boolean): void;
   onConfirmOpened(): void;
-  onConfirmBusy(busy: boolean): void;
+  onConfirmBusy(busy: boolean, unseen: boolean): void;
   onToggleFlows(): void;
   /** R197: the confirm asked for the list to be read again. */
   onReloadList(): void;

@@ -1,10 +1,10 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeGitRepo } from "../../helpers/exampleRepos";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
-import { readGitBlob, runGit, runGitWrite } from "../../../src/server/git/git";
+import { readGitBlob, readGitStatus, runGit, runGitInOwnRepo } from "../../../src/server/git/git";
 
 let t: TestHome;
 afterEach(() => t?.cleanup());
@@ -39,12 +39,12 @@ describe("runGit signal (R225)", () => {
     await new Promise((r) => setTimeout(r, 100));
     expect(() => process.kill(pid, 0)).toThrow();
   });
-  it("R225: runGitWrite is aborted the same way", async () => {
+  it("R225: runGitInOwnRepo is aborted the same way", async () => {
     t = makeTestHome();
     slowGit();
     const ac = new AbortController();
     setTimeout(() => ac.abort(), 50);
-    expect(await runGitWrite(t.home, ["x"], { env: t.env, signal: ac.signal })).toEqual({ ok: false, reason: "aborted", code: null });
+    expect(await runGitInOwnRepo(t.home, ["x"], { env: t.env, signal: ac.signal })).toEqual({ ok: false, reason: "aborted", code: null });
   });
   it("R225: an already aborted signal starts no process", async () => {
     t = makeTestHome();
@@ -63,6 +63,64 @@ describe("runGit (R49)", () => {
     const dir = t.home;
     const r = await runGit(dir, ["status"], { env: { ...t.env, FOO: "leak" } });
     expect(r).toEqual({ ok: true, stdout: `--no-optional-locks -C ${dir} status\n0 0 C \n` });
+  });
+  it("R368: no call gets objects from elsewhere, whatever the caller's environment says", async () => {
+    t = makeTestHome();
+    fakeGit('case "$*" in *get-regexp*) exit 1;; esac\necho "$GIT_NO_LAZY_FETCH [${GIT_ALLOW_PROTOCOL-unset}]"');
+    for (const run of [runGit, runGitInOwnRepo]) {
+      expect(await run(t.home, ["x"], { env: { ...t.env, GIT_NO_LAZY_FETCH: "0", GIT_ALLOW_PROTOCOL: "file" } })).toEqual({ ok: true, stdout: "1 []\n" });
+    }
+  });
+  it("R411: a call in a repo of our own names it, and leaves out the settings of the computer and of the user", async () => {
+    t = makeTestHome();
+    const dir = join(t.home, "own");
+    mkdirSync(dir);
+    fakeGit('echo "$@"\necho "$GIT_DIR|$GIT_WORK_TREE|$HOME|$XDG_CONFIG_HOME|$GIT_CONFIG_GLOBAL|$GIT_CONFIG_NOSYSTEM|$FOO"');
+    const own = join(dir, ".git");
+    expect(await runGitInOwnRepo(dir, ["x"], { env: { ...t.env, GIT_DIR: "/elsewhere", FOO: "leak" } })).toEqual({
+      ok: true,
+      stdout: `-c core.fsmonitor=false -c core.hooksPath=/dev/null -C ${dir} x\n${own}|${dir}|${own}|${own}|/dev/null|1|\n`,
+    });
+  });
+  it("R90: a status has 30 seconds, unless told otherwise", async () => {
+    t = makeTestHome();
+    fakeGit('case "$*" in *get-regexp*) exit 1;; esac\nsleep 1; echo late');
+    const limits: number[] = [];
+    const real = globalThis.setTimeout;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => { limits.push(ms ?? 0); return real(fn, ms); }) as typeof setTimeout);
+    try {
+      expect(await readGitStatus(t.home, { env: t.env })).toEqual({ ok: true, stdout: "late\n" });
+      expect(limits).toContain(30_000);
+      expect(await readGitStatus(t.home, { env: t.env, timeoutMs: 300 })).toMatchObject({ reason: "timeout" });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+  it("R368: a read of a repo with a commit missing does not run the program that would get it", async () => {
+    t = makeTestHome();
+    const repo = join(t.home, "repo");
+    makeGitRepo(repo, { "a.txt": "one\n" }, { env: t.env });
+    const plain = (...args: string[]): string => spawnSync("git", args, { cwd: repo, env: t.env, encoding: "utf8" }).stdout.trim();
+    const head = plain("rev-parse", "HEAD");
+    const ran = join(t.home, "ran");
+    const settings = { "core.repositoryformatversion": "1", "extensions.partialClone": "origin", "remote.origin.promisor": "true", "remote.origin.url": "/nowhere/x.git", "remote.origin.uploadpack": `echo ran >> '${ran}'; false` };
+    for (const [key, value] of Object.entries(settings)) plain("config", key, value);
+    rmSync(join(repo, ".git", "objects", head.slice(0, 2), head.slice(2)));
+    expect(await runGit(repo, ["rev-list", "--max-parents=0", "HEAD"], { env: t.env })).toMatchObject({ ok: false });
+    expect(existsSync(ran)).toBe(false);
+    plain("rev-list", "--max-parents=0", "HEAD");
+    expect(existsSync(ran)).toBe(true);
+  });
+  it("R49: arguments that no process can be started with return reason spawn", async () => {
+    t = makeTestHome();
+    expect(await runGit(t.home, ["x".repeat(4 * 1024 * 1024)], { env: t.env })).toEqual({ ok: false, reason: "spawn", code: null });
+  });
+  it("R49, R355: a slow command is ended together with what it started", async () => {
+    t = makeTestHome();
+    const pids = join(t.home, "pids");
+    fakeGit(`sleep 20 &\necho $! > "${pids}"\nwait`);
+    expect(await runGit(t.home, ["x"], { env: t.env, timeoutMs: 500 })).toEqual({ ok: false, reason: "timeout", code: null });
+    expect(() => process.kill(Number(readFileSync(pids, "utf8")), 0)).toThrow();
   });
   it("R49: a failing command returns ok:false reason exit with its code, without throwing", async () => {
     t = makeTestHome();
@@ -86,9 +144,9 @@ describe("runGit (R49)", () => {
     const file = join(t.home, "output");
     writeFileSync(file, Buffer.concat([Buffer.from(text), Buffer.from([0xff])]));
     fakeGit(`cat "${file}"`);
-    for (const run of [runGit, runGitWrite]) expect(await run(t.home, ["x"], { env: t.env })).toEqual({ ok: true, stdout: `${text}\ufffd` });
+    for (const run of [runGit, runGitInOwnRepo]) expect(await run(t.home, ["x"], { env: t.env })).toEqual({ ok: true, stdout: `${text}\ufffd` });
     writeFileSync(file, `${text}ab`);
-    for (const run of [runGit, runGitWrite]) expect(await run(t.home, ["x"], { env: t.env })).toEqual({ ok: false, reason: "output_limit", code: null });
+    for (const run of [runGit, runGitInOwnRepo]) expect(await run(t.home, ["x"], { env: t.env })).toEqual({ ok: false, reason: "output_limit", code: null });
   });
   it("R49: a missing git binary returns reason spawn", async () => {
     t = makeTestHome();

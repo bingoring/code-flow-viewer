@@ -7,6 +7,7 @@ export type NormalizeRootResult =
 
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u001f\u007f]/;
+const DATA_VOLUME = "/System/Volumes/Data";
 
 /** R44: validates a registration path and resolves it with the OS realpath(3) (no trailing slash). */
 export async function normalizeRoot(input: string): Promise<NormalizeRootResult> {
@@ -18,6 +19,9 @@ export async function normalizeRoot(input: string): Promise<NormalizeRootResult>
   } catch {
     return { ok: false, error: "path_not_found" };
   }
+  // One name for one folder: what a macOS firmlink shows at two places is known by the shorter one.
+  const short = real.startsWith(`${DATA_VOLUME}/`) ? real.slice(DATA_VOLUME.length) : null;
+  if (short !== null && (await sameFolder(short, real))) real = short;
   if (real === "/" || CONTROL.test(real)) return { ok: false, error: "invalid_path" };
   try {
     if (!(await fs.stat(real)).isDirectory()) return { ok: false, error: "not_a_directory" };
@@ -69,3 +73,41 @@ export function stripClaudeWorktree(relPath: string): string {
 export function pathsOverlap(a: string, b: string): boolean {
   return isInsideOrEqual(a, b) || isInsideOrEqual(b, a);
 }
+
+/**
+ * R370: pathsOverlap of two folders as they are on the disk. realpath(3) leaves two names of one folder apart: a macOS
+ * firmlink (`/System/Volumes/Data/Users` is `/Users`) and a bind mount.
+ */
+export async function foldersOverlap(a: string, b: string): Promise<boolean> {
+  const [x, y] = await Promise.all([realPathOrSelf(a), realPathOrSelf(b)]);
+  return pathsOverlap(x, y) || (await holdsFolder(x, y)) || (await holdsFolder(y, x));
+}
+
+async function holdsFolder(outer: string, inner: string): Promise<boolean> {
+  const id = await folderId(outer);
+  if (id === null) return false;
+  // What a firmlink shows in place also lies in the folders of the volume it is on.
+  const onVolume = DATA_VOLUME + inner;
+  const names = (await sameFolder(inner, onVolume)) ? [inner, onVolume] : [inner];
+  for (const name of names) {
+    for (let p = name; p !== dirname(p); p = dirname(p)) if ((await folderId(p)) === id) return true;
+  }
+  return false;
+}
+
+async function sameFolder(a: string, b: string): Promise<boolean> {
+  const id = await folderId(a);
+  return id !== null && id === (await folderId(b));
+}
+
+async function folderId(path: string): Promise<string | null> {
+  try {
+    const st = await fs.stat(path, { bigint: true });
+    return `${st.dev}:${st.ino}`;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a failed file system call says that nothing is there; any other failure leaves that open. */
+export const saysGone = (err: unknown): boolean => ["ENOENT", "ENOTDIR"].includes((err as NodeJS.ErrnoException).code ?? "");

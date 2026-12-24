@@ -4,7 +4,7 @@ import type { AnalysisEstimate, AnalyzerLogin, ResumePreview } from "../../src/s
 import type { Blocker } from "../../src/web/sessions/model";
 import { keptAfterBlur } from "../../src/web/focusKeeper";
 import { isComposingKey } from "../../src/web/keys";
-import { StartConfirm, StartConfirmView, type StartConfirmProps } from "../../src/web/sessions/StartConfirm";
+import { StartConfirm, StartConfirmView, StartOfScreen, type StartConfirmProps } from "../../src/web/sessions/StartConfirm";
 import {
   afterAnswer,
   awaitsEstimate,
@@ -18,6 +18,7 @@ import {
   focusAfter,
   NO_CONFIRM,
   openConfirmOf,
+  openingState,
   previewActionOf,
   readPathOf,
   resumeRequestOf,
@@ -25,6 +26,7 @@ import {
   sendRequestOf,
   sentActionOf,
   startConfirmReducer,
+  StartOnItsWay,
   startRequestOf,
   type StartConfirmAction,
   timeText,
@@ -220,9 +222,9 @@ describe("R198: starting", () => {
     const after = (status: number, body: Record<string, unknown>) =>
       run(STATES.sending!, sentActionOf(status === 202 ? { ok: true, status, value: body as never } : { ok: false, status, body }));
     expect(after(202, { analysis: { id: RUN } })).toEqual({ kind: "started", runId: RUN, view: VIEW });
-    expect(after(409, { error: "analysis_running", activeRunId: RUN })).toEqual({ kind: "blocked", blocker: { runId: RUN, title: null } });
-    expect(after(409, { error: "analysis_running", activeRunId: null })).toEqual({ kind: "blocked", blocker: { runId: null, title: null } });
-    expect(after(409, { error: "confirmation_required", estimate: OVER.estimate })).toEqual({ kind: "ready", view: { ...VIEW, estimate: OVER.estimate }, refreshing: false });
+    expect(after(409, { error: "analysis_running", activeRunId: RUN })).toEqual({ kind: "blocked", blocker: { runId: RUN, title: null }, refused: "running" });
+    expect(after(409, { error: "analysis_running", activeRunId: null })).toEqual({ kind: "blocked", blocker: { runId: null, title: null }, refused: "running" });
+    expect(after(409, { error: "confirmation_required", estimate: OVER.estimate })).toEqual({ kind: "ready", view: { ...VIEW, estimate: OVER.estimate }, refreshing: false, refused: "grown" });
     expect(after(404, { error: "session_not_found" })).toEqual({ kind: "not_found", error: "session_not_found" });
     expect(after(404, { error: "workspace_not_found" })).toEqual({ kind: "not_found", error: "workspace_not_found" });
     expect(after(503, { error: "server_stopping" })).toEqual({ kind: "send_failed", view: VIEW, error: "server_stopping" });
@@ -237,22 +239,22 @@ describe("R198: starting", () => {
 describe("R198: what the screen does around a start", () => {
   it("R198: a 202 goes to the progress of the run, even when the confirm is gone meanwhile", () => {
     const started = sentActionOf({ ok: true, status: 202, value: { analysis: { id: RUN } } as never });
-    expect(afterAnswer(started, true)).toEqual({ navigate: `#/analyses/${RUN}`, close: false });
-    expect(afterAnswer(started, false)).toEqual({ navigate: `#/analyses/${RUN}`, close: false });
+    expect(afterAnswer(started, true)).toEqual({ navigate: `#/analyses/${RUN}`, close: false, waits: false });
+    expect(afterAnswer(started, false)).toEqual({ navigate: `#/analyses/${RUN}`, close: false, waits: false });
   });
 
   it("R198: a 202 that comes after the user left the screen moves nothing (the screen the confirm sent from is gone)", () => {
     const started = sentActionOf({ ok: true, status: 202, value: { analysis: { id: RUN } } as never });
-    expect(afterAnswer(started, false, true)).toEqual({ navigate: null, close: true });
-    expect(afterAnswer(started, true, true)).toEqual({ navigate: null, close: false });
-    expect(afterAnswer(started, true, false)).toEqual({ navigate: `#/analyses/${RUN}`, close: false });
+    expect(afterAnswer(started, false, true)).toEqual({ navigate: null, close: true, waits: false });
+    expect(afterAnswer(started, true, true)).toEqual({ navigate: null, close: false, waits: false });
+    expect(afterAnswer(started, true, false)).toEqual({ navigate: `#/analyses/${RUN}`, close: false, waits: false });
   });
 
-  it("R198: any other answer to a confirm that is gone closes its place in the list", () => {
+  it("R198, R391: any other answer to a confirm that is gone waits for it to be drawn again", () => {
     const running = sentActionOf({ ok: false, status: 409, body: { error: "analysis_running", activeRunId: RUN } });
-    expect(afterAnswer(running, true)).toEqual({ navigate: null, close: false });
-    expect(afterAnswer(running, false)).toEqual({ navigate: null, close: true });
-    expect(afterAnswer(sentActionOf({ ok: false, status: null, body: null }), false)).toEqual({ navigate: null, close: true });
+    expect(afterAnswer(running, true)).toEqual({ navigate: null, close: false, waits: false });
+    expect(afterAnswer(running, false)).toEqual({ navigate: null, close: false, waits: true });
+    expect(afterAnswer(sentActionOf({ ok: false, status: null, body: null }), false)).toEqual({ navigate: null, close: false, waits: true });
   });
 
   const A = "1:a";
@@ -260,21 +262,21 @@ describe("R198: what the screen does around a start", () => {
   const slot = (...actions: Parameters<typeof confirmSlotReducer>[1][]) => actions.reduce(confirmSlotReducer, NO_CONFIRM);
 
   it("R195: one confirm at a time; the button of its row opens and closes it, and an opened one takes the focus once", () => {
-    expect(slot({ type: "toggle", key: A, open: true, held: null })).toEqual({ key: A, sending: false, takeFocus: true, held: null });
-    expect(slot({ type: "toggle", key: A, open: true, held: null }, { type: "opened", key: A })).toEqual({ key: A, sending: false, takeFocus: false, held: null });
-    expect(slot({ type: "toggle", key: A, open: true, held: null }, { type: "toggle", key: B, open: true, held: null })).toEqual({ key: B, sending: false, takeFocus: true, held: null });
+    expect(slot({ type: "toggle", key: A, open: true, held: null })).toEqual({ key: A, sending: false, unseen: false, takeFocus: true, held: null });
+    expect(slot({ type: "toggle", key: A, open: true, held: null }, { type: "opened", key: A })).toEqual({ key: A, sending: false, unseen: false, takeFocus: false, held: null });
+    expect(slot({ type: "toggle", key: A, open: true, held: null }, { type: "toggle", key: B, open: true, held: null })).toEqual({ key: B, sending: false, unseen: false, takeFocus: true, held: null });
     expect(slot({ type: "toggle", key: A, open: true, held: null }, { type: "toggle", key: A, open: false, held: null })).toEqual(NO_CONFIRM);
-    expect(slot({ type: "toggle", key: A, open: true, held: null }, { type: "toggle", key: B, open: false, held: null })).toEqual({ key: A, sending: false, takeFocus: true, held: null });
+    expect(slot({ type: "toggle", key: A, open: true, held: null }, { type: "toggle", key: B, open: false, held: null })).toEqual({ key: A, sending: false, unseen: false, takeFocus: true, held: null });
   });
 
   it("R198: while it sends, its own button, another row's button and the filters do not take it away", () => {
-    const sending = slot({ type: "toggle", key: A, open: true, held: null }, { type: "opened", key: A }, { type: "busy", key: A, busy: true });
-    expect(sending).toEqual({ key: A, sending: true, takeFocus: false, held: null });
+    const sending = slot({ type: "toggle", key: A, open: true, held: null }, { type: "opened", key: A }, { type: "busy", key: A, busy: true, unseen: false });
+    expect(sending).toEqual({ key: A, sending: true, unseen: false, takeFocus: false, held: null });
     expect(confirmSlotReducer(sending, { type: "toggle", key: A, open: false, held: null })).toBe(sending);
     expect(confirmSlotReducer(sending, { type: "toggle", key: B, open: true, held: null })).toBe(sending);
     expect(confirmSlotReducer(sending, { type: "filter" })).toEqual(sending);
     // The answer came: it can close again.
-    const answered = confirmSlotReducer(sending, { type: "busy", key: A, busy: false });
+    const answered = confirmSlotReducer(sending, { type: "busy", key: A, busy: false, unseen: false });
     expect(confirmSlotReducer(answered, { type: "toggle", key: A, open: false, held: null })).toEqual(NO_CONFIRM);
   });
 
@@ -282,12 +284,12 @@ describe("R198: what the screen does around a start", () => {
     const held = { row: A, at: "2026-12-16T05:00:00.000Z" };
     const open = slot({ type: "toggle", key: A, open: true, held });
     expect(open.held).toEqual(held);
-    const sending = confirmSlotReducer(confirmSlotReducer(open, { type: "opened", key: A }), { type: "busy", key: A, busy: true });
+    const sending = confirmSlotReducer(confirmSlotReducer(open, { type: "opened", key: A }), { type: "busy", key: A, busy: true, unseen: false });
     expect(sending.held).toEqual(held);
     expect(confirmSlotReducer(sending, { type: "toggle", key: B, open: true, held: { row: B, at: null } }).held).toEqual(held);
     expect(confirmSlotReducer(sending, { type: "filter" }).held).toEqual(held);
     // It failed: the confirm stays with what went wrong, and so does its row.
-    expect(confirmSlotReducer(sending, { type: "busy", key: A, busy: false }).held).toEqual(held);
+    expect(confirmSlotReducer(sending, { type: "busy", key: A, busy: false, unseen: false }).held).toEqual(held);
     expect(confirmSlotReducer(open, { type: "toggle", key: B, open: true, held: { row: B, at: null } }).held).toEqual({ row: B, at: null });
     expect(confirmSlotReducer(open, { type: "toggle", key: A, open: false, held: null }).held).toBeNull();
     expect(confirmSlotReducer(open, { type: "filter" }).held).toBeNull();
@@ -295,8 +297,20 @@ describe("R198: what the screen does around a start", () => {
 
   it("R187, R195: a change of the filters closes a confirm that does not send, so no row comes back with one that takes the focus", () => {
     expect(slot({ type: "toggle", key: A, open: true, held: null }, { type: "filter" })).toEqual(NO_CONFIRM);
-    const back = slot({ type: "toggle", key: A, open: true, held: null }, { type: "busy", key: A, busy: true }, { type: "filter" });
-    expect(back).toEqual({ key: A, sending: true, takeFocus: false, held: null });
+    const back = slot({ type: "toggle", key: A, open: true, held: null }, { type: "busy", key: A, busy: true, unseen: false }, { type: "filter" });
+    expect(back).toEqual({ key: A, sending: true, unseen: false, takeFocus: false, held: null });
+  });
+
+  it("R391: a start that ended while its row was away keeps its place through the filters, and gives way to another one", () => {
+    const away = slot({ type: "toggle", key: A, open: true, held: null }, { type: "busy", key: A, busy: true, unseen: false }, { type: "filter" }, { type: "busy", key: A, busy: false, unseen: true });
+    expect(away).toEqual({ key: A, sending: false, unseen: true, takeFocus: false, held: null });
+    expect(confirmSlotReducer(away, { type: "filter" })).toBe(away);
+    expect(confirmSlotReducer(away, { type: "toggle", key: B, open: true, held: null })).toEqual({ key: B, sending: false, unseen: false, takeFocus: true, held: null });
+    expect(confirmSlotReducer(away, { type: "toggle", key: A, open: false, held: null })).toEqual(NO_CONFIRM);
+    // Sent again and answered in sight, it goes as any other.
+    const again = [{ type: "busy", key: A, busy: true, unseen: false }, { type: "busy", key: A, busy: false, unseen: false }] as const;
+    expect(again.reduce(confirmSlotReducer, away)).toEqual({ ...away, unseen: false });
+    expect(confirmSlotReducer(again.reduce(confirmSlotReducer, away), { type: "filter" })).toEqual(NO_CONFIRM);
   });
 });
 
@@ -396,6 +410,118 @@ describe("R195-R198: drawing the start confirm", () => {
   });
 });
 
+describe("R391: a start whose confirm goes and comes back while it is on its way", () => {
+  const started = sentActionOf({ ok: true, status: 202, value: { analysis: { id: RUN } } as never });
+  const failed = sentActionOf({ ok: false, status: 500, body: null });
+  const OF = readPathOf(1, SESSION, null);
+  /** A confirm that sent VIEW from this screen and was drawn; `drawAgain` draws it anew, as its row does on coming back. */
+  function sent() {
+    const start = new StartOnItsWay();
+    start.begin(OF, VIEW);
+    const drawAgain = () => {
+      const drawn = { state: openingState(BLOCKER, start, OF), gone: () => {} };
+      drawn.gone = start.show(OF, (answer) => void (drawn.state = startConfirmReducer(drawn.state, answer)));
+      return drawn;
+    };
+    return { start, drawAgain };
+  }
+
+  it("R391: drawn anew it says that it is sending, whatever blocks a start now, and offers nothing to press", () => {
+    const { start } = sent();
+    expect(openingState(null, start, OF)).toEqual({ kind: "sending", view: VIEW });
+    const html = renderToStaticMarkup(
+      <StartOfScreen value={start}>
+        <StartConfirm workspaceId={1} session={{ id: SESSION, title: "t" }} resume={null} previousFlows={null} blockedBy={BLOCKER} judgeKey={0} takeFocus={false} onOpened={() => {}} onBusy={() => {}} onClose={() => {}} onRestart={null} onRunning={() => {}} />
+      </StartOfScreen>,
+    );
+    expect(textOf(html)).toContain("시작하는 중입니다");
+    expect(html).not.toMatch(/<button(?![^>]*aria-disabled="true")/);
+  });
+
+  it("R391: how it ended is said in the confirm that is drawn then", () => {
+    const { start, drawAgain } = sent();
+    const [first, second] = [drawAgain(), drawAgain()];
+    first.gone(); // the one before it goes after the new one came
+    expect(start.end(failed, false)).toEqual({ navigate: null, close: false, waits: false });
+    expect(first.state.kind).toBe("sending");
+    expect(second.state).toEqual({ kind: "send_failed", view: VIEW, error: "other" });
+    // It is over: another one can be sent, and opens as any other.
+    expect(start.sending).toBe(false);
+    expect([openingState(null, start, OF).kind, openingState(BLOCKER, start, OF).kind]).toEqual(["loading", "blocked"]);
+  });
+
+  it("R198, R391: with none drawn the answer waits and is said by every confirm that is drawn again, unless the run started", () => {
+    const answered = (answer: StartConfirmAction) => {
+      const { start, drawAgain } = sent();
+      drawAgain().gone();
+      return { start, drawAgain, then: start.end(answer, false) };
+    };
+    expect(answered(started).then).toEqual({ navigate: `#/analyses/${RUN}`, close: false, waits: false });
+    const { start, drawAgain, then } = answered(failed);
+    expect(then).toEqual({ navigate: null, close: false, waits: true });
+    // Only the confirm that sent it says so.
+    expect(openingState(null, start, readPathOf(1, SESSION, RUN))).toEqual({ kind: "loading" });
+    const back = drawAgain();
+    expect(back.state).toEqual({ kind: "send_failed", view: VIEW, error: "other" });
+    // Each letter of a search may take its row away and bring it back.
+    back.gone();
+    expect(drawAgain().state).toEqual({ kind: "send_failed", view: VIEW, error: "other" });
+    // It is over once the user sends again, or opens this confirm or another one by its button.
+    start.begin(OF, VIEW);
+    expect(openingState(null, start, OF)).toEqual({ kind: "sending", view: VIEW });
+    // Answered in sight this time, the one before is not said either.
+    const gone = start.show(OF, () => {});
+    expect(start.end(failed, false).waits).toBe(false);
+    gone();
+    expect(openingState(null, start, OF)).toEqual({ kind: "loading" });
+    const opened = answered(failed);
+    expect(openingState(null, opened.start, OF, true)).toEqual({ kind: "loading" });
+    const takes: StartConfirmAction[] = [];
+    opened.start.show(OF, (answer) => void takes.push(answer), true)();
+    expect([takes, openingState(null, opened.start, OF)]).toEqual([[], { kind: "loading" }]);
+    // Another confirm is not told how this one ended.
+    const other = answered(failed);
+    other.start.show(readPathOf(1, SESSION, RUN), (answer) => void takes.push(answer))();
+    expect([takes, openingState(null, other.start, OF).kind]).toEqual([[], "send_failed"]);
+    // What it has to confirm anew is kept as well.
+    const grown = answered(sentActionOf({ ok: false, status: 409, body: { error: "confirmation_required", estimate: OVER.estimate } }));
+    expect(grown.drawAgain().state).toEqual({ kind: "ready", view: { ...VIEW, estimate: OVER.estimate }, refreshing: false, refused: "grown" });
+  });
+
+  it("R391: an answer that comes between the drawing of a confirm and its taking answers is given to it", () => {
+    const { start } = sent();
+    const drawn = { state: openingState(BLOCKER, start, OF) };
+    expect(start.end(failed, false).waits).toBe(true);
+    expect(drawn.state.kind).toBe("sending");
+    start.show(OF, (answer) => void (drawn.state = startConfirmReducer(drawn.state, answer)));
+    expect(drawn.state).toEqual({ kind: "send_failed", view: VIEW, error: "other" });
+  });
+
+  it("R198, R391: a confirm that shows an estimate again says why the start before was not begun, until it is pressed", () => {
+    const running = run(STATES.sending!, sentActionOf({ ok: false, status: 409, body: { error: "analysis_running", activeRunId: RUN } }));
+    // The other analysis ended by now: the estimate is read anew.
+    const read = run(running, { type: "judge", blocker: BLOCKER }, { type: "judge", blocker: null }, { type: "estimate_loaded", view: VIEW });
+    expect(read).toEqual({ kind: "ready", view: VIEW, refreshing: false, refused: "running" });
+    const grown = run(STATES.sending!, sentActionOf({ ok: false, status: 409, body: { error: "confirmation_required", estimate: OVER.estimate } }), { type: "refresh" }, { type: "estimate_loaded", view: OVER });
+    expect(grown).toEqual({ kind: "ready", view: OVER, refreshing: false, refused: "grown" });
+    for (const [state, text] of [[read, "그때 다른 세션을 분석하고 있어 시작하지 않았습니다."], [grown, "그사이 세션이 길어져 시작하지 않았습니다."]] as const) {
+      const html = renderToStaticMarkup(<StartConfirmView state={state} titleId="c1" title="t" previousFlows={null} onAction={() => {}} onStart={() => {}} onRestart={null} />);
+      expect(html).toContain(`</h4><p role="alert">${text}`);
+      expect(run(state, { type: "start" })).not.toHaveProperty("refused");
+    }
+    // A block that was there when the confirm opened refused nothing.
+    expect(run(open(BLOCKER), { type: "judge", blocker: null }, { type: "estimate_loaded", view: VIEW })).toEqual({ kind: "ready", view: VIEW, refreshing: false });
+  });
+
+  it("R198, R391: a user who left the screen is not taken anywhere, also when back at the same address", () => {
+    for (const [left, address] of [[true, false], [false, true]] as const) {
+      const { start } = sent();
+      start.left = left;
+      expect(start.end(started, address)).toEqual({ navigate: null, close: true, waits: false });
+    }
+  });
+});
+
 const PREVIEW: ResumePreview = { runId: RUN, doneCalls: 2, remainingCalls: 3, model: "opus", estimatedMs: 4 * 60_000, newActivities: 0, changedFiles: [], codeVersion: "a".repeat(64) };
 const resumeView = (over: Partial<ResumePreview> = {}, login = MAX): ResumeView => ({ kind: "resume", resume: { ...PREVIEW, ...over }, login });
 const changed = (path: string, state: "changed" | "missing" = "changed") => ({ repoKey: "example.com/acme/shop", displayName: "shop", path, state });
@@ -418,12 +544,12 @@ describe("R318: the confirm of a resume is the same machine", () => {
     const after = (status: number, body: Record<string, unknown>) => run(sending, sentActionOf({ ok: false, status, body }));
     const next = { ...PREVIEW, changedFiles: [changed("src/app.ts")], codeVersion: "b".repeat(64) };
     const again = after(409, { error: "resume_changed", resume: next });
-    expect(again).toEqual({ kind: "ready", view: { kind: "resume", resume: next, login: MAX }, refreshing: false, changed: true });
+    expect(again).toEqual({ kind: "ready", view: { kind: "resume", resume: next, login: MAX }, refreshing: false, refused: "files" });
     // Pressed again, the notice goes and the new version is sent.
     expect(run(again, { type: "start" })).toEqual({ kind: "sending", view: resumeView(next) });
     expect(after(409, { error: "resume_unavailable" })).toEqual({ kind: "unavailable" });
     expect(after(404, { error: "analysis_not_found" })).toEqual({ kind: "unavailable" });
-    expect(after(409, { error: "analysis_running", activeRunId: RUN })).toEqual({ kind: "blocked", blocker: { runId: RUN, title: null } });
+    expect(after(409, { error: "analysis_running", activeRunId: RUN })).toEqual({ kind: "blocked", blocker: { runId: RUN, title: null }, refused: "running" });
     expect(after(503, { error: "server_stopping" })).toEqual({ kind: "send_failed", view: resumeView(), error: "server_stopping" });
     // An answer of the other kind of confirm is no answer to this one.
     expect(after(409, { error: "confirmation_required", estimate: OVER.estimate })).toEqual({ kind: "send_failed", view: resumeView(), error: "other" });
@@ -446,7 +572,7 @@ describe("R318: the confirm of a resume is the same machine", () => {
     for (const other of [null, "1:b", `1:b#${RUN}`, "1:ab"]) expect(openConfirmOf(other, "1:a")).toBeNull();
     // 「처음부터 분석」 of a resume opens the other one in its place, which takes the focus.
     const opened = confirmSlotReducer(NO_CONFIRM, { type: "toggle", key: confirmKeyOf("1:a", RUN), open: true, held: null });
-    expect(confirmSlotReducer(opened, { type: "toggle", key: "1:a", open: true, held: null })).toEqual({ key: "1:a", sending: false, takeFocus: true, held: null });
+    expect(confirmSlotReducer(opened, { type: "toggle", key: "1:a", open: true, held: null })).toEqual({ key: "1:a", sending: false, unseen: false, takeFocus: true, held: null });
   });
 });
 
@@ -517,7 +643,7 @@ describe("R312, R315, R319, R320: what the confirm says", () => {
   });
 
   it("R320: files that changed meanwhile are said first, as an alert; a run that cannot be resumed offers to start over", () => {
-    expect(draw({ kind: "ready", view: resumeView({ changedFiles: [changed("src/a.ts")] }), refreshing: false, changed: true })).toContain(
+    expect(draw({ kind: "ready", view: resumeView({ changedFiles: [changed("src/a.ts")] }), refreshing: false, refused: "files" })).toContain(
       '</h4><p role="alert">그사이 파일이 달라져 시작하지 않았습니다. 내용을 확인하고 다시 누르세요.</p>',
     );
     expect(draw({ kind: "unavailable" })).toContain(

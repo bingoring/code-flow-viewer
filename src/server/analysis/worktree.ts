@@ -1,5 +1,9 @@
-import { existsSync, rmSync } from "node:fs";
-import { runGit, runGitWrite } from "../git/git";
+import { existsSync, realpathSync } from "node:fs";
+import { lstat, mkdir, readdir, rm, rmdir, unlink, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { readGitStatus, runGit, runGitInOwnRepo } from "../git/git";
+import { errorCodeOf } from "../inbox";
+import { readRegularFile } from "../sessions/regularFile";
 
 export interface RepoGitState {
   commit: string;
@@ -8,66 +12,140 @@ export interface RepoGitState {
 }
 
 /** R90: HEAD commit, current branch (null when detached) and dirtiness of a repo copy; null when git cannot read it. */
-export async function readRepoGitState(copyPath: string, env: NodeJS.ProcessEnv): Promise<RepoGitState | null> {
-  const head = await runGit(copyPath, ["rev-parse", "HEAD"], { env });
+export async function readRepoGitState(copyPath: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<RepoGitState | null> {
+  const opts = { env, ...(signal ? { signal } : {}) };
+  const head = await runGit(copyPath, ["rev-parse", "HEAD"], opts);
   if (!head.ok) return null;
   const commit = head.stdout.trim();
   if (!/^[0-9a-f]{40,64}$/.test(commit)) return null;
-  const br = await runGit(copyPath, ["symbolic-ref", "--quiet", "--short", "HEAD"], { env });
+  const br = await runGit(copyPath, ["symbolic-ref", "--quiet", "--short", "HEAD"], opts);
   // exit 1 means detached HEAD; anything else is a read failure.
   if (!br.ok && !(br.reason === "exit" && br.code === 1)) return null;
   const branch = br.ok ? br.stdout.trim() || null : null;
-  const st = await runGit(copyPath, ["status", "--porcelain"], { env });
-  // A listing too long to hold is certainly not empty.
-  if (!st.ok) return st.reason === "output_limit" ? { commit, branch, dirty: true } : null;
+  const st = await readGitStatus(copyPath, opts);
+  // A listing too long to hold is certainly not empty. One that could not be read says nothing: not known to be clean.
+  if (!st.ok) return { commit, branch, dirty: true };
   return { commit, branch, dirty: st.stdout.trim() !== "" };
 }
 
-/** R87: every worktree path git lists for a repo, prunable ones (folder gone) included; [] when git fails. */
-export async function listWorktreePaths(repoPath: string, env: NodeJS.ProcessEnv): Promise<string[]> {
-  const r = await runGit(repoPath, ["worktree", "list", "--porcelain"], { env });
-  if (!r.ok) return [];
-  return r.stdout
+const worktreePaths = (porcelain: string): string[] =>
+  porcelain
     .split("\n")
     .filter((l) => l.startsWith("worktree "))
     .map((l) => l.slice("worktree ".length));
+
+function realOf(p: string): string {
+  try {
+    return realpathSync.native(p);
+  } catch {
+    return p;
+  }
+}
+
+/** R87: every worktree path git lists for a repo, prunable ones (folder gone) included; [] when git fails. */
+export async function listWorktreePaths(repoPath: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string[]> {
+  const r = await runGit(repoPath, ["worktree", "list", "--porcelain"], { env, signal });
+  if (!r.ok) return [];
+  return worktreePaths(r.stdout);
 }
 
 /** R89: whether refs/heads/<branch> exists. */
-export async function hasLocalBranch(repoPath: string, branch: string, env: NodeJS.ProcessEnv): Promise<boolean> {
-  const r = await runGit(repoPath, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], { env });
-  return r.ok;
-}
-
-/** R89/R90: detached worktree of a local branch; hooks are disabled before the subcommand. Returns false on any failure. */
-export async function addDetachedWorktree(repoPath: string, wtDir: string, branch: string, env: NodeJS.ProcessEnv): Promise<boolean> {
-  const r = await runGitWrite(
-    repoPath,
-    ["-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "--", wtDir, `refs/heads/${branch}`],
-    { env },
-  );
-  return r.ok;
-}
-
-/** R89/R102: drops registrations whose folders are gone. */
-export async function pruneWorktrees(repoPath: string, env: NodeJS.ProcessEnv): Promise<boolean> {
-  const r = await runGitWrite(repoPath, ["worktree", "prune"], { env });
+export async function hasLocalBranch(repoPath: string, branch: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<boolean> {
+  const r = await runGit(repoPath, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], { env, signal });
   return r.ok;
 }
 
 /**
- * R91: removes the worktree (forced folder delete if git refuses), then prunes. True when the folder is gone.
- * --force twice also removes a locked registration, such as the "initializing" lock an interrupted `worktree add` leaves.
+ * R89, R411: the files of a local branch in `dir`, a new folder of ours. It is a repo of its own that reads the objects of
+ * the other: `git worktree add` writes into the repo of the user, and its files go through whatever the settings of that
+ * repo name. Answers the commit; null on any failure or abort, and then the folder may be there in part.
  */
-export async function removeTempWorktree(repoPath: string, wtDir: string, env: NodeJS.ProcessEnv): Promise<boolean> {
-  const r = await runGitWrite(repoPath, ["worktree", "remove", "--force", "--force", "--", wtDir], { env });
-  if (!r.ok || existsSync(wtDir)) {
-    try {
-      rmSync(wtDir, { recursive: true, force: true });
-    } catch {
-      // reported through the return value
-    }
+export async function makeTempCopy(repoPath: string, dir: string, branch: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string | null> {
+  const opts = { env, ...(signal ? { signal } : {}) };
+  const head = await runGit(repoPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], opts);
+  const kept = await runGit(repoPath, ["rev-parse", "--git-path", "objects"], opts);
+  if (!head.ok || !kept.ok) return null;
+  const commit = head.stdout.trim();
+  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) return null;
+  const objects = resolve(repoPath, kept.stdout.replace(/\n$/, ""));
+  if (objects.includes("\n")) return null; // the file that names it has one folder per line
+  try {
+    await mkdir(dir);
+    // A git that knows no other kind of hash does not know the option either.
+    const made = await runGitInOwnRepo(dir, ["init", "--quiet", "--template=", ...(commit.length === 64 ? ["--object-format=sha256"] : [])], opts);
+    if (!made.ok) return null;
+    const info = join(dir, ".git", "objects", "info");
+    await mkdir(info, { recursive: true });
+    await writeFile(join(info, "alternates"), `${objects}\n`);
+  } catch {
+    return null;
   }
-  await pruneWorktrees(repoPath, env);
-  return !existsSync(wtDir);
+  // Without --force it answers 0 also when files could not be written, as in a clone that has not got all of them.
+  const written = await runGitInOwnRepo(dir, ["checkout", "--quiet", "--force", "--detach", commit, "--"], opts);
+  return written.ok ? commit : null;
+}
+
+/** Like rm -rf, but an abort ends it between two files (R387): a copy can have hundreds of thousands. Rejects when something cannot be removed. */
+export async function removeTree(path: string, signal?: AbortSignal): Promise<void> {
+  const st = await lstat(path).catch((err: unknown) => {
+    if (errorCodeOf(err) === "ENOENT") return null;
+    throw err;
+  });
+  if (st === null) return;
+  if (!st.isDirectory()) return unlink(path);
+  for (const e of await readdir(path, { withFileTypes: true })) {
+    if (signal?.aborted) return;
+    const child = join(path, e.name);
+    await (e.isDirectory() ? removeTree(child, signal) : unlink(child));
+  }
+  if (!signal?.aborted) await rmdir(path);
+}
+
+/** R91: removes a temporary copy. False when some of it is still there. */
+export async function removeTempCopy(dir: string): Promise<boolean> {
+  await rm(dir, { recursive: true, force: true }).catch(() => undefined); // a failure is reported through the return value
+  return !existsSync(dir);
+}
+
+/**
+ * R410: the git folder that all worktrees of a repo share, as a real path; null when git fails. Without `--path-format`: a git
+ * before 2.31 prints that back as if it were an answer.
+ */
+export async function commonGitDirAt(copyPath: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string | null> {
+  const r = await runGit(copyPath, ["rev-parse", "--git-common-dir"], { env, signal });
+  return r.ok ? realOf(resolve(copyPath, r.stdout.replace(/\n$/, ""))) : null;
+}
+
+/** The most bytes of the file that names the worktree of a registration. */
+const MAX_NAMED_BYTES = 64 * 1024;
+
+/**
+ * R102, R349, R410: drops what versions before R411 registered in the repo of the user: the worktrees in `dir`, our own
+ * folder, that are gone. One that names no worktree yet is known by its own name: git gave it that of the folder, and
+ * `names` are those that were in `dir`. False when one of them stays.
+ *
+ * The files are read and removed without git. `git worktree prune` also drops the user's own worktrees whose folder is away
+ * for now (moved, or on a disk that is not mounted), with their HEAD and index. `git worktree list` and `remove` fail for all
+ * of them, and so does `git branch`, with one that `git worktree add` had only begun when it was ended.
+ */
+export async function dropGoneWorktrees(commonGitDir: string, dir: string, names: string[] = []): Promise<boolean> {
+  const all = join(commonGitDir, "worktrees");
+  const ours = realOf(dir);
+  let ids: string[];
+  try {
+    ids = await readdir(all);
+  } catch (err) {
+    return errorCodeOf(err) === "ENOENT";
+  }
+  const gone: string[] = [];
+  for (const id of ids) {
+    const kept = join(all, id);
+    const named = (await readRegularFile(join(kept, "gitdir"), MAX_NAMED_BYTES))?.toString("utf8").replace(/\n$/, "") ?? "";
+    const worktree = named === "" ? (names.includes(id) ? join(ours, id) : null) : dirname(resolve(kept, named));
+    if (worktree !== null && realOf(dirname(worktree)) === ours && !existsSync(worktree)) gone.push(kept);
+  }
+  let ok = true;
+  for (const kept of gone) await rm(kept, { recursive: true, force: true }).catch(() => (ok = false));
+  if (ok && gone.length > 0 && gone.length === ids.length) await rmdir(all).catch(() => undefined); // as git does
+  return ok;
 }

@@ -12,48 +12,48 @@ afterEach(() => s.cleanup());
 describe("findRegistrationEnd", () => {
   it("R115: a one-line registration statement is that line", () => {
     const lines = ["x", "router.post('/:id/pay', requireUser, rateLimit, async (req, res) => {", "  body();", "});"];
-    expect(findRegistrationEnd(lines, 2, 4)).toBe(2);
+    expect(findRegistrationEnd("src/a.ts", lines, 2, 4)).toBe(2);
   });
   it("R115: a multi-line statement ends at the first line with => (three lines)", () => {
     const lines = ["r.get(", "  '/daily/:day',", "  async (req, res) => {", "    body();", "  },", ");"];
-    expect(findRegistrationEnd(lines, 1, 6)).toBe(3);
+    expect(findRegistrationEnd("src/a.ts", lines, 1, 6)).toBe(3);
   });
   it("R115: a generic argument with { in the middle of the first line does not end the statement", () => {
     const lines = ["r.post<{ id: string }>(", "  '/:id/export',", "  async (req, res) => {"];
-    expect(findRegistrationEnd(lines, 1, 3)).toBe(3);
+    expect(findRegistrationEnd("src/a.ts", lines, 1, 3)).toBe(3);
   });
   it("R115: function or a line ending in { also ends the statement", () => {
-    expect(findRegistrationEnd(["app.on('x', function () {", "a"], 1, 2)).toBe(1);
-    expect(findRegistrationEnd(["a(  ", "b {  ", "c"], 1, 3)).toBe(2);
+    expect(findRegistrationEnd("src/a.ts", ["app.on('x', function () {", "a"], 1, 2)).toBe(1);
+    expect(findRegistrationEnd("src/a.ts", ["a(  ", "b {  ", "c"], 1, 3)).toBe(2);
   });
   it("R115: a line that ends in ); ends the statement", () => {
-    expect(findRegistrationEnd(["r.post('/a', h);  ", "s.get('/b', k);", "s.get('/c', m);"], 1, 3)).toBe(1);
-    expect(findRegistrationEnd(["r.post(", "  '/a',", "  h", ");", "s.get('/b', k);"], 1, 5)).toBe(4);
+    expect(findRegistrationEnd("src/a.ts", ["r.post('/a', h);  ", "s.get('/b', k);", "s.get('/c', m);"], 1, 3)).toBe(1);
+    expect(findRegistrationEnd("src/a.ts", ["r.post(", "  '/a',", "  h", ");", "s.get('/b', k);"], 1, 5)).toBe(4);
     // ")," closes an argument, not the statement.
-    expect(findRegistrationEnd(["r.post(", "  validate(x),", "  h);"], 1, 3)).toBe(3);
+    expect(findRegistrationEnd("src/a.ts", ["r.post(", "  validate(x),", "  h);"], 1, 3)).toBe(3);
   });
   it("R115: a next line that starts with the same variable ends the statement", () => {
-    expect(findRegistrationEnd(["r.post('/a', h)", "r.get('/b', k)", "r.get('/c', m)"], 1, 3)).toBe(1);
-    expect(findRegistrationEnd(["  r.post('/a',", "    h)", "  r.get('/b', k)"], 1, 3)).toBe(2);
+    expect(findRegistrationEnd("src/a.ts", ["r.post('/a', h)", "r.get('/b', k)", "r.get('/c', m)"], 1, 3)).toBe(1);
+    expect(findRegistrationEnd("src/a.ts", ["  r.post('/a',", "    h)", "  r.get('/b', k)"], 1, 3)).toBe(2);
     // Another variable, also one that only begins with the same letters, is an argument on its own line.
-    expect(findRegistrationEnd(["r.post(", "  reports.guard,", "  s.h)"], 1, 3)).toBe(3);
+    expect(findRegistrationEnd("src/a.ts", ["r.post(", "  reports.guard,", "  s.h)"], 1, 3)).toBe(3);
   });
   it("R115: inside a class the variable is `this.<name>`, so an argument that starts with `this.` goes on", () => {
     const lines = ["    this.router.post(", "      '/:id/pay',", "      this.requireUser,", "      this.pay.bind(this),", "    );", "    this.router.get('/', this.list);"];
-    expect(findRegistrationEnd(lines, 1, 6)).toBe(5);
-    expect(findRegistrationEnd(["this.router.post('/a', this.add)", "this.router.get('/b', this.list)"], 1, 2)).toBe(1);
+    expect(findRegistrationEnd("src/a.ts", lines, 1, 6)).toBe(5);
+    expect(findRegistrationEnd("src/a.ts", ["this.router.post('/a', this.add)", "this.router.get('/b', this.list)"], 1, 2)).toBe(1);
     // Another member is another variable.
-    expect(findRegistrationEnd(["this.router.post('/a',", "  this.routerGuard.check,", "  this.add)"], 1, 3)).toBe(3);
+    expect(findRegistrationEnd("src/a.ts", ["this.router.post('/a',", "  this.routerGuard.check,", "  this.add)"], 1, 3)).toBe(3);
     // A class that is the router itself.
-    expect(findRegistrationEnd(["this.post('/a', add)", "this.get('/b', list)"], 1, 2)).toBe(1);
+    expect(findRegistrationEnd("src/a.ts", ["this.post('/a', add)", "this.get('/b', list)"], 1, 2)).toBe(1);
   });
   it("R115: at most 5 lines and never past the range", () => {
     const lines = ["a(", "b,", "c,", "d,", "e,", "f,", "g => {"];
-    expect(findRegistrationEnd(lines, 1, 7)).toBe(5);
-    expect(findRegistrationEnd(lines, 1, 3)).toBe(3);
+    expect(findRegistrationEnd("src/a.ts", lines, 1, 7)).toBe(5);
+    expect(findRegistrationEnd("src/a.ts", lines, 1, 3)).toBe(3);
   });
   it("R115: a one-line range (worker action table entry) is its own statement", () => {
-    expect(findRegistrationEnd(["paymentRequested: handlePaymentRequested,", "next"], 1, 1)).toBe(1);
+    expect(findRegistrationEnd("src/a.ts", ["paymentRequested: handlePaymentRequested,", "next"], 1, 1)).toBe(1);
   });
 });
 
@@ -187,9 +187,8 @@ describe("verifyNode", () => {
       expect(await action("cacheCleared", "src/consumers/cacheCleared.ts", 4)).toEqual(no("not_in_registration", 4));
     });
 
-    it("R116 (2-4) still confirms a statement that holds the action name, whatever it exports", async () => {
-      // A known limit (domain-model §5.7): the 2-4 rule finds the name in the statement and does not read the value.
-      expect(await action("fileUploaded", "src/consumers/fileUploaded.ts", 2)).toEqual(ok(2));
+    it("R406 (R-1): a statement that exports the name registers it only where it holds a function", async () => {
+      expect(await action("fileUploaded", "src/consumers/fileUploaded.ts", 2)).toEqual(no("not_in_registration", 2));
     });
 
     it("a value that is no function is not_in_registration", async () => {
@@ -439,7 +438,7 @@ describe("verifyNode", () => {
       scratchRepo({ "src/routes/orders.ts": `${line}\n  res.json([]);\n});\n` });
       return (await run(claim("w", "endpoint", locator, "src/routes/orders.ts", 1, 3))).verdict.confirmed;
     };
-    for (const first of ["'/'", '"/"', "`/`", "''", "/* list */ '/'"]) {
+    for (const first of ["'/'", '"/"', "`/`", "''", "/* list */ '/'", "['/', '/all']"]) {
       expect([first, await at(`router.get(${first}, requireUser, async (req, res) => {`, "GET /orders")]).toEqual([first, true]);
     }
     expect(await at("router.get<{}, Order[]>('/', async (req, res) => {", "GET /orders")).toBe(true);
@@ -447,7 +446,7 @@ describe("verifyNode", () => {
     // Another method, a path with a parameter, and a first argument that is not the root.
     expect(await at("router.post('/', requireUser, async (req, res) => {", "GET /orders")).toBe(false);
     expect(await at("router.get('/', async (req, res) => {", "GET /shops/:shopId/orders")).toBe(false);
-    for (const first of ["'/:id'", "'/daily'", "'/' + NAME", "ROOT", "/^\\/$/", "['/', '/all']"]) {
+    for (const first of ["'/:id'", "'/daily'", "'/' + NAME", "ROOT", "/^\\/$/"]) {
       expect([first, await at(`router.get(${first}, async (req, res) => {`, "GET /orders")]).toEqual([first, false]);
     }
     // The root argument must be of the call that registers, not of one inside it.

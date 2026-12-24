@@ -14,6 +14,7 @@ import { insertAnalysisRun } from "../../../src/server/store/analysisStore";
 import { saveVerifiedRun } from "../../../src/server/store/mapStore";
 import { insertCall } from "../../../src/server/store/callStore";
 import { savePartialBatch, savePartialFlow } from "../../../src/server/store/partialStore";
+import { runGit } from "../../../src/server/git/git";
 import { deleteWorkspace, getWorkspace, insertWorkspace, listOutsideCopies, upsertOutsideCopies } from "../../../src/server/store/workspaceStore";
 import { RegistryStoppedError, ScanTimeoutError, WorkspaceRegistry } from "../../../src/server/workspaces/registry";
 import { chooseDefaultCopy, scanWorkspace, type ScanOutcome } from "../../../src/server/repos/scan";
@@ -51,6 +52,18 @@ describe("WorkspaceRegistry.register", () => {
     expect(await reg.register("/")).toMatchObject({ ok: false, status: 400, error: "invalid_path" });
     expect(await reg.register(join(base, "missing"))).toMatchObject({ ok: false, status: 404, error: "path_not_found" });
     expect(await reg.register(file)).toMatchObject({ ok: false, status: 400, error: "not_a_directory" });
+  });
+
+  it("R370: a folder that holds the data folder, lies in it or is it, is refused, also through a symlink", async () => {
+    const { reg, base } = setup();
+    const link = join(base, "home");
+    symlinkSync(t.home, link);
+    for (const p of [t.home, link, d.root, d.worktrees]) expect(await reg.register(p)).toEqual({ ok: false, status: 400, error: "data_folder" });
+    if (process.platform === "darwin") {
+      for (const p of [t.home, "", d.root]) expect(await reg.register(`/System/Volumes/Data${p}`)).toEqual({ ok: false, status: 400, error: "data_folder" });
+    }
+    expect(reg.list()).toEqual([]);
+    expect(await reg.register(dir(t.home, "projects"))).toMatchObject({ ok: true });
   });
 
   it("R45: overlap through a symlink, inside, containing and equal roots are 409 with conflictId", async () => {
@@ -184,7 +197,176 @@ describe("WorkspaceRegistry.scan", () => {
   });
 });
 
+describe("WorkspaceRegistry.scan when git fails (R-1)", () => {
+  /** From now on git exits with 128 when its arguments match the shell pattern, for `cwd` if one is given; the returned call undoes it. */
+  function breakGit(pattern: string, cwd = ""): () => void {
+    const real = execFileSync("/bin/sh", ["-c", "command -v git"], { env: t.env, encoding: "utf8" }).trim();
+    const file = join(t.fakeBin, "git");
+    writeFileSync(file, `#!/bin/sh\ncase "$*" in ${cwd === "" ? "" : `*"-C ${cwd} "`}${pattern}) exit 128;; esac\nexec "${real}" "$@"\n`);
+    chmodSync(file, 0o755);
+    return () => rmSync(file);
+  }
+  async function withOwnerChoice() {
+    const { reg, base } = setup();
+    const root = dir(base, "ws");
+    const shop = materializeShop(root, t.env);
+    const wt = join(s.realDir("cfv-reg-out-"), "api-wt");
+    git(shop.api, "worktree", "add", wt, "-b", "feature");
+    const id = okOf(await reg.register(root)).workspace.id;
+    const api = () => reg.repos(id)!.find((r) => r.copies.some((c) => c.path === wt || c.path === shop.api));
+    expect(reg.setDefaultCopy(id, api()!.key, wt, () => false)).toMatchObject({ ok: true });
+    return { reg, id, shop, wt, api, before: (await reg.scan(id))!.repos };
+  }
+
+  it.each([
+    ["the worktree list", "*worktree*list*", "api"],
+    ["the remote", "*config*remote.origin.url*", "api"],
+    ["the top level of the chosen copy", "*show-toplevel*", "wt"],
+    ["the git folder of the chosen copy", "*git-common-dir*", "wt"],
+    ["the git folder of the repo", "*git-common-dir*", "api"],
+    ["everything", "*", "all"],
+  ] as const)("R378: a rescan in which git cannot tell %s keeps the repo, its copies and the owner's choice", async (_, pattern, where) => {
+    const { reg, id, shop, wt, before } = await withOwnerChoice();
+    const mend = breakGit(pattern, where === "all" ? "" : where === "wt" ? wt : shop.api);
+    const failed = (await reg.scan(id))!;
+    mend();
+    expect(failed.skipped).toContainEqual({ path: where === "wt" ? wt : shop.api, reason: "git_failed" });
+    expect(failed.repos).toEqual(before);
+    expect(reg.repos(id)).toEqual(before);
+    expect((await reg.scan(id))!.repos).toEqual(before);
+  });
+
+  it("R378: a copy whose folder is gone, or is another repo's now, is not kept", async () => {
+    const { reg, id, shop, wt, api } = await withOwnerChoice();
+    const web = reg.repos(id)!.find((r) => r.defaultCopyPath === shop.web)!;
+    rmSync(wt, { recursive: true });
+    const mend = breakGit("*worktree*list*", shop.api);
+    await reg.scan(id);
+    expect(api()).toMatchObject({ defaultCopyPath: shop.api, defaultCopyBy: "auto", copies: [{ path: shop.api }] });
+    mend();
+    git(shop.web, "worktree", "add", join(shop.api, "..", "moved"), "-b", "moved");
+    expect((await reg.scan(id))!.repos.find((r) => r.key === web.key)!.copies).toHaveLength(2);
+    rmSync(join(shop.api, "..", "moved"), { recursive: true });
+    makeGitRepo(join(shop.api, "..", "moved"), { "x.txt": "x" }, { env: t.env });
+    breakGit("*worktree*list*", shop.web);
+    const repos = (await reg.scan(id))!.repos;
+    expect(repos.find((r) => r.key === web.key)!.copies.map((c) => c.path)).toEqual([shop.web]);
+    expect(repos.filter((r) => r.copies.some((c) => basename(c.path) === "moved"))).toHaveLength(1);
+  });
+
+  it("R378: a copy outside the workspace whose folder is another repo's now is not kept beside one that could not be read", async () => {
+    const { reg, id, shop, wt, api } = await withOwnerChoice();
+    const second = join(wt, "..", "second");
+    git(shop.api, "worktree", "add", second, "-b", "second");
+    expect((await reg.scan(id))!.repos.find((r) => r.key === api()!.key)!.copies).toHaveLength(3);
+    rmSync(wt, { recursive: true });
+    makeGitRepo(wt, { "x.txt": "x" }, { env: t.env });
+    for (const [pattern, cwd] of [["*show-toplevel*", second], ["*worktree*list*", shop.api]] as const) {
+      const mend = breakGit(pattern, cwd);
+      await reg.scan(id);
+      mend();
+      expect(api()).toMatchObject({ defaultCopyPath: shop.api, defaultCopyBy: "auto", copies: [{ path: shop.api }, { path: second }] });
+    }
+    // Without a commit it has no key, and is another repo all the same.
+    rmSync(second, { recursive: true });
+    mkdirSync(second);
+    git(second, "init", "-q");
+    const mend = breakGit("*worktree*list*", shop.api);
+    await reg.scan(id);
+    mend();
+    expect(api()!.copies.map((c) => c.path)).toEqual([shop.api]);
+  });
+
+  it.each(["a folder above it", "the worktree's folder"])("R378: a rescan that may not read %s keeps the repo, its copies and the owner's choice", async (which) => {
+    const { reg, base } = setup();
+    const root = dir(base, "ws");
+    makeGitRepo(join(root, "group", "api"), { "x.txt": "x" }, { env: t.env });
+    const out = s.realDir("cfv-reg-out-");
+    const wt = join(out, "in", "api-wt");
+    git(join(root, "group", "api"), "worktree", "add", wt, "-b", "feature");
+    const id = okOf(await reg.register(root)).workspace.id;
+    reg.setDefaultCopy(id, reg.repos(id)![0]!.key, wt, () => false);
+    const before = (await reg.scan(id))!.repos;
+    expect(before).toMatchObject([{ defaultCopyPath: wt, defaultCopyBy: "owner", copies: [{}, {}] }]);
+    const closed = which === "a folder above it" ? join(root, "group") : join(out, "in");
+    chmodSync(closed, 0o000);
+    try {
+      const scan = (await reg.scan(id))!;
+      expect(scan.skipped).toEqual([{ path: which === "a folder above it" ? closed : wt, reason: "unreadable" }]);
+      expect(reg.repos(id)).toEqual(before);
+    } finally {
+      chmodSync(closed, 0o700);
+    }
+    expect((await reg.scan(id))!.repos).toEqual(before);
+  });
+
+  it("R378: a rescan that stops at the folder limit keeps the repos in the folders it did not come to", async () => {
+    let maxDirs: number | undefined;
+    const { reg, base } = setup({ scan: (root, env, opts) => scanWorkspace(root, env, { ...opts, maxDirs }) });
+    const root = dir(base, "ws");
+    for (const name of ["a", "b", "c"]) makeGitRepo(join(root, name, "repo"), { "x.txt": name }, { env: t.env });
+    const id = okOf(await reg.register(root)).workspace.id;
+    const before = reg.repos(id);
+    expect(before).toHaveLength(3);
+    for (maxDirs of [2, 5]) {
+      expect(await reg.scan(id)).toMatchObject({ truncated: true, skipped: [] });
+      expect(reg.repos(id)).toEqual(before);
+    }
+  });
+
+  it("R378: of the copies the scan did not find, one that is no git folder any more goes, also beside one git failed on", async () => {
+    const { reg, id, shop, wt, api } = await withOwnerChoice();
+    rmSync(join(wt, ".git"));
+    const mend = breakGit("*worktree*list*", shop.api);
+    await reg.scan(id);
+    mend();
+    expect(api()).toMatchObject({ defaultCopyPath: shop.api, defaultCopyBy: "auto", copies: [{ path: shop.api }] });
+  });
+
+  it("R378: a repo that git reads and no longer finds a copy of loses it as before", async () => {
+    const { reg, id, shop, wt, api } = await withOwnerChoice();
+    git(shop.api, "worktree", "remove", "--force", wt);
+    const mend = breakGit("*worktree*list*", shop.web);
+    await reg.scan(id);
+    mend();
+    expect(api()).toMatchObject({ defaultCopyPath: shop.api, defaultCopyBy: "auto", copies: [{ path: shop.api }] });
+  });
+});
+
 describe("WorkspaceRegistry owners and outside copies", () => {
+  it("R377: the worktree an analysis of an earlier version worked in is no copy of the repo, neither for a scan nor for a refresh", async () => {
+    const { reg, base } = setup();
+    const root = dir(base, "ws");
+    const shop = materializeShop(root, t.env);
+    const id = okOf(await reg.register(root)).workspace.id;
+    const mine = join(s.realDir("cfv-reg-out-"), "mine");
+    git(shop.api, "worktree", "add", mine, "-b", "mine");
+    const temp = join(d.worktrees, "run1-0");
+    git(shop.api, "worktree", "add", "-q", "--detach", temp, "mine");
+    await reg.refreshOutsideCopies(id);
+    expect(listOutsideCopies(db).map((c) => c.path)).toEqual([mine]);
+    const scan = (await reg.scan(id))!;
+    expect(scan.repos.flatMap((r) => r.copies.map((c) => c.path)).sort()).toEqual([mine, shop.api, shop.web, shop.worker].sort());
+    expect(listOutsideCopies(db).map((c) => c.path)).toEqual([mine]);
+  });
+
+  it("R379: a refresh asked for while one runs ends when that one has stored what it found", async () => {
+    const slow: typeof runGit = async (cwd, args, opts) => {
+      await new Promise((r) => setTimeout(r, 20));
+      return runGit(cwd, args, opts);
+    };
+    const { reg, base } = setup({ git: slow });
+    const root = dir(base, "ws");
+    const shop = materializeShop(root, t.env);
+    const id = okOf(await reg.register(root)).workspace.id;
+    const wt = join(s.realDir("cfv-reg-out-"), "late");
+    git(shop.api, "worktree", "add", wt, "-b", "late");
+    const first = reg.refreshOutsideCopies(id);
+    await reg.refreshOutsideCopies(id);
+    expect(reg.owners()).toContainEqual({ path: wt, workspaceId: id });
+    await first;
+  });
+
   it("R63: owners lists each root and each outside copy; a copy inside another registered root is not an outside copy", async () => {
     const { reg, base } = setup();
     const root1 = dir(base, "ws1");

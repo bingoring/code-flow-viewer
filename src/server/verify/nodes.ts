@@ -2,11 +2,16 @@ import type { NodeKind } from "../../shared/analyzerSchema";
 import { containsNeedle, isParam, isUnnamedFilter, parseLocator, registrationStrings, type Needle, type ParsedLocator } from "../../shared/locator";
 import type { Verdict } from "../../shared/verdicts";
 import { matchesAllRoute } from "./allRoutes";
-import { bodyEnd } from "./bodyEnd";
 import type { CodeReader } from "./codeReader";
+import { firstTokenAt, isMark, languageOf, scanFile } from "./codeScan";
 import { methodCalls, receiverOf } from "./codeText";
+import { registersStart } from "./registration";
 import { stripDot } from "./sanitize";
 import { sendsOverLines } from "./sendCalls";
+import { sendsOnLine } from "./sendLines";
+import { endsAt } from "./statements";
+import { endsAnnotation, firstCodeLine, ownLines } from "./stepLines";
+import { belongsToOwner, namesInFile } from "./symbolOwner";
 import { argumentNames, unnamedFilter } from "./unnamedUses";
 
 // R115, R116: judges where a flow step claims to live against the real code copy.
@@ -33,37 +38,55 @@ const EXPORT_HEAD = /^\s*(?:export\s+default\s+|(?:module\.exports|exports\.defa
 /** R115 (2-7): a line that default-exports a bare name (`export default handle;`) is a whole statement. */
 const EXPORT_NAME_LINE = new RegExp(`${EXPORT_HEAD.source}[A-Za-z_$][\\w$]*\\s*;?$`);
 
+/** Whether a line that ends in `)` ends as one with `);` does: no bracket of the statement is open, it is no annotation, and the next line begins something new. */
+function closesWithout(path: string, lines: string[], lineStart: number, line: number): boolean {
+  const scan = scanFile(path, lines);
+  const language = languageOf(path);
+  if (scan === null || language === null) return false;
+  const { tokens, pair } = scan;
+  const [start, next] = [firstTokenAt(tokens, lineStart), firstTokenAt(tokens, line + 1)];
+  if (!isMark(tokens[next - 1], ")") || endsAnnotation(scan, next) || (next < tokens.length && !endsAt(scan, next, language))) return false;
+  for (let i = start; i < next; i++) if (tokens[i]!.kind === "open" && pair[i]! >= next) return false;
+  return true;
+}
+
 /**
  * R115, R118: whether the registration statement that begins at lineStart closes on `line` (1-based): the line ends in
- * `);`, or the next line starts with the same `<variable>.` (`this.<variable>.` inside a class), which makes it the next
- * registration. A line that ends in `{` opens a body, so what follows still belongs to the statement's start point.
+ * `);`, or in `)` where the next line begins something new, or the next line starts with the same `<variable>.`
+ * (`this.<variable>.` inside a class), which makes it the next registration. A line that ends in `{` opens a body, so what
+ * follows still belongs to the statement's start point.
  */
-export function closesStatement(lines: string[], lineStart: number, line: number): boolean {
+export function closesStatement(path: string, lines: string[], lineStart: number, line: number): boolean {
   const tail = lines[line - 1]!.trimEnd();
-  if (tail.endsWith(");") || EXPORT_NAME_LINE.test(tail)) return true;
+  if (tail.endsWith(");") || EXPORT_NAME_LINE.test(tail) || closesWithout(path, lines, lineStart, line)) return true;
   if (tail.endsWith("{")) return false;
   const receiver = receiverOf(lines[lineStart - 1]!);
   return receiver !== null && (lines[line] ?? "").trimStart().startsWith(`${receiver}.`);
 }
 
 /** R115: last line of the registration statement that begins at lineStart (1-based, inclusive range). */
-export function findRegistrationEnd(lines: string[], lineStart: number, lineEnd: number): number {
+export function findRegistrationEnd(path: string, lines: string[], lineStart: number, lineEnd: number): number {
   let end = lineStart;
   const last = Math.min(lineEnd, lineStart + MAX_REGISTRATION_LINES - 1, lines.length);
-  for (let i = lineStart; i <= last; i++) {
+  const first = firstCodeLine(lines, lineStart, last);
+  for (let i = first; i <= last; i++) {
     end = i;
     const line = lines[i - 1]!;
-    if (line.includes("=>") || line.includes("function") || line.trimEnd().endsWith("{") || closesStatement(lines, lineStart, i)) break;
+    if (line.includes("=>") || line.includes("function") || line.trimEnd().endsWith("{") || closesStatement(path, lines, first, i)) break;
   }
   return end;
 }
 
+export const START_KINDS: readonly NodeKind[] = ["endpoint", "socket_event", "queue_action", "cron", "screen"];
 const FILE_SLOT_KINDS = new Set<NodeKind>(["function", "filter", "send", "db_query", "external_call"]);
 
 /** An empty needle list never passes (R114). */
 export function allIn(text: string, needles: Needle[]): boolean {
   return needles.length > 0 && needles.every((n) => containsNeedle(text, n));
 }
+
+/** Whether a symbol is the locator of a start point: a send in a handler without a name has it. */
+export const isStartPoint = (symbol: string): boolean => START_KINDS.some((k) => parseLocator(k, symbol) !== null);
 
 function fail(reason: Extract<Verdict, { confirmed: false }>["reason"], registrationEnd: number | null = null): NodeVerdict {
   return { verdict: { confirmed: false, reason }, registrationEnd };
@@ -104,10 +127,23 @@ function sameRoute(fileSegs: string[], route: string): boolean {
   });
 }
 
-/** R116: a route screen without a route string in code is matched against its file path. */
-function matchesScreenFile(filePath: string, route: string): boolean {
+/** A file that a framework can show as a page. */
+const SCREEN_FILE = /^[^.]+\.(?:[jt]sx?|mjs|vue|svelte|astro|mdx?)$/;
+const LAYOUTS = ["tsx", "jsx", "ts", "js"].map((e) => `_layout.${e}`);
+
+/**
+ * R116, R363: a route screen without a route string in code is matched against its file path. Below `app/` it is the file
+ * `page`; any other is one only with a `_layout` in that folder (Expo Router).
+ */
+async function matchesScreenFile(filePath: string, route: string, exists: (path: string) => Promise<boolean>): Promise<boolean> {
   const file = routeFile(filePath);
-  if (file === null) return false;
+  const segs = stripDot(filePath).split("/");
+  if (file === null || !SCREEN_FILE.test(segs.at(-1)!)) return false;
+  if (file.root === "app" && file.name !== "page") {
+    const root = segs.slice(0, segs.lastIndexOf("app") + 1).join("/");
+    const isExpo = !file.name.startsWith("_") && (await Promise.all(LAYOUTS.map((l) => exists(`${root}/${l}`)))).includes(true);
+    if (!isExpo) return false;
+  }
   const named = file.name !== "index" && file.name !== "page" && !isGroup(file.name);
   return sameRoute(named ? [...file.dirs, file.name] : file.dirs, route);
 }
@@ -206,15 +242,6 @@ function matchesActionFile(action: string, filePath: string, statement: string, 
 /** R116 (2-7): a `$` right before a closing quote ends a route string as a regular-expression mark (`"/pay$"`). */
 const ROUTE_END_MARK = /\$(?=["'`])/g;
 
-/**
- * R297: the lines of a query or an outside call. When the range starts at the function that makes it, the lines below the
- * end of that function are left out.
- */
-function ownLines(path: string, lines: string[], range: string[], lineStart: number, name: Needle[]): string[] {
-  const end = allIn(range[0]!, name) ? bodyEnd(path, lines, lineStart) : null;
-  return end === null ? range : range.slice(0, end - lineStart + 1);
-}
-
 /** R116: the location verdict of one node plus the end of its registration statement. */
 export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, pathIssues: Set<string>): Promise<NodeVerdict> {
   const node = step.node;
@@ -234,6 +261,8 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
   const { lineStart, lineEnd } = node;
   // 5. range
   if (!(lineStart >= 1 && lineStart <= lineEnd && lineEnd <= lines.length)) return fail("line_out_of_range");
+  // R361: the class or the object that the symbol names has to be the one around the step.
+  if ((p.kind === "function" || p.kind === "db_query" || p.kind === "external_call") && !belongsToOwner(path, lines, p.symbol, lineStart)) return fail("symbol_missing");
   // R113: import lines are never searched; the original lines still decide counts and the registration end.
   const searched = read.masked;
   const range = searched.slice(lineStart - 1, lineEnd);
@@ -252,7 +281,8 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
     case "db_query": {
       const table = p.target.startsWith("db:") ? p.target.slice(3) : "";
       const name = registrationStrings(p, "receive");
-      const text = ownLines(path, lines, range, lineStart, name).join("\n");
+      const own = ownLines(path, lines, lineStart, lineEnd, name[0]?.text ?? "");
+      const text = searched.slice(own.start - 1, own.end).join("\n");
       const needles = [...name, ...(table.length > 0 ? [{ text: table, kind: "name" as const }] : [])];
       return allIn(text, needles) && table.length > 0 ? { verdict: OK, registrationEnd: null } : fail("symbol_missing");
     }
@@ -261,30 +291,34 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
     case "send": {
       const needles = registrationStrings(p, "send");
       if (needles.length === 0) return fail("string_missing"); // R114: an empty list never passes
-      // R290: the path and the method of one call may stand on two lines.
-      const sends = range.some((l) => allIn(l, needles)) || sendsOverLines(path, lines, lineStart, lineEnd, needles).length > 0;
-      return sends ? { verdict: OK, registrationEnd: null } : fail("not_in_registration");
+      // R414: a line that only compares or logs them sends nothing. R290: the path and the method of one call may stand on two lines.
+      const sends = range.some((l, i) => allIn(l, needles) && sendsOnLine(path, lines, lineStart + i, needles)) || sendsOverLines(path, lines, lineStart, lineEnd, needles).length > 0;
+      if (!sends) return fail("not_in_registration");
+      return isStartPoint(p.symbol) || namesInFile(path, lines, p.symbol.replace(/#\d+$/, "").split(".")) ? { verdict: OK, registrationEnd: null } : fail("symbol_missing");
     }
     case "screen": {
       if (p.component !== null) {
         return allIn(range[0]!, registrationStrings(p, "receive")) ? { verdict: OK, registrationEnd: null } : fail("symbol_missing");
       }
-      const registrationEnd = findRegistrationEnd(lines, lineStart, lineEnd);
+      const registrationEnd = findRegistrationEnd(path, lines, lineStart, lineEnd);
       const statement = searched.slice(lineStart - 1, registrationEnd).join("\n");
-      if (allIn(statement, registrationStrings(p, "receive"))) return { verdict: OK, registrationEnd };
-      return matchesScreenFile(path, p.route ?? "") ? { verdict: OK, registrationEnd: null } : fail("not_in_registration");
+      const isWritten = allIn(statement, registrationStrings(p, "receive")) && registersStart({ ...node, path, registrationEnd }, lines, searched) !== false;
+      if (isWritten) return { verdict: OK, registrationEnd };
+      const exists = async (other: string): Promise<boolean> => (await reader.peek(node.repo, other)).ok;
+      return (await matchesScreenFile(path, p.route ?? "", exists)) ? { verdict: OK, registrationEnd: null } : fail("not_in_registration");
     }
     case "endpoint":
     case "socket_event":
     case "queue_action":
     case "cron": {
-      const registrationEnd = findRegistrationEnd(lines, lineStart, lineEnd);
+      const registrationEnd = findRegistrationEnd(path, lines, lineStart, lineEnd);
       const written = searched.slice(lineStart - 1, registrationEnd).join("\n");
       // An endpoint's own statement may end its route with a regular-expression mark; nothing else drops it.
       const statement = p.kind === "endpoint" ? written.replace(ROUTE_END_MARK, "") : written;
+      // R405, R406: the tokens tell which place registers it. Where they are not read, the text has to do.
       const registered =
-        allIn(statement, registrationStrings(p, "receive")) ||
-        (p.kind === "endpoint" && (matchesCallPath(p, statement) || matchesEndpointFile(p, path, statement, range) || matchesAllRoute(path, lines, lineStart, p.path))) ||
+        (registersStart({ ...node, path, registrationEnd }, lines, searched) ?? (allIn(statement, registrationStrings(p, "receive")) || (p.kind === "endpoint" && matchesCallPath(p, statement)))) ||
+        (p.kind === "endpoint" && (matchesEndpointFile(p, path, statement, range) || matchesAllRoute(path, lines, lineStart, p.path))) ||
         (p.kind === "queue_action" && matchesActionFile(p.action, path, statement, searched));
       return registered ? { verdict: OK, registrationEnd } : fail("not_in_registration", registrationEnd);
     }

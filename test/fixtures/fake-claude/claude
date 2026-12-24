@@ -71,6 +71,8 @@ if (process.argv[2] === "--version") {
       case "script": // writes scenario.stdout exactly as given (no newline added), then exits with scenario.exitCode
         process.stdout.write(scenario.stdout ?? "");
         process.exitCode = scenario.exitCode ?? 0;
+        if (scenario.after === "hang") sleep60();
+        if (scenario.after === "holder") spawn("sleep", ["6"], { detached: true, stdio: ["ignore", "inherit", "ignore"] }).unref();
         break;
       case "exit1":
         process.stderr.write("boom\n");
@@ -119,6 +121,7 @@ function analyzer(prompt, out, initOk, sleep60) {
     out(...lines);
     log("end");
   };
+  if (key === "flow") for (const [file, text] of Object.entries(scenario.editsDuringFlow ?? {})) fs.writeFileSync(file, text);
   if (step === "hang") {
     out(initOk);
     sleep60();

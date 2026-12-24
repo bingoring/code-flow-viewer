@@ -10,16 +10,42 @@ const HEADS = new Set(["if", "while", "for", "with"]);
 /** Words that a statement does not end with. A `return` does when the line ends there. */
 const LEADING = new Set(["else", "do", "throw", "case", "default", "await", "yield", "void", "typeof", "delete", "new", "in", "of", "instanceof", "extends"]);
 
-/** The most tokens of a type or of a tag that are read back. */
+/** The most tokens of a type, of a tag or of a loop that are read back. */
 const MAX_BACK = 100;
 
+/** Whether the name that ends at `i` is a type: `let a: B`, `c as B`, `type A = B`. */
+function isType({ tokens }: Scan, i: number): boolean {
+  let first = i;
+  while (isMark(tokens[first - 1], ".") && isWord(tokens[first - 2])) first -= 2;
+  const before = tokens[first - 1];
+  if (["as", "satisfies"].some((w) => isWord(before, w))) return true;
+  if (isMark(before, ":")) return isWord(tokens[first - 2]) && ["const", "let", "var"].some((w) => isWord(tokens[first - 3], w));
+  if (!isMark(before, "=")) return false;
+  let start = first - 1;
+  while (tokens[start - 1]?.line === before!.line) start--;
+  while (isWord(tokens[start], "export") || isWord(tokens[start], "declare")) start++;
+  return isWord(tokens[start], "type") && isWord(tokens[start + 1]);
+}
+
 /** Whether the `>` in front of `end` closes the types of a name (`let a: Map<B, C>`) or a tag (`</a>`, `<a />`). Any other one compares, or casts what follows. */
-function closesTypes({ tokens, pair }: Scan, end: number): boolean {
+function closesTypes(scan: Scan, end: number): boolean {
+  const { tokens, pair } = scan;
   if (isMark(tokens[end - 2], "/")) return true;
   for (let i = end - 2; i > 0 && i > end - MAX_BACK; i--) {
     if (tokens[i]!.kind === "open") return false;
     if (tokens[i]!.kind === "close") i = pair[i]!;
-    else if (isMark(tokens[i], "<") && afterTypes(tokens, i) === end) return isWord(tokens[i - 1]) || isMark(tokens[i + 1], "/");
+    else if (isMark(tokens[i], "<") && afterTypes(tokens, i) === end) return isMark(tokens[i + 1], "/") || (tokens[i]!.tight && isWord(tokens[i - 1]) && isType(scan, i - 1));
+  }
+  return false;
+}
+
+/** Whether the `while` at `i` ends a `do` without braces: `do a(); while (b)`. */
+function closesLoop({ tokens, pair }: Scan, i: number): boolean {
+  if (!isMark(tokens[i - 1], ";")) return false;
+  for (let j = i - 2; j >= 0 && j > i - MAX_BACK; j--) {
+    if (tokens[j]!.kind === "close") j = pair[j]!;
+    else if (isWord(tokens[j], "do")) return !isDot(tokens[j - 1]);
+    else if (tokens[j]!.kind === "open" || isMark(tokens[j], ";") || isWord(tokens[j], "while")) return false;
   }
   return false;
 }
@@ -42,18 +68,32 @@ function beginsStatement(scan: Scan, i: number): boolean {
   if (isMark(before, ">")) return before.line < tokens[end]!.line && closesTypes(scan, end);
   if (!isMark(before, ")")) return false;
   const head = pair[end - 1]! - 1;
+  if (isDot(tokens[head - 1])) return true; // `list.with(0, 1)`
+  if (isWord(tokens[head], "while") && closesLoop(scan, head)) return true;
   if (isWord(tokens[head], "while") && isMark(tokens[head - 1], "}")) return isWord(tokens[pair[head - 1]! - 1], "do"); // `do { … } while (a)`
   return !HEADS.has(tokens[head]?.text ?? "") && !(isWord(tokens[head], "await") && isWord(tokens[head - 1], "for"));
 }
 
 /** Methods that register on a router, and whose result stands for the same one: `router.route("/a").get(…)`, `socket.on(…).on(…)`. */
-const SAME_ROUTER = new Set(["use", "on", "once", "param", "route", "all", "get", "post", "put", "patch", "delete", "head", "options"]);
+export const SAME_ROUTER = new Set(["use", "on", "once", "param", "route", "all", "get", "post", "put", "patch", "delete", "head", "options"]);
+/** Of these the ones that take a function which is no handler of a request: what is written into it may register on another router. */
+const LISTENS = new Set(["on", "once"]);
 
-const isDot = (token: Token | undefined): boolean => isMark(token, ".") || isMark(token, "?.");
+export const isDot = (token: Token | undefined): boolean => isMark(token, ".") || isMark(token, "?.");
+
+/** The `(` of the call whose name is in front of `i`: `<T>(`, `?.(`, `(`; -1 when it is not called. */
+export function callOpen(tokens: Token[], i: number): number {
+  const after = afterTypes(tokens, i);
+  const open = isMark(tokens[after], "?.") ? after + 1 : after;
+  return isMark(tokens[open], "(") ? open : -1;
+}
 
 /** Whether the bracket at `open` holds one argument: `app.get("name")` reads a setting, and what it gives is no router. */
-function holdsOne({ tokens, pair, parent }: Scan, open: number): boolean {
-  for (let i = open + 1; i < pair[open]!; i++) if (parent[i] === open && isMark(tokens[i], ",")) return false;
+function holdsOne({ tokens, pair }: Scan, open: number): boolean {
+  for (let i = open + 1; i < pair[open]!; i++) {
+    if (isMark(tokens[i], ",")) return false;
+    if (tokens[i]!.kind === "open") i = pair[i]!;
+  }
   return true;
 }
 
@@ -62,53 +102,64 @@ function registersInside(scan: Scan, open: number): boolean {
   const { tokens, pair } = scan;
   for (let i = open + 1; i < pair[open]!; i++) {
     if (!isWord(tokens[i]) || !isDot(tokens[i - 1]) || !SAME_ROUTER.has(tokens[i]!.text)) continue;
-    const inner = afterTypes(tokens, i + 1);
-    if (isMark(tokens[inner], "(") && tokens[inner + 1]?.kind === "string" && !holdsOne(scan, inner)) return true;
+    const inner = callOpen(tokens, i + 1);
+    if (inner !== -1 && (tokens[i]!.text === "route" || !holdsOne(scan, inner))) return true;
   }
   return false;
 }
 
+/** A statement that a `.use(` may run before. */
+export interface Later {
+  /** Its first line, and the last line that it may reach. */
+  line: number;
+  end: number;
+  /** R356: the `(` of the calls that register what is meant, as indexes of the tokens of the file. Without them any call of the statement may. */
+  opens?: number[] | null;
+}
+
 /**
- * The variable that the statement between the lines `line` and `end` registers on, and where it starts. null for a member of
- * the variable, for what a call gives, and when another method is called behind the statement up to the line `end`: that one
- * may be what is meant.
+ * The variable that a statement registers on, and where it starts. null for a member of the variable and for what a call
+ * gives. The calls in front of the one that registers have to give the same router. When it is not known which one it is,
+ * all have to, and none may stand behind the statement up to its last line.
  */
-function callOn(scan: Scan, line: number, end: number): { receiver: string; start: number } | null {
+function callOn(scan: Scan, { line, end, opens }: Later): { receiver: string; start: number } | null {
   const { tokens, pair } = scan;
   const start = firstTokenAt(tokens, line);
   if (!isWord(tokens[start]) || tokens[start]!.line > end || !beginsStatement(scan, start)) return null;
   const inThis = isWord(tokens[start], "this") && isMark(tokens[start + 3], ".");
   const dot = inThis ? start + 3 : start + 1;
-  const open = afterTypes(tokens, dot + 2);
-  if (!isMark(tokens[dot], ".") || !isWord(tokens[dot + 1]) || !isMark(tokens[open], "(")) return null;
-  let close = pair[open]!;
-  const method = tokens[dot + 1]!.text;
-  // What an unknown method gives may be another router, and what is written into it may register on one: `app.listen(80, () => …)`.
-  if (!SAME_ROUTER.has(method) && (isDot(tokens[close + 1]) || registersInside(scan, open))) return null;
-  if (isDot(tokens[close + 1]) && method === "get" && holdsOne(scan, open)) return null;
-  while (isDot(tokens[close + 1])) {
-    const next = afterTypes(tokens, close + 3);
-    if (!isMark(tokens[next], "(")) break;
-    close = pair[next]!;
+  if (!isMark(tokens[dot], ".") || !isWord(tokens[dot + 1])) return null;
+  const chain: { method: string; open: number }[] = [];
+  let close = dot - 1;
+  while (isDot(tokens[close + 1]) && isWord(tokens[close + 2])) {
+    const open = callOpen(tokens, close + 3);
+    if (open === -1) break;
+    chain.push({ method: tokens[close + 2]!.text, open });
+    close = pair[open]!;
   }
+  if (chain.length === 0) return null;
+  // What an unknown method gives may be another router, and `app.get("name")` reads a setting.
+  const givesSame = ({ method, open }: (typeof chain)[number]): boolean => SAME_ROUTER.has(method) && !(method === "get" && holdsOne(scan, open));
+  const found = { receiver: inThis ? `this.${tokens[start + 2]!.text}` : tokens[start]!.text, start };
+  if (opens) {
+    const last = chain.findLastIndex((c) => opens.includes(c.open));
+    const isHere = opens.every((o) => chain.some((c) => c.open === o));
+    return isHere && chain.slice(0, last).every(givesSame) ? found : null;
+  }
+  if (isDot(tokens[close + 1]) || !chain.slice(0, -1).every(givesSame)) return null;
+  if (chain.some((c) => (!SAME_ROUTER.has(c.method) || LISTENS.has(c.method)) && registersInside(scan, c.open))) return null;
   const last = Math.max(tokens[close]!.line, end);
   for (let i = close + 1; i < tokens.length && tokens[i]!.line <= last; i++) {
     const isMethod = (isWord(tokens[i]) && isDot(tokens[i - 1])) || isMark(tokens[i], "]"); // `a.b(`, `a["b"](`
-    if (isMethod && isMark(tokens[afterTypes(tokens, i + 1)], "(")) return null;
+    if (isMethod && callOpen(tokens, i + 1) !== -1) return null;
   }
-  return { receiver: inThis ? `this.${tokens[start + 2]!.text}` : tokens[start]!.text, start };
-}
-
-/** A statement that a `.use(` may run before: its first line, and the last line that it may reach. */
-interface Later {
-  line: number;
-  end: number;
+  return found;
 }
 
 /** Whether a statement registers on the variable itself: `router.get(…)`, but not `router.admin.get(…)`. */
-export function registersOn(path: string, lines: string[], { line, end }: Later, receiver: string): boolean {
+export function registersOn(path: string, lines: string[], later: Later, receiver: string): boolean {
   const scan = scanJs(path, lines);
-  return scan !== null && callOn(scan, line, end)?.receiver === receiver;
+  return scan !== null && callOn(scan, later)?.receiver === receiver;
 }
 
 type Use = Pick<UnnamedUse, "line" | "receiver">;
@@ -146,9 +197,9 @@ export function standsBesideDeclaration(path: string, lines: string[], line: num
  * Whether the filter runs before a later statement, a registration or a mount: that one calls a method of the same
  * variable, stands below the filter in the same block, and nothing decides whether the filter runs.
  */
-export function runsBefore(path: string, lines: string[], use: Use, { line, end }: Later): boolean {
+export function runsBefore(path: string, lines: string[], use: Use, statement: Later): boolean {
   const scan = scanJs(path, lines);
-  const later = scan === null ? null : callOn(scan, line, end);
+  const later = scan === null ? null : callOn(scan, statement);
   if (scan === null || later?.receiver !== use.receiver) return false;
   const { tokens, pair, parent } = scan;
   const start = useAt(scan, use);

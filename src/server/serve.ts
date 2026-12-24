@@ -1,5 +1,6 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
+import type { DatabaseSync } from "node:sqlite";
 import { allowlistedEnv } from "./env";
 import { dataDirPaths, ensureDataDir } from "./dataDir";
 import { ANALYZER_VERSION } from "./analysis/prompts";
@@ -11,8 +12,11 @@ import { createEventHub } from "./http/events";
 import { OpenTokens, WebSessions } from "./http/openTokens";
 import { loadWebAssets } from "./http/webAssets";
 import { ingestInbox } from "./inbox";
-import { recoverOnStart } from "./lifecycle/recovery";
-import { removeServerInfoIfOwned, writeServerInfo, type ServerInfo } from "./lifecycle/serverInfo";
+import { fileId, holdInstance } from "./lifecycle/instanceLock";
+import { clearLeftovers, recoverOnStart } from "./lifecycle/recovery";
+import { health } from "./lifecycle/serverHealth";
+import { trimLog } from "./lifecycle/serverLog";
+import { readServerInfo, removeServerInfoIfOwned, writeServerInfo, type ServerInfo } from "./lifecycle/serverInfo";
 import { currentSchemaVersion, migrate, openDatabase } from "./store/db";
 import { deletePartialsOfOtherVersions } from "./store/partialStore";
 import { countSessionStartEvents } from "./store/sessionStartEvents";
@@ -27,9 +31,12 @@ export interface ServeOptions {
   version: string;
   env: NodeJS.ProcessEnv; // R43: passed in by the entry point
   webDir: string;
-  preferredPort?: number;
+  pickPort?: () => number;
   inboxIntervalMs?: number;
+  serverInfoIntervalMs?: number;
   log?: (line: string) => void;
+  /** Gets the stop of the server just before a command can find it. */
+  onReady?: (stop: RunningServer["stop"]) => void;
 }
 
 export interface RunningServer {
@@ -38,26 +45,50 @@ export interface RunningServer {
   done: Promise<void>;
 }
 
-const DEFAULT_PORT = 47310;
+/**
+ * R395: a port that nobody knows beforehand. A browser keeps what a page stored (a service worker, cached files) for whoever
+ * serves that port next, and the system gives free ports out in order.
+ */
+const randomPort = (): number => randomInt(49152, 65536);
+const PORT_TRIES = 50;
 const DEFAULT_INBOX_INTERVAL_MS = 5000;
+const DEFAULT_SERVER_INFO_INTERVAL_MS = 2000;
 const STOP_WAIT_MS = 3000;
 
-const stdoutLog = (line: string): void => {
+const stdoutLog = (file: string) => (line: string): void => {
   process.stdout.write(`${new Date().toISOString()} ${line}\n`);
+  try {
+    trimLog(process.stdout.fd, file);
+  } catch {
+    // R386: what goes wrong with the log must not end the server
+  }
 };
 
 /** W2: assembles and starts the server. Never calls process.exit. */
 export async function startServer(opts: ServeOptions): Promise<RunningServer> {
-  const log = opts.log ?? stdoutLog;
   const d = dataDirPaths(opts.home);
+  const log = opts.log ?? stdoutLog(d.serverLog);
   ensureDataDir(d);
-  const db = openDatabase(d.db);
+  // R382: before anything is read or recovered: what looks left behind may be the work of a server that runs.
+  const release = holdInstance(d.instanceLock);
+  if (!release) throw new Error("another server already runs with this data folder");
+  const heldFile = fileId(d.instanceLock);
+  let db: DatabaseSync;
+  try {
+    db = openDatabase(d.db);
+  } catch (err) {
+    release();
+    throw err;
+  }
   let app: App | null = null;
-  let timer: NodeJS.Timeout | null = null;
+  const timers: NodeJS.Timeout[] = [];
+  const clearing = new AbortController();
+  let cleared: Promise<void> = Promise.resolve();
   try {
     migrate(db);
     const reported = new Set<string>(); // R42: unprocessable inbox files are logged once per name
-    await recoverOnStart(d, db, log, reported, opts.env);
+    const { leftovers } = await recoverOnStart(d, db, log, reported, opts.env);
+    cleared = clearLeftovers(leftovers, d, log, opts.env, clearing.signal); // R387: runs beside the rest of the start
     deletePartialsOfOtherVersions(db, ANALYZER_VERSION); // R306
     const assets = loadWebAssets(opts.webDir);
 
@@ -83,6 +114,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
       dataDir: d,
       registry,
       env: opts.env,
+      cleared,
       log,
       settings: { model: () => getModelSetting(db) },
       notify: events.publish,
@@ -105,6 +137,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
             log(`stop step ${name} failed: ${(err as Error).message}`);
           }
         };
+        clearing.abort(); // R387
         // R182: probe -> workspaces (refuse and abort now) -> analysis -> workspaces (wait) -> events -> http -> db.
         await step("probe", () => probe.shutdown()); // cancel the running probe and refuse later ones
         await step("login", () => login.shutdown());
@@ -119,6 +152,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
         }
         await step("analysis", () => analysisRunner.shutdown()); // R103: cleanup must finish before db.close()
         await step("workspaces", () => workspacesDone);
+        await step("leftovers", () => cleared);
         // R182: ends every open stream and refuses new ones; an open stream would keep a request in flight for all of R11's 3 s.
         await step("events", () => events.close());
         await step("http", async () => {
@@ -133,9 +167,10 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
           app.server.closeAllConnections();
           await closing;
         });
-        await step("timer", () => timer && clearInterval(timer));
+        await step("timer", () => timers.forEach((t) => clearInterval(t)));
         await step("db", () => db.close());
         await step("server.json", () => removeServerInfoIfOwned(d.serverJson, instanceId));
+        await step("server.lock", release);
         finish();
       })();
       return stopping;
@@ -144,7 +179,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     app = buildApp({
       key,
       port: () => port,
-      health: () => ({ app: "code-flow-viewer", version: opts.version, instanceId, pid: process.pid, port, startedAt, busy: probe.running || analysisRunner.running }),
+      health: () => ({ app: "code-flow-viewer", version: opts.version, instanceId, pid: process.pid, port, startedAt, busy: probe.running || analysisRunner.busy }),
       status: () => ({
         app: "code-flow-viewer",
         version: opts.version,
@@ -162,6 +197,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
       assets,
       probe,
       onStopRequested: () => void stop("stop request"),
+      stopping: () => stopping !== null,
       log,
       workspaces: { registry, log, runner: analysisRunner, sessions: sessionsLister({ home: opts.home, db, registry, index: sessionIndex }) },
       analyses: { runner: analysisRunner, registry, log, settings: { model: () => getModelSetting(db) }, login: () => login.read() },
@@ -170,34 +206,62 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
       events,
     });
 
-    // R8: preferred port first, then any free port.
-    const listen = (p: number): Promise<string> => app!.listen({ host: "127.0.0.1", port: p });
-    try {
-      await listen(opts.preferredPort ?? DEFAULT_PORT);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") throw err;
-      await listen(0);
+    // R8: a port in use is passed over for another one.
+    for (let tries = 1; port === 0; tries++) {
+      try {
+        await app.listen({ host: "127.0.0.1", port: (opts.pickPort ?? randomPort)() });
+        break;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE" || tries === PORT_TRIES) throw err;
+      }
     }
     port = (app.server.address() as AddressInfo).port;
 
     const info: ServerInfo = { app: "code-flow-viewer", version: opts.version, instanceId, pid: process.pid, port, key, startedAt };
+    opts.onReady?.(stop);
     writeServerInfo(d.serverJson, info);
 
+    const every = (ms: number, fn: () => void): void => void timers.push(setInterval(fn, ms).unref());
     // R35: periodic inbox read; a failure must never crash the server.
-    timer = setInterval(() => {
+    every(opts.inboxIntervalMs ?? DEFAULT_INBOX_INTERVAL_MS, () => {
       try {
         ingestInbox(d, db, { log, reported });
       } catch (err) {
         log(`inbox read failed: ${(err as Error).message}`);
       }
-    }, opts.inboxIntervalMs ?? DEFAULT_INBOX_INTERVAL_MS);
-    timer.unref();
+    });
+    // R396: no command finds a server that server.json does not name, and none can start another beside it (R382).
+    let infoFailed = false;
+    const keepInfo = async (): Promise<void> => {
+      let lockFile: string | null;
+      try {
+        lockFile = fileId(d.instanceLock);
+      } catch {
+        return; // not known now
+      }
+      // R382: the folder was put away, or the file. Another server can hold the data folder now, and this one's database is gone from it.
+      if (lockFile !== heldFile) return stop("server.lock is another file now");
+      const named = readServerInfo(d.serverJson);
+      // Whether it runs is asked of the server itself: the number of one that ended is given to other programs.
+      if (named !== null && (named.instanceId === instanceId || (await health(named)) !== null) || stopping !== null) return;
+      try {
+        writeServerInfo(d.serverJson, info);
+        infoFailed = false;
+      } catch (err) {
+        if (!infoFailed) log(`server.json rewrite failed ${errorCode(err)}`);
+        infoFailed = true;
+      }
+    };
+    every(opts.serverInfoIntervalMs ?? DEFAULT_SERVER_INFO_INTERVAL_MS, () => void keepInfo());
 
     log(`listening on 127.0.0.1:${port} version ${opts.version}`);
     return { info, stop, done };
   } catch (err) {
     try { await app?.close(); } catch { /* best effort */ }
+    clearing.abort();
+    await cleared;
     try { db.close(); } catch { /* best effort */ }
+    release();
     throw err;
   }
 }

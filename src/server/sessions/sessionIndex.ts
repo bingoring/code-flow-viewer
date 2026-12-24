@@ -5,6 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { SessionSummary } from "../../shared/api";
 import { sessionFilesIn } from "./projects";
+import { openRegularFile } from "./regularFile";
 import { continueSummary, emptySummaryState, SUMMARY_VERSION, toSummary, type SummaryState } from "./summary";
 
 const PREFIX_BYTES = 4096;
@@ -75,23 +76,27 @@ function parseState(json: unknown): SummaryState | null {
   }
 }
 
-/** SHA-256 of the first min(4096, length) bytes of a file (R62). */
-async function prefixHash(file: string, length: number): Promise<string> {
-  const n = Math.min(PREFIX_BYTES, length);
-  const buf = Buffer.alloc(n);
-  const fh = await fs.open(file, "r");
+/** SHA-256 of the first 4096 bytes of the read part of a file (R62) and of its last 4096 (R380), without any byte twice. */
+async function readPartHash(file: string, length: number): Promise<string> {
+  const hash = createHash("sha256");
+  const head = Math.min(PREFIX_BYTES, length);
+  const { fh } = await openRegularFile(file);
   try {
-    let got = 0;
-    while (got < n) {
-      const { bytesRead } = await fh.read(buf, got, n - got, got);
-      if (bytesRead === 0) break;
-      got += bytesRead;
+    for (const [from, to] of [[0, head], [Math.max(head, length - PREFIX_BYTES), length]] as const) {
+      const buf = Buffer.alloc(to - from);
+      let got = 0;
+      while (got < buf.length) {
+        const { bytesRead } = await fh.read(buf, got, buf.length - got, from + got);
+        if (bytesRead === 0) break;
+        got += bytesRead;
+      }
+      if (got < buf.length) throw new Error("file shrank while reading");
+      hash.update(buf);
     }
-    if (got < n) throw new Error("file shrank while reading");
   } finally {
     await fh.close();
   }
-  return createHash("sha256").update(buf).digest("hex");
+  return hash.digest("hex");
 }
 
 /** R62: cached per-file summaries, resumed from the stored offset. */
@@ -168,12 +173,12 @@ export class SessionIndex {
             continue;
           }
           let result;
-          if (row && st.size >= row.offset && (await prefixHash(f.file, row.offset)) === row.prefixSha256) {
+          if (row && st.size >= row.offset && (await readPartHash(f.file, row.offset)) === row.prefixSha256) {
             result = await this.summarize(f.file, row.offset, row.state);
           } else {
             result = await this.summarize(f.file, 0, emptySummaryState());
           }
-          const prefixSha256 = await prefixHash(f.file, result.nextOffset);
+          const prefixSha256 = await readPartHash(f.file, result.nextOffset);
           pending.push({
             file: f.file,
             size: st.size,
