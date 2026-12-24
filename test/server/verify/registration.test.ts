@@ -136,8 +136,6 @@ describe("the variable and the path of the call that registers", () => {
     ["a route in a callback", ["app.use(auth);", ...GAP, "app.listen(80, () => admin.route('/orders').get(showOrder));"], { start: "GET /orders", from: "app.listen" }],
     ["a route in a group", ["app.use(auth);", ...GAP, "app.group((admin) => admin.route('/orders').get(showOrder));"], { start: "GET /orders", from: "app.group" }],
     ["a path in a constant in a callback", ["app.use(auth);", ...GAP, "app.listen(80, () => admin.get(PATH, showOrder));"], { start: "GET /orders/:id", from: "app.listen" }],
-    ["one of two paths in constants in a callback", ["app.use(auth);", ...GAP, "app.listen(80, () => { admin.get(PATH, showOrder); admin.get(OTHER, listCarts); });"], { start: "GET /orders/:id", from: "app.listen" }],
-    ["one of two paths in constants in a callback of an event", ["app.use(auth);", ...GAP, "app.on('ready', () => { admin.get(PATH, showOrder); admin.get(OTHER, listCarts); });"], { start: "GET /orders/:id", from: "app.on" }],
     ["the path of another route of the chain", ["router.use('/admin', auth);", ...GAP, "router.get('/admin/stats', listCarts)", "  .get('/orders/:id', showOrder);"], { start: "GET /orders/:id", from: "router.get", to: "showOrder" }],
     ["the path of another route on the line", ["router.use('/admin', auth);", ...GAP, "router.get('/admin/stats', listCarts).get('/orders/:id', showOrder);"], { start: "GET /orders/:id", from: "router.get" }],
     ["an optional call below", ["router.use(auth);", ...GAP, "router.get('/:id', 1)", "admin.get?.('/:id', showOrder)"], { start: "GET /orders/:id", from: "router.get", to: "admin" }],

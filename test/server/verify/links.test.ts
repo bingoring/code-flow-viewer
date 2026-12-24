@@ -463,7 +463,7 @@ describe("verifyLink", () => {
     it("R118: the .use( path is compared piece by piece", async () => {
       const verdictOf = async (useArgs: string, route: string) => {
         useRepos({ w: { "src/r.ts": [`r.use(${useArgs});`, "", "", `r.get(${route}, async (req, res) => {`, "});"] } });
-        const from = await node("w", "endpoint", "GET /x/:id", "src/r.ts", 4, 5);
+        const from = await node("w", "endpoint", `GET /x${/^["'`](?:\$\{BASE\})?(\/.*)["'`]$/.exec(route)?.[1] ?? "/:id"}`, "src/r.ts", 4, 5);
         return judge(link("register", [at("w", "src/r.ts", 1)]), from, await node("w", "filter", "src/auth.ts#guard", "src/auth.ts", 1));
       };
       const yes = ok(at("w", "src/r.ts", 1));
@@ -490,7 +490,7 @@ describe("verifyLink", () => {
     it("R118: a .use( path that cannot be compared is misplaced, an array of filters has no path", async () => {
       const verdictOf = async (useArgs: string, route = "'/daily/:day'") => {
         useRepos({ w: { "src/r.ts": [`r.use(${useArgs});`, "", "", `r.get(${route}, async (req, res) => {`, "});"] } });
-        const from = await node("w", "endpoint", "GET /x/:id", "src/r.ts", 4, 5);
+        const from = await node("w", "endpoint", `GET /x${/^["'`](?:\$\{BASE\})?(\/.*)["'`]$/.exec(route)?.[1] ?? "/:id"}`, "src/r.ts", 4, 5);
         return judge(link("register", [at("w", "src/r.ts", 1)]), from, await node("w", "filter", "src/auth.ts#guard", "src/auth.ts", 1));
       };
       const yes = ok(at("w", "src/r.ts", 1));
@@ -598,7 +598,7 @@ describe("verifyLink", () => {
     it("R118: the .use( path is compared with the first argument of the registration only", async () => {
       const verdictOf = async (args: string, use = "'/reports', guard") => {
         useRepos({ w: { "src/r.ts": [`r.use(${use});`, "", "", `r.get${args}, async (req, res) => {`, "});"] } });
-        const from = await node("w", "endpoint", "GET /x/:id", "src/r.ts", 4, 5);
+        const from = await node("w", "endpoint", `GET /x${/['"](\/\w+\/:id)/.exec(args)?.[1] ?? "/:id"}`, "src/r.ts", 4, 5);
         return judge(link("register", [at("w", "src/r.ts", 1)]), from, await node("w", "filter", "src/auth.ts#guard", "src/auth.ts", 1));
       };
       const yes = ok(at("w", "src/r.ts", 1));

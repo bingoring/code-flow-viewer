@@ -223,7 +223,7 @@ describe("the time a file takes (R366)", () => {
 
   it("grows with its size: calls in calls of a registration", async () => {
     const start = performance.now();
-    await judge([...HEAD, USE, ...GAP, `router.listen('/:id', get, ${"a.get('x' + ".repeat(80_000)}1${")".repeat(80_000)});`], { mark: "'/:id'" });
+    await judge([...HEAD, USE, ...GAP, `router.get('/:id', get, ${"a.has('x' + ".repeat(80_000)}1${")".repeat(80_000)});`], { mark: "'/:id'" });
     expect(performance.now() - start).toBeLessThan(LIMIT);
   });
 

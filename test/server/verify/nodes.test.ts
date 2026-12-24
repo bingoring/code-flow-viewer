@@ -439,7 +439,7 @@ describe("verifyNode", () => {
       scratchRepo({ "src/routes/orders.ts": `${line}\n  res.json([]);\n});\n` });
       return (await run(claim("w", "endpoint", locator, "src/routes/orders.ts", 1, 3))).verdict.confirmed;
     };
-    for (const first of ["'/'", '"/"', "`/`", "''", "/* list */ '/'"]) {
+    for (const first of ["'/'", '"/"', "`/`", "''", "/* list */ '/'", "['/', '/all']"]) {
       expect([first, await at(`router.get(${first}, requireUser, async (req, res) => {`, "GET /orders")]).toEqual([first, true]);
     }
     expect(await at("router.get<{}, Order[]>('/', async (req, res) => {", "GET /orders")).toBe(true);
@@ -447,7 +447,7 @@ describe("verifyNode", () => {
     // Another method, a path with a parameter, and a first argument that is not the root.
     expect(await at("router.post('/', requireUser, async (req, res) => {", "GET /orders")).toBe(false);
     expect(await at("router.get('/', async (req, res) => {", "GET /shops/:shopId/orders")).toBe(false);
-    for (const first of ["'/:id'", "'/daily'", "'/' + NAME", "ROOT", "/^\\/$/", "['/', '/all']"]) {
+    for (const first of ["'/:id'", "'/daily'", "'/' + NAME", "ROOT", "/^\\/$/"]) {
       expect([first, await at(`router.get(${first}, async (req, res) => {`, "GET /orders")]).toEqual([first, false]);
     }
     // The root argument must be of the call that registers, not of one inside it.

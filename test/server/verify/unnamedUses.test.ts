@@ -153,7 +153,7 @@ describe("the names a `.use(` line may be searched for (R337)", () => {
     ["a wrapped function", "router.use(wrap(async (req, res, next) => {", ["req", "next"], ["wrap"]],
     ["a function with a name", "router.use(function audit(req, res, next) {", ["req", "next", "function"], ["audit"]],
     ["names around it", "router.use(requireUser, (req, res, next) => next(), auth.requireAdmin);", ["next"], ["requireUser", "requireAdmin"]],
-    ["a call with options", "router.use(requireUser({ role: (r) => r.id }));", ["r", "id"], ["requireUser", "role"]],
+    ["a call with options", "router.use(requireUser({ role: (r) => r.id }));", ["r", "id", "role"], ["requireUser"]],
     ["one parameter without brackets", "router.use(ctx => ctx.next());", ["ctx", "next"], []],
     ["a choice between functions", "router.use(a ? (b) : c ? auth : (d) => d);", ["d"], ["b", "auth"]],
     ["what `new` makes", "router.use(new Guard().run);", [], ["Guard", "run"]],

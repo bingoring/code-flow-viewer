@@ -48,7 +48,7 @@ export function afterStatement({ tokens, pair }: Scan, start: number, language: 
 const NO_CALL = new Set(["if", "while", "return", "typeof", "await", "in", "of", "case", "when"]);
 
 /** The first and the last token of the value that the token at `at` is a part of: `!["paid"].includes(a)` without its `!`. */
-function valueAround({ tokens, pair }: Scan, at: number): { first: number; last: number } {
+export function valueAround({ tokens, pair }: Scan, at: number): { first: number; last: number } {
   let first = at;
   for (;;) {
     const before = tokens[first - 1];

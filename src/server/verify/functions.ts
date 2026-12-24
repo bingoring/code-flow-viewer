@@ -1,7 +1,7 @@
 import { afterReturnType, afterTypes, firstTokenAt, isMark, isWord, languageOf, scanFile, scanJs, type Language, type Scan, type Token } from "./codeScan";
 import { stripDot } from "./sanitize";
 import { isDot } from "./useOrder";
-import { functionAt, parameterCount } from "./unnamedUses";
+import { functionAt, parameterCount } from "./functionAt";
 
 // R359, R367 (R-1): what a line says of the function that it names: whether it defines it, and with which parameters.
 

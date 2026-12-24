@@ -4,6 +4,7 @@ import type { Verdict } from "../../shared/verdicts";
 import { matchesAllRoute } from "./allRoutes";
 import type { CodeReader } from "./codeReader";
 import { methodCalls, receiverOf } from "./codeText";
+import { registersStart } from "./registration";
 import { stripDot } from "./sanitize";
 import { sendsOverLines } from "./sendCalls";
 import { firstCodeLine, ownLines } from "./stepLines";
@@ -285,7 +286,8 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
       }
       const registrationEnd = findRegistrationEnd(lines, lineStart, lineEnd);
       const statement = searched.slice(lineStart - 1, registrationEnd).join("\n");
-      if (allIn(statement, registrationStrings(p, "receive"))) return { verdict: OK, registrationEnd };
+      const isWritten = allIn(statement, registrationStrings(p, "receive")) && registersStart({ ...node, path, registrationEnd }, lines, searched) !== false;
+      if (isWritten) return { verdict: OK, registrationEnd };
       const exists = async (other: string): Promise<boolean> => (await reader.peek(node.repo, other)).ok;
       return (await matchesScreenFile(path, p.route ?? "", exists)) ? { verdict: OK, registrationEnd: null } : fail("not_in_registration");
     }
@@ -297,9 +299,10 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
       const written = searched.slice(lineStart - 1, registrationEnd).join("\n");
       // An endpoint's own statement may end its route with a regular-expression mark; nothing else drops it.
       const statement = p.kind === "endpoint" ? written.replace(ROUTE_END_MARK, "") : written;
+      // R405, R406: the tokens tell which place registers it. Where they are not read, the text has to do.
       const registered =
-        allIn(statement, registrationStrings(p, "receive")) ||
-        (p.kind === "endpoint" && (matchesCallPath(p, statement) || matchesEndpointFile(p, path, statement, range) || matchesAllRoute(path, lines, lineStart, p.path))) ||
+        (registersStart({ ...node, path, registrationEnd }, lines, searched) ?? (allIn(statement, registrationStrings(p, "receive")) || (p.kind === "endpoint" && matchesCallPath(p, statement)))) ||
+        (p.kind === "endpoint" && (matchesEndpointFile(p, path, statement, range) || matchesAllRoute(path, lines, lineStart, p.path))) ||
         (p.kind === "queue_action" && matchesActionFile(p.action, path, statement, searched));
       return registered ? { verdict: OK, registrationEnd } : fail("not_in_registration", registrationEnd);
     }

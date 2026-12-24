@@ -1,16 +1,10 @@
-import { afterReturnType, afterTypes, firstTokenAt, isMark, isWord, scanJs, type Scan, type Token } from "./codeScan";
+import { firstTokenAt, isMark, isWord, languageOfPart, partOf, scanJs, scanPart, type Scan, type Token } from "./codeScan";
 import { USE_CALL } from "./codeText";
+import { namesOutside } from "./filterNames";
+import { functionAt, parameterCount, textOf, type FunctionAt } from "./functionAt";
 
 // R330-R332, R337 (2-11): filters without a name, `router.use((req, res, next) => { … })`. Nothing in the code names them, so
 // a locator says which one it is by counting (`router.use#2`), and one reader counts for the step and for its link.
-
-/** A function in the tokens: its parameters are at `open` (a bracket, or the one name before `=>`), `end` is the index after it. */
-interface FunctionAt {
-  name: number | null;
-  open: number;
-  body: number;
-  end: number;
-}
 
 /** `<variable>.use(` whose first argument is a function without a name. */
 export interface UnnamedUse {
@@ -25,48 +19,6 @@ export interface UnnamedUse {
   filter: boolean;
 }
 
-/** Index after an expression: at the comma, the `;` or the bracket that ends it. */
-function afterExpression({ tokens, pair }: Scan, i: number): number {
-  let j = i;
-  while (j < tokens.length && tokens[j]!.kind !== "close" && !isMark(tokens[j], ",") && !isMark(tokens[j], ";")) j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
-  return j;
-}
-
-/** R330: the function that starts at `i`, or null. Every bracket of the scan has its pair. */
-export function functionAt(scan: Scan, i: number): FunctionAt | null {
-  const { tokens, pair } = scan;
-  const start = isWord(tokens[i], "async") && !isMark(tokens[i + 1], "=>") ? i + 1 : i;
-  if (isWord(tokens[start], "function")) {
-    let open = isMark(tokens[start + 1], "*") ? start + 2 : start + 1;
-    const name = isWord(tokens[open]) ? open++ : null;
-    if (!isMark(tokens[open], "(")) return null;
-    const body = afterReturnType(scan, pair[open]! + 1, "{");
-    return body === -1 ? null : { name, open, body, end: pair[body]! + 1 };
-  }
-  const bare = isWord(tokens[start]) && isMark(tokens[start + 1], "=>");
-  if (!bare && !isMark(tokens[start], "(")) return null;
-  const arrow = bare ? start + 1 : afterReturnType(scan, pair[start]! + 1, "=>");
-  if (arrow === -1) return null;
-  return { name: null, open: start, body: arrow + 1, end: isMark(tokens[arrow + 1], "{") ? pair[arrow + 1]! + 1 : afterExpression(scan, arrow + 1) };
-}
-
-/** The number of parameters; a comma in a type (`Request<A, B>`) parts none, and `this: Server` is no parameter. */
-export function parameterCount({ tokens, pair }: Scan, open: number): number {
-  if (!isMark(tokens[open], "(")) return 1;
-  let count = 0;
-  let any = false;
-  for (let i = open + 1; i < pair[open]!; i++) {
-    if (isMark(tokens[i], ",")) {
-      if (any) count++;
-      any = false;
-      continue;
-    }
-    any = true;
-    i = tokens[i]!.kind === "open" ? pair[i]! : Math.max(i, afterTypes(tokens, i) - 1);
-  }
-  return (any ? count + 1 : count) - (isWord(tokens[open + 1], "this") ? 1 : 0);
-}
-
 /**
  * R332: whether the function takes what comes next. It is the second or the third parameter; with four it handles errors, and
  * one that takes only the request (or the app) lets nothing pass.
@@ -76,11 +28,6 @@ function takesNext(scan: Scan, open: number): boolean {
   if (count !== 1) return count === 2 || count === 3;
   const only = scan.tokens[isMark(scan.tokens[open], "(") ? open + 1 : open];
   return isWord(only, "next") || isMark(only, "."); // `(...args) =>`
-}
-
-/** What the tokens from `start` up to `end` say, but for those that `isCode` leaves out. */
-export function textOf(tokens: Token[], start: number, end: number, isCode: (token: Token) => boolean = () => true): string {
-  return tokens.slice(start, end).filter(isCode).map((t) => `${t.tight ? "" : " "}${t.kind === "string" ? `"${t.text}"` : t.text}`).join("");
 }
 
 /** R332: whether the argument ends with the function, or with one `.bind(…)` of it. */
@@ -145,26 +92,6 @@ export function unnamedBody(path: string, lines: string[], { fn }: UnnamedUse): 
   return { start, end, head: textOf(tokens, fn.body, firstTokenAt(tokens, start + 1)) };
 }
 
-/** The index of the bracket that closes the method of an object at `i` (`handle(req, next) { … }`); -1 when none starts there. */
-function methodEnd(scan: Scan, i: number): number {
-  if (!isWord(scan.tokens[i]) || !isMark(scan.tokens[i + 1], "(")) return -1;
-  const body = afterReturnType(scan, scan.pair[i + 1]! + 1, "{");
-  return body === -1 ? -1 : scan.pair[body]!;
-}
-
-/** R337, R356: what the tokens say but for the parameters and the body of each function among them; the name of one stays. */
-export function namesOutside(scan: Scan, start: number, end: number, isCode?: (token: Token) => boolean): string {
-  let names = "";
-  for (let i = start; i < end; i++) {
-    const fn = functionAt(scan, i);
-    const method = fn === null ? methodEnd(scan, i) : -1;
-    if (fn?.name != null) names += textOf(scan.tokens, fn.name, fn.name + 1, isCode);
-    if (fn === null && method === -1) names += textOf(scan.tokens, i, i + 1, isCode);
-    else i = fn === null ? method : fn.end - 1;
-  }
-  return names.trim();
-}
-
 const ANY_USE = /\.use\(/;
 
 /**
@@ -176,28 +103,22 @@ export function argumentNames(path: string, lines: string[], line: number): stri
   const text = lines[line - 1] ?? "";
   const use = USE_CALL.exec(text);
   if (use === null && !ANY_USE.test(text)) return null;
-  const scan = scanJs(path, lines);
-  // In a file that is not read for sure, a function hides every name.
-  if (scan === null) return /=>|\bfunction\b/.test(text) ? "" : text.slice(use?.[0].length ?? 0);
+  const file = scanJs(path, lines);
+  // In a file that is not read for sure, a function hides every name, and only the line is read.
+  const language = languageOfPart(path);
+  const own = file ?? (language === null || /=>|\bfunction\b/.test(text) ? null : scanPart(path, language, lines, line, line));
+  if (own === null) return "";
+  const scan = file ?? partOf(own.tokens, 0, own.tokens.length);
   const { tokens, pair } = scan;
-  let i = firstTokenAt(tokens, line);
-  let end = tokens.length;
+  const first = firstTokenAt(tokens, line);
   if (use !== null) {
-    const open = i + 2 * use[1]!.split(".").length + 1;
-    if (tokens[i]?.line !== line || !isMark(tokens[open], "(") || !isWord(tokens[open - 1], "use")) return ""; // a comment or a text
-    i = open + 1;
-    end = pair[open]!;
+    const open = first + 2 * use[1]!.split(".").length + 1;
+    if (tokens[first]?.line !== line || !isMark(tokens[open], "(") || !isWord(tokens[open - 1], "use")) return ""; // a comment or a text
+    return namesOutside(scan, { start: open + 1, end: pair[open]! }, scan);
   }
-  let args = use === null ? -1 : end;
-  let names = "";
-  for (; i < end && (use !== null || tokens[i]!.line === line); i++) {
-    if (isWord(tokens[i - 2], "use") && isMark(tokens[i - 1], "(")) args = Math.max(args, pair[i - 1]!);
-    const fn = i < args ? functionAt(scan, i) : null;
-    const method = fn === null && i < args ? methodEnd(scan, i) : -1;
-    if (fn?.name != null) names += textOf(tokens, fn.name, fn.name + 1);
-    if (fn !== null || method !== -1) i = fn === null ? method : fn.end - 1;
-    // The key of an option is no filter: `guard({\n  audit: true,\n})`.
-    else if (tokens[i]!.line === line || !isMark(tokens[i + 1], ":")) names += textOf(tokens, i, i + 1);
-  }
-  return names.trim();
+  const end = firstTokenAt(tokens, line + 1);
+  const args = (i: number): boolean => isWord(tokens[i - 2], "use") && isMark(tokens[i - 1], "(");
+  let i = first;
+  while (i < end && !args(i)) i++;
+  return `${textOf(tokens, first, i)}${namesOutside(scan, { start: i, end: Math.max(i, end) }, scan)}`.trim();
 }

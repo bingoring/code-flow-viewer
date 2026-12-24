@@ -1,0 +1,355 @@
+import { afterAll, describe, expect, it } from "vitest";
+import type { NodeKind } from "../../../src/shared/analyzerSchema";
+import { codeRepo } from "../../helpers/codeRepo";
+import { scratch } from "../../helpers/scratch";
+
+// R405 (R-1): the method and the path of an endpoint are those of one call, or of one entry of a table.
+// R406 (R-1): what a name of an event, an action or a screen leads to is its own entry, branch or element only.
+// R407 (R-1): a key of an option and the handler of a route are no filters.
+
+const s = scratch();
+afterAll(() => s.cleanup());
+
+const OK = "confirmed";
+const NOT = "not_in_registration";
+const NAMES = ["auth", "guard", "limit", "listOrders", "showOrder", "createOrder", "createCart", "listCarts", "adminOnly", "adminList", "onPaid", "onRefunded", "onOther", "Checkout", "Orders", "Shop"];
+const FNS = { "src/fns.ts": NAMES.map((n) => `export function ${n}() {}`) };
+
+const kindOf = (start: string): NodeKind => (start.startsWith("socket:") ? "socket_event" : start.startsWith("action:") ? "queue_action" : start.startsWith("cron:") ? "cron" : start.startsWith("screen:") ? "screen" : "endpoint");
+
+/** A statement in a file, claimed as a start point. */
+function claim(start: string, lines: string[], path = "src/a.ts") {
+  const repo = codeRepo(s, { [path]: ["const first = 1;", ...lines], ...FNS });
+  const at = `${path}:2-${lines.length + 1}`;
+  const to = async (kind: "function" | "filter", name: string): Promise<string> => {
+    const from = await repo.node(kindOf(start), start, at);
+    if (!from.verdict.confirmed) return `the start: ${from.verdict.reason}`;
+    const line = kind === "function" ? undefined : `${path}:${lines.findIndex((l) => l.includes(name)) + 2}`;
+    return repo.link("register", from, await repo.node(kind, `src/fns.ts#${name}`, `src/fns.ts:${NAMES.indexOf(name) + 1}`), line);
+  };
+  return { step: () => repo.step(kindOf(start), start, at), handler: (name: string) => to("function", name), filter: (name: string) => to("filter", name) };
+}
+
+type Shape = [string, string[], string?];
+
+describe("the place of an endpoint (R405)", () => {
+  it.each<Shape>([
+    ["GET /orders", ["app.post('/orders', async (req, res) => res.json(await cache.get(req.id)));"]],
+    ["GET /orders", ["app.post('/orders', validate((req) => req.get('x-key')), createOrder);"]],
+    ["GET /orders", ["app.post('/orders', only('GET'), createOrder);"]],
+    ["GET /orders", ["app.post('/orders', { method: 'GET' }, createOrder);"]],
+    ["GET /orders", ["app.get('/health', (_, res) => res.json({ next: '/orders' }));"]],
+    ["GET /orders", ["app.get('/health', next('/orders'), listOrders);"]],
+    ["GET /orders", ["app.use('/orders', proxy({ method: 'GET' }));"]],
+    ["GET /orders", ["app.use('/orders', (req, res, next) => cache.get(req.id, next));"]],
+    ["GET /orders", ["app.use((req, res, next) => client.get('/orders', next));"]],
+    ["GET /orders", ["app.post('/carts', (req, res) => client.get('/orders', res));"]],
+    ["GET /orders", ["app.all('/carts', proxy('GET', '/orders'));"]],
+    ["GET /orders", ["app.get('/orders/list', cachedAs('/orders'), listOrders);"]],
+    ["GET /orders", ["app.get('/admin/orders', adminList);"]],
+    ["GET /orders", ["app.get(`${BASE}/admin/orders`, adminList);"]],
+    ["GET /orders", ["app.post('/orders', createOrder); // not GET"]],
+    ["GET /orders", ["/* app.get('/orders', listOrders); */ app.post('/orders', createOrder);"]],
+    ["GET /orders", ["app.get(`/${NAME}`, listOrders);"]],
+    ["GET /orders/:id", ["app.get(`/${NAME}/:id`, app.get(CART, listCarts), app.get(ORDER, showOrder));"]],
+    ["GET /orders", ["router.route('/carts').get(listCarts).post(notify('/orders'));"]],
+    ["GET /orders", ["{ method: 'POST', path: '/orders', allow: 'GET', handler: createOrder },"]],
+    ["GET /orders", ["{ method: 'GET', path: '/carts', next: '/orders', handler: listCarts },"]],
+    ["GET /orders", ["'/carts': { GET: listCarts }, '/orders': { POST: createOrder },"]],
+    ["GET /orders", ["GET: { '/carts': listCarts }, POST: { '/orders': createOrder },"]],
+    ["GET /orders", ["['GET', '/carts', listCarts], ['POST', '/orders', createOrder],"]],
+    ["GET /orders", ["  @Get('carts') carts() { return []; }", "  @Post('orders') create() { return 1; }"]],
+    ["GET /orders", ["@GetMapping(\"/carts\") List<Cart> carts() { return all(); }", "@PostMapping(\"/orders\") Order create() { return one(); }"], "src/A.java"],
+    ["GET /orders", ["@RequestMapping(value = \"/orders\", method = RequestMethod.POST) @Cached(\"GET\")", "public Order create() {", "}"], "src/A.java"],
+    ["GET /orders", ["@POST @Path(\"/orders\") @Cached(\"GET\")", "public Order create() {", "}"], "src/A.java"],
+    ["GET /orders", ["get(\"/carts\") { call.respond(carts()) }", "post(\"/orders\") { call.respond(create()) }"], "src/A.kt"],
+    ["POST /orders", ["app.delete('/orders', (req, res) => audit.post(req.id));"]],
+    ["POST /orders", ["  .get('/orders', listOrders)", "  .post('/carts', createCart);"]],
+    ["POST /orders", ["{ method: 'GET', path: '/orders', handler: listOrders },", "{ method: 'POST', path: '/carts', handler: createCart },"]],
+    ["POST /orders", ["router.get('/orders', listOrders); // all of them", "admin.post('/carts', createCart);"]],
+    ["POST /orders", ["router.get('/orders', listOrders)", "  .post('/carts', createCart)"]],
+    ["GET /orders/:id", ["app.get('/carts/:id', listCarts);"]],
+    ["GET /orders/:id", ["app.get('/orders', listOrders);"]],
+    ["GET /orders/:id", ["app.get(`${BASE}/carts/:id`, listCarts);"]],
+    ["GET /orders/:id", ["  @Get('carts/:id') cart() { return 1; }"]],
+    ["GET /orders/:id", ["@GetMapping(\"/carts/{id}\") Cart cart() { return one(); }"], "src/A.java"],
+    ["GET /orders/:id", ["get(\"/carts/{id}\") { call.respond(cart()) }"], "src/A.kt"],
+    ["GET /orders/:id", ["const order = cache.get(id);"]],
+    ["GET /orders/:id", ["app.listen(80, () => { admin.get(PATH, showOrder); admin.get(OTHER, listCarts); });"]],
+    ["GET /orders/:id", ["app.on('ready', () => { admin.get(PATH, showOrder); admin.get(OTHER, listCarts); });"]],
+    ["GET /orders/:id", ["app.post('/orders/:id', (req, res) => cache.get(req.id, res));"]],
+    ["DELETE /orders/:id", ["app.post('/orders/:id/close', (req, res) => { items.delete(req.id); });"]],
+  ])("is not %s: %j", async (start, lines, path) => {
+    expect(await claim(start, lines, path).step()).toBe(NOT);
+  });
+
+  it.each<Shape>([
+    ["GET /orders", ["app.get('/orders', listOrders);"]],
+    ["GET /api/orders", ["app.get('/orders', listOrders);"]],
+    ["GET /orders", ["app.get('/', listOrders);"]],
+    ["GET /orders", ["app.get('/orders/', listOrders);"]],
+    ["GET /orders", ["app.get('/orders$', listOrders);"]],
+    ["GET /orders", ["app.get(`${BASE}/orders`, listOrders);"]],
+    ["GET /orders", ["app.get(BASE + '/orders', listOrders);"]],
+    ["GET /orders", ["app.get(/^\\/orders$/, listOrders);"]],
+    ["GET /orders", ["app.get(['/orders', '/o'], listOrders);"]],
+    ["GET /orders", ["app['get']('/orders', listOrders);"]],
+    ["GET /orders", ["app.on('GET', '/orders', listOrders);"]],
+    ["GET /orders", ["app.on(['GET', 'POST'], '/orders', listOrders);"]],
+    ["GET /orders", ["app.group('/api', (api) => api.get('/orders', listOrders));"]],
+    ["GET /orders", ["app.use('/api', new Hono().get('/orders', listOrders));"]],
+    ["GET /orders", ["app.route('/api', new Hono().get('/orders', listOrders));"]],
+    ["GET /orders", ["app.listen(80, () => admin.get('/orders', listOrders));"]],
+    ["GET /orders", ["router.path('/orders').get(listOrders);"]],
+    ["GET /orders", ["mux.handle('GET /orders', listOrders);"]],
+    ["GET /orders", ["server.route({ method: 'GET', path: '/orders', handler: listOrders });"]],
+    ["GET /orders", ["server.route({ method: ['GET', 'HEAD'], url: '/orders', handler: listOrders });"]],
+    ["GET /orders", ["{ method: RequestMethod.GET, path: '/orders', handler: listOrders },"]],
+    ["GET /orders", ["{ path: '/orders', methods: { get: listOrders } },"]],
+    ["GET /orders", ["method: 'GET',", "path: '/orders',", "handler: listOrders,"]],
+    ["GET /orders", ["'/orders': { GET: listOrders, POST: createOrder },"]],
+    ["GET /orders", ["'/orders': { get: { handler: listOrders } },"]],
+    ["GET /orders", ["'/orders': { GET(req) { return listOrders(req); } },"]],
+    ["GET /orders", ["GET: { '/orders': listOrders },"]],
+    ["GET /orders", ["'GET /orders': listOrders,"]],
+    ["GET /orders", ["['GET', '/orders', listOrders],"]],
+    ["GET /orders", ["case 'GET /orders': return listOrders(req);"]],
+    ["GET /orders", ["if (req.method === 'GET' && req.url === '/orders') return listOrders(req);"]],
+    ["GET /orders", ["if (req.method === 'GET' && req.url.startsWith('/orders')) {", "  return listOrders(req);", "}"]],
+    ["GET /orders", ["  @Get('orders') list() { return []; }"]],
+    ["GET /orders", ["  @Get(['orders', 'o']) list() { return []; }"]],
+    ["GET /orders", ["  @Get({ path: 'orders' }) list() { return []; }"]],
+    ["GET /orders", ["@GetMapping(\"/orders\")", "public List<Order> list() {", "}"], "src/A.java"],
+    ["GET /orders", ["@GetMapping", "public List<Order> list() {", "}"], "src/A.java"],
+    ["GET /orders", ["@GetMapping({\"/orders\", \"/o\"})", "public List<Order> list() {", "}"], "src/A.java"],
+    ["GET /orders", ["@GetMapping(path = \"/orders\", produces = \"application/json\")", "public List<Order> list() {", "}"], "src/A.java"],
+    ["GET /orders", ["@RequestMapping(value = \"/orders\", method = RequestMethod.GET)", "public List<Order> list() {", "}"], "src/A.java"],
+    ["GET /orders", ["@GET @Path(\"/orders\")", "public List<Order> list() {", "}"], "src/A.java"],
+    ["GET /orders", ["@Path(\"/orders\")", "@GET", "public List<Order> list() {", "}"], "src/A.java"],
+    ["GET /orders", ["@GET", "public List<Order> list() {", "}"], "src/A.java"],
+    ["GET /orders", ["get(\"/orders\") {", "  call.respond(list())", "}"], "src/A.kt"],
+    ["GET /orders", ["@GetMapping(\"/orders\") fun list() = service.list()"], "src/A.kt"],
+    ["GET /orders/:id", ["app.get('/orders/:id', showOrder);"]],
+    ["GET /orders/:id", ["app.get('/:id', showOrder);"]],
+    ["GET /orders/:id", ["app.get('/:orderId(\\\\d+)', showOrder);"]],
+    ["GET /orders/:id", ["app.get(ORDER, showOrder);"]],
+    ["GET /orders/:id", ["app.get(paths.order, (req, res) => showOrder(req, res));"]],
+    ["GET /orders/:id", ["app.get(/^\\/orders\\/(\\d+)$/, showOrder);"]],
+    ["GET /orders/:id", ["app.get(`${BASE}/orders/:id`, showOrder);"]],
+    ["GET /orders/:id", ["app.get(`/orders/${ID}`, showOrder);"]],
+    ["GET /orders/:id", ["  @Get(':id') show() { return 1; }"]],
+    ["GET /orders/:id", ["  @Get(ORDER) show() { return 1; }"]],
+    ["GET /orders/:id", ["@GetMapping(\"/{id}\") Order show() { return one(); }"], "src/A.java"],
+    ["GET /orders/:id", ["@GetMapping(Paths.ORDER) Order show() { return one(); }"], "src/A.java"],
+    ["GET /orders/:id", ["@GET @Path(\"{id}\") Order show() { return one(); }"], "src/A.java"],
+    ["GET /files/*", ["app.get('/files/*', showOrder);"]],
+    ["GET /orders", ["app.all('/orders', listOrders);"]],
+    ["GET /api/orders", ["export const GET = withAuth(listOrders);"], "app/api/orders/route.ts"],
+  ])("is %s: %j", async (start, lines, path) => {
+    expect(await claim(start, lines, path).step()).toBe(OK);
+  });
+
+  it.each<[string, string[], string[], string[], string?]>([
+    ["GET /orders", ["export const app = new Hono().get('/admin/orders', adminOnly, adminList).get('/orders', listOrders);"], ["listOrders"], ["adminList"]],
+    ["GET /users/:id/orders", ["  .get('/users/:id/orders', adminList)", "  .get('/orders', listOrders);"], ["adminList"], ["listOrders"]],
+    ["GET /users/:id/orders", ["  .get('/:id/orders', adminList)", "  .get('/orders', listOrders);"], [], ["adminList", "listOrders"]],
+    ["GET /orders", ["'/orders': { GET: listOrders, POST: createOrder },"], ["listOrders"], ["createOrder"]],
+    ["GET /orders", ["'/orders': { get: { handler: listOrders }, post: { handler: createOrder } },"], ["listOrders"], ["createOrder"]],
+    ["GET /orders", ["'/orders': { GET(req) { return listOrders(req); }, POST(req) { return createOrder(req); } },"], ["listOrders"], ["createOrder"]],
+    ["GET /orders", ["{ path: '/orders', methods: { get: listOrders, post: createOrder } },"], ["listOrders"], ["createOrder"]],
+    ["GET /orders", ["GET: { '/orders': listOrders, '/carts': listCarts },"], ["listOrders"], ["listCarts"]],
+    ["GET /orders", ["['GET', '/orders', listOrders], ['GET', '/carts', listCarts],"], ["listOrders"], ["listCarts"]],
+    ["GET /orders", ["method: 'GET', path: '/orders', handler: listOrders }, { method: 'GET', path: '/carts', handler: listCarts }"], ["listOrders"], ["listCarts"]],
+    ["GET /orders", ["{ method: RequestMethod.GET, path: '/orders', handler: listOrders }, { method: RequestMethod.POST, path: '/orders', handler: createOrder },"], ["listOrders"], ["createOrder"]],
+    ["GET /orders", ["if (req.method === 'GET' && req.url === '/orders') return listOrders(req); else return onOther(req);"], ["listOrders"], ["onOther"]],
+    ["GET /orders", ["if (req.method !== 'GET' && req.url === '/orders') return onOther(req);"], [], ["onOther"]],
+    ["GET /orders", ["case 'GET /orders': return listOrders(req); case 'GET /carts': return listCarts(req);"], ["listOrders"], ["listCarts"]],
+    ["GET /orders/:id", ["app.get('/carts/:id', listCarts).get('/orders/:id', showOrder);"], ["showOrder"], ["listCarts"]],
+    ["GET /orders/:id", ["app.get(CART, listCarts).get(ORDER, showOrder);"], [], ["listCarts", "showOrder"]],
+    ["GET /api/orders", ["export const GET = withAuth(listOrders); export const POST = withAuth(createOrder);"], ["listOrders"], ["createOrder"], "app/api/orders/route.ts"],
+    ["GET /orders", ["@GetMapping(\"/orders\") List<Order> listOrders() { return all(); }", "@PostMapping(\"/orders\") Order createOrder() { return one(); }"], ["listOrders"], ["createOrder"], "src/A.java"],
+    ["GET /orders", ["match(req).with({ method: 'GET', path: '/orders' }, listOrders).with({ method: 'POST', path: '/orders' }, createOrder);"], ["listOrders"], ["createOrder"]],
+    ["GET /orders", ["'/orders': { get: { auth: true, handler: listOrders } },"], ["listOrders"], ["auth"]],
+    ["GET /orders", ["app.get('/orders', { auth: false }, listOrders);"], ["listOrders"], ["auth"]],
+    ["GET /orders", ["app.get('/orders', (auth: Request, res) => listOrders(res));"], ["listOrders"], ["auth"]],
+    ["GET /orders", ["@GET @Path(\"/orders\") List<Order> listOrders() { return all(); }", "@POST @Path(\"/orders\") Order createOrder() { return one(); }"], ["listOrders"], ["createOrder"], "src/A.java"],
+  ])("leads only to its own handler: %s of %j", async (start, lines, yes, no, path) => {
+    const { handler } = claim(start, lines, path);
+    for (const name of yes) expect.soft([name, await handler(name)]).toEqual([name, OK]);
+    for (const name of no) expect.soft([name, await handler(name)]).not.toEqual([name, OK]);
+  });
+});
+
+describe("what a name leads to (R406)", () => {
+  it.each<[string, string[], string[], string[], string?]>([
+    // A condition for every other name.
+    ["action:paid", ["if (action !== 'paid') return onOther(msg);"], [], ["onOther"]],
+    ["action:paid", ["if (!(action === 'paid')) onOther(msg);"], [], ["onOther"]],
+    ["action:paid", ["if (action !== 'paid') return onOther(msg); else return onPaid(msg);"], ["onPaid"], ["onOther"]],
+    ["action:paid", ["if (action !== 'paid') { onOther(msg); } else { onPaid(msg); }"], ["onPaid"], ["onOther"]],
+    ["action:paid", ["if (action !== 'paid') return; onPaid(msg);"], ["onPaid"], []],
+    ["action:paid", ["if (action === 'paid') return onPaid(msg); return onOther(msg);"], ["onPaid"], ["onOther"]],
+    ["action:paid", ["if (action === 'paid') onPaid(msg); else onOther(msg);"], ["onPaid"], ["onOther"]],
+    ["action:paid", ["if (['paid', 'settled'].includes(action)) onPaid(msg); else onOther(msg);"], ["onPaid"], ["onOther"]],
+    ["action:paid", ["if (!\"paid\".equals(action)) { onOther(m); }"], [], ["onOther"], "src/A.java"],
+    ["action:paid", ["if (\"paid\".equals(action)) { onPaid(m); } else { onOther(m); }"], ["onPaid"], ["onOther"], "src/A.java"],
+    // The two sides of a choice.
+    ["action:paid", ["return action === 'paid' ? onPaid(msg) : onOther(msg);"], ["onPaid"], ["onOther"]],
+    ["action:paid", ["return action !== 'paid' ? onOther(msg) : onPaid(msg);"], ["onPaid"], ["onOther"]],
+    ["action:paid", ["return !(action === 'paid') ? onOther(msg) : onPaid(msg);"], ["onPaid"], ["onOther"]],
+    ["action:paid", ["return action === 'paid' && msg.ok ? onPaid(msg) : onOther(msg);"], ["onPaid"], ["onOther"]],
+    ["action:paid", ["return (action === 'paid') ? onPaid(msg) : onOther(msg);"], ["onPaid"], ["onOther"]],
+    ["action:paid", ["return action === 'paid' ? onPaid(msg) : action === 'refunded' ? onRefunded(msg) : onOther(msg);"], ["onPaid"], ["onRefunded", "onOther"]],
+    ["action:refunded", ["return action === 'paid' ? onPaid(msg) : action === 'refunded' ? onRefunded(msg) : onOther(msg);"], ["onRefunded"], ["onPaid", "onOther"]],
+    ["action:paid", ["return \"paid\".equals(action) ? onPaid(m) : onOther(m);"], ["onPaid"], ["onOther"], "src/A.java"],
+    ["action:paid", ["action === 'paid' && onPaid(msg); action === 'refunded' && onRefunded(msg);"], ["onPaid"], ["onRefunded"]],
+    ["action:paid", ["action !== 'paid' && onOther(msg);"], [], ["onOther"]],
+    ["action:paid", ["action !== 'paid' || onPaid(msg);"], ["onPaid"], []],
+    ["action:paid", ["action === 'paid' || onOther(msg);"], [], ["onOther"]],
+    // The next entry, on its own line or on the same.
+    ["action:order.paid", ["handlers['order.paid'] = onPaid;", "handlers['order.refunded'] = onRefunded;"], ["onPaid"], ["onRefunded"]],
+    ["action:paid", ["handlers.paid = onPaid;", "handlers.refunded = onRefunded;"], ["onPaid"], ["onRefunded"]],
+    ["action:paid", ["handlers.paid = onPaid", "handlers.refunded = onRefunded"], ["onPaid"], ["onRefunded"]],
+    ["action:paid", ["async paid(m) { await onPaid(m); },", "async refunded(m) { await onRefunded(m); },"], ["onPaid"], ["onRefunded"]],
+    ["action:paid", ["const all = { paid(m) { return onPaid(m); }, refunded(m) { return onRefunded(m); } };"], ["onPaid"], ["onRefunded"]],
+    ["action:order.paid", ["const all = { 'order.paid'(m) { return onPaid(m); }, 'order.refunded'(m) { return onRefunded(m); } };"], ["onPaid"], ["onRefunded"]],
+    ["action:paid", ["const all = { [Actions.paid](m) { return onPaid(m); }, [Actions.refunded](m) { return onRefunded(m); } };"], ["onPaid"], ["onRefunded"]],
+    ["action:onPaid", ["const all = { onPaid, onRefunded };"], ["onPaid"], ["onRefunded"]],
+    ["action:onPaid", ["  onPaid,", "  onRefunded,"], ["onPaid"], ["onRefunded"]],
+    ["action:paid", ["const paid = () => onPaid();", "const refunded = () => onRefunded();"], ["onPaid"], ["onRefunded"]],
+    ["action:paid", ["queue('paid').process(onPaid);", "queue('refunded').process(onRefunded);"], ["onPaid"], ["onRefunded"]],
+    ["action:paid", ["queues['paid'].process(onPaid); queues['refunded'].process(onRefunded);"], ["onPaid"], ["onRefunded"]],
+    ["action:paid", ["name: 'paid', run: onPaid }, { name: 'refunded', run: onRefunded }"], ["onPaid"], ["onRefunded"]],
+    ["action:paid", ["\"paid\" -> onPaid(m)", "\"refunded\" -> onRefunded(m)"], ["onPaid"], ["onRefunded"], "src/A.kt"],
+    ["action:paid", ["\"paid\", \"settled\" -> onPaid(m)", "\"refunded\" -> onRefunded(m)"], ["onPaid"], ["onRefunded"], "src/A.kt"],
+    ["action:paid", ["\"paid\" -> { onPaid(m) }", "\"refunded\" -> { onRefunded(m) }"], ["onPaid"], ["onRefunded"], "src/A.kt"],
+    ["action:paid", ["case \"paid\" -> onPaid(m);", "case \"refunded\" -> onRefunded(m);"], ["onPaid"], ["onRefunded"], "src/A.java"],
+    ["action:paid", ["case 'paid': return onPaid(m);", "case 'refunded': return onRefunded(m);"], ["onPaid"], ["onRefunded"]],
+    ["action:paid", ["run(isNew ? 'paid' : 'old', onPaid); run('refunded', onRefunded);"], ["onPaid"], ["onRefunded"]],
+    ["socket:paid", ["socket.on('paid', onPaid); socket.on('refunded', onRefunded);"], ["onPaid"], ["onRefunded"]],
+    ["cron:paid", ["cron.schedule('0 0 * * *', onPaid, { name: 'paid' });", "cron.schedule('0 1 * * *', onRefunded, { name: 'refunded' });"], ["onPaid"], ["onRefunded"]],
+    ["action:paid", ["@OnEvent('paid') onPaid(m) { return 1; }", "@OnEvent('refunded') onRefunded(m) { return 1; }"], ["onPaid"], ["onRefunded"]],
+    ["action:paid", ["@OnEvent('paid')", "async onPaid(m) {", "  return 1;", "}"], ["onPaid"], []],
+    ["cron:paid", ["@Cron('0 0 * * *', { name: 'paid' })", "onPaid() {", "}"], ["onPaid"], []],
+    ["action:paid", ["@SqsListener(\"paid\") public void onPaid(M m) { run(m); }", "@SqsListener(\"refunded\") public void onRefunded(M m) { run(m); }"], ["onPaid"], ["onRefunded"], "src/A.java"],
+    ["action:paid", ["@RabbitListener(queues = {\"paid\", \"settled\"})", "public void onPaid(M m) {", "}"], ["onPaid"], [], "src/A.java"],
+    ["action:paid", ["@KafkaListener(topics = [\"paid\"])", "fun onPaid(m: M) {", "}"], ["onPaid"], [], "src/A.kt"],
+    ["action:paid", ["name: 'paid', limit: 5, run: onPaid,"], ["onPaid"], ["limit"]],
+    // The next screen.
+    ["screen:/checkout", ["<Route path=\"/checkout\" element={<Checkout />} />", "<Route path=\"/orders\" element={<Orders />} />"], ["Checkout"], ["Orders"], "src/a.tsx"],
+    ["screen:/checkout", ["<Route path=\"/checkout\"><Checkout /></Route>", "<Route path=\"/orders\"><Orders /></Route>"], ["Checkout"], ["Orders"], "src/a.tsx"],
+    ["screen:/shop", ["<Route path=\"/shop\" element={<Shop />}><Route path=\"/checkout\" element={<Checkout />} /></Route>"], ["Shop"], ["Checkout"], "src/a.tsx"],
+    ["screen:/checkout", ["{ path: '/checkout', element: <Checkout /> }, { path: '/orders', element: <Orders /> },"], ["Checkout"], ["Orders"], "src/a.tsx"],
+    ["screen:/shop", ["{ path: '/shop', component: Shop, children: [{ path: '/checkout', component: Checkout }] },"], ["Shop"], ["Checkout"]],
+    ["screen:/checkout", ["path: '/checkout', component: Checkout }, { path: '/orders', component: Orders },"], ["Checkout"], ["Orders"]],
+    ["screen:/checkout", ["'/checkout': Checkout, '/orders': Orders,"], ["Checkout"], ["Orders"]],
+    ["screen:/checkout", ["case '/checkout': return Checkout; case '/orders': return Orders;"], ["Checkout"], ["Orders"]],
+    ["screen:/checkout", ["return path === '/checkout' ? <Checkout /> : <Orders />;"], ["Checkout"], ["Orders"], "src/a.tsx"],
+  ])("is its own only: %s of %j", async (start, lines, yes, no, path) => {
+    const { handler } = claim(start, lines, path);
+    for (const name of yes) expect.soft([name, await handler(name)]).toEqual([name, OK]);
+    for (const name of no) expect.soft([name, await handler(name)]).toEqual([name, NOT]);
+  });
+
+  it.each<Shape>([
+    ["socket:order.updated", ["socket.on('join', (room) => room.emit('order.updated'));"]],
+    ["action:paid", ["worker.on('refunded', (m) => queue.add('paid', m));"]],
+    ["socket:order.updated", ["app.post('/orders', (req, res) => { io.emit('order.updated', req.body); });"]],
+  ])("is no start point in the body of another: %s of %j", async (start, lines) => {
+    expect(await claim(start, lines).step()).toBe(NOT);
+  });
+
+  it.each<Shape>([
+    ["socket:order.updated", ["io.on('connection', (socket) => socket.on('order.updated', onPaid));"]],
+    ["action:paid", ["worker.once('ready', () => queue.process('paid', onPaid));"]],
+    ["socket:order.updated", ["app.listen(80, () => io.on('order.updated', onPaid));"]],
+    ["action:paid", ["export const paid = queue('paid', (m) => onPaid(m));"]],
+  ])("is one in a callback that registers it: %s of %j", async (start, lines) => {
+    const { step, handler } = claim(start, lines);
+    expect([await step(), await handler("onPaid")]).toEqual([OK, OK]);
+  });
+
+  it("takes what an action file exports, and nothing below it", async () => {
+    const { handler } = claim("action:paid", ["export default onPaid;", "export const undo = onRefunded;"], "src/actions/paid.ts");
+    expect([await handler("onPaid"), await handler("onRefunded")]).not.toEqual([OK, OK]);
+    expect(await handler("onRefunded")).not.toBe(OK);
+  });
+});
+
+describe("the filters of a statement (R407)", () => {
+  it.each<[string, string[], string]>([
+    ["a key of an option", ["app.get('/orders', { auth: false }, listOrders);"], "auth"],
+    ["a key of an option of hapi", ["server.route({ method: 'GET', path: '/orders', options: { auth: false }, handler: listOrders });"], "auth"],
+    ["a key in a call", ["app.get('/orders', opts({ guard: false }), listOrders);"], "guard"],
+    ["a key of a list of options", ["app.get('/orders', [opts({ limit: 1, guard: false })], listOrders);"], "guard"],
+    ["a key in quotes", ["app.get('/orders', opts({ 'x': 1, guard: false }), listOrders);"], "guard"],
+    ["what stands behind the handler", ["app.get('/orders', listOrders, auth);"], "auth"],
+    ["the handler", ["app.get('/orders', auth);"], "auth"],
+    ["the handler behind a filter", ["app.get('/orders', limit, auth);"], "auth"],
+    ["the handler of a route", ["app.route('/orders').get(limit, auth);"], "auth"],
+    ["the last of a list of handlers", ["app.get('/orders', [limit, auth]);"], "auth"],
+    ["the handler of an object", ["server.route({ method: 'GET', path: '/orders', handler: auth });"], "auth"],
+    ["the handler among the options", ["app.get('/orders', { preHandler: limit, handler: auth });"], "auth"],
+    ["the last of a list behind a filter", ["app.get('/orders', limit, [guard, auth]);"], "auth"],
+    ["the handler in a call", ["app.get('/orders', limit, wrap(auth));"], "auth"],
+    ["the handler in calls", ["app.get('/orders', limit(wrap(guard, auth)));"], "auth"],
+    ["what a branch calls", ["if (req.method === 'GET' && req.url === '/orders') return auth(req);"], "auth"],
+    ["what a case calls", ["case 'GET /orders': return auth(req);"], "auth"],
+    ["what a method calls", ["'/orders': { GET(req) { return auth(req); } },"], "auth"],
+    ["a setting of the file", ["const cfg = { guard: false }; app.get('/orders', opts(cfg.guard), listOrders);"], "guard"],
+  ])("does not take %s", async (_, lines, name) => {
+    expect(await claim("GET /orders", lines).filter(name)).not.toBe(OK);
+  });
+
+  it.each<[string, string[], string]>([
+    ["an argument", ["app.get('/orders', auth, listOrders);"], "auth"],
+    ["a member", ["app.get('/orders', filters.auth, listOrders);"], "auth"],
+    ["a member in a call", ["app.get('/orders', wrap(filters.auth), listOrders);"], "auth"],
+    ["the value of an option", ["app.get('/orders', { preHandler: auth }, listOrders);"], "auth"],
+    ["one of a list of an option", ["app.get('/orders', { preHandler: [limit, auth] }, listOrders);"], "auth"],
+    ["the last of a list in front", ["app.get('/orders', [limit, auth], listOrders);"], "auth"],
+    ["an option of hapi", ["server.route({ method: 'GET', path: '/orders', options: { pre: [auth] }, handler: listOrders });"], "auth"],
+    ["one of a list behind another", ["app.get('/orders', limit, [auth, listOrders]);"], "auth"],
+    ["one in a call around the handler", ["app.get('/orders', compose(auth, listOrders));"], "auth"],
+    ["a call around the handler", ["app.get('/orders', auth(listOrders));"], "auth"],
+    ["a call with options", ["app.get('/orders', auth({ guard: false }), listOrders);"], "auth"],
+    ["one of a choice", ["app.get('/orders', isTest ? limit : auth, listOrders);"], "auth"],
+    ["an argument in front of a function", ["app.get('/orders', auth, (req, res) => {", "  res.json([]);", "});"], "auth"],
+    ["an argument of a route", ["app.route('/orders').get(auth, listOrders);"], "auth"],
+  ])("takes %s", async (_, lines, name) => {
+    expect(await claim("GET /orders", lines).filter(name)).toBe(OK);
+  });
+
+  /** Whether `guard` is the filter of a `.use(` some lines above the route, and whether that line can be its step: in a file, and in one that is not read. */
+  const above = async (use: string): Promise<string[]> => {
+    const repo = codeRepo(s, { "src/a.ts": ["const first = 1;", use, "", "", "", "app.get('/orders', listOrders);"], "src/a.vue": ["<script>", use, "</script>", "<template><p>Don't</p></template>"], ...FNS });
+    const link = await repo.link("register", await repo.node("endpoint", "GET /orders", "src/a.ts:6"), await repo.node("filter", "src/fns.ts#guard", `src/fns.ts:${NAMES.indexOf("guard") + 1}`), "src/a.ts:2");
+    return [link, await repo.step("filter", "src/a.ts#guard", "src/a.ts:2"), await repo.step("filter", "src/a.vue#guard", "src/a.vue:2")];
+  };
+
+  it.each(["app.use(helmet({ guard: false }));", "app.use(opts({ limit: 1, guard: false }));", "app.use('/orders', opts({ guard: false }));", "app.use(opts({ a: { guard: false } }));"])("does not take a key of %s", async (use) => {
+    expect(await above(use)).toEqual(["string_missing", "symbol_missing", "symbol_missing"]);
+  });
+
+  it.each(["app.use(guard);", "app.use(guard({ audit: true }));", "app.use(isTest ? limit : guard);", "app.use(wrap(guard));", "app.use({ handler: guard });", "app.use(filters.guard);"])("takes the filter of %s", async (use) => {
+    expect(await above(use)).toEqual([OK, OK, OK]);
+  });
+});
+
+describe("the time that a statement with many places takes (R366)", () => {
+  const many = (n: number, text: string): string => Array.from({ length: n }, () => text).join("");
+
+  it.each<[string, string, string]>([
+    ["names in a list", "action:paid", `x([${many(20_000, "'paid', ")}'paid']);`],
+    ["routes of a chain", "GET /orders", `app${many(16_000, ".get('/orders', a)")};`],
+    ["methods in texts", "GET /orders", `f([${many(16_000, "'GET', ")}'/orders']);`],
+    ["choices", "action:paid", `x(${many(16_000, "a === 'paid' ? b : ")}c);`],
+    ["conditions", "action:paid", many(16_000, "if (a === 'paid') b(); ")],
+    ["calls in calls", "GET /orders", `${many(10_000, "f(")}app.get('/orders', a)${many(10_000, ")")};`],
+    ["screens", "screen:/checkout", many(8_000, "<Route path=\"/checkout\" element={<A />} />")],
+  ])("grows with its size: %s", async (_, start, line) => {
+    const begin = performance.now();
+    await claim(start, [line], start.startsWith("screen:") ? "src/a.tsx" : "src/a.ts").handler("onPaid");
+    expect(performance.now() - begin).toBeLessThan(4000);
+  });
+});

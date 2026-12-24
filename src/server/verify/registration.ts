@@ -1,8 +1,12 @@
 import type { NodeKind } from "../../shared/analyzerSchema";
-import { containsNeedle, isParam, METHODS, parseLocator, registrationStrings, stringHolds, type Needle, type ParsedLocator } from "../../shared/locator";
-import { endsPath, pathsOf, routePieces } from "./allRoutes";
-import { argumentsOf, firstTokenAt, isMark, isWord, languageOfPart, lineUpTo, partOf, readAnnotation, scanFile, scanPart, wholeOf, type Scan, type Token } from "./codeScan";
-import { namesOutside, textOf } from "./unnamedUses";
+import { parseLocator, registrationStrings } from "../../shared/locator";
+import { pathsOf, routePieces } from "./allRoutes";
+import { argumentsOf, isMark, isWord, languageOfPart, lineUpTo, readAnnotation, scanFile, wholeOf, type Scan, type Token } from "./codeScan";
+import { EndpointPlaces, RANK, type Place } from "./endpointPlaces";
+import { handlersIn, namesOutside, textWithoutKeys } from "./filterNames";
+import { textOf } from "./functionAt";
+import { exportedUnits, namedPlaces } from "./namedPlaces";
+import { holdsOnlyTexts, readStatement, StatementReader, type Call } from "./statementReader";
 import { callOpen, isDot, SAME_ROUTER } from "./useOrder";
 
 // R356 (R-1): which call of a registration statement registers the start point. A statement may hold several, chained
@@ -22,302 +26,12 @@ export interface Registration {
 }
 
 /** A start point and the lines of its statement. */
-interface StartPoint {
+export interface StartPoint {
   kind: NodeKind;
   locator: string;
   path: string;
   lineStart: number;
   registrationEnd: number | null;
-}
-
-/** A call: its name is at `name`, its arguments are between `open` and `close`. */
-interface Call {
-  name: number;
-  open: number;
-  close: number;
-}
-
-/** A place that may register the start point. The lower the rank, the more it fits. */
-interface Place {
-  rank: number;
-  /** The tokens that say how: the arguments of a call, an object, the value of a key. */
-  start: number;
-  end: number;
-  /** The call around it, or null. */
-  call: Call | null;
-  paths: string[] | null;
-}
-
-/** The tokens of a statement, and the index of its first one in the tokens of the file (null when the file is not read for sure). */
-function readStatement(path: string, lines: string[], first: number, last: number): { scan: Scan; offset: number | null } | null {
-  const language = languageOfPart(path);
-  if (language === null) return null;
-  const file = scanFile(path, lines);
-  if (file !== null) {
-    const from = firstTokenAt(file.tokens, first);
-    return { scan: partOf(file.tokens, from, firstTokenAt(file.tokens, last + 1)), offset: from };
-  }
-  const own = scanPart(path, language, lines, first, last);
-  return own === null ? null : { scan: partOf(own.tokens, 0, own.tokens.length), offset: null };
-}
-
-/** Words in front of a `(` that is no call. */
-const NO_CALL = new Set(["if", "for", "while", "switch", "catch", "return", "function", "await", "typeof", "with", "in", "of", "case"]);
-
-function callsOf({ tokens, pair }: Scan): Call[] {
-  return tokens.flatMap((_, name): Call[] => {
-    const isKey = tokens[name]!.kind === "string" && isMark(tokens[name - 1], "[") && isMark(tokens[name + 1], "]"); // `router["get"](`
-    if (!isKey && !isWord(tokens[name])) return [];
-    if (isWord(tokens[name - 1], "function") || (!isKey && NO_CALL.has(tokens[name]!.text) && !isDot(tokens[name - 1]))) return [];
-    const open = callOpen(tokens, isKey ? name + 2 : name + 1);
-    return open === -1 ? [] : [{ name, open, close: pair[open]! }];
-  });
-}
-
-/** Reads the places of one statement. */
-class StatementReader {
-  readonly calls: Call[];
-  private readonly byClose: Map<number, Call>;
-  private readonly byOpen: Map<number, Call>;
-  private readonly byName: Map<number, Call>;
-
-  constructor(readonly scan: Scan) {
-    this.calls = callsOf(scan);
-    this.byClose = new Map(this.calls.map((c) => [c.close, c]));
-    this.byOpen = new Map(this.calls.map((c) => [c.open, c]));
-    this.byName = new Map(this.calls.map((c) => [c.name, c]));
-  }
-
-  nameOf(call: Call): string {
-    return this.scan.tokens[call.name]!.text;
-  }
-
-  isDecorator({ name }: Call): boolean {
-    let i = name;
-    while (isMark(this.scan.tokens[i - 1], ".")) i -= 2;
-    return isMark(this.scan.tokens[i - 1], "@");
-  }
-
-  /** The call whose result this one is made on: `a.b(c)` for the `d` of `a.b(c).d(e)`. */
-  before({ name }: Call): Call | undefined {
-    const { tokens } = this.scan;
-    if (!isDot(tokens[name - 1])) return undefined;
-    return this.byClose.get(isMark(tokens[name - 2], "!") ? name - 3 : name - 2);
-  }
-
-  /** The call that is made on the result of this one. */
-  behind({ close }: Call): Call | undefined {
-    const { tokens } = this.scan;
-    const dot = isMark(tokens[close + 1], "!") ? close + 2 : close + 1;
-    return isDot(tokens[dot]) ? this.byName.get(dot + 1) : undefined;
-  }
-
-  /** The call whose name is the token `i`. */
-  callAt(i: number): Call | undefined {
-    return this.byName.get(i);
-  }
-
-  /** Where the first call of a chain is: two calls of one chain have the same. */
-  rootOf(call: Call): number {
-    let first = call;
-    for (let c: Call | undefined = call; c !== undefined; c = this.before(c)) first = c;
-    return first.open;
-  }
-
-  /** The call around the token `i`, or null; a function between the two hides it. */
-  callAround(i: number): Call | null {
-    const { tokens, parent } = this.scan;
-    let open = parent[i]!;
-    while (open !== -1 && !isMark(tokens[open], "(")) open = parent[open]!;
-    return this.byOpen.get(open) ?? null;
-  }
-}
-
-/** How well a route string fits the path of an endpoint: 1 the same pieces, 2 maybe, 3 it cannot be compared, 4 another one. */
-function fits(route: string, endpoint: Endpoint, piece: Needle | undefined): number {
-  const path = endpoint.path.split("/").filter((p) => p.length > 0);
-  const pieces = routePieces(route);
-  if (pieces !== null && pieces.length > 0 && (endsPath(pieces, path) || endsPath(path.map((p) => (isParam(p) ? ":" : p)), pieces))) return 1;
-  if (pieces?.length === 0) return path.some(isParam) ? 4 : 2;
-  if (piece !== undefined && containsNeedle(route, piece)) return 2;
-  return pieces === null ? 3 : 4;
-}
-
-type Endpoint = Extract<ParsedLocator, { kind: "endpoint" }>;
-
-/** The most brackets around the text of a method in which its path is looked for. */
-const MAX_AROUND = 10;
-
-class EndpointPlaces {
-  private readonly piece: Needle | undefined;
-  private readonly method: string;
-
-  constructor(
-    private readonly reader: StatementReader,
-    private readonly endpoint: Endpoint,
-  ) {
-    this.piece = registrationStrings(endpoint, "receive").find((n) => n.kind === "path");
-    this.method = endpoint.method.toLowerCase();
-  }
-
-  read(): Place[] {
-    const places = [...this.calls(), ...this.texts()];
-    // `.all(` stands for the method only where no call of the method fits.
-    return places.some((p) => p.rank <= 2) ? places : [...places, ...this.everyMethod()];
-  }
-
-  /** The route strings of a call: its own, or those of the `.route(` in front of it. */
-  private routesOf(call: Call): string[] {
-    const { reader } = this;
-    const { tokens } = reader.scan;
-    if (reader.isDecorator(call)) {
-      const args = argumentsOf(reader.scan, call.open);
-      if (args.length === 0) return ["/"];
-      // `@Get("orders")`, `@PostMapping(value = "/orders")`
-      const texts = args.flatMap(({ start, end }) => (tokens[end - 1]!.kind === "string" && (end === start + 1 || isMark(tokens[end - 2], "=")) ? [wholeOf(tokens[end - 1]!)] : []));
-      return texts.map((t) => (t.startsWith("/") ? t : `/${t}`));
-    }
-    const own = pathsOf(reader.scan, call.open).filter((p) => p.startsWith("/"));
-    if (own.length > 0) return own;
-    for (let c = reader.before(call); c !== undefined; c = reader.before(c)) if (reader.nameOf(c) === "route") return pathsOf(reader.scan, c.open).filter((p) => p.startsWith("/"));
-    return [];
-  }
-
-  private placeOf(call: Call, offset = 0): Place {
-    const routes = this.routesOf(call);
-    const rank = routes.length === 0 ? 3 : Math.min(...routes.map((r) => fits(r, this.endpoint, this.piece)));
-    return { rank: rank + offset, start: call.open + 1, end: call.close, call, paths: routes.length === 0 ? null : routes };
-  }
-
-  /** `router.get(`, `@Get(`, `@GetMapping(`. */
-  private calls(): Place[] {
-    const { reader, method } = this;
-    return reader.calls.filter((c) => reader.nameOf(c).toLowerCase() === method || (reader.isDecorator(c) && reader.nameOf(c).toLowerCase() === `${method}mapping`)).map((c) => this.placeOf(c));
-  }
-
-  private everyMethod(): Place[] {
-    const { reader } = this;
-    return reader.calls.filter((c) => reader.nameOf(c) === "all" && isDot(reader.scan.tokens[c.name - 1])).map((c) => this.placeOf(c)).filter((p) => p.rank === 1);
-  }
-
-  /** `app.on("GET", "/a", b)`, `server.route({ method: "GET", path: "/a", handler: b })`, `"GET /a": b`. */
-  private texts(): Place[] {
-    const { reader, method } = this;
-    const { tokens, pair, parent } = reader.scan;
-    return tokens.flatMap((token, i): Place[] => {
-      if (token.kind !== "string" || !stringHolds(wholeOf(token), { text: method, kind: "method" })) return [];
-      const call = reader.callAround(i);
-      const name = call === null ? "" : reader.nameOf(call).toLowerCase();
-      if (METHODS.has(name.toUpperCase())) return [];
-      const whole = /^\s*[A-Za-z]+\s+(\/\S*)\s*$/.exec(wholeOf(token))?.[1];
-      if (whole !== undefined) return [{ rank: fits(whole, this.endpoint, this.piece), ...unitAt(reader, i), paths: [whole] }];
-      let around = parent[i]!;
-      for (let n = 0; n < MAX_AROUND && around !== -1; n++) {
-        const routes = isMark(tokens[around], "[") ? [] : this.textsIn(around, i);
-        if (routes.length > 0) {
-          const rank = Math.min(...routes.map((r) => fits(r, this.endpoint, this.piece)));
-          return [{ rank, start: around + 1, end: pair[around]!, call, paths: routes }];
-        }
-        if (isMark(tokens[around], "(")) break;
-        around = parent[around]!;
-      }
-      return [{ rank: 3, ...unitAt(reader, i), paths: null }];
-    });
-  }
-
-  /** The strings in a bracket, but for the one at `but`, that look like a route. */
-  private textsIn(open: number, but: number): string[] {
-    const { tokens, pair, parent } = this.reader.scan;
-    const out: string[] = [];
-    for (let i = open + 1; i < pair[open]!; i++) {
-      const inList = isMark(tokens[parent[i]!], "[") && parent[parent[i]!] === open;
-      if (i !== but && tokens[i]!.kind === "string" && (parent[i] === open || inList) && /^(?:\$\{\})?\//.test(wholeOf(tokens[i]!))) out.push(wholeOf(tokens[i]!));
-    }
-    return out;
-  }
-}
-
-/** Whether what stands between two tokens is made of texts and numbers only, with their keys. */
-export function holdsOnlyTexts({ tokens }: Scan, start: number, end: number): boolean {
-  for (let i = start; i < end; i++) {
-    const t = tokens[i]!;
-    const isKey = isMark(tokens[i + 1], ":");
-    if ((t.kind === "word" && !isKey && !/^(?:\d.*|true|false|null)$/.test(t.text)) || isMark(t, "=>")) return false;
-  }
-  return true;
-}
-
-/** The end of a value that starts at `i`: a comma, a `;` or the bracket around it. */
-function afterValue({ tokens, pair }: Scan, i: number): number {
-  let j = i;
-  while (j < tokens.length && tokens[j]!.kind !== "close" && !isMark(tokens[j], ",") && !isMark(tokens[j], ";")) j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
-  return Math.min(j, tokens.length);
-}
-
-/** The end of what a `case` or an `if` leads to: the next `case`, `else` or `if` beside it, or the bracket around it. */
-function afterBranch({ tokens, pair }: Scan, i: number): number {
-  let j = i;
-  while (j < tokens.length && tokens[j]!.kind !== "close" && !["case", "default", "else"].some((w) => isWord(tokens[j], w)) && !(j > i && isWord(tokens[j], "if"))) j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
-  return Math.min(j, tokens.length);
-}
-
-/** The most brackets that are read around the name of an event. */
-const MAX_UNITS = 10;
-
-/** What the name at `i` (a text or a word) registers: the value of its key, the arguments of its call, its object. */
-function unitAt(reader: StatementReader, i: number, depth = 0): Pick<Place, "start" | "end" | "call"> {
-  const { scan } = reader;
-  const { tokens, pair, parent } = scan;
-  const whole = { start: 0, end: tokens.length, call: null };
-  if (depth > MAX_UNITS) return whole;
-  const last = tokens[i]!.kind === "open" ? pair[i]! : i;
-  if (isMark(tokens[last + 1], ":")) {
-    let first = i;
-    while (isMark(tokens[first - 1], ".")) first -= 2;
-    return { start: last + 2, end: isWord(tokens[first - 1], "case") ? afterBranch(scan, last + 2) : afterValue(scan, last + 2), call: null };
-  }
-  // `queues.paid.process(run)`
-  if (isWord(tokens[i]) && isDot(tokens[i + 1])) {
-    const call = reader.callAt(i + 2);
-    if (call !== undefined) return { start: call.open + 1, end: call.close, call };
-  }
-  const open = parent[i]!;
-  if (open === -1) return whole;
-  const inside = { start: open + 1, end: pair[open]! };
-  const call = reader.callAround(i);
-  if (isMark(tokens[open], "(")) {
-    if (isWord(tokens[open - 1], "if")) return { start: inside.end + 1, end: afterBranch(scan, inside.end + 1), call: null };
-    return { ...inside, call };
-  }
-  // `[Actions.paid]: run`, `on(["paid", "refunded"], run)`, `add({ name: "paid" }, run)`: the names are not here.
-  if ((isMark(tokens[open], "[") && isMark(tokens[inside.end + 1], ":")) || holdsOnlyTexts(scan, inside.start, inside.end)) return unitAt(reader, open, depth + 1);
-  return { ...inside, call };
-}
-
-/** The places where the statement holds the name of an event, an action or a job, the outer ones first. */
-function namedPlaces(reader: StatementReader, name: Needle): Place[] {
-  const { tokens, parent } = reader.scan;
-  const depthOf = (i: number): number => {
-    let depth = 0;
-    for (let open = parent[i]!; open !== -1 && depth < 100; open = parent[open]!) depth++;
-    return depth;
-  };
-  return tokens.flatMap((token, i): Place[] => {
-    const isIt = token.kind === "string" ? stringHolds(wholeOf(token), name) : token.kind === "word" && token.text === name.text;
-    if (!isIt) return [];
-    return [{ rank: (token.text === name.text ? 0 : 1000) + depthOf(i), ...unitAt(reader, i), paths: null }];
-  });
-}
-
-/** Of the places the ones that register the start point: those that fit best, when it is sure which they are. Of several statements it is the first. */
-function chosen(reader: StatementReader, places: Place[], isEndpoint: boolean): { own: Place[]; isOnly: boolean } {
-  const best = Math.min(...places.map((p) => p.rank));
-  const same = places.filter((p) => p.rank === best);
-  const first = same[0]!;
-  if (isEndpoint && ((best > 1 && same.length > 1) || (best === 4 && places.length > 1))) return { own: [], isOnly: false };
-  const root = first.call === null ? null : reader.rootOf(first.call);
-  const own = same.filter((p) => p === first || (p.call !== null && root === reader.rootOf(p.call)));
-  return { own, isOnly: own.length === same.length };
 }
 
 /** The calls behind a registration that has no handler in it: `os.route({ … }).input(a).handler(run)`. */
@@ -380,57 +94,107 @@ function filtersInFront(reader: StatementReader, place: Place): Call[] {
   return out;
 }
 
-/** The annotations around the one of the registration, and the head of the function below them. */
-function declarationAround(scan: Scan, call: Call): { start: number; end: number } {
-  const { tokens, pair } = scan;
-  let start = 0;
-  let end = 0;
-  while (end <= call.name) {
-    start = end;
-    for (let a = readAnnotation(scan, end); a !== null; a = readAnnotation(scan, end)) end = a.end;
-    if (end <= call.name) end++;
-  }
-  while (end < tokens.length && !isMark(tokens[end], "{") && !isMark(tokens[end], ";")) end = tokens[end]!.kind === "open" ? pair[end]! + 1 : end + 1;
-  return { start, end: Math.min(end, tokens.length) };
-}
-
 /** Calls that give a route its filters behind it. */
 const FILTERS_BEHIND = new Set(["middleware"]);
 
+/** What is read of a statement for its start point. */
+interface Read {
+  reader: StatementReader;
+  offset: number | null;
+  places: Place[];
+  /** Whether a token is one of the statement: the lines of an import are not. */
+  isCode: (t: Token) => boolean;
+}
+
+/** The places of a statement that register the start point; null when the statement is not read. `masked` are the lines without the imports (R113). */
+function readPlaces(from: StartPoint, lines: string[], masked: string[]): Read | null {
+  const locator = parseLocator(from.kind, from.locator);
+  const statement = locator === null || from.registrationEnd === null ? null : readStatement(from.path, lines, from.lineStart, from.registrationEnd);
+  if (locator === null || statement === null) return null;
+  const reader = new StatementReader(statement);
+  const isCode = (t: Token): boolean => masked[t.line - 1] !== "";
+  const name = registrationStrings(locator, "receive")[0];
+  const route = locator.kind === "screen" ? locator.route : null;
+  const places = locator.kind === "endpoint" ? new EndpointPlaces(reader, locator, lines, isCode).read() : name === undefined ? [] : namedPlaces(reader, from.kind, name, route, isCode);
+  return { reader, offset: statement.offset, places, isCode };
+}
+
+/** R405, R406: whether a statement registers the start point, but for a `.all(`; null when it is not read and only its text can tell. */
+export function registersStart(from: StartPoint, lines: string[], masked: string[]): boolean | null {
+  const read = readPlaces(from, lines, masked);
+  return read === null ? null : read.places.some((p) => p.isAll !== true);
+}
+
+/** Of the places the ones that register the start point: those that fit best, when it is sure which they are. Of several statements it is the first. */
+function chosen(reader: StatementReader, places: Place[], isEndpoint: boolean): { own: Place[]; isOnly: boolean } {
+  const best = Math.min(...places.map((p) => p.rank));
+  const same = places.filter((p) => p.rank === best);
+  const first = same[0]!;
+  if (isEndpoint && best > RANK.same && same.length > 1) {
+    // `/orders` and `/:id/orders` may both be the end of a path, where the router is mounted with the rest.
+    const paths = new Set(same.map((p) => JSON.stringify(p.paths)));
+    if (best > RANK.end || paths.size > 1) return { own: [], isOnly: false };
+  }
+  const root = first.call === null ? null : reader.rootOf(first.call);
+  const own = same.filter((p) => p === first || (p.call !== null && root === reader.rootOf(p.call)));
+  return { own, isOnly: own.length === same.length };
+}
+
+/** The brackets of the annotations in the head of a function: `create(@Body(pipe) order: Order)`. */
+function annotationsIn(scan: Scan, start: number, end: number): { start: number; end: number }[] {
+  const out: { start: number; end: number }[] = [];
+  for (let i = start; i < end; i++) {
+    const annotation = readAnnotation(scan, i);
+    if (annotation === null) continue;
+    if (annotation.open !== -1) out.push({ start: annotation.open + 1, end: annotation.end - 1 });
+    i = annotation.end - 1;
+  }
+  return out;
+}
+
 /**
- * What the statement of a start point says of it; null when the language of the file is not read. `masked` are the lines
- * without the imports (R113). When no place of the statement tells which call registers, all of it may.
+ * What the statement of a start point says of it; null when the language of the file is not read. When no place of the
+ * statement registers it, the file does by its path, and only what it exports counts.
  */
 export function readRegistration(from: StartPoint, lines: string[], masked: string[]): Registration | null {
   if (from.registrationEnd === null || languageOfPart(from.path) === null) return null;
   const nothing: Registration = { handler: "", filters: "", opens: null, paths: null };
-  const statement = readStatement(from.path, lines, from.lineStart, from.registrationEnd);
+  const read = readPlaces(from, lines, masked);
   const locator = parseLocator(from.kind, from.locator);
-  if (statement === null || locator === null) return nothing;
-  const { scan, offset } = statement;
-  const reader = new StatementReader(scan);
-  // The lines of an import are no part of the statement.
-  const isCode = (t: Token): boolean => masked[t.line - 1] !== "";
+  if (read === null || locator === null) return nothing;
+  const { reader, offset, places, isCode } = read;
+  const { scan } = reader;
   const name = registrationStrings(locator, "receive")[0];
   // A text names a handler as `"OrderController.show"`. The path and the name of the start point name none, and no text names a filter.
   const mayName = (t: Token): boolean => isCode(t) && (t.kind !== "string" || (/[.@#:]/.test(t.text) && !t.text.startsWith("/") && t.text !== name?.text));
-  const text = (start: number, end: number): string => textOf(scan.tokens, start, end, mayName);
-  const names = (start: number, end: number): string => namesOutside(scan, start, end, (t) => t.kind !== "string" && isCode(t));
-  const places = locator.kind === "endpoint" ? new EndpointPlaces(reader, locator).read() : name === undefined || locator.kind === "screen" ? [] : namedPlaces(reader, name);
-  if (places.length === 0) return { ...nothing, handler: text(0, scan.tokens.length), filters: names(0, scan.tokens.length) };
+  const file = scanFile(from.path, lines) ?? scan;
+  const text = (range: { start: number; end: number }): string => textWithoutKeys(scan, range, file, mayName);
+  const names = (range: { start: number; end: number }, isOut?: (i: number) => boolean): string => namesOutside(scan, range, file, (t) => t.kind !== "string" && isCode(t), isOut);
+  /** The names among them that can be filters: not the handler, and none that a body calls. */
+  const filtersIn = (ranges: { start: number; end: number }[], { runs }: { runs?: true }): string[] => {
+    if (runs === true) return [];
+    const handlers = ranges.flatMap((r) => handlersIn(scan, r));
+    return ranges.map((r) => names(r, (i) => handlers.some((h) => h.start <= i && i < h.end)));
+  };
+  const argumentsIn = (c: Call): { start: number; end: number } => ({ start: c.open + 1, end: c.close });
+  if (places.length === 0) {
+    const units = exportedUnits(reader, locator.kind === "endpoint" ? locator.method : null, isCode);
+    return { ...nothing, handler: units.map(text).join("\n"), filters: units.flatMap((u) => filtersIn([u], u)).join("\n") };
+  }
   const { own, isOnly } = chosen(reader, places, locator.kind === "endpoint");
   if (own.length === 0) return nothing;
   const handler: string[] = [];
   const filters: string[] = [];
   for (const place of own) {
-    if (place.call !== null && reader.isDecorator(place.call)) {
-      const { start, end } = declarationAround(scan, place.call);
-      handler.push(text(start, end));
-      filters.push(names(start, end));
+    if (place.annotationsEnd !== undefined) {
+      const head = { start: place.annotationsEnd, end: place.end };
+      handler.push(text(place));
+      filters.push(names({ start: place.start, end: head.start }), ...annotationsIn(scan, head.start, head.end).map((r) => names(r)));
       continue;
     }
-    handler.push(text(place.start, place.end), ...callsBehind(reader, place).map((c) => text(c.open + 1, c.close)));
-    filters.push(names(place.start, place.end), ...filtersInFront(reader, place).map((c) => names(c.open + 1, c.close)));
+    const parts = place.parts ?? [place];
+    handler.push(...parts.map(text), ...callsBehind(reader, place).map((c) => text(argumentsIn(c))));
+    filters.push(...filtersIn(parts, place), ...filtersInFront(reader, place).map((c) => names(argumentsIn(c))));
     for (let c = place.call === null ? undefined : reader.behind(place.call); c !== undefined && FILTERS_BEHIND.has(reader.nameOf(c)); c = reader.behind(c)) filters.push(textOf(scan.tokens, c.open + 1, c.close, isCode));
   }
   const calls = own.map((p) => p.call);

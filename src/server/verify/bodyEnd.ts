@@ -1,6 +1,6 @@
 import { afterTypes, firstTokenAt, isMark, isWord, languageOf, lineUpTo, readAnnotation, scanFile, type Language, type Scan, type Token } from "./codeScan";
 import { indentOf } from "./codeText";
-import { holdsOnlyTexts } from "./registration";
+import { holdsOnlyTexts } from "./statementReader";
 import { afterStatement, endsBefore, goesOn, holdsFor } from "./statements";
 import { isDot } from "./useOrder";
 

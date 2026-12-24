@@ -1,7 +1,7 @@
 import { afterReturnType, afterTypes, firstTokenAt, isMark, isWord, languageOfPart, partOf, scanFile, scanPart, type Language, type Scan, type Token } from "./codeScan";
 import { searchedColumns } from "./searchedLines";
 import { beginsEntry, escapeName, functionOf, isKotlinFunction, isMember, isMethod, looksDefined } from "./functions";
-import { functionAt } from "./unnamedUses";
+import { functionAt } from "./functionAt";
 
 // R401 (R-1): which names on a line are no use of what they name: that of a definition, a key, a parameter, a type. Such a
 // line is no evidence of a call.

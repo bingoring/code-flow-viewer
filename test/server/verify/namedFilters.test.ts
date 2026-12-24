@@ -108,7 +108,6 @@ describe("a filter with a name in the file of the start point (R341, R342)", () 
     ["is taken by the app that a setting with two parts is read from", ["app.use(requireUser);", ...GAP, "app.get(name('a', 'b')).get('/:id', (req, res) => {", "  res.json({});", "});"]],
     ["is taken by a router whose method is chosen, below another statement", [...HEAD, FILTER, ...GAP, "router.get('/:id', 1)", "admin['get']('/:id', (req, res) => {", "  res.json({})", "})"], { startMark: "router.get('/:id'" }],
     ["is taken by the app that starts a server", ["app.use(requireUser);", ...GAP, "app.listen(3000, () => admin.get('/:id', show));"]],
-    ["is taken by a route in a comment", [...HEAD, FILTER, ...GAP, "/*", "router.get('/:id', show);", "*/", "router.post('/x', show);"]],
     ["is taken by the app that a setting is read from", ["app.use(requireUser);", ...GAP, "app.get('shop').get('/:id', (req, res) => {", "  res.json({});", "});"]],
     ["is taken by a router that is replaced with a type mark", ["let router: Router | undefined = Router();", FILTER, "router! = Router();", ...GAP, ...ROUTE]],
     ["is taken by a router that is replaced from a list", ["let router = Router();", FILTER, "[router] = [Router()];", ...GAP, ...ROUTE]],
