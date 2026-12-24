@@ -14,7 +14,6 @@ import { insertAnalysisRun } from "../../../src/server/store/analysisStore";
 import { saveVerifiedRun } from "../../../src/server/store/mapStore";
 import { insertCall } from "../../../src/server/store/callStore";
 import { savePartialBatch, savePartialFlow } from "../../../src/server/store/partialStore";
-import { addDetachedWorktree } from "../../../src/server/analysis/worktree";
 import { runGit } from "../../../src/server/git/git";
 import { deleteWorkspace, getWorkspace, insertWorkspace, listOutsideCopies, upsertOutsideCopies } from "../../../src/server/store/workspaceStore";
 import { RegistryStoppedError, ScanTimeoutError, WorkspaceRegistry } from "../../../src/server/workspaces/registry";
@@ -335,7 +334,7 @@ describe("WorkspaceRegistry.scan when git fails (R-1)", () => {
 });
 
 describe("WorkspaceRegistry owners and outside copies", () => {
-  it("R377: the worktree an analysis works in is no copy of the repo, neither for a scan nor for a refresh", async () => {
+  it("R377: the worktree an analysis of an earlier version worked in is no copy of the repo, neither for a scan nor for a refresh", async () => {
     const { reg, base } = setup();
     const root = dir(base, "ws");
     const shop = materializeShop(root, t.env);
@@ -343,7 +342,7 @@ describe("WorkspaceRegistry owners and outside copies", () => {
     const mine = join(s.realDir("cfv-reg-out-"), "mine");
     git(shop.api, "worktree", "add", mine, "-b", "mine");
     const temp = join(d.worktrees, "run1-0");
-    expect(await addDetachedWorktree(shop.api, temp, "mine", t.env)).toBe(true);
+    git(shop.api, "worktree", "add", "-q", "--detach", temp, "mine");
     await reg.refreshOutsideCopies(id);
     expect(listOutsideCopies(db).map((c) => c.path)).toEqual([mine]);
     const scan = (await reg.scan(id))!;

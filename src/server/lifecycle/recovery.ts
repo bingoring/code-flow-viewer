@@ -1,48 +1,29 @@
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { lstat, readdir, rmdir, unlink } from "node:fs/promises";
 import { uptime } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { DataDir } from "../dataDir";
 import { allowlistedEnv } from "../env";
-import { runGit } from "../git/git";
 import { isInsideOrEqual, realPathOrSelf } from "../paths";
 import { errorCodeOf, ingestInbox, type IngestResult } from "../inbox";
 import { killProcessGroup } from "../processGroup";
 import { chooseDefaultCopy } from "../repos/scan";
-import { dropGoneWorktrees, removeTempWorktree } from "../analysis/worktree";
+import { commonGitDirAt, dropGoneWorktrees, removeTree } from "../analysis/worktree";
 import { markUnfinishedRunsRestarted, type RecordedGroup } from "../store/analysisStore";
 import { deleteOutsideCopies, dropRepoCopies, listRepos, listWorkspaces } from "../store/workspaceStore";
 
-/** The common git dir a leftover worktree names in its `.git` file ("gitdir: <common git dir>/worktrees/<name>"); null when it names none. */
+/**
+ * The common git dir a leftover of a version before R411 names in its `.git` file ("gitdir: <common git dir>/worktrees/<name>"),
+ * as a real path; null when it names none that is there. The path is only compared, never handed to git (R224, R326).
+ */
 function commonGitDirOf(wtDir: string): string | null {
   try {
     const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(join(wtDir, ".git"), "utf8"));
-    return m && dirname(dirname(resolve(wtDir, m[1]!.trim()))); // git can write it relative to the worktree
+    return m && realpathSync.native(dirname(dirname(resolve(wtDir, m[1]!.trim())))); // git can write it relative to the worktree
   } catch {
     return null;
   }
-}
-
-function realOrNull(p: string): string | null {
-  try {
-    return realpathSync.native(p);
-  } catch {
-    return null;
-  }
-}
-
-/** R224, R326: the registered copy whose common git dir is this one; the `.git` file's path is only compared, never handed to git. */
-async function registeredCopyOf(commonGitDir: string, copies: string[], env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string | null> {
-  const want = realOrNull(commonGitDir);
-  if (!want) return null;
-  for (const copy of copies) {
-    if (!existsSync(copy)) continue;
-    const r = await runGit(copy, ["rev-parse", "--path-format=absolute", "--git-common-dir"], { env, signal });
-    if (r.ok && realOrNull(r.stdout.trim()) === want) return copy;
-  }
-  return null;
 }
 
 const START_TOLERANCE_MS = 5000; // ps tells whole seconds, and the record is written just after the start
@@ -74,7 +55,7 @@ function processKind({ pid, at }: RecordedGroup, env: NodeJS.ProcessEnv): Promis
 export interface Leftovers {
   /** Names in worktrees/. */
   worktrees: string[];
-  /** R326: every copy of every registered repo, the only ones a leftover worktree may lead git to. */
+  /** Every copy of every registered repo. */
   copies: string[];
   defaultCopies: string[];
 }
@@ -98,54 +79,35 @@ function takeLeftovers(d: DataDir, db: DatabaseSync, log: (line: string) => void
   return out;
 }
 
-/** Like rm -rf, but an abort ends it between two files (R387): a worktree can have hundreds of thousands. */
-async function removeTree(path: string, signal?: AbortSignal): Promise<void> {
-  const st = await lstat(path).catch((err: unknown) => {
-    if (errorCodeOf(err) === "ENOENT") return null;
-    throw err;
-  });
-  if (st === null) return;
-  if (!st.isDirectory()) return unlink(path);
-  for (const e of await readdir(path, { withFileTypes: true })) {
-    if (signal?.aborted) return;
-    const child = join(path, e.name);
-    await (e.isDirectory() ? removeTree(child, signal) : unlink(child));
-  }
-  if (!signal?.aborted) await rmdir(path);
-}
-
 /**
- * R102 ③: removes the leftover temporary worktrees, then the registrations of ours whose folders are gone, in every
- * registered copy. R387: it calls git once or more per repo, so the server listens before it ends; an abort
- * leaves the rest to the next start. Never rejects.
+ * R102 ③: removes the leftover temporary copies, then what versions before R411 registered for theirs in the registered
+ * repos. R387: it calls git once per copy, so the server listens before it ends; an abort leaves the rest to the next
+ * start. Never rejects.
  */
 export async function clearLeftovers(left: Leftovers, d: DataDir, log: (line: string) => void, env: NodeJS.ProcessEnv = {}, signal?: AbortSignal): Promise<void> {
-  const repos = new Set<string>();
+  const named = new Set<string>();
   for (const name of left.worktrees) {
     if (signal?.aborted) return;
-    const wt = join(d.worktrees, name);
+    const dir = join(d.worktrees, name);
+    const commonGitDir = commonGitDirOf(dir);
+    if (commonGitDir !== null) named.add(commonGitDir);
     try {
-      const commonGitDir = commonGitDirOf(wt);
-      const owner = commonGitDir === null ? null : await registeredCopyOf(commonGitDir, left.copies, env, signal);
-      if (signal?.aborted) return;
-      if (commonGitDir !== null && !owner) log("recovery left the worktree registration of an unregistered repo");
-      if (owner) {
-        repos.add(owner);
-        await removeTempWorktree(owner, wt, env, signal);
-        if (signal?.aborted) return;
-      }
-      await removeTree(wt, signal);
+      await removeTree(dir, signal);
     } catch (err) {
       log(`recovery could not remove worktrees/${name}: ${errorCodeOf(err)}`);
     }
   }
-  for (const copy of [...left.defaultCopies, ...left.copies]) repos.add(copy);
-  for (const repo of repos) {
+  const seen = new Set<string>();
+  for (const copy of new Set([...left.defaultCopies, ...left.copies])) {
     if (signal?.aborted) return;
-    if (!existsSync(repo)) continue;
-    const cleaned = await dropGoneWorktrees(repo, d.worktrees, env, signal);
-    if (!cleaned && !signal?.aborted) log("recovery could not clean worktree registrations of a repo");
+    if (!existsSync(copy)) continue;
+    const commonGitDir = await commonGitDirAt(copy, env, signal);
+    if (signal?.aborted) return;
+    if (commonGitDir !== null && seen.has(commonGitDir)) continue;
+    if (commonGitDir !== null) seen.add(commonGitDir);
+    if (commonGitDir === null || !(await dropGoneWorktrees(commonGitDir, d.worktrees, left.worktrees))) log("recovery could not clean worktree registrations of a repo");
   }
+  for (const n of named) if (!seen.has(n)) log("recovery left the worktree registration of an unregistered repo");
 }
 
 /** Start-time recovery (R13, R102): fail unfinished analyses, kill their groups, clean runs/, then ingest the inbox. What `leftovers` lists is for clearLeftovers. */

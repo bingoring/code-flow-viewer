@@ -1,5 +1,5 @@
 import { promises as fs } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type { ScanResult } from "../../shared/api";
 import { GIT_TIMEOUT_MS, runGit } from "../git/git";
 import { isInsideOrEqual, realPathOrSelf, saysGone } from "../paths";
@@ -177,11 +177,12 @@ type GitCall = (cwd: string, args: string[]) => ReturnType<typeof runGit>;
 
 /** R53: --git-dir and --git-common-dir as real paths; null when git fails. */
 async function gitDirsAt(path: string, git: GitCall): Promise<{ gitDir: string; common: string } | null> {
-  const dirs = await git(path, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]);
+  // Without --path-format: a git before 2.31 prints that back as if it were an answer.
+  const dirs = await git(path, ["rev-parse", "--git-dir", "--git-common-dir"]);
   if (!dirs.ok) return null;
   const [gitDir, common] = dirs.stdout.split("\n");
   if (!gitDir || !common) return null;
-  return { gitDir: await realPathOrSelf(gitDir), common: await realPathOrSelf(common) };
+  return { gitDir: await realPathOrSelf(resolve(path, gitDir)), common: await realPathOrSelf(resolve(path, common)) };
 }
 
 /** R53: checkout when --git-dir equals --git-common-dir, else worktree; branch from symbolic-ref (null when detached). */

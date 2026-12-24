@@ -61,7 +61,7 @@ import { ANALYZER_VERSION, buildBatchPrompt, buildFlowPrompt } from "./prompts";
 import { readResume, type ReadResumeResult } from "./resume";
 import { changedSince, flowFiles, hashFiles, preparedSource } from "./resumeFiles";
 import { decodeSession, encodeSession, withoutTempPaths, type SessionInputs } from "./storedSession";
-import { removeTempWorktree } from "./worktree";
+import { removeTempCopy } from "./worktree";
 
 // W1~W2 (R97, R99~R101, R103): one analysis run at a time; a flow call, then concurrent batch calls. 2-10: a run that
 // stopped can be gone on from (R303~R313).
@@ -544,12 +544,8 @@ export class AnalysisRunner {
 
     // R91, R92: cleanup first, so a terminal row means nothing is left behind.
     for (const pid of pgids.keys()) killProcessGroup(pid);
-    for (const w of state.prepared?.tempWorktrees ?? []) {
-      try {
-        if (!(await removeTempWorktree(w.baseCopy, w.wtDir, env))) this.log("temp worktree cleanup failed");
-      } catch (e) {
-        this.log(`temp worktree cleanup failed ${errCode(e)}`);
-      }
+    for (const dir of state.prepared?.tempWorktrees ?? []) {
+      if (!(await removeTempCopy(dir))) this.log("temp worktree cleanup failed");
     }
     try {
       await fs.rm(runDir, { recursive: true, force: true });

@@ -12,7 +12,7 @@ import { dataDirPaths, ensureDataDir, type DataDir } from "../../../src/server/d
 import { migrate, openDatabase } from "../../../src/server/store/db";
 import { listAnalysisRuns, listAnalysisRunSummaries } from "../../../src/server/store/analysisStore";
 import { listFlowsByRun, saveVerifiedRun } from "../../../src/server/store/mapStore";
-import { removeTempWorktree } from "../../../src/server/analysis/worktree";
+import { removeTempCopy } from "../../../src/server/analysis/worktree";
 import { verifyRun } from "../../../src/server/verify/verifier";
 import { SessionIndex } from "../../../src/server/sessions/sessionIndex";
 import { WorkspaceRegistry } from "../../../src/server/workspaces/registry";
@@ -36,7 +36,7 @@ vi.mock("../../../src/server/verify/verifier", async (importOriginal) => {
 
 vi.mock("../../../src/server/analysis/worktree", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../src/server/analysis/worktree")>();
-  return { ...actual, removeTempWorktree: vi.fn(actual.removeTempWorktree) };
+  return { ...actual, removeTempCopy: vi.fn(actual.removeTempCopy) };
 });
 
 // Pausable session scan (R199, R201): the runner is its only caller outside readSession.ts.
@@ -517,16 +517,16 @@ describe("AnalysisRunner", () => {
     expect(await x.runner.cancel(c.run.id)).toEqual({ ok: false, error: "analysis_not_running" });
     expect(await x.runner.cancel("00000000-0000-4000-8000-000000000000")).toEqual({ ok: false, error: "analysis_not_found" });
 
-    // (2b) cancel() while the temp worktree is being written: its files come from a child of git, which goes too.
-    writeFileSync(join(x.t.home, ".gitconfig"), `[filter "slow"]\n\tsmudge = "sleep 20; cat"\n`);
-    writeFileSync(join(x.shop.api, ".git", "info", "attributes"), "* filter=slow\n");
+    // (2b) cancel() while the files of the temp copy are being written.
+    const realGit = execFileSync("/bin/sh", ["-c", "command -v git"], { env: x.t.env, encoding: "utf8" }).trim();
+    writeFileSync(join(x.t.fakeBin, "git"), `#!/bin/sh\ncase "$*" in *" checkout "*) sleep 20;; esac\nexec "${realGit}" "$@"\n`, { mode: 0o755 });
     const w = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
     if (!w.ok) throw new Error(w.error);
-    expect(await waitFor(() => existsSync(join(x.dataDir.worktrees, `${w.run.id}-0`, ".git")), 15_000, 10)).toBe(true);
+    expect(await waitFor(() => existsSync(join(x.dataDir.worktrees, `${w.run.id}-0`, ".git", "objects", "info", "alternates")), 15_000, 10)).toBe(true);
     expect(await x.runner.cancel(w.run.id)).toMatchObject({ ok: true, run: { status: "cancelled" } });
     expect(readdirSync(x.dataDir.worktrees)).toEqual([]);
     expect(worktreeCount()).toBe(1);
-    rmSync(join(x.shop.api, ".git", "info", "attributes"));
+    rmSync(join(x.t.fakeBin, "git"));
 
     // (3) shutdown() during a batch call does the same (the stop reaches the batch calls) and refuses later starts.
     resetFake(x, { name: "analyzer", steps: { "batch-0": ["hang"] } });
@@ -660,9 +660,9 @@ describe("AnalysisRunner verifying stage", () => {
       flows: [{ title: "기능", sessionTaskIndex: 1, steps: [{ ref: "s1", node: node(x.shop.api, "onFeature") }], links: [], entries: [{ step: "s1", basis: "none" }] }],
     });
     const real = await vi.importActual<typeof import("../../../src/server/analysis/worktree")>("../../../src/server/analysis/worktree");
-    vi.mocked(removeTempWorktree).mockImplementationOnce(async (...a) => {
+    vi.mocked(removeTempCopy).mockImplementationOnce(async (...a) => {
       void runner!.cancel(runner!.activeRunId!); // verification is done; the cancel comes while the worktree is removed
-      return real.removeTempWorktree(...a);
+      return real.removeTempCopy(...a);
     });
     const started = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
     if (!started.ok) throw new Error(started.error);

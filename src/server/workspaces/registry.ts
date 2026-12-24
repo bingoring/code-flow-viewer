@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { promises as fs, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { ScanResult, ServerEvent, Workspace, WorkspaceListItem } from "../../shared/api";
 import type { DataDir } from "../dataDir";
@@ -433,18 +433,18 @@ export class WorkspaceRegistry {
           continue;
         }
         if (common === undefined) {
-          const c = await git(repo.defaultCopyPath, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+          const c = await git(repo.defaultCopyPath, ["rev-parse", "--git-common-dir"]);
           if (c === null) break repos;
           const line = c.ok ? c.stdout.split("\n")[0] : "";
-          common = line ? await realPathOrSelf(line) : null;
+          common = line ? await realPathOrSelf(resolve(repo.defaultCopyPath, line)) : null;
         }
         if (common === null) continue;
-        const check = await git(real, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"]);
+        const check = await git(real, ["rev-parse", "--show-toplevel", "--git-common-dir"]);
         if (check === null) break repos;
         if (!check.ok) continue;
         const [top, wtCommon] = check.stdout.split("\n");
         if (!top || !wtCommon) continue;
-        if ((await realPathOrSelf(top)) !== real || (await realPathOrSelf(wtCommon)) !== common) continue;
+        if ((await realPathOrSelf(top)) !== real || (await realPathOrSelf(resolve(real, wtCommon))) !== common) continue;
         found.set(real, repo.key);
       }
     }

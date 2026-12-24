@@ -399,7 +399,7 @@ it("R224: a .git file pointing at an unregistered submodule-shaped path does not
     expect(existsSync(forged)).toBe(false);
     expect(existsSync(kept)).toBe(false); // folders under worktrees/ are always removed
     expect(gitOut(stranger, t.env, "worktree", "list", "--porcelain")).toBe(before);
-    expect(lines).toEqual(Array(2).fill("recovery left the worktree registration of an unregistered repo"));
+    expect(lines).toEqual(["recovery left the worktree registration of an unregistered repo"]);
   } finally {
     t.cleanup();
   }
@@ -474,7 +474,7 @@ it("R349: a registration of ours whose folder is gone goes from every copy, and 
   }
 });
 
-it("R387, R410: a registration goes also when git cannot be called to remove it, and one that stays is told", async () => {
+it("R410: a registration that cannot be removed is told, and goes at the next start", async () => {
   const t = makeTestHome();
   try {
     const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
@@ -483,7 +483,6 @@ it("R387, R410: a registration goes also when git cannot be called to remove it,
     const repo = join(base, "plain"); makeGitRepo(repo, { "p.txt": "p" }, { env: t.env });
     registerCopies(db, base, [repo]);
     rmSync(lockedWorktree(d, repo, "run1-0", t.env), { recursive: true });
-    appendFileSync(join(repo, ".git", "config"), Array.from({ length: 4000 }, (_, i) => `[filter "${String(i).padStart(60, "x")}"]\n\tclean = cat\n`).join(""));
     const lines: string[] = [];
     const kept = join(repo, ".git", "worktrees");
     chmodSync(kept, 0o500);
@@ -491,7 +490,46 @@ it("R387, R410: a registration goes also when git cannot be called to remove it,
     chmodSync(kept, 0o700);
     expect([readdirSync(kept), lines]).toEqual([["run1-0"], ["recovery could not clean worktree registrations of a repo"]]);
     await recover(d, db, (l) => lines.push(l), undefined, t.env);
-    expect([readdirSync(kept), lines.length]).toEqual([[], 1]);
+    expect([existsSync(kept), lines.length]).toEqual([false, 1]);
+  } finally {
+    t.cleanup();
+  }
+});
+
+it("R387: an abort ends the removal of a folder between two files, also of one whose registration is broken", async () => {
+  const t = makeTestHome();
+  try {
+    const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
+    const base = s.realDir("cfv-rcs-");
+    const repo = join(base, "plain"); makeGitRepo(repo, { "p.txt": "p" }, { env: t.env });
+    const wt = lockedWorktree(d, repo, "run1-0", t.env);
+    writeFileSync(join(repo, ".git", "worktrees", "run1-0", "commondir"), "");
+    for (let i = 0; i < 100; i++) writeFileSync(join(wt, `f${i}`), "");
+    let asked = 0;
+    const later = { get aborted() { return ++asked > 40; } } as AbortSignal; // no wait depends on how fast the disk is
+    const lines: string[] = [];
+    const left = { worktrees: ["run1-0"], copies: [repo], defaultCopies: [repo] };
+    await clearLeftovers(left, d, (l) => lines.push(l), t.env, later);
+    expect(readdirSync(wt).length).toBeGreaterThan(50);
+    expect(readdirSync(wt).length).toBeLessThan(100);
+    await clearLeftovers(left, d, (l) => lines.push(l), t.env);
+    expect([existsSync(wt), existsSync(join(repo, ".git", "worktrees")), lines]).toEqual([false, false, []]);
+  } finally {
+    t.cleanup();
+  }
+});
+
+it("R410: a registration that an older version had only begun goes with the folder of its name", async () => {
+  const t = makeTestHome();
+  try {
+    const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
+    const repo = join(s.realDir("cfv-rcs-"), "plain"); makeGitRepo(repo, { "p.txt": "p" }, { env: t.env });
+    lockedWorktree(d, repo, "run1-0", t.env);
+    const kept = join(repo, ".git", "worktrees");
+    for (const file of ["gitdir", "commondir"]) writeFileSync(join(kept, "run1-0", file), "");
+    const lines: string[] = [];
+    await clearLeftovers({ worktrees: ["run1-0"], copies: [repo], defaultCopies: [repo] }, d, (l) => lines.push(l), t.env);
+    expect([readdirSync(d.worktrees), existsSync(kept), lines]).toEqual([[], false, []]);
   } finally {
     t.cleanup();
   }

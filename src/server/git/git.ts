@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { join } from "node:path";
 import { allowlistedEnv } from "../env";
 import { MAX_CONTENT_BYTES } from "../limits";
 import { groupAlive, signalGroup } from "../processGroup";
@@ -91,31 +92,37 @@ async function execGitText(...args: Parameters<typeof execGit>): Promise<GitResu
   return r.ok ? { ok: true, stdout: r.stdout.toString("utf8") } : r;
 }
 
-/** Settings that name a command which `git status` or `git worktree add` runs, content filters and the hooks of git 2.54, and the includes that hold only in some folders. */
-const COMMAND_SETTINGS = String.raw`^(filter|hook|includeif)\.`;
-
-/** The names of such settings, and whether they come from the repo itself (its own includes too). */
-async function commandSettings(cwd: string, opts: GitOptions): Promise<{ key: string; isOwn: boolean }[] | GitFailure> {
-  const r = await runGit(cwd, ["config", "--includes", "--show-scope", "-z", "--get-regexp", COMMAND_SETTINGS], opts);
-  if (!r.ok) return r.reason === "exit" && r.code === 1 ? [] : r; // 1: none has such a name
-  const parts = r.stdout.split("\0");
-  const out: { key: string; isOwn: boolean }[] = [];
-  for (let i = 0; i + 1 < parts.length; i += 2) out.push({ key: parts[i + 1]!.split("\n", 1)[0]!, isOwn: parts[i] === "local" || parts[i] === "worktree" });
-  return out;
-}
-
 const NOT_CERTAIN: GitFailure = { ok: false, reason: "exit", code: null };
 
 /**
- * R368: the environment in which git runs no hook and none of the commands that the settings of the repo itself name (a
- * repo that came as an archive or over a share brings its `.git/config` along). The filters of the user's own settings
- * stay. A failure when it is not certain that all of them are off. `elsewhere` is for a call that works in the git folder
- * of another worktree: which includes hold there cannot be seen from here.
+ * Settings that name a command which `git status` runs: content filters and the hooks of git 2.54. And those of git-lfs,
+ * a filter that many users have in their own settings: it runs the programs that `lfs.extension.<name>` names.
  */
-async function withoutRepoCommands(cwd: string, opts: GitOptions, elsewhere = false): Promise<{ ok: true; env: Record<string, string> } | GitFailure> {
+const COMMAND_SETTINGS = String.raw`^(filter|hook|lfs)\.`;
+
+/** The names of such settings, and whether they come from the repo itself (its own includes too). */
+async function commandSettings(cwd: string, opts: GitOptions): Promise<{ key: string; isOwn: boolean }[] | GitFailure> {
+  const r = await execGit(["-C", cwd, "config", "--includes", "--show-scope", "--name-only", "-z", "--get-regexp", COMMAND_SETTINGS], opts, {});
+  if (!r.ok) return r.reason === "exit" && r.code === 1 ? [] : r; // 1: none has such a name
+  const text = r.stdout.toString("utf8");
+  // A name of other bytes cannot be told to git again, so nothing could turn off what it names.
+  if (!Buffer.from(text).equals(r.stdout)) return NOT_CERTAIN;
+  const parts = text.split("\0");
+  const out: { key: string; isOwn: boolean }[] = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) out.push({ key: parts[i + 1]!, isOwn: parts[i] === "local" || parts[i] === "worktree" });
+  return out;
+}
+
+/**
+ * R368: the environment in which `git status` runs no hook and none of the commands that the settings of the repo itself
+ * name (a repo that came as an archive or over a share brings its `.git/config` along). The filters of the user's own
+ * settings stay. A failure when it is not certain that all of them are off.
+ */
+async function withoutRepoCommands(cwd: string, opts: GitOptions): Promise<{ ok: true; env: Record<string, string> } | GitFailure> {
   const named = await commandSettings(cwd, opts);
   if (!Array.isArray(named)) return named;
-  if (elsewhere && named.some((s) => s.isOwn && s.key.startsWith("includeif."))) return NOT_CERTAIN;
+  // git-lfs takes the name in any case. Whether it would do without a program that it is told to run is its own matter.
+  if (named.some((s) => s.isOwn && s.key.toLowerCase().startsWith("lfs.extension."))) return NOT_CERTAIN;
   const off: [string, string][] = [];
   // The name between the first and the last dot can hold dots itself, and any other character.
   const nameOf = (key: string): string => key.slice(0, key.lastIndexOf("."));
@@ -138,11 +145,14 @@ async function withoutRepoCommands(cwd: string, opts: GitOptions, elsewhere = fa
 /** R368: no program that watches files, whoever's setting names it: git would start it, or leave a socket in the repo. */
 const NO_WATCHER = ["-c", "core.fsmonitor=false"];
 
+/** The time limit of a call that reads or writes every file of a copy (R90). */
+const FILES_TIMEOUT_MS = 30_000;
+
 /** R90, R368: `git status --porcelain` that runs no command of the repo. A submodule has settings of its own, so nothing is run inside of one. */
 export async function readGitStatus(cwd: string, opts: GitOptions): Promise<GitResult> {
   const off = await withoutRepoCommands(cwd, opts);
   if (!off.ok) return off;
-  return execGitText(["--no-optional-locks", ...NO_WATCHER, "-C", cwd, "status", "--porcelain", "--ignore-submodules=dirty"], opts, { ...off.env, GIT_OPTIONAL_LOCKS: "0" });
+  return execGitText(["--no-optional-locks", ...NO_WATCHER, "-C", cwd, "status", "--porcelain", "--ignore-submodules=dirty"], { ...opts, timeoutMs: opts.timeoutMs ?? FILES_TIMEOUT_MS }, { ...off.env, GIT_OPTIONAL_LOCKS: "0" });
 }
 
 /** R49: read-only git call without a shell; failures are returned, never thrown. */
@@ -150,14 +160,18 @@ export function runGit(cwd: string, args: string[], opts: GitOptions): Promise<G
   return execGitText(["--no-optional-locks", "-C", cwd, ...args], opts, { GIT_OPTIONAL_LOCKS: "0" });
 }
 
-/** What a repo would get into its own settings, and what older versions of git then cannot open: worktrees by their relative paths. */
-const KEEPS_SETTINGS = ["-c", "worktree.useRelativePaths=false"];
-
-/** R90, R368: git call that may write (worktree add/remove); no shell, no hook, no command of the repo, LFS smudge off, 30 s default timeout. */
-export async function runGitWrite(cwd: string, args: string[], opts: GitOptions & { elsewhere?: boolean }): Promise<GitResult> {
-  const off = await withoutRepoCommands(cwd, opts, opts.elsewhere);
-  if (!off.ok) return off;
-  return execGitText([...NO_WATCHER, ...KEEPS_SETTINGS, "-c", "core.hooksPath=/dev/null", "-C", cwd, ...args], { ...opts, timeoutMs: opts.timeoutMs ?? 30000 }, { ...off.env, GIT_LFS_SKIP_SMUDGE: "1" });
+/**
+ * R411: a call in the repo of our own in `dir`, which is named instead of looked for, with no settings but the few that
+ * git itself wrote there: those of the computer and of the user are left out. HOME is for a git before 2.32, which does not
+ * know GIT_CONFIG_GLOBAL; `.git` is the one place where no file of a commit can stand in for them.
+ */
+export function runGitInOwnRepo(dir: string, args: string[], opts: GitOptions): Promise<GitResult> {
+  const gitDir = join(dir, ".git");
+  return execGitText(
+    [...NO_WATCHER, "-c", "core.hooksPath=/dev/null", "-C", dir, ...args],
+    { ...opts, timeoutMs: opts.timeoutMs ?? FILES_TIMEOUT_MS },
+    { GIT_DIR: gitDir, GIT_WORK_TREE: dir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", HOME: gitDir, XDG_CONFIG_HOME: gitDir },
+  );
 }
 
 /**

@@ -249,6 +249,26 @@ describe("prepareCode", () => {
     expect(readFileSync(calls, "utf8")).toBe("status\n");
   });
 
+  it("R355: an abort while the folders of a session are looked up starts no git call for the rest of them", async () => {
+    const x = await setup();
+    const real = execFileSync("/bin/sh", ["-c", "command -v git"], { env: x.env, encoding: "utf8" }).trim();
+    const calls = join(x.home, "calls");
+    writeFileSync(join(t!.fakeBin, "git"), `#!/bin/sh\necho x >> "${calls}"\nsleep 0.2\nexec "${real}" "$@"\n`, { mode: 0o755 });
+    const dirs = Array.from({ length: 40 }, (_, i) => join(x.shop.api, `d${i}`));
+    for (const dir of dirs) mkdirSync(dir);
+    const count = (): number => (existsSync(calls) ? readFileSync(calls, "utf8").length / 2 : 0);
+    for (const at of [1, 6]) {
+      rmSync(calls, { force: true });
+      const stop = new AbortController();
+      const done = prepareCode({ runId: "r1", workspace: x.workspace, repos: x.repos, outsideCopies: [], session: session(dirs.slice(0, 2), dirs.map((dir) => edit(join(dir, "a.ts"), "x\n")), ["main"]), dataDir: x.dataDir, env: x.env, signal: stop.signal });
+      await vi.waitFor(() => expect(count()).toBeGreaterThanOrEqual(at), { timeout: 10_000, interval: 5 });
+      stop.abort();
+      const before = count();
+      await done;
+      expect(count() - before).toBeLessThanOrEqual(1);
+    }
+  });
+
   it("R91: a temporary worktree that could not be removed is left to the end of the run", async () => {
     const x = await setup();
     git(x.shop.api, x.env, "checkout", "-q", "-b", "feature");
@@ -256,12 +276,12 @@ describe("prepareCode", () => {
     const real = execFileSync("/bin/sh", ["-c", "command -v git"], { env: x.env, encoding: "utf8" }).trim();
     // The add fails after it made a folder that cannot be removed.
     const wt = join(x.dataDir.worktrees, "r1-0");
-    writeFileSync(join(t!.fakeBin, "git"), `#!/bin/sh\ncase "$*" in *" worktree add "*) mkdir -p "${wt}/a/b" && chmod 500 "${wt}/a"; exit 1;; esac\nexec "${real}" "$@"\n`);
+    writeFileSync(join(t!.fakeBin, "git"), `#!/bin/sh\ncase "$*" in *" checkout "*) mkdir -p "${wt}/a/b" && chmod 500 "${wt}/a"; exit 1;; esac\nexec "${real}" "$@"\n`);
     chmodSync(join(t!.fakeBin, "git"), 0o755);
     const r = await prepareCode({ runId: "r1", workspace: x.workspace, repos: x.repos, outsideCopies: [], session: session([x.shop.api], [edit(join(x.shop.api, API_FILE), "other\n")], ["feature"]), dataDir: x.dataDir, env: x.env });
     chmodSync(join(wt, "a"), 0o700);
     expect(r.codeState.basis).toBe("current_fallback");
-    expect(r.tempWorktrees).toEqual([{ baseCopy: x.shop.api, wtDir: wt }]);
+    expect(r.tempWorktrees).toEqual([wt]);
   });
 
   it("R89/R90: creates temp worktree on last session branch when copy lacks edits -> temp_worktree with wtDir in addDirs", async () => {
@@ -283,7 +303,7 @@ describe("prepareCode", () => {
     const wtDir = join(x.dataDir.worktrees, "run4-0");
     expect(p.codeState.basis).toBe("temp_worktree");
     expect(p.warnings).toEqual(["세션 브랜치의 임시 worktree에서 분석합니다."]);
-    expect(p.tempWorktrees).toEqual([{ baseCopy: x.shop.api, wtDir }]);
+    expect(p.tempWorktrees).toEqual([wtDir]);
     expect(p.addDirs).toEqual([wtDir]);
     expect(readFileSync(join(wtDir, API_FILE), "utf8")).toBe(text);
     const api = p.codeState.repos.find((r) => r.repoKey === x.repos[1]!.key)!;
@@ -315,7 +335,7 @@ describe("prepareCode", () => {
     expect(p.codeState.basis).toBe("temp_worktree");
     expect(p.warnings).toEqual(["세션 브랜치의 임시 worktree에서 분석합니다."]);
     expect(p.codeState.missingEditFiles).toEqual([]);
-    expect(p.tempWorktrees).toEqual([{ baseCopy: x.shop.api, wtDir }]);
+    expect(p.tempWorktrees).toEqual([wtDir]);
     const api = p.codeState.repos.find((r) => r.repoKey === x.repos[1]!.key)!;
     expect(api).toMatchObject({ copyPath: wtDir, baseCopyPath: x.shop.api, usedTempWorktree: true, targetBranch: "wt-x" });
     expect(existsSync(api.copyPath)).toBe(true);
@@ -342,7 +362,7 @@ describe("prepareCode", () => {
       const wtDir = join(x.dataDir.worktrees, "runG1-0");
       expect(p.codeState.basis).toBe("temp_worktree");
       expect(p.codeState.missingEditFiles).toEqual([]);
-      expect(p.tempWorktrees).toEqual([{ baseCopy: x.shop.api, wtDir }]);
+      expect(p.tempWorktrees).toEqual([wtDir]);
       expect(readFileSync(join(wtDir, API_FILE), "utf8")).toBe(text);
     });
 
@@ -409,7 +429,7 @@ describe("prepareCode", () => {
     const wtDir = join(x.dataDir.worktrees, "runO-0");
     expect(p.codeState.basis).toBe("temp_worktree");
     expect(p.warnings).toEqual(["세션 브랜치의 임시 worktree에서 분석합니다."]);
-    expect(p.tempWorktrees).toEqual([{ baseCopy: x.shop.api, wtDir }]);
+    expect(p.tempWorktrees).toEqual([wtDir]);
     const api = p.codeState.repos.find((r) => r.repoKey === x.repos[1]!.key)!;
     expect(api).toMatchObject({ copyPath: wtDir, baseCopyPath: x.shop.api, usedTempWorktree: true });
     expect(existsSync(api.copyPath)).toBe(true);
@@ -493,7 +513,7 @@ describe("prepareCode", () => {
       const wtDir = join(x.dataDir.worktrees, "runK1-0");
       expect(p.codeState.basis).toBe("temp_worktree");
       expect(p.codeState.missingEditFiles).toEqual([]);
-      expect(p.tempWorktrees).toEqual([{ baseCopy: x.shop.api, wtDir }]);
+      expect(p.tempWorktrees).toEqual([wtDir]);
       expect(p.codeState.repos.find((r) => r.repoKey === x.repos[1]!.key)).toMatchObject({ copyPath: wtDir, baseCopyPath: x.shop.api, usedTempWorktree: true, targetBranch: "feature2" });
     });
 
@@ -567,17 +587,16 @@ describe("prepareCode", () => {
       expect(existsSync(wtDir("runB"))).toBe(false);
       expect(b.tempWorktrees).toEqual([]);
 
-      // (3) aborted while the worktree exists.
+      // (3) aborted: the run ends as cancelled whatever this answers (R355), so only what is left behind counts.
       const ac = new AbortController();
       ac.abort();
       const c = await prepareCode({ ...common, runId: "runC", session: session([x.shop.api], [edit(apiFile, text)], ["feature"]), signal: ac.signal });
-      expect(c.codeState.basis).toBe("current_fallback");
       expect(existsSync(wtDir("runC"))).toBe(false);
       expect(c.tempWorktrees).toEqual([]);
       expect(git(x.shop.api, x.env, "worktree", "list", "--porcelain")).not.toContain("worktrees");
     });
 
-    it("R89: cleans up after a failed worktree add and gives the next repo a fresh folder name", async () => {
+    it("R89: cleans up after a copy that could not be made and gives the next repo a fresh folder name", async () => {
       const x = await setup();
       // Both api and worker hold the session's edit only on branch "feature".
       const text = "export const onFeature = true;\n";
@@ -588,13 +607,13 @@ describe("prepareCode", () => {
         git(repo, x.env, "commit", "-q", "-am", "feature work");
         git(repo, x.env, "checkout", "-q", "main");
       }
-      // A leftover folder at the first name makes the api `worktree add` fail.
+      // A leftover folder at the first name makes the copy of api fail.
       const first = join(x.dataDir.worktrees, "runE-0");
       mkdirSync(first, { recursive: true });
       writeFileSync(join(first, "debris"), "x");
-      // Record every git command line the server runs (trace2 is read from the global config under HOME).
-      const trace = join(x.home, "git-trace.log");
-      writeFileSync(join(x.home, ".gitconfig"), `[trace2]\n\tnormalTarget = ${trace}\n`);
+      const real = execFileSync("/bin/sh", ["-c", "command -v git"], { env: x.env, encoding: "utf8" }).trim();
+      const calls = join(x.home, "calls");
+      writeFileSync(join(t!.fakeBin, "git"), `#!/bin/sh\necho "$*" >> "${calls}"\nexec "${real}" "$@"\n`, { mode: 0o755 });
 
       const p = await prepareCode({
         runId: "runE",
@@ -606,8 +625,8 @@ describe("prepareCode", () => {
         env: x.env,
       });
       expect(p.codeState.basis).toBe("current_fallback");
-      const adds = readFileSync(trace, "utf8").split("\n").filter((l) => / start .*worktree add /.test(l)).map((l) => /(runE-\d+)/.exec(l)?.[1]);
-      expect(adds).toEqual(["runE-0", "runE-1"]);
+      const made = readFileSync(calls, "utf8").split("\n").filter((l) => l.includes(" checkout ")).map((l) => /(runE-\d+)/.exec(l)?.[1]);
+      expect(made).toEqual(["runE-1"]);
       expect(readdirSync(x.dataDir.worktrees)).toEqual([]);
       for (const repo of [x.shop.api, x.shop.worker]) expect(git(repo, x.env, "worktree", "list", "--porcelain")).not.toContain("runE-");
     });
