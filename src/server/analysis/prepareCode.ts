@@ -4,6 +4,7 @@ import type { CodeBasis, CodeState, FileEdit, RepoCodeState, ScanResult, Session
 import type { DataDir } from "../dataDir";
 import { isInsideOrEqual, pathsOverlap, realPathOrSelf, realPathWithMissingTail } from "../paths";
 import { identifyRepoAt, type IdentifyResult } from "../repos/repoKey";
+import { toLf } from "../sessions/fileEdits";
 import { blobSha1OfBytes, readBlob } from "../verify/codeReader";
 import { addDetachedWorktree, hasLocalBranch, listWorktreePaths, readRepoGitState, removeTempWorktree } from "./worktree";
 
@@ -65,7 +66,9 @@ async function findMismatches(mapped: Mapped[], copyOf: Map<string, string>): Pr
     try {
       // R369: not readFile, which waits forever on a FIFO, and with it the run, its cancel and the stop of the server.
       const blob = await readBlob(file);
-      ok = after.text !== null && (blob.content !== null ? blob.content.toString("utf8") === after.text : blob.sha1 === blobSha1OfBytes(Buffer.from(after.text)));
+      // R376: `after` has LF line ends, whichever the file has.
+      const sameHash = (text: string): boolean => blob.sha1 === blobSha1OfBytes(Buffer.from(text));
+      ok = after.text !== null && (blob.content !== null ? toLf(blob.content.toString("utf8")) === after.text : sameHash(after.text) || sameHash(after.text.replaceAll("\n", "\r\n")));
     } catch (e) {
       ok = after.text === null && (e as NodeJS.ErrnoException).code === "ENOENT";
     }

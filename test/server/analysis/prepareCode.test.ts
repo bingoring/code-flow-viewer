@@ -191,6 +191,16 @@ describe("prepareCode", () => {
     expect((await run("x")).codeState).toMatchObject({ basis: "current_fallback", missingEditFiles: files.map(([n]) => join(x.shop.api, n)) });
   });
 
+  it("R376: a file with CRLF line ends counts as the session left it, a large one too", async () => {
+    const x = await setup();
+    const files = [["small.txt", "a\nb\n"], ["large.txt", "가나다\n".repeat(500_000)]] as const;
+    for (const [name, text] of files) writeFileSync(join(x.shop.api, name), text.replaceAll("\n", "\r\n"));
+    const run = (change: string) =>
+      prepareCode({ runId: "r1", workspace: x.workspace, repos: x.repos, outsideCopies: [], session: session([x.shop.api], files.map(([n, text]) => edit(join(x.shop.api, n), text + change)), ["none"]), dataDir: x.dataDir, env: x.env });
+    expect((await run("")).codeState).toMatchObject({ basis: "session_copy", missingEditFiles: [] });
+    expect((await run("c\n")).codeState).toMatchObject({ missingEditFiles: expect.arrayContaining(files.map(([n]) => join(x.shop.api, n))) });
+  });
+
   it("R370: refuses to read a folder that holds the data folder: the workspace itself, or a copy outside of it", async () => {
     const x = await setup();
     const common = { runId: "r1", repos: x.repos, outsideCopies: [], dataDir: x.dataDir, env: x.env };

@@ -16,12 +16,22 @@ export interface RawToolUse {
   cwd: string | null;
 }
 
+/**
+ * R375: the parts of an edit's input that Claude Code did not apply as they were (the user changed them while allowing
+ * the edit, or the program did), as it applied them. Only what differs is kept.
+ */
+export interface AppliedInput {
+  content?: string;
+  old_string?: string;
+  new_string?: string;
+}
+
 export interface RawToolResult {
   toolUseId: string;
   isError: boolean;
   at: string | null;
   textHead: string; // first 40 characters of the result text
-  toolUseResult: { type?: string; originalFile?: string } | null;
+  toolUseResult: { type?: string; originalFile?: string; applied?: AppliedInput } | null;
 }
 
 export interface RawBackup {

@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import { basename, resolve } from "node:path";
 import type { Actor, Instruction, ReadInfo, SessionRead, SessionSummary } from "../../shared/api";
 import { collectActivities, type RawBackup, type RawToolResult, type RawToolUse } from "./activities";
-import { buildFileEdits } from "./fileEdits";
+import { appliedInput, buildFileEdits, isEditTool } from "./fileEdits";
 import { readJsonLines } from "./lineReader";
 import { subagentFilesOf } from "./projects";
 import { classifyRecord, cutCodePoints, instructionOf, readTimestamp, UnknownCounter } from "./records";
@@ -63,6 +63,8 @@ export async function scanSession(
   // W6: the subagent id set is the set of subagent files, so a file without user or assistant records counts too.
   const uuids = { main: [] as string[], subagents: new Map<string, string[]>(subs.map((s) => [s.agentId, []])) };
   const seenUses = new Set<string>();
+  /** R375: the inputs of the main session's edits, to compare with what their results say. */
+  const inputs = new Map<string, unknown>();
   const unknown = UnknownCounter.from(state.unknownTypes);
   let badLines = state.badLines;
   let oversizedLines = state.oversizedLines;
@@ -128,6 +130,7 @@ export async function scanSession(
       if (!isObject(b) || b.type !== "tool_use" || typeof b.id !== "string" || typeof b.name !== "string") return;
       if (seenUses.has(b.id)) return;
       seenUses.add(b.id);
+      if (fileRank === 0 && isEditTool(b.name)) inputs.set(b.id, b.input);
       uses.push({ id: b.id, name: b.name, input: b.input, at, actor, fileRank, line, block, cwd });
     });
   }
@@ -149,6 +152,8 @@ export async function scanSession(
         const t = r.toolUseResult;
         toolUseResult = {};
         if (typeof t.type === "string") toolUseResult.type = t.type;
+        const applied = appliedInput(inputs.get(b.tool_use_id), t);
+        if (applied !== null) toolUseResult.applied = applied;
         if (typeof t.originalFile === "string") {
           const bytes = Buffer.byteLength(t.originalFile);
           if (bytes <= budget) {

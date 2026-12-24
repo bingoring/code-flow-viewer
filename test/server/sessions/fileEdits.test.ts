@@ -219,6 +219,41 @@ describe("buildFileEdits", () => {
     });
   });
 
+  it.each([
+    ["takes the line out", "f();\n  audit();\n  save();\n", { old_string: "  audit();", new_string: "" }, "f();\n  save();\n"],
+    ["and every one of them", "a();\nb();\na();\n", { old_string: "a();", new_string: "", replace_all: true }, "b();\n"],
+    ["but not from a line that goes on", "a(); b();\n", { old_string: "a(); ", new_string: "" }, "b();\n"],
+    ["nor a line end that old_string has itself", "a();\n\nb();\n", { old_string: "a();\n", new_string: "" }, "\nb();\n"],
+    ["nor one that is not there", "a();\nb();", { old_string: "b();", new_string: "" }, "a();\n"],
+    ["and text that is replaced leaves it", "a();\nb();\n", { old_string: "a();", new_string: "c();" }, "c();\nb();\n"],
+  ])("R375: an Edit that takes text out takes its line end too, as Claude Code does: %s", async (_, originalFile, input, text) => {
+    const { home, w, s } = setup();
+    s.toolUse("Edit", { file_path: `${w}/a.ts`, ...input }, { toolUseResult: { type: "update", originalFile } });
+    const e = at((await run(home, s)).fileEdits, `${w}/a.ts`);
+    expect(e.after).toEqual({ state: "known", text });
+  });
+
+  it("R375: where the result says that something else was applied than the input says, the result counts", async () => {
+    const { home, w, s } = setup();
+    s.toolUse("Write", { file_path: `${w}/a.ts`, content: "send('a');\n" }, { toolUseResult: { type: "create", content: "send('b');\n", userModified: true, originalFile: null } });
+    s.toolUse("Edit", { file_path: `${w}/b.ts`, old_string: "one", new_string: "two" }, { toolUseResult: { type: "update", oldString: "one", newString: "three", userModified: true, originalFile: "one one\n" } });
+    s.toolUse("Edit", { file_path: `${w}/c.ts`, old_string: "one", new_string: "two" }, { toolUseResult: { oldString: "one", newString: "two", originalFile: "one\n" } });
+    const { fileEdits } = await run(home, s);
+    expect(["a", "b", "c"].map((n) => at(fileEdits, `${w}/${n}.ts`).after)).toEqual(["send('b');\n", "three one\n", "two\n"].map((text) => ({ state: "known", text })));
+  });
+
+  it("R376: a file with CRLF line ends is replayed as one with LF, whichever of the two the record holds", async () => {
+    const { home, w, s } = setup();
+    const p = `${w}/a.ts`;
+    s.toolUse("Edit", { file_path: p, old_string: "one\ntwo", new_string: "one\n2\n3" }, { timestamp: T(1), resultTimestamp: T(2) });
+    s.delta({ path: p, version: 1, backupFileName: "aaaa@v1", backupTime: T(1.5) });
+    s.backupFile("aaaa@v1", "one\r\ntwo\r\n");
+    s.toolUse("Edit", { file_path: p, old_string: "3\r\n", new_string: "4\r\n" }, { timestamp: T(3), resultTimestamp: T(4) });
+    const e = at((await run(home, s)).fileEdits, p);
+    expect([e.before, e.after]).toEqual([{ state: "known", text: "one\ntwo\n" }, { state: "known", text: "one\n2\n4\n" }]);
+    expect(e.afterRanges).toEqual([{ start: 2, end: 3 }]);
+  });
+
   it("R71: an Edit with an empty old_string on a file that did not exist gives new_string and a diff from empty", async () => {
     const { home, w, s } = setup();
     const a = `${w}/a.ts`;
