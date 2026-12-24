@@ -35,7 +35,7 @@ updated: 2026-12-18
 | R184 | 연결 오류: `readyState`가 `CLOSED`(2)면 바로 상태를 읽는다. `CONNECTING`(0)이면 브라우저의 다시 연결에 맡기되, `open` 없이 오류가 두 번 이어지면(서버가 꺼졌을 수 있다) 연결을 닫고 상태를 읽는다. 상태 읽기(`GET /api/status`): 401이면 앱 전체를 「세션 없음」(`NO_SESSION_TEXT`)으로 바꾸고 다시 붙지 않는다(이 상태는 숨김과 보임으로 바뀌지 않는다). 네트워크 실패(10초 안에 답이 없는 것 포함)면 「서버에 연결할 수 없습니다」로 두고 10초 뒤 다시 읽는다. 401 말고 어떤 답이든 오면(서버가 답함) 5초, 10초, 30초(이후 30초) 뒤에 새 `EventSource`를 만든다. 「다시 연결」 버튼은 기다리지 않고 바로 만든다 | `LiveConnection`, `nextLiveState` | 해당 없음 | 계획 중 확인 2(401이면 CLOSED), 외부 사실 1. 서버가 꺼졌을 때의 `readyState`는 직접 시험하지 않아 두 경우를 모두 다룬다 |
 | R185 | `open`마다(첫 연결 포함) 열린 화면이 자기 데이터를 모두 다시 읽는다(숨긴 채 연 탭이 그사이의 변화를 놓치지 않게). 알림에 따라 다시 읽는 것(`reloadPlanOf`): `analysis` → 세션 목록은 그 작업 폴더의 분석 목록만(세션 목록은 읽지 않음), 진행 화면은 그 실행이면 실행 상세. `workspace` → 세션 목록은 작업 폴더 목록과 그 작업 폴더의 세션·분석, 설정은 작업 폴더 목록과 그 작업 폴더의 레포. `status` → 설정의 서버, 점검, 작업 폴더 목록(분석 수와 흐름 수), 세션 목록의 막힌 시작 확인(R196), 진행 화면의 실행 상세(완료면 흐름)와 함께 작업 폴더 목록, 그 작업 폴더의 세션과 분석 목록, 상태(작업 폴더 이름과 세션 제목, 「다시 분석」 확인의 막힘). `settings` → 설정의 모델과 열린 시작 확인. 화면마다 읽기를 한 줄로 세운다(`ReloadQueue`): 한 번에 하나만 읽고, 읽는 중에 온 요청은 모아 두었다가 끝난 뒤 한 번에 읽는다(범위는 모인 요청을 모두 덮는 것). 그래서 늦게 끝난 읽기가 새 결과를 덮지 않는다 | `ReloadQueue`, `reloadPlanOf`, 각 화면 | 해당 없음 | 판단 2 |
 
-> R-1 계약 확장: 알림 스트림도 페이지 열쇠를 확인한다(R178). 멈춤 순서에 남은 worktree 정리의 중단과 `server.lock` 풀기가 더해진다(R182). 실시간 띠는 스스로 다시 시도하는 동안 남고, 사라질 때도 포커스를 지킨다(R183, R184). [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R373, R382, R387, R392
+> R-1 계약 확장: 알림 스트림도 페이지 열쇠를 확인한다(R178). 멈춤 순서에 남은 worktree 정리의 중단과 `server.lock` 풀기가 더해진다(R182). 실시간 띠는 스스로 다시 시도하는 동안 남고, 사라질 때도 포커스를 지킨다(R183, R184). 상태 읽기는 이 앱의 서버가 한 답만 서버가 있는 것으로 본다(R184). [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R373, R382, R387, R392, R413
 
 ### 1.3 세션 목록
 
@@ -126,7 +126,7 @@ updated: 2026-12-18
 | R226 | 레포 찾기의 시간 상한(2-2 B10): 찾기 하나는 60초(`SCAN_BUDGET_MS`) 안에 끝낸다. git 호출(`repoKeyAt`의 호출 포함)의 시간 제한은 10초와 남은 시간 가운데 짧은 쪽이고, 시간이 다 되면 남은 후보 폴더를 보지 않고 `truncated=true`, 내부 표시 `timedOut=true`로 끝낸다. 등록의 첫 찾기는 찾은 만큼 저장한다. 다시 찾기(`POST …/scan`)는 시간이 다 되면 저장하지 않고 503 `{"error":"scan_timeout"}`이며, 앞의 레포와 오너가 고른 기본 사본이 그대로 남는다 | `scan.ts`, `WorkspaceRegistry`, `workspaceRoutes` | 해당 없음 | 2-2 B10, 판단 4 |
 | R227 | 계약 확장: `StatusResponse.activeRun: {runId, workspaceId, sessionId} \| null`(진행 중인 실행), `AnalysisRunSummary.flowCount: number`(그 실행의 흐름 수, 끝나지 않았거나 검증 전이면 0), `AnalysisRunDetail.stoppedPhase`(R205), `WorkspaceListItem.analysisCount`, `WorkspaceListItem.flowCount`, 시작 요청의 `expectedCalls`(선택, R198), 지우기 요청의 `expectedAnalyses`(R210). 흐름 수와 분석 수는 SQL `COUNT`로 센다 | `src/shared/api.ts`, 저장소 함수 | 해당 없음 | R192, R196, R205, R215, R218 |
 
-> R-1 계약 확장: 정리한 뒤에 부르던 `prune`은 쓰지 않는다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R349
+> R-1 계약 확장: 남은 임시 폴더는 git을 부르지 않고 폴더만 지우고, 앞 버전이 레포에 남긴 등록은 등록된 레포의 파일에서 찾아 지운다. `prune`은 쓰지 않는다(R224, 2-10 R326). [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R349, R410, R411
 
 ### 1.9 접근성, 성능, 테스트
 

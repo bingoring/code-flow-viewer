@@ -260,6 +260,8 @@ architecture가 Build Spec에 맡긴 값 가운데 오너의 사용감에 닿는
 
 > 2-6 계약 확장: `StatusResponse.activeRun`을 더하고 멈춤 단계에 작업 폴더와 알림 허브를 넣었으며, 자리표시 화면은 설정 화면으로 옮겼다([2-6](2-6-session-list.md), [Build Spec §7 편차 4](2-6-session-list/index.md)).
 
+> R-1 계약 확장: 서버는 고정 포트가 아니라 켤 때마다 무작위로 고른 포트를 쓰고, 로그는 10MB를 넘으면 마지막 1MB만 남긴다([R-1 규칙](../0R-review/R-1-independent-review/business-rules.md) R395, R412).
+
 ## 다음 단계
 
 계획이 승인되면 2-2를 시작할 수 있다(`waypoint:stage`의 「시작 조건」).

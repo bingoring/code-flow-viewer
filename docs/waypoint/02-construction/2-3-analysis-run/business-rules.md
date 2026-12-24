@@ -34,9 +34,9 @@ updated: 2026-12-14
 | R90 | git 쓰기·상태 호출: `runGitWrite(cwd, args, opts)`는 셸 없이 `execFile("git", ["-C", cwd, ...args])`로 부르고, 2-1 R4 허용 목록 위에 `GIT_TERMINAL_PROMPT=0`, `LC_ALL=C`, `GIT_LFS_SKIP_SMUDGE=1`을 더한다. `worktree add`는 `-c core.hooksPath=/dev/null`을 **`worktree` 서브커맨드 앞**에 두고 `--` 뒤에 경로·`refs/heads/<branch>`를 넘긴다. `CodeState`의 각 레포마다 `rev-parse HEAD`, `symbolic-ref --quiet --short HEAD`, `status --porcelain`(`--no-optional-locks`)으로 `commit`, `branch`, `dirty`를 채운다. `outsideAddDirs`는 임시 worktree·폴백이 모두 결정된 **최종** `repo.copyPath` 중 `!isInsideOrEqual(copyPath, workspace.root)`인 경로만 중복 없이 모은다 | `worktree.ts`, `prepareCode` | git 호출 시간 제한(기본 30초). worktree 생성 실패 시 해당 레포는 폴백 | architecture §4.1, §7 |
 | R91 | 임시 worktree 정리: 실행이 성공·실패·취소 어느 쪽으로 끝나든 `finally`에서 그 실행이 만든 모든 임시 worktree를 `git worktree remove --force`로 지우고(실패 시 폴더 강제 삭제), 해당 레포에서 `git worktree prune`을 실행한다 | `AnalysisRunner` | 지우지 못한 경우 로그 한 줄을 남기고 다음 서버 시작 복구(R102)에서 정리 | architecture §3.2, §4.4 6번 |
 
-> R-1 계약 확장: `git worktree prune`은 쓰지 않고 앱이 만든 worktree의 등록만 지운다. `status`만 실패하면 커밋과 브랜치는 그대로 쓴다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R349, R355
+> R-1 계약 확장: 임시 worktree는 오너의 레포에 등록하지 않는 따로 만든 레포다. 오너의 레포에는 아무것도 쓰지 않고, 지울 때는 폴더만 지운다(R89~R91). `git worktree prune`은 쓰지 않고 앞 버전이 남긴 등록만 지운다. `status`만 실패하면 커밋과 브랜치는 그대로 쓴다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R349, R355, R410, R411
 
-> R-1 계약 확장: 세션이 고친 파일은 보통 파일만 읽어 비교하고, 줄 끝은 LF로 맞춘다(R88). git 쓰기·상태 호출은 레포 자신의 설정이 이름을 댄 명령을 실행하지 않는다(R90). 데이터 폴더를 품은 작업 폴더나 사본은 분석하지 않는다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R368~R370, R376
+> R-1 계약 확장: 세션이 고친 파일은 보통 파일만 읽어 비교하고, 줄 끝은 LF로 맞춘다(R88). git 상태 호출은 레포 자신의 설정이 이름을 댄 명령을 실행하지 않는다(R90). 데이터 폴더를 품은 작업 폴더나 사본은 분석하지 않는다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R368~R370, R376
 
 ### 1.3 분석기 입력과 스키마 (`architecture §4.1~§4.3`)
 
@@ -67,7 +67,7 @@ updated: 2026-12-14
 | R104 | HTTP 라우트: `GET /api/workspaces/:id/analyses`, `POST /api/workspaces/:id/analyses`, `GET /api/analyses/:id`, `POST /api/analyses/:id/cancel`. 모두 `2-1 R19`(쿠키), `R20`(POST의 Origin), `R21`(보안 헤더), `2-2 R78`(500 `internal_error`)을 따른다. `StartAnalysisRequest`는 `sessionId`(UUID 형식), `model?`(`/^[A-Za-z0-9._:/][A-Za-z0-9._:/-]{0,127}$/`), `confirm?`(boolean)을 Zod `.strict()`로 검사한다. `:id`가 양의 정수가 아니거나 분석 ID 형식이 틀리면 400 `invalid_id`, 없는 작업 폴더는 404 `workspace_not_found`, 없는 세션은 404 `session_not_found`, 없는 분석 실행은 404 `analysis_not_found`, 잘못된 본문은 400 `invalid_body`다 (2-3 구현 중 판정 15) 서버가 멈추는 중의 분석 시작은 503 `server_stopping`. 분석·세션 ID는 소문자로 바꿔 찾는다 | `analysisRoutes.ts` | 위 상태 코드와 오류 코드 | architecture §8, 2-2 R77~R78 |
 | R105 | 테스트 격리: 자동 테스트는 `makeTestHome()`/`scratch()`, `examples/shop` 임시 git 레포, 가짜 `claude`만 쓰며 진짜 `~/.claude`와 진짜 `claude`를 부르지 않는다. 실제 로컬 세션 측정은 수동 검증으로 수행하고 집계 수치만 기록한다 | `test/**` | 해당 없음 | 2-1 R40, 2-2 R80, 공개 레포 규칙 |
 
-> R-1 계약 확장: R102의 `prune`은 R349로 바꾸었다. 끝 상태를 쓰지 못한 실행도 취소할 수 있다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R349, R353
+> R-1 계약 확장: R102의 `git worktree remove`와 `prune`은 R349, R410으로 바꾸었다. 끝 상태를 쓰지 못한 실행도 취소할 수 있다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R349, R353
 
 > R-1 계약 확장: 프로세스는 번호와 시작한 시각이 모두 맞고 컴퓨터를 켠 뒤에 기록한 것일 때만 끝낸다. 시각이 없는 앞 버전의 기록은 전처럼 번호와 프로그램 이름으로 판단한다. 남은 worktree의 정리는 요청을 받기 시작한 뒤에도 이어지고, 분석은 그 정리를 기다린다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R371, R387, R388
 
