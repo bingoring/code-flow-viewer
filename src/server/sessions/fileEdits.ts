@@ -58,6 +58,8 @@ export function appliedInput(input: unknown, result: Record<string, unknown>): A
   if (typeof result.content === "string" && typeof input.content === "string" && result.content !== input.content) out.content = result.content;
   if (typeof result.oldString === "string" && typeof input.old_string === "string" && result.oldString !== input.old_string) out.old_string = result.oldString;
   if (typeof result.newString === "string" && typeof input.new_string === "string" && result.newString !== input.new_string) out.new_string = result.newString;
+  if (typeof result.replaceAll === "boolean" && typeof input.new_string === "string" && result.replaceAll !== (input.replace_all === true)) out.replace_all = result.replaceAll;
+  if (Array.isArray(result.edits) && Array.isArray(input.edits) && result.edits.every((e) => stepOf(e) !== null) && JSON.stringify(result.edits.map(stepOf)) !== JSON.stringify(input.edits.map(stepOf))) out.edits = result.edits;
   return Object.keys(out).length === 0 ? null : out;
 }
 

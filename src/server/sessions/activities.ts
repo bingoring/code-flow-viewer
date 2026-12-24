@@ -24,6 +24,8 @@ export interface AppliedInput {
   content?: string;
   old_string?: string;
   new_string?: string;
+  replace_all?: boolean;
+  edits?: unknown[];
 }
 
 export interface RawToolResult {

@@ -183,7 +183,7 @@ describe("prepareCode", () => {
 
   it("R369: a file of more than the reader keeps, and one with a zero byte, still count as the session left them", async () => {
     const x = await setup();
-    const files = [["big.txt", "가나다\n".repeat(500_000)], ["nul.txt", "a\0b\n"]] as const;
+    const files = [["big.txt", "가나다\n".repeat(900_000)], ["nul.txt", "a\0b\n"]] as const;
     for (const [name, text] of files) writeFileSync(join(x.shop.api, name), text);
     const run = (change: string) =>
       prepareCode({ runId: "r1", workspace: x.workspace, repos: x.repos, outsideCopies: [], session: session([x.shop.api], files.map(([n, text]) => edit(join(x.shop.api, n), text + change)), ["none"]), dataDir: x.dataDir, env: x.env });
@@ -193,12 +193,23 @@ describe("prepareCode", () => {
 
   it("R376: a file with CRLF line ends counts as the session left it, a large one too", async () => {
     const x = await setup();
-    const files = [["small.txt", "a\nb\n"], ["large.txt", "가나다\n".repeat(500_000)]] as const;
+    const files = [["small.txt", "a\nb\n"], ["large.txt", "가나다\n".repeat(900_000)]] as const;
     for (const [name, text] of files) writeFileSync(join(x.shop.api, name), text.replaceAll("\n", "\r\n"));
     const run = (change: string) =>
       prepareCode({ runId: "r1", workspace: x.workspace, repos: x.repos, outsideCopies: [], session: session([x.shop.api], files.map(([n, text]) => edit(join(x.shop.api, n), text + change)), ["none"]), dataDir: x.dataDir, env: x.env });
     expect((await run("")).codeState).toMatchObject({ basis: "session_copy", missingEditFiles: [] });
     expect((await run("c\n")).codeState).toMatchObject({ missingEditFiles: expect.arrayContaining(files.map(([n]) => join(x.shop.api, n))) });
+  });
+
+  it("R376: bytes that are no UTF-8 are not taken for the character they are read as", async () => {
+    const x = await setup();
+    const p = join(x.shop.api, "latin.txt");
+    const run = async (bytes: Buffer) => {
+      writeFileSync(p, bytes);
+      return (await prepareCode({ runId: "r1", workspace: x.workspace, repos: x.repos, outsideCopies: [], session: session([x.shop.api], [edit(p, "a\uFFFD\n")], ["none"]), dataDir: x.dataDir, env: x.env })).codeState.missingEditFiles;
+    };
+    expect(await run(Buffer.from([0x61, 0xe9, 0x0a]))).toEqual([p]);
+    expect(await run(Buffer.from("a\uFFFD\r\n"))).toEqual([]);
   });
 
   it("R370: refuses to read a folder that holds the data folder: the workspace itself, or a copy outside of it", async () => {

@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import { basename, join } from "node:path";
 import type { ScanResult } from "../../shared/api";
 import { GIT_TIMEOUT_MS, runGit } from "../git/git";
-import { isInsideOrEqual, realPathOrSelf } from "../paths";
+import { isInsideOrEqual, realPathOrSelf, saysGone } from "../paths";
 import { repoKeyAt } from "./repoKey";
 
 export type RepoCopyInfo = { path: string; kind: "checkout" | "worktree"; branch: string | null };
@@ -17,7 +17,7 @@ export type ScanOptions = {
 };
 export interface ScanOutcome {
   result: ScanResult;
-  /** R378: the real paths of the folders of which git could not say this time what they are. */
+  /** R378: the folders of which this scan could not say what is in them, or git what they are. */
   failed?: string[];
   timedOut: boolean; // R226: the time budget ran out; result.truncated is then true
 }
@@ -70,21 +70,28 @@ function repoOf(key: string, found: Iterable<RepoCopyInfo>, opts: { root: string
 const inOrder = (repos: ScanResult["repos"]): ScanResult["repos"] => [...repos].sort((a, b) => byText(a.displayName, b.displayName) || byText(a.key, b.key));
 
 /**
- * R378: a stored repo with a copy git failed on this time keeps the copies the scan did not find, and with them the
- * owner's choice, as long as their folders are there: one failed call does not tell that a copy is gone.
+ * R378: a stored repo with a copy that could not be read this time (git failed on it, the scan did not come to it, or a
+ * folder above it is closed) keeps the copies the scan did not find, and with them the owner's choice, as long as they may
+ * still be copies: one failed call does not tell that a copy is gone.
  */
 export async function keepUnread(
   { result, failed = [] }: ScanOutcome,
   stored: ScanResult["repos"],
   root: string,
 ): Promise<ScanResult> {
-  const unread = new Set(failed);
+  const isUnread = (path: string): boolean => failed.some((f) => isInsideOrEqual(path, f));
   const found = new Set(result.repos.flatMap((r) => r.copies.map((c) => c.path)));
   const repos = new Map(result.repos.map((r) => [r.key, r] as const));
   for (const old of stored) {
-    if (!old.copies.some((c) => unread.has(c.path))) continue;
     const kept: RepoCopyInfo[] = [];
-    for (const c of old.copies) if (!found.has(c.path) && (await isFolder(c.path))) kept.push(c);
+    let unread = old.copies.some((c) => isUnread(c.path));
+    for (const c of old.copies) {
+      const there = found.has(c.path) ? false : await hasGit(c.path);
+      if (there !== false) kept.push(c);
+      // git calls a worktree in a folder it may not look into prunable, as it does one that is gone.
+      if (there === null) unread = true;
+    }
+    if (!unread) continue;
     if (kept.length === 0) continue;
     const ownerPath = old.defaultCopyBy === "owner" ? old.defaultCopyPath : undefined;
     repos.set(old.key, repoOf(old.key, [...(repos.get(old.key)?.copies ?? []), ...kept], { root, ownerPath }));
@@ -92,29 +99,36 @@ export async function keepUnread(
   return { ...result, repos: inOrder([...repos.values()]) };
 }
 
-async function isFolder(path: string): Promise<boolean> {
+/** Whether the folder has the `.git` of a copy, a folder or a worktree's file; null when that cannot be told. */
+async function hasGit(path: string): Promise<boolean | null> {
   try {
-    return (await fs.stat(path)).isDirectory();
-  } catch {
-    return false;
+    await fs.lstat(join(path, ".git"));
+    return true;
+  } catch (err) {
+    return saysGone(err) ? false : null;
   }
 }
 
-/** R52: breadth-first folder walk; returns the folders that hold a .git entry. */
-async function findCandidates(root: string, maxDepth: number, maxDirs: number): Promise<{ dirs: string[]; truncated: boolean }> {
+/**
+ * R52: breadth-first folder walk; returns the folders that hold a .git entry and, for R378, those that are there and
+ * could not be listed (`unread`) and those the walk did not come to (`left`).
+ */
+async function findCandidates(root: string, maxDepth: number, maxDirs: number): Promise<{ dirs: string[]; unread: string[]; left: string[] }> {
   const dirs: string[] = [];
+  const unread: string[] = [];
   let queue: string[] = [root];
   let walked = 0;
   for (let depth = 0; queue.length > 0; depth++) {
     const next: string[] = [];
     for (let i = 0; i < queue.length; i++) {
-      if (walked >= maxDirs) return { dirs, truncated: true };
+      if (walked >= maxDirs) return { dirs, unread, left: [...queue.slice(i), ...next] };
       walked++;
       const dir = queue[i]!;
       let entries;
       try {
         entries = await fs.readdir(dir, { withFileTypes: true });
-      } catch {
+      } catch (err) {
+        if (!saysGone(err)) unread.push(dir);
         continue;
       }
       if (entries.some((e) => e.name === ".git")) {
@@ -129,7 +143,7 @@ async function findCandidates(root: string, maxDepth: number, maxDirs: number): 
     }
     queue = next;
   }
-  return { dirs, truncated: false };
+  return { dirs, unread, left: [] };
 }
 
 /** R53: the paths of the worktrees listed by `git worktree list --porcelain` (bare and prunable entries left out). */
@@ -188,16 +202,16 @@ export async function scanWorkspace(
     return r;
   };
   throwIfAborted();
-  const { dirs, truncated: walkTruncated } = await findCandidates(
+  const { dirs, unread, left } = await findCandidates(
     root,
     opts.maxDepth ?? DEFAULT_MAX_DEPTH,
     opts.maxDirs ?? DEFAULT_MAX_DIRS,
   );
   const realRoot = await realPathOrSelf(root);
-  const skipped: ScanResult["skipped"] = [];
+  const skipped: ScanResult["skipped"] = unread.map((path) => ({ path, reason: "unreadable" as const }));
   const byKey = new Map<string, Map<string, RepoCopyInfo>>();
   const seen = new Set<string>();
-  const failed: string[] = [];
+  const failed: string[] = [...unread, ...left];
 
   let timedOut = false;
   for (const dir of dirs) {
@@ -247,8 +261,12 @@ export async function scanWorkspace(
       let wtReal: string;
       try {
         wtReal = await fs.realpath(wt);
-      } catch {
-        continue; // the folder is gone
+      } catch (err) {
+        if (!saysGone(err)) {
+          failed.push(wt);
+          skipped.push({ path: wt, reason: "unreadable" });
+        }
+        continue;
       }
       if (seen.has(wtReal) || (opts.appWorktrees !== undefined && isInsideOrEqual(wtReal, opts.appWorktrees))) continue;
       // A repo made with --separate-git-dir lists its git dir as the main worktree; that folder has no top level, so it is not a copy.
@@ -271,5 +289,5 @@ export async function scanWorkspace(
 
   timedOut ||= budgetHit;
   const repos = inOrder([...byKey].map(([key, copies]) => repoOf(key, copies.values(), { root: realRoot, ownerPath: opts.ownerDefaults?.get(key) })));
-  return { result: { repos, skipped, truncated: walkTruncated || timedOut }, timedOut, failed };
+  return { result: { repos, skipped, truncated: left.length > 0 || timedOut }, timedOut, failed };
 }

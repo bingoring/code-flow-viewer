@@ -98,7 +98,7 @@ export interface ScanResult {
     defaultCopyBy: "auto" | "owner";
     copies: { path: string; kind: "checkout" | "worktree"; branch: string | null }[];
   }[];
-  skipped: { path: string; reason: "no_commits" | "not_toplevel" | "git_failed" }[];
+  skipped: { path: string; reason: "no_commits" | "not_toplevel" | "git_failed" | "unreadable" }[];
   truncated: boolean;
 }
 

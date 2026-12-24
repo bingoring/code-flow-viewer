@@ -60,6 +60,9 @@ describe("WorkspaceRegistry.register", () => {
     const link = join(base, "home");
     symlinkSync(t.home, link);
     for (const p of [t.home, link, d.root, d.worktrees]) expect(await reg.register(p)).toEqual({ ok: false, status: 400, error: "data_folder" });
+    if (process.platform === "darwin") {
+      for (const p of [t.home, "", d.root]) expect(await reg.register(`/System/Volumes/Data${p}`)).toEqual({ ok: false, status: 400, error: "data_folder" });
+    }
     expect(reg.list()).toEqual([]);
     expect(await reg.register(dir(t.home, "projects"))).toMatchObject({ ok: true });
   });
@@ -221,6 +224,7 @@ describe("WorkspaceRegistry.scan when git fails (R-1)", () => {
     ["the remote", "*config*remote.origin.url*", "api"],
     ["the top level of the chosen copy", "*show-toplevel*", "wt"],
     ["the git folder of the chosen copy", "*git-common-dir*", "wt"],
+    ["the git folder of the repo", "*git-common-dir*", "api"],
     ["everything", "*", "all"],
   ] as const)("R378: a rescan in which git cannot tell %s keeps the repo, its copies and the owner's choice", async (_, pattern, where) => {
     const { reg, id, shop, wt, before } = await withOwnerChoice();
@@ -249,6 +253,52 @@ describe("WorkspaceRegistry.scan when git fails (R-1)", () => {
     const repos = (await reg.scan(id))!.repos;
     expect(repos.find((r) => r.key === web.key)!.copies.map((c) => c.path)).toEqual([shop.web]);
     expect(repos.filter((r) => r.copies.some((c) => basename(c.path) === "moved"))).toHaveLength(1);
+  });
+
+  it.each(["a folder above it", "the worktree's folder"])("R378: a rescan that may not read %s keeps the repo, its copies and the owner's choice", async (which) => {
+    const { reg, base } = setup();
+    const root = dir(base, "ws");
+    makeGitRepo(join(root, "group", "api"), { "x.txt": "x" }, { env: t.env });
+    const out = s.realDir("cfv-reg-out-");
+    const wt = join(out, "in", "api-wt");
+    git(join(root, "group", "api"), "worktree", "add", wt, "-b", "feature");
+    const id = okOf(await reg.register(root)).workspace.id;
+    reg.setDefaultCopy(id, reg.repos(id)![0]!.key, wt, () => false);
+    const before = (await reg.scan(id))!.repos;
+    expect(before).toMatchObject([{ defaultCopyPath: wt, defaultCopyBy: "owner", copies: [{}, {}] }]);
+    const closed = which === "a folder above it" ? join(root, "group") : join(out, "in");
+    chmodSync(closed, 0o000);
+    try {
+      const scan = (await reg.scan(id))!;
+      expect(scan.skipped).toEqual(which === "a folder above it" ? [{ path: closed, reason: "unreadable" }] : []);
+      expect(reg.repos(id)).toEqual(before);
+    } finally {
+      chmodSync(closed, 0o700);
+    }
+    expect((await reg.scan(id))!.repos).toEqual(before);
+  });
+
+  it("R378: a rescan that stops at the folder limit keeps the repos in the folders it did not come to", async () => {
+    let maxDirs: number | undefined;
+    const { reg, base } = setup({ scan: (root, env, opts) => scanWorkspace(root, env, { ...opts, maxDirs }) });
+    const root = dir(base, "ws");
+    for (const name of ["a", "b", "c"]) makeGitRepo(join(root, name, "repo"), { "x.txt": name }, { env: t.env });
+    const id = okOf(await reg.register(root)).workspace.id;
+    const before = reg.repos(id);
+    expect(before).toHaveLength(3);
+    for (maxDirs of [2, 5]) {
+      expect(await reg.scan(id)).toMatchObject({ truncated: true, skipped: [] });
+      expect(reg.repos(id)).toEqual(before);
+    }
+  });
+
+  it("R378: of the copies the scan did not find, one that is no git folder any more goes, also beside one git failed on", async () => {
+    const { reg, id, shop, wt, api } = await withOwnerChoice();
+    rmSync(join(wt, ".git"));
+    const mend = breakGit("*worktree*list*", shop.api);
+    await reg.scan(id);
+    mend();
+    expect(api()).toMatchObject({ defaultCopyPath: shop.api, defaultCopyBy: "auto", copies: [{ path: shop.api }] });
   });
 
   it("R378: a repo that git reads and no longer finds a copy of loses it as before", async () => {

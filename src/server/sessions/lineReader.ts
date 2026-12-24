@@ -1,4 +1,4 @@
-import { createReadStream } from "node:fs";
+import { openRegularFile } from "./regularFile";
 
 export type JsonLine =
   | { kind: "record"; value: Record<string, unknown>; endOffset: number; line: number }
@@ -15,11 +15,14 @@ const NEWLINE = 0x0a;
 
 // Streams the complete lines of a JSONL file from a byte offset (R58). `endOffset` is the byte
 // position after the line's "\n"; `line` counts from 1 at `offset`. An unfinished last line
-// (no "\n" yet) is never yielded, so the last endOffset is the safe place to resume from.
+// (no "\n" yet) is never yielded, so the last endOffset is the safe place to resume from. R381: only a
+// regular file, as far as it went when it was opened.
 export async function* readJsonLines(file: string, offset: number, opts: JsonLineOptions = {}): AsyncGenerator<JsonLine> {
   const maxLineBytes = opts.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES;
   const chunkBytes = opts.chunkBytes ?? DEFAULT_CHUNK_BYTES;
-  const stream = createReadStream(file, { start: offset, highWaterMark: chunkBytes });
+  const { fh, size } = await openRegularFile(file);
+  if (size <= offset) return await fh.close();
+  const stream = fh.createReadStream({ start: offset, end: size - 1, highWaterMark: chunkBytes });
 
   let parts: Buffer[] = [];
   let partBytes = 0;

@@ -10,9 +10,10 @@ import { runGit } from "../git/git";
 import { isInsideOrEqual, realPathOrSelf } from "../paths";
 import { errorCodeOf, ingestInbox, type IngestResult } from "../inbox";
 import { killProcessGroup } from "../processGroup";
+import { chooseDefaultCopy } from "../repos/scan";
 import { dropGoneWorktrees, removeTempWorktree } from "../analysis/worktree";
 import { markUnfinishedRunsRestarted, type RecordedGroup } from "../store/analysisStore";
-import { deleteOutsideCopies, listRepos, listWorkspaces } from "../store/workspaceStore";
+import { deleteOutsideCopies, dropRepoCopies, listRepos, listWorkspaces } from "../store/workspaceStore";
 
 /** The common git dir a leftover worktree names in its `.git` file ("gitdir: <common git dir>/worktrees/<name>"); null when it names none. */
 function commonGitDirOf(wtDir: string): string | null {
@@ -179,11 +180,13 @@ export async function recoverOnStart(
   }
 
   try {
-    // R377: versions before 0R-review stored temporary worktrees as copies outside the workspace.
+    // R377: versions before 0R-review stored temporary worktrees as copies, those a scan found among the copies of the repo.
     const own = await realPathOrSelf(d.worktrees);
-    deleteOutsideCopies(db, (path) => isInsideOrEqual(path, own));
+    const isOwn = (path: string): boolean => isInsideOrEqual(path, own);
+    deleteOutsideCopies(db, isOwn);
+    for (const w of listWorkspaces(db)) dropRepoCopies(db, w.id, isOwn, (key, copies) => chooseDefaultCopy(key, copies, { root: w.root }).path);
   } catch (err) {
-    log(`recovery could not clean the outside copies: ${errorCodeOf(err)}`);
+    log(`recovery could not clean the stored copies: ${errorCodeOf(err)}`);
   }
   const leftovers = takeLeftovers(d, db, log);
 

@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import type { CodeBasis, CodeState, FileEdit, RepoCodeState, ScanResult, SessionRead, Workspace } from "../../shared/api";
 import type { DataDir } from "../dataDir";
-import { isInsideOrEqual, pathsOverlap, realPathOrSelf, realPathWithMissingTail } from "../paths";
+import { foldersOverlap, isInsideOrEqual, realPathOrSelf, realPathWithMissingTail } from "../paths";
 import { identifyRepoAt, type IdentifyResult } from "../repos/repoKey";
 import { toLf } from "../sessions/fileEdits";
 import { blobSha1OfBytes, readBlob } from "../verify/codeReader";
@@ -68,7 +68,9 @@ async function findMismatches(mapped: Mapped[], copyOf: Map<string, string>): Pr
       const blob = await readBlob(file);
       // R376: `after` has LF line ends, whichever the file has.
       const sameHash = (text: string): boolean => blob.sha1 === blobSha1OfBytes(Buffer.from(text));
-      ok = after.text !== null && (blob.content !== null ? toLf(blob.content.toString("utf8")) === after.text : sameHash(after.text) || sameHash(after.text.replaceAll("\n", "\r\n")));
+      const text = blob.content?.toString("utf8");
+      // Bytes that are no UTF-8 all read as U+FFFD, so a text with one says nothing about them.
+      ok = after.text !== null && (text !== undefined && !text.includes("\uFFFD") ? toLf(text) === after.text : sameHash(after.text) || sameHash(after.text.replaceAll("\n", "\r\n")));
     } catch (e) {
       ok = after.text === null && (e as NodeJS.ErrnoException).code === "ENOENT";
     }
@@ -92,8 +94,7 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
   const { runId, workspace, repos, session, dataDir, env, signal } = input;
   if (repos.length === 0) throw new PrepareCodeError(EMPTY_REPOS_MESSAGE);
   // R370: the analyzer reads these folders, and the data folder holds the access key and every stored session.
-  const dataRoot = await realPathOrSelf(dataDir.root);
-  if (pathsOverlap(await realPathOrSelf(workspace.root), dataRoot)) throw new PrepareCodeError(DATA_FOLDER_MESSAGE);
+  if (await foldersOverlap(workspace.root, dataDir.root)) throw new PrepareCodeError(DATA_FOLDER_MESSAGE);
 
   const registered = new Set(repos.map((r) => r.key));
   const identCache = new Map<string, IdentifyResult>();
@@ -279,7 +280,7 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
     }
     // R370: a copy outside the workspace can hold the data folder too. Only a temporary worktree lies in it on purpose.
     for (const r of repoStates) {
-      if (!r.usedTempWorktree && pathsOverlap(await realPathOrSelf(r.copyPath), dataRoot)) throw new PrepareCodeError(DATA_FOLDER_MESSAGE);
+      if (!r.usedTempWorktree && (await foldersOverlap(r.copyPath, dataDir.root))) throw new PrepareCodeError(DATA_FOLDER_MESSAGE);
     }
   } catch (err) {
     await cleanup();

@@ -8,7 +8,7 @@ import { dataDirPaths, ensureDataDir } from "../../src/server/dataDir";
 import { openDatabase, migrate } from "../../src/server/store/db";
 import { makeTestHome } from "../helpers/testHome";
 import { materializeShop, makeGitRepo, exampleGit } from "../helpers/exampleRepos";
-import { insertWorkspace, listOutsideCopies, replaceRepos, upsertOutsideCopies } from "../../src/server/store/workspaceStore";
+import { insertWorkspace, listOutsideCopies, listRepos, replaceRepos, upsertOutsideCopies } from "../../src/server/store/workspaceStore";
 import { insertAnalysisRun, updateAnalysisPhase, setAnalysisPgids, failAnalysisRun, getAnalysisRun, type RecordedGroup } from "../../src/server/store/analysisStore";
 import { clearLeftovers, elapsedMs, recoverOnStart } from "../../src/server/lifecycle/recovery";
 
@@ -287,6 +287,29 @@ it("R377: forgets the temporary worktrees that older versions stored as copies o
   upsertOutsideCopies(db, 1, ["/elsewhere/wt", join(d.worktrees, "run1-0"), `${d.worktrees}-mine`].map((path) => ({ path, repoKey: "k" })), at);
   await recover(d, db, () => {});
   expect(listOutsideCopies(db).map((c) => c.path).sort()).toEqual(["/elsewhere/wt", `${d.worktrees}-mine`].sort());
+});
+
+it("R377: takes the temporary worktrees that a scan of an older version stored among the copies of a repo from it", async () => {
+  const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
+  const db = s.db(openDatabase(d.db)); migrate(db);
+  const base = s.realDir("cfv-rcs-");
+  const temp = join(d.worktrees, "run1-0");
+  const at = "2026-12-10T00:00:00Z";
+  const id = insertWorkspace(db, { root: base, name: "w", registeredAt: at });
+  const repo = (key: string, defaultCopyPath: string, paths: string[], by: "auto" | "owner" = "owner") => ({ key, displayName: key, defaultCopyPath, defaultCopyBy: by, copies: paths.map((path) => ({ path, kind: "checkout" as const, branch: null })) });
+  const repos = [
+    repo("chosen", `${temp}-a`, [`${temp}-a`, join(base, "a-long-name"), join(base, "a")]),
+    repo("kept", join(base, "b2"), [`${temp}-b`, join(base, "b"), join(base, "b2")]),
+    repo("only", `${temp}-c`, [`${temp}-c`]),
+    repo("other", join(base, "d"), [join(base, "d")], "auto"),
+  ];
+  replaceRepos(db, id, { repos, skipped: [], truncated: false }, at);
+  await recover(d, db, () => {});
+  expect(listRepos(db, id).map((r) => [r.key, r.defaultCopyPath, r.defaultCopyBy, r.copies.map((c) => c.path)])).toEqual([
+    ["chosen", join(base, "a"), "auto", [join(base, "a"), join(base, "a-long-name")]],
+    ["kept", join(base, "b2"), "owner", [join(base, "b"), join(base, "b2")]],
+    ["other", join(base, "d"), "auto", [join(base, "d")]],
+  ]);
 });
 
 it("R224: removes a locked temp worktree made from a registered submodule checkout and unregisters it", async () => {

@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
@@ -139,6 +140,33 @@ describe("SessionIndex", () => {
       chmodSync(w.file, 0o644);
     }
   });
+
+  it.each(["a link", "a FIFO"])("R381: a session file that became %s after its folder was listed is skipped and its row stays", async (kind) => {
+    const t2 = makeTestHome();
+    try {
+      const db2 = s.db(openDatabase(join(s.dir("cfv-ix-"), "i.db")));
+      migrate(db2);
+      const b = new SessionBuilder({ home: t2.home, cwd: "/w" });
+      b.user("go");
+      const { file } = b.write();
+      const index = new SessionIndex(db2);
+      expect((await index.refresh([join(file, "..")])).summaries).toHaveLength(1);
+      const changed = new SessionIndex(db2, {
+        summarize: async (...args) => {
+          rmSync(file);
+          if (kind === "a link") symlinkSync(join(t2.home, "x.jsonl"), file);
+          else execFileSync("mkfifo", [file]);
+          return continueSummary(...args);
+        },
+      });
+      writeFileSync(join(t2.home, "x.jsonl"), readFileSync(file));
+      appendFileSync(file, "{}\n");
+      expect(await changed.refresh([join(file, "..")])).toEqual({ summaries: [], skippedFiles: 1 });
+      expect(db2.prepare("SELECT count(*) AS n FROM session_index").get()).toEqual({ n: 1 });
+    } finally {
+      t2.cleanup();
+    }
+  }, 5000);
 
   it("R62: a refresh whose index write throws rejects, and the next refresh still runs", async () => {
     let boom = true;

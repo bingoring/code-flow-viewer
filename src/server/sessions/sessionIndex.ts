@@ -5,6 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { SessionSummary } from "../../shared/api";
 import { sessionFilesIn } from "./projects";
+import { openRegularFile } from "./regularFile";
 import { continueSummary, emptySummaryState, SUMMARY_VERSION, toSummary, type SummaryState } from "./summary";
 
 const PREFIX_BYTES = 4096;
@@ -79,7 +80,7 @@ function parseState(json: unknown): SummaryState | null {
 async function readPartHash(file: string, length: number): Promise<string> {
   const hash = createHash("sha256");
   const head = Math.min(PREFIX_BYTES, length);
-  const fh = await fs.open(file, "r");
+  const { fh } = await openRegularFile(file);
   try {
     for (const [from, to] of [[0, head], [Math.max(head, length - PREFIX_BYTES), length]] as const) {
       const buf = Buffer.alloc(to - from);

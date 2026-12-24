@@ -242,6 +242,20 @@ describe("buildFileEdits", () => {
     expect(["a", "b", "c"].map((n) => at(fileEdits, `${w}/${n}.ts`).after)).toEqual(["send('b');\n", "three one\n", "two\n"].map((text) => ({ state: "known", text })));
   });
 
+  it("R375: the result counts for the text that was looked for, for replace_all and for the edits of a MultiEdit too", async () => {
+    const { home, w, s } = setup();
+    const originalFile = "x = 1\nx = 1\ny = 1\n";
+    s.toolUse("Edit", { file_path: `${w}/a.ts`, old_string: "z = 1", new_string: "z = 2" }, { toolUseResult: { oldString: "y = 1", newString: "z = 2", replaceAll: false, originalFile } });
+    s.toolUse("Edit", { file_path: `${w}/b.ts`, old_string: "x = 1", new_string: "x = 2", replace_all: true }, { toolUseResult: { oldString: "x = 1", newString: "x = 3", replaceAll: false, originalFile } });
+    s.toolUse("Edit", { file_path: `${w}/c.ts`, old_string: "x = 1", new_string: "x = 2" }, { toolUseResult: { oldString: "x = 1", newString: "x = 2", replaceAll: true, originalFile } });
+    const edits = [{ old_string: "y = 1", new_string: "y = 2" }];
+    s.toolUse("MultiEdit", { file_path: `${w}/d.ts`, edits }, { toolUseResult: { edits: [{ old_string: "y = 1", new_string: "y = 3", replace_all: false }, { old_string: "x = 1", new_string: "", replace_all: true }], originalFile } });
+    s.toolUse("MultiEdit", { file_path: `${w}/e.ts`, edits }, { toolUseResult: { edits: [{ old_string: "y = 1" }], originalFile } });
+    const { fileEdits } = await run(home, s);
+    const texts = ["x = 1\nx = 1\nz = 2\n", "x = 3\nx = 1\ny = 1\n", "x = 2\nx = 2\ny = 1\n", "y = 3\n", "x = 1\nx = 1\ny = 2\n"];
+    expect(["a", "b", "c", "d", "e"].map((n) => at(fileEdits, `${w}/${n}.ts`).after)).toEqual(texts.map((text) => ({ state: "known", text })));
+  });
+
   it("R376: a file with CRLF line ends is replayed as one with LF, whichever of the two the record holds", async () => {
     const { home, w, s } = setup();
     const p = `${w}/a.ts`;

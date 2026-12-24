@@ -5,7 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ScanResult, ServerEvent, Workspace, WorkspaceListItem } from "../../shared/api";
 import type { DataDir } from "../dataDir";
 import { runGit, type GitResult } from "../git/git";
-import { isInsideOrEqual, normalizeRoot, pathsOverlap, realPathOrSelf } from "../paths";
+import { foldersOverlap, isInsideOrEqual, normalizeRoot, pathsOverlap, realPathOrSelf } from "../paths";
 import { chooseDefaultCopy, keepUnread, parseWorktreeList, scanWorkspace, type ScanOutcome } from "../repos/scan";
 import {
   deleteWorkspace,
@@ -126,7 +126,7 @@ export class WorkspaceRegistry {
     if (!norm.ok) return { ok: false, status: norm.error === "path_not_found" ? 404 : 400, error: norm.error };
     const root = norm.root;
     // R370: the data folder holds the access key and every stored session, and the analyzer reads the whole workspace.
-    if (pathsOverlap(root, await realPathOrSelf(this.dataDir.root))) return { ok: false, status: 400, error: "data_folder" };
+    if (await foldersOverlap(root, this.dataDir.root)) return { ok: false, status: 400, error: "data_folder" };
     if (this.stopped) throw new RegistryStoppedError();
 
     // R45: no await from here to the end of the transaction.
