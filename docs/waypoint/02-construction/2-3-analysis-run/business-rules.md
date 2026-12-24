@@ -69,7 +69,7 @@ updated: 2026-12-14
 
 > R-1 계약 확장: R102의 `prune`은 R349로 바꾸었다. 끝 상태를 쓰지 못한 실행도 취소할 수 있다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R349, R353
 
-> R-1 계약 확장: 프로세스는 번호와 시작한 시각이 모두 맞고 컴퓨터를 켠 뒤에 기록한 것일 때만 끝낸다. 남은 worktree의 정리는 요청을 받기 시작한 뒤에도 이어지고, 분석은 그 정리를 기다린다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R371, R387, R388
+> R-1 계약 확장: 프로세스는 번호와 시작한 시각이 모두 맞고 컴퓨터를 켠 뒤에 기록한 것일 때만 끝낸다. 시각이 없는 앞 버전의 기록은 전처럼 번호와 프로그램 이름으로 판단한다. 남은 worktree의 정리는 요청을 받기 시작한 뒤에도 이어지고, 분석은 그 정리를 기다린다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R371, R387, R388
 
 ## 2. HTTP 오류 코드 표
 
