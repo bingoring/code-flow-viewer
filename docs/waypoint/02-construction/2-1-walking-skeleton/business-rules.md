@@ -65,6 +65,8 @@ updated: 2026-12-10
 | R31 | 프로세스 그룹을 끝낼 때는 `process.kill(-pid, "SIGTERM")`을 보내고, 3초 뒤에도 살아 있으면 `SIGKILL`을 보낸다 | `runClaude` | 해당 없음 | architecture §4.1 |
 | R32 | 점검 호출은 한 번에 하나다. cwd는 `runs/probe-<uuid>/`(만들고, 끝나면 지운다), 프롬프트는 「Reply via StructuredOutput with ok=true. Do not use any other tool.」, 스키마는 `{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}`, `maxTurns`는 3, 시간 제한은 120초다. 결과는 메모리의 `lastProbe`에만 둔다 | `ProbeRunner` | 돌고 있을 때 또 부르면 409 `{"error":"probe_running"}` | prd §6.4(설정의 서버 상태), 스테이지 문서 확인 1 |
 
+> R-1 계약 확장: 결과를 받은 뒤 5초 안에 프로세스가 끝나지 않으면 받은 결과로 판정한다. 그 뒤의 시간 초과도 결과를 버리지 않는다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R350
+
 ### 1.5 화면 파일
 
 | ID | 규칙 | 적용 대상 | 위반 시 동작 | 근거 |

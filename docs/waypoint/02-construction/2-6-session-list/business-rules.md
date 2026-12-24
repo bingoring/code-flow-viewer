@@ -118,6 +118,8 @@ updated: 2026-12-18
 | R226 | 레포 찾기의 시간 상한(2-2 B10): 찾기 하나는 60초(`SCAN_BUDGET_MS`) 안에 끝낸다. git 호출(`repoKeyAt`의 호출 포함)의 시간 제한은 10초와 남은 시간 가운데 짧은 쪽이고, 시간이 다 되면 남은 후보 폴더를 보지 않고 `truncated=true`, 내부 표시 `timedOut=true`로 끝낸다. 등록의 첫 찾기는 찾은 만큼 저장한다. 다시 찾기(`POST …/scan`)는 시간이 다 되면 저장하지 않고 503 `{"error":"scan_timeout"}`이며, 앞의 레포와 오너가 고른 기본 사본이 그대로 남는다 | `scan.ts`, `WorkspaceRegistry`, `workspaceRoutes` | 해당 없음 | 2-2 B10, 판단 4 |
 | R227 | 계약 확장: `StatusResponse.activeRun: {runId, workspaceId, sessionId} \| null`(진행 중인 실행), `AnalysisRunSummary.flowCount: number`(그 실행의 흐름 수, 끝나지 않았거나 검증 전이면 0), `AnalysisRunDetail.stoppedPhase`(R205), `WorkspaceListItem.analysisCount`, `WorkspaceListItem.flowCount`, 시작 요청의 `expectedCalls`(선택, R198), 지우기 요청의 `expectedAnalyses`(R210). 흐름 수와 분석 수는 SQL `COUNT`로 센다 | `src/shared/api.ts`, 저장소 함수 | 해당 없음 | R192, R196, R205, R215, R218 |
 
+> R-1 계약 확장: 정리한 뒤에 부르던 `prune`은 쓰지 않는다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R349
+
 ### 1.9 접근성, 성능, 테스트
 
 | ID | 규칙 | 적용 대상 | 위반 시 동작 | 근거 |

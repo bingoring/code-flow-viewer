@@ -22,6 +22,8 @@ updated: 2026-12-14
 | R85 | `identifyRepoAt`은 대상 경로가 존재하지 않아도(`ENOENT`) 존재하는 가장 가까운 상위 폴더까지 올라가 `git rev-parse --show-toplevel`을 찾고, 그 결과를 `realPathOrSelf`로 정규화해 반환한다. 없는 경로의 정규화는 존재하는 최장 조상 폴더에 `realPathOrSelf`를 적용한 뒤 잔여 상대 경로를 잇는다 | `identifyRepoAt`, `paths` | git 레포가 아니면 `not_a_repo` | 2-2 넘김 |
 | R86 | 같은 `sessionId`의 세션 파일이 여러 프로젝트 폴더에 있으면, `endedAt`(`Date.parse` 수치, 불가/null은 `-Infinity`)이 가장 늦은 것, 같으면 파일 `mtimeMs`가 큰 것, 같으면 파일 경로가 사전순으로 앞선 것 하나를 고른다. `listSessions`에서는 `startedAt !== null`·소유권 필터 뒤 중복을 제거하고, 분석 시작 시에도 같은 `dedupeSessionSummaries` 규칙을 쓴다 | `listSessions`, `dedupeSessionSummaries` | 해당 없음 | 2-2 남는 위험 · 넘김 |
 
+> R-1 계약 확장: 작업 폴더가 없으면 시작하지 않는다. `status`가 `allowed`나 `allowed_warning`이면 `overageStatus`와 상관없이 한도가 아니다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R350, R351, R354
+
 ### 1.2 코드 준비 (`architecture §4.4`)
 
 | ID | 규칙 | 적용 대상 | 위반 시 동작 | 근거 |
@@ -31,6 +33,8 @@ updated: 2026-12-14
 | R89 | 임시 worktree 시도 및 폴백: 불일치가 하나라도 있으면(단, 매핑 자체가 안 된 파일만 있지 않고 사본이 있는 레포에서 불일치가 난 경우) 수정 파일이 속한 레포(들)에서 `summary.branches`의 마지막 비어 있지 않은 브랜치가 `refs/heads/<branch>`로 존재하는지 확인한다. 존재하면 `~/.code-flow-viewer/worktrees/<runId>-<idx>`에 `git worktree add --detach`로 임시 worktree를 만들고 R88을 다시 확인한다. 임시 worktree에서 모두 일치(매핑 불가 파일 없음 포함)하면 `codeBasis = "temp_worktree"`와 경고를 남긴다. 여전히 불일치하거나 브랜치가 없으면 만든 임시 worktree를 즉시 지우고 원래 사본으로 돌아가 `codeBasis = "current_fallback"`으로 진행하며 경고(`세션의 수정이 이 코드에 없음` + 빠진 파일 목록)를 남긴다 | `prepareCode` | 분석을 멈추지 않고 폴백으로 진행(생성 실패 자체도 폴백 사유에 포함). `prepareCode` 도중 예외·취소 시 만든 임시 worktree를 `catch`에서 즉시 정리 | architecture §4.4 3~5번 |
 | R90 | git 쓰기·상태 호출: `runGitWrite(cwd, args, opts)`는 셸 없이 `execFile("git", ["-C", cwd, ...args])`로 부르고, 2-1 R4 허용 목록 위에 `GIT_TERMINAL_PROMPT=0`, `LC_ALL=C`, `GIT_LFS_SKIP_SMUDGE=1`을 더한다. `worktree add`는 `-c core.hooksPath=/dev/null`을 **`worktree` 서브커맨드 앞**에 두고 `--` 뒤에 경로·`refs/heads/<branch>`를 넘긴다. `CodeState`의 각 레포마다 `rev-parse HEAD`, `symbolic-ref --quiet --short HEAD`, `status --porcelain`(`--no-optional-locks`)으로 `commit`, `branch`, `dirty`를 채운다. `outsideAddDirs`는 임시 worktree·폴백이 모두 결정된 **최종** `repo.copyPath` 중 `!isInsideOrEqual(copyPath, workspace.root)`인 경로만 중복 없이 모은다 | `worktree.ts`, `prepareCode` | git 호출 시간 제한(기본 30초). worktree 생성 실패 시 해당 레포는 폴백 | architecture §4.1, §7 |
 | R91 | 임시 worktree 정리: 실행이 성공·실패·취소 어느 쪽으로 끝나든 `finally`에서 그 실행이 만든 모든 임시 worktree를 `git worktree remove --force`로 지우고(실패 시 폴더 강제 삭제), 해당 레포에서 `git worktree prune`을 실행한다 | `AnalysisRunner` | 지우지 못한 경우 로그 한 줄을 남기고 다음 서버 시작 복구(R102)에서 정리 | architecture §3.2, §4.4 6번 |
+
+> R-1 계약 확장: `git worktree prune`은 쓰지 않고 앱이 만든 worktree의 등록만 지운다. `status`만 실패하면 커밋과 브랜치는 그대로 쓴다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R349, R355
 
 ### 1.3 분석기 입력과 스키마 (`architecture §4.1~§4.3`)
 
@@ -60,6 +64,8 @@ updated: 2026-12-14
 | R103 | 취소 및 서버 멈춤: `POST /api/analyses/:id/cancel`은 실행 중인 실행의 `AbortController`를 중단하고 실행 프로미스가 정리(`finally` 임시 worktree·`runs/` 삭제 + DB `cancelled` 기록)될 때까지 기다린 뒤 `200`을 돌려준다. 배치 하나가 실패해 형제 배치를 멈추는 내부 `batchController`는 사용자 취소 `runController`와 분리한다. 서버 `stop` 시 `analysisRunner.shutdown()`을 `probe.shutdown()`과 함께 호출해 `db.close()` 전에 정리가 끝나기를 기다린다. `/cli/health`의 `busy`는 `probe.running \|\| analysisRunner.running`이다 | `AnalysisRunner`, `serve.ts` | 이미 끝난 실행을 취소하려 하면 409 `analysis_not_running` | 2-1 R7, R11, architecture §3.2 |
 | R104 | HTTP 라우트: `GET /api/workspaces/:id/analyses`, `POST /api/workspaces/:id/analyses`, `GET /api/analyses/:id`, `POST /api/analyses/:id/cancel`. 모두 `2-1 R19`(쿠키), `R20`(POST의 Origin), `R21`(보안 헤더), `2-2 R78`(500 `internal_error`)을 따른다. `StartAnalysisRequest`는 `sessionId`(UUID 형식), `model?`(`/^[A-Za-z0-9._:/][A-Za-z0-9._:/-]{0,127}$/`), `confirm?`(boolean)을 Zod `.strict()`로 검사한다. `:id`가 양의 정수가 아니거나 분석 ID 형식이 틀리면 400 `invalid_id`, 없는 작업 폴더는 404 `workspace_not_found`, 없는 세션은 404 `session_not_found`, 없는 분석 실행은 404 `analysis_not_found`, 잘못된 본문은 400 `invalid_body`다 (2-3 구현 중 판정 15) 서버가 멈추는 중의 분석 시작은 503 `server_stopping`. 분석·세션 ID는 소문자로 바꿔 찾는다 | `analysisRoutes.ts` | 위 상태 코드와 오류 코드 | architecture §8, 2-2 R77~R78 |
 | R105 | 테스트 격리: 자동 테스트는 `makeTestHome()`/`scratch()`, `examples/shop` 임시 git 레포, 가짜 `claude`만 쓰며 진짜 `~/.claude`와 진짜 `claude`를 부르지 않는다. 실제 로컬 세션 측정은 수동 검증으로 수행하고 집계 수치만 기록한다 | `test/**` | 해당 없음 | 2-1 R40, 2-2 R80, 공개 레포 규칙 |
+
+> R-1 계약 확장: R102의 `prune`은 R349로 바꾸었다. 끝 상태를 쓰지 못한 실행도 취소할 수 있다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R349, R353
 
 ## 2. HTTP 오류 코드 표
 
