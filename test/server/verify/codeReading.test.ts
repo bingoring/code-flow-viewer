@@ -135,6 +135,25 @@ describe("the variable of a name (R365)", () => {
 });
 
 describe("a filter that is written in another way (R367)", () => {
+  it("a filter of a `.use(` over several lines is one", async () => {
+    expect(await judge([...HEAD, "router.use(", "  log,", "  requireUser,", ");", ...GAP, ...ROUTE])).toBe(OK);
+  });
+
+  it.each([
+    ["the path of another route", ["router.use(", "  '/admin',", "  requireUser,", ");"], MISPLACED],
+    ["a path that is not read", ["router.use( // all", "  /admin/,", "  requireUser,", ");"], MISPLACED],
+    ["a comment before it", ["router.use( // all", "  requireUser,", ");"], OK],
+    ["its name in the function of another", ["router.use(", "  (req, res, next) => requireUser(req, next),", ");"], "string_missing"],
+    ["its name as an option", ["router.use(guard({", "  requireUser: true,", "}));"], "string_missing"],
+  ])("over several lines with %s", async (_, use, verdict) => {
+    // The evidence is the line of the `.use(`.
+    const lines = [...HEAD, ...use, ...GAP, ...ROUTE];
+    const repo = codeRepo(s, { ...AUTH, "src/a.ts": lines });
+    const first = lines.findLastIndex((l) => l.includes("'/:id'")) + 1;
+    const from = await repo.node("endpoint", "GET /orders/:id", `src/a.ts:${first}-${first + 2}`);
+    expect(await repo.link("register", from, await repo.node("filter", "src/auth.ts#requireUser", "src/auth.ts:1"), "src/a.ts:3")).toBe(verdict);
+  });
+
   it("a route below a loop without braces is one", async () => {
     expect(await judge([...HEAD, USE, ...GAP, "do log(); while (off)", ...ROUTE])).toBe(OK);
   });

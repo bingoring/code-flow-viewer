@@ -2,13 +2,13 @@ import type { LinkKey, LinkKind, NodeKind } from "../../shared/analyzerSchema";
 import { HANDLER_KINDS, usesNoEvidence } from "../../shared/evidence";
 import { containsNeedle, isParam, isUnnamedFilter, lastName, needleIndex, normalizeLocator, parseLocator, registrationStrings, type Needle } from "../../shared/locator";
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
-import { bodyEnd } from "./bodyEnd";
+import { stepEnd } from "./bodyEnd";
 import type { CodeReader } from "./codeReader";
-import { GAP, isOpaquePath, leadingLiteral, receiverOf, skipBlockGap, skipGap, USE_CALL } from "./codeText";
+import { GAP, isOpaquePath, leadingLiteral, receiverOf, skipGap, USE_CALL } from "./codeText";
 import { definesFunction, handlesErrors } from "./functions";
 import { coversEndpoint, mountedFilters, type MountGoal } from "./mounts";
 import { allIn, closesStatement, isStartPoint, START_KINDS } from "./nodes";
-import { readRegistration, type Registration } from "./registration";
+import { lastRegisteringLine, readRegistration, type Registration } from "./registration";
 import { stripDot } from "./sanitize";
 import { sendsByAnnotation, sendsOverLines } from "./sendCalls";
 import { passesUse } from "./socketEvents";
@@ -136,8 +136,12 @@ function startsInside(node: VerifiedNode, outer: VerifiedNode): boolean {
   return sameFile(outer, node.repoKey, node.path) && node.lineStart >= outer.lineStart && node.lineStart <= outer.lineEnd;
 }
 
-/** `router.post(`, `on(`, `@Post(`: a line that registers, not one that asks (`if (action !== "paid") {`). */
-const REGISTERS = /^\s*(?:@|(?!(?:import|if|for|while|switch|catch|return|await)\b)[\w$.]+\s*(?:<[^(]*>)?\()/;
+/** `router.post(`, `on(`, `@Post(`: a line that registers. */
+const REGISTERS = /^\s*(?:@|(?:(?:return|await|void|async)\s+)*(?!(?:import|if|for|while|switch|catch|return|await|void)\b)[\w$.]+\s*(?:<[^(]*>)?\()/;
+/** R358: `case "paid":`, `if (action === "paid") {`, `paid: run,`, `"paid" -> run()`, `const worker = new Worker("paid",`, `export function GET(`. */
+const NAMES = /^\s*(?:case\b|(?:\}\s*)?(?:else\s+)?if\b|(?:[\w$.-]+|(["'`])(?:(?!\1).)*\1|\[[^\]]*\])\s*(?::|->)|(?:export\s+)?(?:(?:const|let|var)\b|(?:async\s+)?function\b))/;
+/** The start of an entry in a list, whose bracket ends it, and a default export, which is the start point of a file. */
+const IS_WHOLE = /^\s*(?:\{|export\s+default\b|(?:module\.exports|exports\.default)\s*=)/;
 
 /**
  * R297: whether a node is what begins on its first line. A function is (R116 found its name there). A start point is only
@@ -146,23 +150,25 @@ const REGISTERS = /^\s*(?:@|(?!(?:import|if|for|while|switch|catch|return|await)
 function beginsAtCode(from: VerifiedNode, firstLine: string): boolean {
   if (from.kind === "send" || from.kind === "screen") return false; // a send may start at any statement
   if (!START_KINDS.includes(from.kind)) return true;
-  if (!REGISTERS.test(firstLine)) return false;
+  if (IS_WHOLE.test(firstLine)) return true;
+  if (!REGISTERS.test(firstLine) && !NAMES.test(firstLine)) return false;
   return locatorStrings(from, "receive").some((n) => n.kind !== "path" && containsNeedle(firstLine, n)) || (from.kind === "endpoint" && /\.all\b/.test(firstLine));
 }
 
 /**
  * The from range: the node's range without its registration statement. It is empty (end before start) when that
  * statement closes itself, because the lines after it are not the start point's body. R297: nor are the lines below the
- * end of the function or registration that begins on the first line. R338: of an unnamed filter it is the body of the function.
+ * end of the function or registration that begins on the first line, or (R358) below the calls of a chain that register the
+ * start point. R338: of an unnamed filter it is the body of the function.
  */
 function fromRange(from: VerifiedNode, originalLines: string[]): { start: number; end: number } {
   const { lineStart, registrationEnd } = from;
   const body = bodyOfUnnamed(from, originalLines);
   if (body !== null) return { start: body.start, end: Math.min(from.lineEnd, body.end) };
-  const end = beginsAtCode(from, originalLines[lineStart - 1] ?? "") ? bodyEnd(from.path, originalLines, lineStart) : null;
-  const lineEnd = end === null || end < (registrationEnd ?? 0) ? from.lineEnd : Math.min(from.lineEnd, end);
-  if (registrationEnd === null) return { start: lineStart, end: lineEnd };
-  return { start: registrationEnd + 1, end: closesStatement(originalLines, lineStart, registrationEnd) ? registrationEnd : lineEnd };
+  const end = beginsAtCode(from, originalLines[lineStart - 1] ?? "") ? stepEnd(from.path, originalLines, lineStart, registrationEnd !== null) : null;
+  if (registrationEnd === null) return { start: lineStart, end: Math.min(from.lineEnd, end ?? from.lineEnd) };
+  if (closesStatement(originalLines, lineStart, registrationEnd)) return { start: registrationEnd + 1, end: registrationEnd };
+  return { start: registrationEnd + 1, end: Math.min(from.lineEnd, end ?? from.lineEnd, lastRegisteringLine(from, originalLines) ?? from.lineEnd) };
 }
 
 /** The registration statement as one text; `lines` are the masked lines of the node's file. */
@@ -194,11 +200,16 @@ function routePaths(statement: string, registration: Registration | null): strin
   return first === null ? [] : [first.value];
 }
 
+/** How many lines below `<router>.use(` the first argument is looked for. */
+const MAX_BEFORE_ARGUMENT = 5;
+
 /** The router of a `<router>.use(` line that covers the statement: same router variable, and its path (if any) leads the route paths. */
-function usedRouter(line: string, statement: string, registration: Registration | null): string | null {
-  const use = USE_CALL.exec(line);
+function usedRouter(lines: string[], line: number, statement: string, registration: Registration | null): string | null {
+  const use = USE_CALL.exec(lines[line - 1]!);
   if (use === null || receiverOf(statement.split("\n")[0]!) !== use[1]) return null;
-  const firstArg = skipBlockGap(line.slice(use[0].length));
+  // The first argument may stand on a line below.
+  const firstArg = skipGap([lines[line - 1]!.slice(use[0].length), ...lines.slice(line, line + MAX_BEFORE_ARGUMENT)].join("\n"));
+  if (firstArg === "") return null;
   if (isOpaquePath(firstArg)) return null;
   if (!/^["'`]/.test(firstArg)) return use[1]!; // not a string literal: no path to compare
   const mount = leadingLiteral(firstArg);
@@ -215,7 +226,7 @@ function escapeRegExp(text: string): string {
 /** Start points registered by name: in a table, their handler is the value of their own key. */
 const NAMED_KINDS: readonly NodeKind[] = ["queue_action", "socket_event", "cron"];
 /** A comma and the next object key: plain, quoted or computed. */
-const NEXT_KEY = new RegExp(String.raw`,${GAP}(?:[\w$]+|(["'\`])(?:\\.|(?!\1)[^\\\n])*\1|\[[^\]]*\]+)${GAP}:`);
+const NEXT_KEY = new RegExp(String.raw`,${GAP}(?:[\w$]+|(["'\`])(?:\\.|(?!\1)[^\\\n])*\1|\[[^[\]]{0,200}\]+)${GAP}:`);
 
 /** Handler row: the part of the registration statement that can name the handler, in a language that is not read. */
 function handlerText(from: VerifiedNode, statement: string): string {
@@ -306,7 +317,7 @@ function filterSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], ori
   const registration = readRegistration(from, originalLines, lines);
   const inStatement = (j: number): boolean => from.registrationEnd !== null && j >= from.lineStart && j <= from.registrationEnd;
   const isUse = (j: number): boolean => {
-    const receiver = statement === null ? null : usedRouter(lines[j - 1]!, statement, registration);
+    const receiver = statement === null ? null : usedRouter(lines, j, statement, registration);
     return receiver !== null && passesUse(from.path, originalLines, from.locator, receiver) && runsBefore(from.path, originalLines, { line: j, receiver }, registrationOf(from, registration));
   };
   return {

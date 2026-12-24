@@ -1,7 +1,7 @@
 import type { NodeKind } from "../../shared/analyzerSchema";
 import { containsNeedle, isParam, METHODS, parseLocator, registrationStrings, stringHolds, type Needle, type ParsedLocator } from "../../shared/locator";
 import { endsPath, pathsOf, routePieces } from "./allRoutes";
-import { argumentsOf, firstTokenAt, isMark, isWord, languageOf, readAnnotation, scanFile, scanText, type Language, type Scan, type Token } from "./codeScan";
+import { argumentsOf, firstTokenAt, isMark, isWord, languageOf, lineUpTo, readAnnotation, scanFile, scanText, type Language, type Scan, type Token } from "./codeScan";
 import { stripDot } from "./sanitize";
 import { namesOutside, textOf } from "./unnamedUses";
 import { callOpen, isDot, SAME_ROUTER } from "./useOrder";
@@ -271,7 +271,7 @@ class EndpointPlaces {
 }
 
 /** Whether what stands between two tokens is made of texts and numbers only, with their keys. */
-function holdsOnlyTexts({ tokens }: Scan, start: number, end: number): boolean {
+export function holdsOnlyTexts({ tokens }: Scan, start: number, end: number): boolean {
   for (let i = start; i < end; i++) {
     const t = tokens[i]!;
     const isKey = isMark(tokens[i + 1], ":");
@@ -362,6 +362,29 @@ function callsBehind(reader: StatementReader, { call, start, end, paths }: Place
   const out: Call[] = [];
   for (let c = isBare ? reader.behind(call) : undefined; c !== undefined && !SAME_ROUTER.has(reader.nameOf(c)) && reader.nameOf(c) !== reader.nameOf(call); c = reader.behind(c)) out.push(c);
   return out;
+}
+
+/**
+ * R358: the last line of the calls that register the start point: what the chain goes on with registers others, but for the
+ * calls that take the handler of this one. null when it is not known.
+ */
+export function lastRegisteringLine(from: StartPoint, lines: string[]): number | null {
+  const opens = readRegistration(from, lines, lines)?.opens;
+  const scan = scanFile(from.path, lines);
+  if (opens == null || opens.length === 0 || scan === null) return null;
+  const { tokens, pair } = scan;
+  const open = Math.max(...opens);
+  let name = open - 1;
+  while (isWord(tokens[name]) && isMark(tokens[name - 1], ".")) name -= 2;
+  if (isMark(tokens[name - 1], "@")) return null; // the function below it
+  let close = pair[open]!;
+  for (;;) {
+    if (isMark(tokens[close + 1], "{")) close = pair[close + 1]!; // Kotlin: `get("/a") { … }`
+    const dot = isMark(tokens[close + 1], "!") ? close + 2 : close + 1;
+    const next = isDot(tokens[dot]) && isWord(tokens[dot + 1]) && !SAME_ROUTER.has(tokens[dot + 1]!.text) ? callOpen(tokens, dot + 2) : -1;
+    if (next === -1) return lineUpTo(tokens, close);
+    close = pair[next]!;
+  }
 }
 
 /** The pieces of a path that a `.use(` or a `.all(` names, null for one that cannot be compared; "" when it names none. */

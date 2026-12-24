@@ -2,7 +2,7 @@ import type { NodeKind } from "../../shared/analyzerSchema";
 import { containsNeedle, isParam, isUnnamedFilter, parseLocator, registrationStrings, type Needle, type ParsedLocator } from "../../shared/locator";
 import type { Verdict } from "../../shared/verdicts";
 import { matchesAllRoute } from "./allRoutes";
-import { bodyEnd } from "./bodyEnd";
+import { stepEnd } from "./bodyEnd";
 import type { CodeReader } from "./codeReader";
 import { methodCalls, receiverOf } from "./codeText";
 import { stripDot } from "./sanitize";
@@ -229,7 +229,7 @@ const ROUTE_END_MARK = /\$(?=["'`])/g;
  * end of that function are left out.
  */
 function ownLines(path: string, lines: string[], range: string[], lineStart: number, name: Needle[]): string[] {
-  const end = allIn(range[0]!, name) ? bodyEnd(path, lines, lineStart) : null;
+  const end = allIn(range[0]!, name) ? stepEnd(path, lines, lineStart) : null;
   return end === null ? range : range.slice(0, end - lineStart + 1);
 }
 

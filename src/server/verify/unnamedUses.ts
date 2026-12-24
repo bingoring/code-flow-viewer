@@ -170,7 +170,7 @@ const ANY_USE = /\.use\(/;
 /**
  * R337: what a line with a `.use(` names, without the parameters and the body of a function written into its arguments:
  * `next` is no filter of `router.use((req, res, next) => {`. Of a line that begins with `<variable>.use(` only the arguments
- * are read. null for a line without a `.use(`.
+ * are read, all of them though they may go on for lines (R367). null for a line without a `.use(`.
  */
 export function argumentNames(path: string, lines: string[], line: number): string | null {
   const text = lines[line - 1] ?? "";
@@ -184,19 +184,20 @@ export function argumentNames(path: string, lines: string[], line: number): stri
   let end = tokens.length;
   if (use !== null) {
     const open = i + 2 * use[1]!.split(".").length + 1;
-    if (!isMark(tokens[open], "(") || !isWord(tokens[open - 1], "use")) return ""; // a comment or a text
+    if (tokens[i]?.line !== line || !isMark(tokens[open], "(") || !isWord(tokens[open - 1], "use")) return ""; // a comment or a text
     i = open + 1;
     end = pair[open]!;
   }
   let args = use === null ? -1 : end;
   let names = "";
-  for (; i < end && tokens[i]!.line === line; i++) {
+  for (; i < end && (use !== null || tokens[i]!.line === line); i++) {
     if (isWord(tokens[i - 2], "use") && isMark(tokens[i - 1], "(")) args = Math.max(args, pair[i - 1]!);
     const fn = i < args ? functionAt(scan, i) : null;
     const method = fn === null && i < args ? methodEnd(scan, i) : -1;
     if (fn?.name != null) names += textOf(tokens, fn.name, fn.name + 1);
-    if (fn === null && method === -1) names += textOf(tokens, i, i + 1);
-    else i = fn === null ? method : fn.end - 1;
+    if (fn !== null || method !== -1) i = fn === null ? method : fn.end - 1;
+    // The key of an option is no filter: `guard({\n  audit: true,\n})`.
+    else if (tokens[i]!.line === line || !isMark(tokens[i + 1], ":")) names += textOf(tokens, i, i + 1);
   }
   return names.trim();
 }

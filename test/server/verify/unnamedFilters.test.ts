@@ -407,7 +407,7 @@ describe("a name that stands only in a function written into `.use(` (R337)", ()
     expect(await guard("requireAdmin", "router.use(cors((next) => 1)); admin.use(requireAdmin);")).toBe("symbol_missing / string_missing");
   });
 
-  it("only the line itself is searched, as before", async () => {
+  it("the key of an option on a line below is none", async () => {
     expect(await both({ [ORDERS]: ordersFile("router.use(guard({", "  audit: (req, res, next) => next(),", "}));") }, { file: ORDERS, symbol: "audit", startOff: -1, evidenceOff: -1 })).toBe("symbol_missing / string_missing");
   });
 
