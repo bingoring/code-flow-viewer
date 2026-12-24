@@ -1,0 +1,260 @@
+import { isMark, isWord, type Scan } from "./codeScan";
+import { functionAt } from "./functionAt";
+import { HANDLER_KEYS } from "./handedOver";
+import { arrowBehind, chainStart, conditionUnit, elementAround, isChoice, isClassBody, isInCase, methodBody } from "./ownUnits";
+import { afterValue, holdsOnlyTexts, type Call, type StatementReader } from "./statementReader";
+import { holdsFor } from "./statements";
+import { isDot } from "./useOrder";
+
+// R406 (R-1): whether a name in the code is the one that is registered there. A name also stands where it is sent, left, shown
+// or linked to, so only the places that are known to register one count: a key, a branch, a call or an annotation that does.
+
+/** Calls that register the name they are given. */
+const REGISTERS = new RegExp(
+  `^(?:${[
+    ...["on", "once", "every", "command", "task", "topic", "channel", "when", "case", "take", "takeEvery", "takeLatest", "takeLeading", "throttle", "debounce", "route", "ofType"],
+    ...["process", "consume", "subscribe", "register", "handle", "listen", "schedule", "define", "cron", "worker", "queue", "action", "event", "job", "receive", "bind", "match"].map((w) => `${w}\\w*`),
+    ...["Listener", "Handler", "Case", "Matcher", "Job", "Task", "Event", "Command", "Action", "Processor", "Consumer", "Worker", "Function", "Subscriber", "Subscription", "Queue", "Cron", "Trigger"].map((w) => `(?:add|set|create|make|new|cron)\\w*${w}`),
+  ].join("|")})$`,
+  "i",
+);
+/** Calls that register the endpoint whose method and path they are given. */
+const REGISTERS_ENDPOINT =
+  /^(?:on|add|with|when|match|handle|handler|register|routes?|mount|method|openapi|endpoint|operation|contract|procedure|bind|map|define|implement|all|any|(?:create|add|define|make|register|build|set|with|use|handle|mount|match)\w*(?:Routes?|Endpoints?|Handler|Operation|Procedure|Contract|Path)|\w*Route)$/i;
+/** Annotations that do. */
+const ENDPOINT_ANNOTATIONS = /^(?:\w*Route|\w*Mapping|\w*Endpoint|Action|Http\w*|HTTP|Handler|Operation)$/;
+/** The same for the route of a screen. */
+const REGISTERS_ROUTE = /^(?:(?:create|add|define|use|match|register|make|file|root|go)\w*(?:Route|Screen|Page|Path|Match)\w*|routes?|screen|page|path|composable|get|all|use|view|matchPath|useMatch)$/i;
+/** Calls that put a value into a table by its name, when the table says what it holds. */
+const PUTS = /^(?:set|put|add)$/;
+const TABLE = /handler|listener|action|job|route|command|event|consumer|worker|registry|map$|callback|process|strateg|reducer|resolver|screen|page/i;
+/** Calls that make a table of names. */
+const TABLES = /^(?:of|entry|ofEntries|mapOf|hashMapOf|mutableMapOf|\w*Map|fromEntries|asList|listOf|arrayOf)$/;
+
+/** Calls that tell a name, or take it away: an object in their arguments registers nothing. */
+const TELLS = /^(?:(?:emit|publish|send|dispatch|trigger|notify|fire|enqueue|produce|invoke|track|remove|delete|clear|cancel|log|update|insert|navigate|redirect)\w*|un[a-z]+[A-Z]\w*|off|push|info|warn|error|debug|trace|json|post|patch|put|fetch|replace|save|assign|stringify)$/;
+
+/** Keys of an object, and arguments with a name, that hold the name of what it registers. */
+const NAME_KEYS = /^(?:name|type|kind|id|events?|eventName|eventType|event_type|actions?|topics?|topicPattern|queues?|queueNames?|queue_name|patterns?|cmd|command|jobs?|jobName|job_name|tasks?|channels?|subject|subscriptions?|destinations?|routingKey|key|value|cron|cronTime|crontab|schedule|expression|rule|when|on|triggers?)$/;
+const ROUTE_KEYS = /^(?:paths?|routes?|pattern|url|uri|value|name|alias)$/;
+/** Keys of an object that says something of another start point: `meta: { path: "/orders" }`. */
+const OF_ANOTHER = /^(?:meta|links?|next|prev(?:ious)?|parents?|back|breadcrumbs?|redirect\w*|dead\w*|emits?|publish\w*|produces?|sends?|to|from|target|onSuccess|onError|onFailure|responses?|examples?|docs?|payload|data|body|menu|nav\w*)$/i;
+
+/** Annotations of a function or a class that is called for a name. */
+const ANNOTATIONS =
+  /^(?:On\w*|\w*Listener|\w*Listeners|\w*Handler|\w*Consumer|\w*Processor|Process|Cron\w*|Interval|Timeout|Scheduled?|\w*Subscribe\w*|\w*Pattern|\w*Job|Queue\w*|Consume\w*|Worker|\w*Task|Action|Event\w*|Command|Topic\w*|\w*Trigger|Incoming|Input|Receive\w*|Handle\w*|Rabbit\w*|\w*Mapping|\w*Route|\w*Page|\w*Screen|Get|Path)$/;
+
+/** The most brackets around a name that are read. */
+const MAX_AROUND = 10;
+
+/** The index of the key of the entry that the token at `i` stands in, when it is a part of its value: `{ name: "paid" }`, `f(name = "paid")`; -1 for none. */
+function keyBefore({ scan, language }: StatementReader, i: number): number {
+  const { tokens, pair, parent } = scan;
+  let start = i;
+  while (start > 0 && !(tokens[start - 1]!.kind === "open") && !isMark(tokens[start - 1], ",") && !isMark(tokens[start - 1], ";")) {
+    if (tokens[start - 1]!.kind === "close" && pair[start - 1] === -1) break;
+    start = tokens[start - 1]!.kind === "close" ? pair[start - 1]! : start - 1;
+  }
+  const open = parent[i]!;
+  const isObject = open === -1 || isMark(tokens[open], "{");
+  if (start + 1 < i && (isWord(tokens[start]) || tokens[start]!.kind === "string") && isMark(tokens[start + 1], ":") && (isObject || language === "java" || language === "js")) return start;
+  return !isObject && start + 1 < i && isWord(tokens[start]) && isMark(tokens[start + 1], "=") ? start : -1;
+}
+
+/** What a name is of. */
+type Kind = "name" | "screen" | "endpoint";
+const KEYS: Record<Kind, RegExp> = { name: NAME_KEYS, screen: ROUTE_KEYS, endpoint: /^(?:route|routeKey|key|endpoint|name|event|pattern)$/ };
+const CALLS: Record<Kind, RegExp> = { name: REGISTERS, screen: REGISTERS_ROUTE, endpoint: REGISTERS_ENDPOINT };
+
+export class RegisteredNames {
+  private readonly keys: RegExp;
+  private readonly calls: RegExp;
+  private readonly annotations: RegExp;
+
+  constructor(
+    private readonly reader: StatementReader,
+    private readonly file: Scan | null,
+    kind: Kind,
+  ) {
+    this.keys = KEYS[kind];
+    this.calls = CALLS[kind];
+    this.annotations = kind === "endpoint" ? ENDPOINT_ANNOTATIONS : ANNOTATIONS;
+  }
+
+  /** Whether the method and the path of an endpoint, which stand in the bracket at `open`, are registered there. */
+  isEndpointIn(open: number): boolean {
+    const { reader } = this;
+    const { tokens, parent } = reader.scan;
+    for (let at = open, n = 0; at !== -1 && n < MAX_AROUND; at = parent[at]!, n++) {
+      if (isMark(tokens[at], "(")) {
+        const call = reader.callOf(at);
+        if (call === undefined) return true;
+        return (reader.isDecorator(call) ? this.annotations : this.calls).test(reader.nameOf(call));
+      }
+      if (!isMark(tokens[at], "{")) continue;
+      if (isMark(tokens[at - 1], ")") || isMark(tokens[at - 1], "=>")) return true;
+      const key = keyBefore(reader, at);
+      if (key !== -1 && OF_ANOTHER.test(tokens[key]!.text)) return false;
+      if (this.takesHandler({ name: at, open: at, close: reader.scan.pair[at]! })) return true;
+    }
+    return true;
+  }
+
+  /** Whether the name at `i`, a text or a word, is registered there. */
+  isAt(i: number): boolean {
+    const { reader } = this;
+    const { scan, language } = reader;
+    const { tokens, pair, parent } = scan;
+    const first = chainStart(tokens, i);
+    const [before, next] = [tokens[first - 1], tokens[i + 1]];
+    const open = parent[i]!;
+    const inBlock = open === -1 || isMark(tokens[open], "{");
+    if (isWord(before, "delete") || isWord(before, "typeof")) return false;
+    if (isMark(next, ":") && !isChoice(scan, first)) return isInCase(scan, i) ? holdsFor(scan, i, open) : this.holdsValue(i + 2) && !this.isTold(i);
+    if (language !== "js" && inBlock && arrowBehind(scan, i + 1) !== -1) return holdsFor(scan, i, open);
+    if (language === "kotlin" && isWord(next, "to")) return !this.isTold(i);
+    if (isMark(next, "=")) return elementAround(scan, first) === null && this.holdsValue(i + 2);
+    if (isMark(next, "(")) return methodBody(reader, i + 1) !== -1 || (isWord(tokens[i]) && this.takesFunction(i + 1));
+    if (isDot(next) && isWord(tokens[i])) return this.isMemberSet(i + 1);
+    const condition = conditionUnit(reader, i);
+    if (condition !== undefined) return condition !== null;
+    const isShort = isWord(tokens[i]) && first === i && inBlock && (before === undefined || isMark(before, "{") || isMark(before, ",")) && (next === undefined || isMark(next, ",") || next.kind === "close");
+    // `const { paid } = order`, `({ paid }) => paid`
+    if (isShort) return !(open !== -1 && (isMark(tokens[pair[open]! + 1], "=") || this.isParameter(open))) && !this.isTold(i);
+    if (isMark(before, "=") && isWord(tokens[first - 2])) {
+      if (elementAround(scan, first) !== null) return this.keys.test(tokens[first - 2]!.text);
+      const named = isMark(tokens[first - 3], ":") ? first - 4 : first - 2; // `name: string = "paid"`
+      if (inBlock) return isWord(tokens[named]) && this.isKept(named, open);
+    }
+    return this.isGiven(first) && holdsFor(scan, i, -1);
+  }
+
+  /**
+   * Whether the variable or the field at `i`, which has the name as its value, says what the code around it is called for:
+   * `queue = "paid"` in a class, `export const name = "paid"`, `const PAID = "paid"` where the file registers `PAID`.
+   */
+  private isKept(i: number, open: number): boolean {
+    const { tokens } = this.reader.scan;
+    const { text } = tokens[i]!;
+    const isKey = this.keys.test(text);
+    if (open !== -1 && isClassBody(this.reader.scan, open)) return isKey;
+    if (isKey && isWord(tokens[i - 2], "export")) return true;
+    if (this.file === null) return false;
+    const { tokens: all, parent } = this.file;
+    return all.some((t, j) => {
+      if (t.text !== text || !isWord(t) || parent[j] === -1) return false;
+      const name = all[parent[j]! - 1];
+      return isMark(all[parent[j]!], "(") && isWord(name) && (this.calls.test(name!.text) || (isMark(all[parent[j]! - 2], "@") && this.annotations.test(name!.text)));
+    });
+  }
+
+  /** Whether the value at `i` is more than a text or a number: `paid: true` registers nothing. */
+  private holdsValue(i: number): boolean {
+    const { scan, language } = this.reader;
+    // `const paid = {`: it goes on below the statement.
+    return (scan.tokens[i]?.kind === "open" && scan.pair[i] === i + 1) || !holdsOnlyTexts(scan, i, afterValue(scan, i, language));
+  }
+
+  /** Whether a function is written into the arguments of the call at `open`. */
+  private takesFunction(open: number): boolean {
+    const { scan, language } = this.reader;
+    const { tokens, pair } = scan;
+    for (let j = open + 1; j < pair[open]!; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) if (functionAt(scan, j) !== null || (language !== "js" && isMark(tokens[j], "->"))) return true;
+    return language === "kotlin" && isMark(tokens[pair[open]! + 1], "{");
+  }
+
+  /** What follows the members behind a name: `queues.paid.process(run)`, `handlers.paid.run = pay`. */
+  private isMemberSet(dot: number): boolean {
+    const { tokens } = this.reader.scan;
+    for (let j = dot + 1; isWord(tokens[j]); j += 2) {
+      if (this.reader.callAt(j) !== undefined) return this.calls.test(tokens[j]!.text);
+      if (isMark(tokens[j + 1], "=")) return this.holdsValue(j + 2);
+      if (!isDot(tokens[j + 1])) return this.isGiven(dot);
+    }
+    return false;
+  }
+
+  /** Whether the bracket at `open` holds the parameters of a function, or stands in them. */
+  private isParameter(open: number): boolean {
+    const { scan } = this.reader;
+    const outer = scan.parent[open]!;
+    return outer !== -1 && functionAt(scan, outer) !== null;
+  }
+
+  /** Whether a call around the token at `i`, with no function between, tells the name or takes it away, or an object around it is of another start point. */
+  private isTold(i: number): boolean {
+    const { reader } = this;
+    const { tokens, parent } = reader.scan;
+    const tells = (call: Call): boolean => !this.putsInto(call.name) && (TELLS.test(reader.nameOf(call)) || (reader.nameOf(call) === "add" && !this.takesHandler(call)));
+    if (reader.callsAround(i).some(({ call, isInFunction }) => !isInFunction && tells(call))) return true;
+    for (let at = parent[i]!, n = 0; at !== -1 && n < MAX_AROUND; at = parent[at]!, n++) {
+      const key = keyBefore(reader, at);
+      if (key !== -1 && OF_ANOTHER.test(tokens[key]!.text)) return true;
+      if (isMark(tokens[at], "(")) return false;
+    }
+    return false;
+  }
+
+  /** `add({ name: "paid", handler: run })` */
+  private takesHandler({ open, close }: Call): boolean {
+    const { tokens } = this.reader.scan;
+    for (let j = open + 1; j < close; j++) if (isWord(tokens[j]) && HANDLER_KEYS.has(tokens[j]!.text) && !isDot(tokens[j - 1]) && ["(", ":", ",", "}"].some((m) => isMark(tokens[j + 1], m))) return true;
+    return false;
+  }
+
+  /** `handlers.set("paid", run)`, `new Map().set("paid", run)`, `ImmutableMap.builder().put("paid", run)` */
+  private putsInto(name: number): boolean {
+    const { reader } = this;
+    const { tokens } = reader.scan;
+    if (!PUTS.test(tokens[name]!.text) || !isDot(tokens[name - 1])) return false;
+    let first = reader.callAt(name);
+    for (let c = first; c !== undefined; c = reader.before(c)) first = c;
+    if (first !== undefined && first.name !== name && /^builder$|map$/i.test(reader.nameOf(first))) return true;
+    return isWord(tokens[name - 2]) && TABLE.test(tokens[name - 2]!.text);
+  }
+
+  /** Whether the value at `i` is given to something that registers it. */
+  private isGiven(i: number): boolean {
+    const { reader } = this;
+    const { scan } = reader;
+    const { tokens, pair, parent } = scan;
+    let isKeyed = false;
+    for (let at = i, n = 0; n < MAX_AROUND; n++) {
+      const key = isKeyed ? -1 : keyBefore(reader, at);
+      if (key !== -1) {
+        if (!this.keys.test(tokens[key]!.text)) return false;
+        isKeyed = true;
+      }
+      const open = parent[at]!;
+      if (open === -1) return isKeyed && !this.isTold(i);
+      if (isMark(tokens[open], "(")) {
+        const call = reader.callOf(open);
+        if (call !== undefined) {
+          const name = reader.nameOf(call);
+          if (reader.isDecorator(call)) return this.annotations.test(name);
+          if (isKeyed) return !this.isTold(i);
+          return this.calls.test(name) || TABLES.test(name) || this.putsInto(call.name);
+        }
+      } else if (isMark(tokens[open], "[")) {
+        const behind = tokens[pair[open]! + 1];
+        const isIndex = tokens[open]!.tight && (isWord(tokens[open - 1]) || tokens[open - 1]?.kind === "close");
+        if (isIndex) return isMark(behind, "=") ? this.holdsValue(pair[open]! + 2) : isDot(behind) && this.isMemberSet(pair[open]! + 1);
+        // `[Actions.paid]: run`, `[Actions.paid](m) {`
+        if (isMark(behind, ":") || (isMark(behind, "(") && methodBody(reader, pair[open]! + 1) !== -1)) return !this.isTold(open);
+        // `["paid", run]`
+        if (!isKeyed && !holdsOnlyTexts(scan, open + 1, pair[open]!) && at === open + 1) return !this.isTold(open);
+      } else {
+        // `path={"/orders"}`
+        if (isMark(tokens[open - 1], "=") && isWord(tokens[open - 2]) && elementAround(scan, open) !== null) return this.keys.test(tokens[open - 2]!.text);
+        // `queues = {"paid", "late"}`
+        if (reader.language !== "java" && !isKeyed) return false;
+        if (isKeyed) return !this.isTold(i);
+      }
+      at = open;
+    }
+    return false;
+  }
+}
+
+/** Whether a call registers a name that it is given. */
+export const registers = (name: string): boolean => REGISTERS.test(name);

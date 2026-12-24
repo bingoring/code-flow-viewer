@@ -466,8 +466,8 @@ describe("verifyRun on plausible output that breaks the prompt's rules", () => {
     const { graph, verdicts } = stored(out, sess);
     const refOf = new Map(graph.steps.map((st) => [st.id, st.ref]));
 
-    // Every place exists in the code; what is wrong is how the steps are connected.
-    expect(graph.steps.filter((st) => st.node?.verdict.confirmed === false)).toEqual([]);
+    // The line that sends registers no consumer; every other place exists, and what is wrong is how the steps are connected.
+    expect(graph.steps.filter((st) => st.node?.verdict.confirmed === false).map((st) => [st.ref, st.node!.verdict])).toEqual([["consumer", { confirmed: false, reason: "not_in_registration" }]]);
     const reasons = graph.links.flatMap((l) => (l.verdict.confirmed ? [] : [`${refOf.get(l.fromStepId)}>${refOf.get(l.toStepId)}: ${l.verdict.reason}`]));
     expect(reasons.sort()).toEqual(["rateLimit>orderPay: evidence_outside_from", "sendPay>consumer: not_in_registration"]);
 

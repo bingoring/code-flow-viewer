@@ -12,7 +12,7 @@ const MAX_UNITS = 10;
 const MAX_FRONT = 300;
 
 /** The first token of the members that end at `i`: `Actions.paid`. */
-function chainStart(tokens: Token[], i: number): number {
+export function chainStart(tokens: Token[], i: number): number {
   let first = i;
   while (isDot(tokens[first - 1]) && isWord(tokens[first - 2])) first -= 2;
   return first;
@@ -34,7 +34,7 @@ function lookBack({ tokens, pair }: Scan, i: number, isIt: (j: number) => boolea
 const isOneOf = (t: Token | undefined, marks: readonly string[]): boolean => marks.some((m) => isMark(t, m));
 
 /** Whether the `:` behind the value that starts at `first` parts the two sides of a choice: `a ? "paid" : "old"`. */
-function isChoice(scan: Scan, first: number): boolean {
+export function isChoice(scan: Scan, first: number): boolean {
   let colons = 0;
   const isIt = (j: number): boolean => {
     if (isMark(scan.tokens[j], ":")) colons++;
@@ -44,7 +44,7 @@ function isChoice(scan: Scan, first: number): boolean {
 }
 
 /** Whether the token at `i` is a part of what a `case` asks for. */
-const isInCase = (scan: Scan, i: number): boolean => lookBack(scan, i, (j) => isWord(scan.tokens[j], "case") && !isDot(scan.tokens[j - 1]), (j) => isOneOf(scan.tokens[j], [";", ":", "->"])) !== -1;
+export const isInCase = (scan: Scan, i: number): boolean => lookBack(scan, i, (j) => isWord(scan.tokens[j], "case") && !isDot(scan.tokens[j - 1]), (j) => isOneOf(scan.tokens[j], [";", ":", "->"])) !== -1;
 
 /** What a `case` leads to whose `:` is in front of `i`: up to the next one, or the bracket around it. A `case` right behind it is the same. */
 function caseUnit({ tokens, pair }: Scan, i: number): Unit {
@@ -60,13 +60,13 @@ function caseUnit({ tokens, pair }: Scan, i: number): Unit {
 }
 
 /** Behind the names of a branch the `->`: `"paid", "settled" -> run()`; -1 when none comes. */
-function arrowBehind({ tokens, pair }: Scan, i: number): number {
+export function arrowBehind({ tokens, pair }: Scan, i: number): number {
   for (let j = i; j < tokens.length && tokens[j]!.kind !== "close" && !isOneOf(tokens[j], [";", "=", ":", "{"]); j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) if (isMark(tokens[j], "->")) return j;
   return -1;
 }
 
 /** The body of the method that has its name in front of `open`: the `{`, or the first token of the value that it gives; -1 for a call. */
-function methodBody({ scan, language }: StatementReader, open: number): number {
+export function methodBody({ scan, language }: StatementReader, open: number): number {
   const { tokens, pair } = scan;
   const after = pair[open]! + 1;
   if (language === "js") return afterReturnType(scan, after, "{");
@@ -78,7 +78,13 @@ function methodBody({ scan, language }: StatementReader, open: number): number {
 
 const EQUALS = ["==", "===", "!=", "!=="] as const;
 /** Calls that ask whether a value is one of some. */
-const CHECKS = /^(?:not|is|isNot|(?:not_?)?equals?|equalsIgnoreCase|n?eq|neq?|includes?|contains?|has|some|any|every|none|noneMatch|anyMatch|excludes?|without|indexOf|startsWith|endsWith|test|matches)$/i;
+const IS_CHECK = /^(?:not|is|isNot|(?:not_?)?equals?|equalsIgnoreCase|n?eq|neq?|includes?|contains?|has|some|any|every|none|noneMatch|anyMatch|excludes?|without|indexOf|startsWith|endsWith|test|matches)$/i;
+/** `isAction(msg, "paid")` */
+const ASKS = /^(?:is|has|matches|equals)[A-Z]/;
+const CHECKS = { test: (name: string): boolean => IS_CHECK.test(name) || ASKS.test(name) };
+
+/** Whether the call at `open` makes a list of what it is given: `listOf("paid")`, `Set.of("paid")`. */
+const makesList = (tokens: Token[], open: number): boolean => /^(?:listOf|setOf|arrayOf|asList)$/.test(tokens[open - 1]?.text ?? "") || (isWord(tokens[open - 1], "of") && /(?:List|Set)$/.test(tokens[open - 3]?.text ?? ""));
 
 /** The index of the `:` of the choice whose `?` is at `i`; -1 when it is not found. */
 function colonOf({ tokens, pair }: Scan, i: number): number {
@@ -143,12 +149,12 @@ export function conditionUnit(reader: StatementReader, i: number): Unit | null |
     const level = parent[at]!;
     const { first, last } = valueAround(scan, at);
     for (let j = tokens[at]!.kind === "open" ? pair[at]! + 1 : at + 1; j < last && j < at + MAX_FRONT; j++) isAsked ||= isDot(tokens[j - 1]) && CHECKS.test(tokens[j]!.text) && isMark(tokens[j + 1], "(");
-    isAsked ||= isOneOf(tokens[last + 1], EQUALS) || isOneOf(tokens[first - 1], EQUALS);
+    isAsked ||= isOneOf(tokens[last + 1], EQUALS) || isOneOf(tokens[first - 1], EQUALS) || (language === "kotlin" && isWord(tokens[first - 1], "in"));
     const head = tokens[level - 1];
     const isOpen = level !== -1 && isMark(tokens[level], "(");
     const isIf = isOpen && isWord(head, "if");
     const isCheck = isOpen && isWord(head) && CHECKS.test(head!.text);
-    const isGroup = isOpen && !isIf && !isCheck && reader.callOf(level) === undefined && !isWord(head, "while") && !isWord(head, "for") && !isWord(head, "switch");
+    const isGroup = isOpen && !isIf && !isCheck && (makesList(tokens, level) || (reader.callOf(level) === undefined && !["while", "for", "switch"].some((w) => isWord(head, w))));
     if (isAsked) {
       let after = last + 1;
       if (isOneOf(tokens[after], EQUALS)) after = Math.min(tokens.length, valueAround(scan, Math.min(after + 1, tokens.length - 1)).last + 1);
@@ -163,7 +169,7 @@ export function conditionUnit(reader: StatementReader, i: number): Unit | null |
 }
 
 /** The element of JSX with an attribute at `i`, up to its end or to the next element of the same name in it; null when none is around it. */
-function elementAround(scan: Scan, i: number): Unit | null {
+export function elementAround(scan: Scan, i: number): Unit | null {
   const { tokens, pair } = scan;
   const start = lookBack(scan, i, (j) => isMark(tokens[j], "<") && isWord(tokens[j + 1]) && tokens[j + 1]!.tight, (j) => isOneOf(tokens[j], [">", ";", ","]));
   if (start === -1) return null;
@@ -190,7 +196,7 @@ function entriesAround(scan: Scan, i: number): Unit {
 }
 
 /** Whether the `{` at `open` is the body of a class. */
-const isClassBody = (scan: Scan, open: number): boolean => lookBack(scan, open, (j) => ["class", "object", "interface"].some((w) => isWord(scan.tokens[j], w)), (j) => isOneOf(scan.tokens[j], [";", "=", ":"]) && !isWord(scan.tokens[j - 1])) !== -1;
+export const isClassBody = (scan: Scan, open: number): boolean => lookBack(scan, open, (j) => ["class", "object", "interface"].some((w) => isWord(scan.tokens[j], w)), (j) => isOneOf(scan.tokens[j], [";", "=", ":"]) && !isWord(scan.tokens[j - 1])) !== -1;
 
 /** What follows the members behind a name: `queues.paid.process(run)`, `handlers.paid.run = pay`; undefined for nothing that it leads to. */
 function memberUnit(reader: StatementReader, dot: number): Unit | undefined {
@@ -207,7 +213,7 @@ function memberUnit(reader: StatementReader, dot: number): Unit | undefined {
 
 /** `Map.of("paid", run, "refunded", undo)`: the value behind the name; undefined for another call. */
 function mapUnit({ scan, language }: StatementReader, { name, open }: { name: number; open: number }, i: number): Unit | undefined {
-  if (language === "js" || !isWord(scan.tokens[name], "of") || !isWord(scan.tokens[name - 2], "Map")) return undefined;
+  if (language === "js" || !/^(?:of|entry)$/.test(scan.tokens[name]!.text) || !/Map$/.test(scan.tokens[name - 2]?.text ?? "")) return undefined;
   const args = argumentsOf(scan, open);
   const at = args.findIndex((a) => a.start <= i && i < a.end);
   const value = at % 2 === 0 ? args[at + 1] : undefined;

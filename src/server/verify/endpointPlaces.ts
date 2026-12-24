@@ -1,8 +1,10 @@
 import { isParam, METHODS, registrationStrings, stringHolds, type Needle, type ParsedLocator } from "../../shared/locator";
-import { pathsOf, textOfValue } from "./allRoutes";
+import { pathsIn, pathsOf, textOfValue } from "./allRoutes";
 import { argumentsOf, isMark, isWord, readAnnotation, wholeOf, type Scan, type Token } from "./codeScan";
+import { HANDLER_CALLS } from "./handedOver";
 import { conditionUnit, unitAt } from "./ownUnits";
-import { holdsFor } from "./statements";
+import { RegisteredNames } from "./registeredNames";
+import { holdsFor, valueAround } from "./statements";
 import { holdsOnlyTexts, type Call, type StatementReader, type Unit } from "./statementReader";
 import { isDot } from "./useOrder";
 
@@ -32,10 +34,8 @@ export const RANK = {
   end: 2,
   /** It may be the path: a part is not known, or the root of a router. */
   maybe: 3,
-  /** Nothing of the path is known. */
-  unknown: 4,
-  /** Another path. */
-  other: 5,
+  /** Another path, or one of which nothing is known. */
+  other: 4,
 } as const;
 
 /** The most places of a statement that are read (R366): the time for one grows with the size of the statement. */
@@ -61,7 +61,8 @@ export function fits(route: string, path: string): number {
     if (piece === other) continue;
     if (isParam(piece) || isStatic(piece)) {
       if (!isParam(piece) || !isParam(other)) return RANK.other;
-    } else isSure = false;
+    } else if (piece.includes("*") || piece.includes(UNKNOWN)) return RANK.other; // `/orders*`, `/orders${SUFFIX}`
+    else isSure = false;
   }
   if (!isSure) return RANK.maybe;
   return pieces.length === claimed.length ? RANK.same : RANK.end;
@@ -94,20 +95,37 @@ export function declarationAround(scan: Scan, i: number): { start: number; annot
   return { start, annotationsEnd, end: Math.min(end, tokens.length) };
 }
 
+/** Calls on what a request gives: the call in front of them sends one. */
+const OF_RESPONSE = new Set(["then", "catch", "finally", "expect", "json", "pipe", "subscribe", "toPromise"]);
+
+/** The paths of the nearest call in front of this one in the chain that names some: `app.route("/orders").all(auth).get(show)`. */
+export function pathsInFront(reader: StatementReader, call: Call, withIt = true): string[] {
+  for (let c = withIt ? call : reader.before(call); c !== undefined; c = reader.before(c)) {
+    const name = reader.nameOf(c);
+    if (METHODS.has(name.toUpperCase()) || name === "use" || name === "all" || name === "on") continue;
+    const paths = pathsOf(reader.scan, c.open).filter(isRoute);
+    if (paths.length > 0) return paths;
+  }
+  return [];
+}
+
 export class EndpointPlaces {
   private readonly scan: Scan;
   private readonly piece: Needle | undefined;
+  private readonly registered: RegisteredNames;
   /** The brackets that hold a method as a text: what stands deeper in them is of that registration. */
   private readonly ofMethod: Set<number>;
 
-  /** `isCode` tells which tokens may name something; `lines` are those of the file. */
+  /** `isCode` tells which tokens may name something; `lines` are those of the file; `above` are the paths of the chain that the statement goes on with. */
   constructor(
     private readonly reader: StatementReader,
     private readonly endpoint: Endpoint,
     private readonly lines: string[],
     private readonly isCode: (t: Token) => boolean,
+    private readonly above: string[],
   ) {
     this.scan = reader.scan;
+    this.registered = new RegisteredNames(reader, null, "endpoint");
     this.piece = registrationStrings(endpoint, "receive").find((n) => n.kind === "path");
     const { tokens, parent } = this.scan;
     this.ofMethod = new Set(tokens.flatMap((t, i) => (t.kind === "string" && METHODS.has(t.text.toUpperCase()) && reader.callAt(i) === undefined ? [parent[i]!] : [])));
@@ -120,10 +138,7 @@ export class EndpointPlaces {
     if (at.length > MAX_PLACES) return [];
     const places = at.flatMap((i) => this.placesAt(i)).filter((p) => p.rank < RANK.other);
     // `.all(` stands for the method only where no call of the method fits.
-    if (places.some((p) => p.rank < RANK.unknown)) return places.filter((p) => p.rank < RANK.unknown);
-    const all = this.everyMethod();
-    if (all.length > 0) return all;
-    return places.length === 1 ? places : [];
+    return places.length > 0 ? places : this.everyMethod();
   }
 
   /** Whether a token may say the method: `router.get`, `"GET"`, `RequestMethod.GET`, `{ GET: … }`, `@GetMapping`. */
@@ -202,8 +217,7 @@ export class EndpointPlaces {
   }
 
   private declared(i: number, around: { start: number; end: number; annotationsEnd: number }, routes: string[] | null): Place {
-    const rank = routes !== null ? this.rankOf(routes) : this.piece === undefined ? RANK.unknown : RANK.other;
-    return { rank, ...around, call: this.reader.callAt(i) ?? null, paths: routes };
+    return { rank: this.rankOf(routes ?? []), ...around, call: this.reader.callAt(i) ?? null, paths: routes };
   }
 
   /** The routes in the brackets of an annotation: `("orders")`, `(["a", "b"])`, `({ path: "a" })`, `(value = "/a", produces = "b")`; null when they are not read. */
@@ -228,38 +242,60 @@ export class EndpointPlaces {
     const { reader } = this;
     if (this.isInAnother(call.name)) return [];
     const routes = this.routesOf(call);
-    const rank = routes !== null ? this.rankOf(routes) : this.piece === undefined && this.hasHandler(call) ? RANK.unknown : RANK.other;
-    return [{ rank, start: call.open + 1, end: call.close, call: reader.callOf(call.open)!, paths: routes }];
+    if (routes.length === 0 || this.sends(call)) return [];
+    // `route(GET("/orders"), list)`
+    const around = this.routeAround(call);
+    if (around !== undefined) return [{ rank: this.rankOf(routes), start: call.close + 1, end: around.close, call: around, paths: routes }];
+    return [{ rank: this.rankOf(routes), start: call.open + 1, end: call.close, call: reader.callOf(call.open)!, paths: routes }];
   }
 
-  /** The route strings of a call: its own, or those of the call in front of it that names a path; null when they are not known, and none for a text that is no route. */
-  private routesOf(call: Call): string[] | null {
+  /** The route strings of a call that takes a handler: its own, or those of the call in front of it that names a path; none when they are not known. */
+  private routesOf(call: Call): string[] {
     const { reader, scan } = this;
     const { tokens } = scan;
-    const texts = pathsOf(scan, call.open);
-    const own = texts.filter((t) => isRoute(t) || t === "");
-    if (own.length > 0) return own;
+    const args = argumentsOf(scan, call.open);
+    const isCut = isMark(tokens[call.close - 1], ",");
+    const takesHandler = (count: number): boolean => args.length > count || isCut || isMark(tokens[call.close + 1], "{") || this.hasHandlerBehind(call);
+    // The first may be a name (Koa): `router.get("orders", "/orders", list)`.
+    const texts = args.length === 0 ? [] : pathsIn(scan, args[0]!);
+    const isOwn = (t: string): boolean => isRoute(t) || t === "";
+    if (texts.some(isOwn)) return takesHandler(1) || this.routeAround(call) !== undefined ? texts.filter(isOwn) : [];
+    const second = texts.length === 1 && args.length > 1 ? pathsIn(scan, args[1]!).filter(isRoute) : [];
+    if (second.length > 0) return takesHandler(2) ? second : [];
     const first = tokens[call.open + 1];
     if (first?.behindRegex === true && first.line === tokens[call.open]!.line) {
       const route = routeOfRegex(this.lines[first.line - 1]!.slice(tokens[call.open]!.col + 1, first.col).trim());
       if (route !== null) return [route];
     }
-    for (let c = reader.before(call); c !== undefined; c = reader.before(c)) {
-      const name = reader.nameOf(c);
-      if (METHODS.has(name.toUpperCase()) || name === "use" || name === "all" || name === "on") continue;
-      const paths = pathsOf(scan, c.open).filter(isRoute);
-      if (paths.length > 0) return paths;
-    }
+    if (!takesHandler(0)) return [];
+    const inFront = pathsInFront(reader, call, false);
+    if (inFront.length > 0) return inFront;
+    let root = call;
+    for (let c = reader.before(call); c !== undefined; c = reader.before(c)) root = c;
+    if (this.above.length > 0 && root.name === 1) return this.above;
     // `cache.get("orders")`, and `Route.get("orders/:id", show)`
-    if (texts.length === 0) return null;
-    const route = `/${texts[0]!}`;
-    return this.piece === undefined && fits(route, this.endpoint.path) < RANK.other ? [route] : [];
+    return texts.length > 0 && this.piece === undefined && takesHandler(1) ? [`/${texts[0]!}`] : [];
   }
 
-  /** Whether a call that names no path takes a handler: more than one argument, or a block behind it. */
-  private hasHandler(call: Call): boolean {
-    const { tokens } = this.scan;
-    return argumentsOf(this.scan, call.open).length > 1 || isMark(tokens[call.close + 1], "{");
+  /** The call that takes this one as its first argument and the handler behind it. */
+  private routeAround(call: Call): Call | undefined {
+    const { reader } = this;
+    const around = reader.callOf(call.name - 1);
+    return around !== undefined && /^(?:and)?route$/i.test(reader.nameOf(around)) && isMark(this.scan.tokens[call.close + 1], ",") ? around : undefined;
+  }
+
+  /** `os.get("/orders").input(a).handler(run)` */
+  private hasHandlerBehind(call: Call): boolean {
+    for (let c = this.reader.behind(call); c !== undefined && !METHODS.has(this.reader.nameOf(c).toUpperCase()); c = this.reader.behind(c)) if (HANDLER_CALLS.has(this.reader.nameOf(c))) return true;
+    return false;
+  }
+
+  /** Whether a call sends a request: what it gives is waited for, or read as a response. */
+  private sends(call: Call): boolean {
+    const { reader } = this;
+    const behind = reader.behind(call);
+    if (behind !== undefined && OF_RESPONSE.has(reader.nameOf(behind))) return true;
+    return isWord(this.scan.tokens[valueAround(this.scan, call.name).first - 1], "await");
   }
 
   /** `.all(` of the path. */
@@ -273,7 +309,7 @@ export class EndpointPlaces {
   /** `{ GET: list }` of a path, `{ "/orders": { GET: list } }`, `{ GET: { "/orders": list } }`. */
   private keyed(i: number): Place[] {
     const { reader, scan } = this;
-    const { tokens, pair, parent } = scan;
+    const { tokens, parent } = scan;
     if (this.isInAnother(i)) return [];
     const unit = unitAt(reader, i);
     if (unit === null) return [];
@@ -283,12 +319,11 @@ export class EndpointPlaces {
     let around = parent[i]!;
     for (let n = 0; n < MAX_AROUND; n++) {
       const found = this.pathOfKey(around) ?? this.pathInObject(around, i);
-      if (found !== undefined) return [{ rank: found === null ? (this.piece === undefined ? RANK.unknown : RANK.other) : this.rankOf(found), ...unit, paths: found }];
+      if (found !== undefined) return [{ rank: this.rankOf(found ?? []), ...unit, paths: found }];
       if (around === -1 || isMark(tokens[around], "(")) break;
       around = parent[around]!;
     }
-    // The path of an object that begins above the statement is not known.
-    return parent[i] === -1 && pair[i] === -1 && this.piece === undefined && isMark(tokens[i + 1], ":") ? [{ rank: RANK.unknown, ...unit, paths: null }] : [];
+    return [];
   }
 
   /** The path that is the key of the object at `open`: `"/orders": {`. */
@@ -336,25 +371,22 @@ export class EndpointPlaces {
 
   /** `app.on("GET", "/a", b)`, `server.route({ method: "GET", path: "/a", handler: b })`, `"GET /a": b`, `["GET", "/a", b]`. */
   private written(i: number): Place[] {
-    const { reader, scan } = this;
-    const { tokens, pair, parent } = scan;
+    const { reader } = this;
+    const { tokens, parent } = this.scan;
     if (this.isInCallOfAnother(i)) return [];
     const whole = tokens[i]!.kind === "string" ? /^\s*[A-Za-z]+\s+((?:\$\{\})?\/\S*)\s*$/.exec(wholeOf(tokens[i]!))?.[1] : undefined;
-    if (whole !== undefined) return this.isInAnother(parent[i]!) ? [] : [{ rank: this.rankOf([whole]), ...(unitAt(reader, i) ?? { start: i, end: i, call: null }), paths: [whole] }];
+    if (whole !== undefined) return this.isInAnother(parent[i]!) || !this.registered.isAt(i) ? [] : [{ rank: this.rankOf([whole]), ...(unitAt(reader, i) ?? { start: i, end: i, call: null }), paths: [whole] }];
     let around = parent[i]!;
     for (let n = 0; n < MAX_AROUND; n++) {
       const routes = this.pathOfKey(around) ?? this.pathInObject(around, i) ?? this.pathBeside(around, i);
       if (routes !== undefined) {
-        if (around !== -1 && this.isInAnother(around)) return [];
-        const rank = routes === null ? (this.piece === undefined ? RANK.unknown : RANK.other) : this.rankOf(routes);
+        if (around !== -1 && (this.isInAnother(around) || !this.registered.isEndpointIn(around))) return [];
+        const rank = this.rankOf(routes ?? []);
         return this.isMethodHere(around, i) ? [{ rank, ...this.unitIn(around, i), paths: routes }].filter((p) => p.start <= p.end) : [];
       }
       if (around === -1 || isMark(tokens[around], "(")) break;
       around = parent[around]!;
     }
-    const call = parent[i] === -1 ? undefined : reader.callOf(parent[i]!);
-    // `app.on("GET", ORDER, show)`
-    if (call !== undefined && this.piece === undefined && !reader.isDecorator(call) && call.open === i - 1 && argumentsOf(scan, call.open).length > 2) return this.isInAnother(call.open) ? [] : [{ rank: RANK.unknown, start: call.open + 1, end: pair[call.open]!, call, paths: null }];
     return [];
   }
 
@@ -369,7 +401,7 @@ export class EndpointPlaces {
     const range = open === -1 ? this.rangeAround(i) : { start: open + 1, end: pair[open]! };
     if (open !== -1 && isMark(tokens[open], "{")) return undefined;
     const out: string[] = [];
-    for (let j = range.start; j < range.end; j++) if (j !== i && tokens[j]!.kind === "string" && isRoute(wholeOf(tokens[j]!)) && isIn(j) && (!isCompared(tokens, j) || holdsFor(this.scan, j, open))) out.push(wholeOf(tokens[j]!));
+    for (let j = range.start; j < range.end; j++) if (j !== i && tokens[j]!.kind === "string" && isRoute(wholeOf(tokens[j]!)) && isIn(j) && holdsFor(this.scan, j, open)) out.push(wholeOf(tokens[j]!));
     return out.length === 0 ? undefined : out;
   }
 
@@ -411,5 +443,3 @@ const MAX_AROUND = 10;
 
 /** `url.startsWith(` */
 const conditionCall = (tokens: Token[], open: number): boolean => isMark(tokens[open], "(") && isWord(tokens[open - 1]) && isDot(tokens[open - 2]) && /^(?:startsWith|equals|is|match|test|includes)$/.test(tokens[open - 1]!.text);
-
-const isCompared = (tokens: Token[], j: number): boolean => ["==", "===", "!=", "!=="].some((m) => isMark(tokens[j - 1], m) || isMark(tokens[j + 1], m));

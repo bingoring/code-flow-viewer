@@ -68,14 +68,19 @@ export function valueAround({ tokens, pair }: Scan, at: number): { first: number
 }
 
 /** Checks that hold for every other name. */
-const CHECKS_NOT = /^(?:not|isNot|not_?equals?|neq?|none|noneMatch|without|excludes?)$/i;
+const CHECKS_NOT = /^(?:not|isNot|not_?equals?|neq?|none|noneMatch|without|excludes?)$|^(?:is|has|are|matches|equals)(?:Not|Non|No|Never|Without)(?:[A-Z_]|$)/i;
 
-/** Whether what a value is compared with says that it does not hold: `=== false`, `=== -1`, `< 0`. */
+/** Whether what a value is compared with says that it does not hold: `=== false`, `=== -1`, `< 0`, `-1 ===`, `0 >`. */
 function isDenied(tokens: Token[], first: number, last: number): boolean {
   const isEqual = (t: Token | undefined): boolean => ["==", "===", "!=", "!=="].some((m) => isMark(t, m));
-  if (isEqual(tokens[last + 1])) return isWord(tokens[last + 2], "false") || (isMark(tokens[last + 2], "-") && isWord(tokens[last + 3], "1"));
-  if (isMark(tokens[last + 1], "<")) return isWord(tokens[last + 2], "0");
-  return isEqual(tokens[first - 1]) && isWord(tokens[first - 2], "false");
+  const [behind, front] = [tokens[last + 1], tokens[first - 1]];
+  const isMinusOne = (sign: number): boolean => isMark(tokens[sign], "-") && isWord(tokens[sign + 1], "1");
+  if (isEqual(behind)) return isWord(tokens[last + 2], "false") || isMinusOne(last + 2);
+  if (isMark(behind, "<")) return isWord(tokens[last + 2], "0");
+  if (isMark(behind, "<=")) return isMinusOne(last + 2);
+  if (isEqual(front)) return isWord(tokens[first - 2], "false") || isMinusOne(first - 3);
+  if (isMark(front, ">")) return isWord(tokens[first - 2], "0") && !isWord(tokens[first - 3], "return");
+  return isMark(front, ">=") && isMinusOne(first - 3);
 }
 
 /** R399: whether a condition holds for the name at `i`, and not for every other one: `a === "paid"`, not `a !== "paid"`. `root` is the bracket around the condition, -1 for none. */
@@ -89,7 +94,8 @@ export function holdsFor(scan: Scan, i: number, root: number): boolean {
     if (tokens[at]!.kind === "open" && isWord(tokens[at - 1]) && CHECKS_NOT.test(tokens[at - 1]!.text)) holds = !holds;
     // Kotlin: `a !in listOf("paid")`
     let sign = isWord(tokens[first - 1], "in") ? first - 2 : first - 1;
-    for (; isMark(tokens[sign], "!"); sign--) holds = !holds;
+    // `!~["paid"].indexOf(a)`
+    for (; isMark(tokens[sign], "!") || isMark(tokens[sign], "~"); sign--) if (isMark(tokens[sign], "!")) holds = !holds;
   }
   return holds;
 }

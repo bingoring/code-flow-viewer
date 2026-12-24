@@ -68,7 +68,7 @@ describe("the call of the start point among those of a statement", () => {
   it.each<[string, string[], Claim]>([
     ["a wrapped handler", ["router.get('/orders/:id', wrap(showOrder));"], { start: "GET /orders/:id", from: "router.get" }],
     ["a function that calls it", ["router.get('/orders/:id', (req, res) => showOrder(req, res));"], { start: "GET /orders/:id", from: "router.get" }],
-    ["a path in a constant", ["router.get(ORDER, showOrder);"], { start: "GET /orders/:id", from: "router.get" }],
+    ["a path in a regular expression", ["router.get(/^\\/orders\\/(\\d+)$/, showOrder);"], { start: "GET /orders/:id", from: "router.get" }],
     ["a path of the mounted router", ["router.get('/', showOrder);"], { start: "GET /orders", from: "router.get" }],
     ["a list of paths", ["router.get(['/orders/:id', '/o/:id'], auth, showOrder);"], { start: "GET /orders/:id", from: "router.get" }],
     ["a pattern", ["router.get(/^\\/orders\\/(\\d+)$/, showOrder);"], { start: "GET /orders/:id", from: "router.get" }],
@@ -135,7 +135,7 @@ describe("the variable and the path of the call that registers", () => {
     ["a callback of a socket", ["socket.use(auth);", ...GAP, "socket.on('join', (room) => room.on('order.updated', onPaid));"], { start: "socket:order.updated", from: "socket.on" }],
     ["a route in a callback", ["app.use(auth);", ...GAP, "app.listen(80, () => admin.route('/orders').get(showOrder));"], { start: "GET /orders", from: "app.listen" }],
     ["a route in a group", ["app.use(auth);", ...GAP, "app.group((admin) => admin.route('/orders').get(showOrder));"], { start: "GET /orders", from: "app.group" }],
-    ["a path in a constant in a callback", ["app.use(auth);", ...GAP, "app.listen(80, () => admin.get(PATH, showOrder));"], { start: "GET /orders/:id", from: "app.listen" }],
+    ["a path in a template in a callback", ["app.use(auth);", ...GAP, "app.listen(80, () => admin.get(`${BASE}/:id`, showOrder));"], { start: "GET /orders/:id", from: "app.listen" }],
     ["the path of another route of the chain", ["router.use('/admin', auth);", ...GAP, "router.get('/admin/stats', listCarts)", "  .get('/orders/:id', showOrder);"], { start: "GET /orders/:id", from: "router.get", to: "showOrder" }],
     ["the path of another route on the line", ["router.use('/admin', auth);", ...GAP, "router.get('/admin/stats', listCarts).get('/orders/:id', showOrder);"], { start: "GET /orders/:id", from: "router.get" }],
     ["an optional call below", ["router.use(auth);", ...GAP, "router.get('/:id', 1)", "admin.get?.('/:id', showOrder)"], { start: "GET /orders/:id", from: "router.get", to: "admin" }],

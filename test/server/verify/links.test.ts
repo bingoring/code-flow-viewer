@@ -479,8 +479,8 @@ describe("verifyLink", () => {
       // A comment in front does not hide the path.
       expect(await verdictOf("/* all days */ '/daily', guard", "'/daily/:day'")).toEqual(yes);
       expect(await verdictOf("/* other */ '/other', guard", "'/daily/:day'")).toEqual(misplaced);
-      // No route string to compare with.
-      expect(await verdictOf("'/daily', guard", "ROUTE")).toEqual(misplaced);
+      // No route string to compare with: the endpoint itself is not confirmed.
+      expect(await verdictOf("'/daily', guard", "ROUTE")).toEqual(no("from_unconfirmed", 1));
       // A first argument that is not a string literal has no path to compare.
       expect(await verdictOf("guard", "'/daily/:day'")).toEqual(yes);
       expect(await verdictOf("BASE, guard", "'/daily/:day'")).toEqual(yes);
@@ -603,8 +603,8 @@ describe("verifyLink", () => {
       };
       const yes = ok(at("w", "src/r.ts", 1));
       const misplaced = no("registration_misplaced", 1);
-      expect(await verdictOf("(ROUTES.daily, can('/reports')")).toEqual(misplaced);
-      expect(await verdictOf("(ROUTES.daily, can('/reports')", "guard")).toEqual(yes);
+      expect(await verdictOf("(ROUTES.daily, can('/reports')")).toEqual(no("from_unconfirmed", 1));
+      expect(await verdictOf("('/daily/:id', can('/reports')")).toEqual(misplaced);
       expect(await verdictOf("('/reports/:id', can('/other')")).toEqual(yes);
       expect(await verdictOf("(/* list */ '/reports/:id'")).toEqual(yes);
       // A string in the type arguments is not the path.
@@ -1038,12 +1038,19 @@ describe("verifyLink", () => {
     });
 
     it("R118: the sender's own line is not the receiver", async () => {
-      // The worker repo is not registered, so the send line is claimed as the consumer. The place itself passes R116.
+      // The worker repo is not registered, so the send line is claimed as the consumer: what is sent registers nothing (R406).
       const consumer = (from: number, to: number) => node("api", "queue_action", "action:paymentRequested", SERVICE, from, to);
       for (const to of [await consumer(6, 6), await consumer(6, 7)]) {
-        expect(to.verdict.confirmed).toBe(true);
-        expect(await judge(link("boundary", [service(6)], PAY_KEY), await paySend(), to)).toEqual(no("not_in_registration", 6, service(6)));
+        expect(to.verdict).toEqual({ confirmed: false, reason: "not_in_registration" });
+        expect((await judge(link("boundary", [service(6)], PAY_KEY), await paySend(), to)).verdict.confirmed).toBe(false);
       }
+      // One line does both: the place passes, and is still the sender's own.
+      useRepos({ both: { "src/jobs.ts": ["function start() {", "  queue.on('paymentRequested', run); queue.send({ action: 'paymentRequested' });", "}"] } });
+      const start = await node("both", "send", "send:action:paymentRequested@src/jobs.ts#start", "src/jobs.ts", 1, 3);
+      const own = await node("both", "queue_action", "action:paymentRequested", "src/jobs.ts", 2);
+      const line = at("both", "src/jobs.ts", 2);
+      expect([start.verdict.confirmed, own.verdict.confirmed]).toEqual([true, true]);
+      expect(await judge(link("boundary", [line], PAY_KEY), start, own)).toEqual(no("not_in_registration", 2, line));
       // Another file or repo at the same lines, and a consumer below the sender in one file, are real receivers.
       useRepos({
         one: { "src/jobs.ts": ["function requestPayment() {", "  queue.send({ action: 'paymentRequested' });", "}", "queue.on('paymentRequested', (job) => {", "});"], "src/consumer.ts": ["", "queue.on('paymentRequested', (job) => {", "});"] },

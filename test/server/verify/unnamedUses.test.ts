@@ -156,9 +156,10 @@ describe("the names a `.use(` line may be searched for (R337)", () => {
     ["a call with options", "router.use(requireUser({ role: (r) => r.id }));", ["r", "id", "role"], ["requireUser"]],
     ["one parameter without brackets", "router.use(ctx => ctx.next());", ["ctx", "next"], []],
     ["a choice between functions", "router.use(a ? (b) : c ? auth : (d) => d);", ["d"], ["b", "auth"]],
-    ["what `new` makes", "router.use(new Guard().run);", [], ["Guard", "run"]],
+    ["what `new` makes", "router.use(new Guard().run);", ["Guard"], ["run"]],
+    ["texts", "router.use(only('audit'), limit({ name: 'guard' }));", ["audit", "guard"], ["only", "limit"]],
     ["a method in an object", "router.use(wrap({ handle(req, res, next) { next(); } }));", ["req", "next", "handle"], ["wrap"]],
-    ["a method with a type", "router.use(wrap({ handle(req): void { req.next(); } }, a ? b(c) : d));", ["req", "next", "handle"], ["wrap", "b", "c", "d"]],
+    ["a method with a type", "router.use(wrap({ handle(req): void { req.next(); } }, a ? b(c) : d));", ["req", "next", "handle", "c"], ["wrap", "b", "d"]],
   ])("%s", (_, line, absent, present) => {
     const closed = line.endsWith("{") ? [line, "  next();", line.includes("wrap(") ? "}));" : "});"] : [line];
     const words = names(...closed)!.split(/[^\w$]+/);

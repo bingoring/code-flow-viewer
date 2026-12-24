@@ -44,10 +44,12 @@ export function textOfValue(tokens: Token[], { start, end }: { start: number; en
  * The paths a call registers: strings that are its whole first or second argument (the first may be a name: Koa), the
  * entries of a list that is, or the `url` or `path` of an object (Fastify).
  */
-export function pathsOf(scan: Scan, open: number): string[] {
+export const pathsOf = (scan: Scan, open: number): string[] => argumentsOf(scan, open).slice(0, 2).flatMap((a) => pathsIn(scan, a));
+
+/** The texts of one argument of those. */
+export function pathsIn(scan: Scan, argument: { start: number; end: number }): string[] {
   const { tokens, pair } = scan;
-  return argumentsOf(scan, open)
-    .slice(0, 2)
+  return [argument]
     .flatMap((a) => {
       if (pair[a.start] !== a.end - 1 || a.end - 1 === a.start) return [a];
       if (isMark(tokens[a.start], "[")) return argumentsOf(scan, a.start);

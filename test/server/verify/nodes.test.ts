@@ -187,9 +187,8 @@ describe("verifyNode", () => {
       expect(await action("cacheCleared", "src/consumers/cacheCleared.ts", 4)).toEqual(no("not_in_registration", 4));
     });
 
-    it("R116 (2-4) still confirms a statement that holds the action name, whatever it exports", async () => {
-      // A known limit (domain-model §5.7): the 2-4 rule finds the name in the statement and does not read the value.
-      expect(await action("fileUploaded", "src/consumers/fileUploaded.ts", 2)).toEqual(ok(2));
+    it("R406 (R-1): a statement that exports the name registers it only where it holds a function", async () => {
+      expect(await action("fileUploaded", "src/consumers/fileUploaded.ts", 2)).toEqual(no("not_in_registration", 2));
     });
 
     it("a value that is no function is not_in_registration", async () => {

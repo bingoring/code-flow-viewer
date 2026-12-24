@@ -1,7 +1,7 @@
 import { firstTokenAt, isMark, isWord, languageOfPart, partOf, scanJs, scanPart, type Scan, type Token } from "./codeScan";
 import { USE_CALL } from "./codeText";
-import { namesOutside } from "./filterNames";
 import { functionAt, parameterCount, textOf, type FunctionAt } from "./functionAt";
+import { HandedOver } from "./handedOver";
 
 // R330-R332, R337 (2-11): filters without a name, `router.use((req, res, next) => { … })`. Nothing in the code names them, so
 // a locator says which one it is by counting (`router.use#2`), and one reader counts for the step and for its link.
@@ -110,15 +110,23 @@ export function argumentNames(path: string, lines: string[], line: number): stri
   if (own === null) return "";
   const scan = file ?? partOf(own.tokens, 0, own.tokens.length);
   const { tokens, pair } = scan;
+  const handed = new HandedOver(scan, language ?? "js", scan);
   const first = firstTokenAt(tokens, line);
   if (use !== null) {
     const open = first + 2 * use[1]!.split(".").length + 1;
     if (tokens[first]?.line !== line || !isMark(tokens[open], "(") || !isWord(tokens[open - 1], "use")) return ""; // a comment or a text
-    return namesOutside(scan, { start: open + 1, end: pair[open]! }, scan);
+    return handed.used({ start: open + 1, end: pair[open]! });
   }
   const end = firstTokenAt(tokens, line + 1);
   const args = (i: number): boolean => isWord(tokens[i - 2], "use") && isMark(tokens[i - 1], "(");
-  let i = first;
-  while (i < end && !args(i)) i++;
-  return `${textOf(tokens, first, i)}${namesOutside(scan, { start: i, end: Math.max(i, end) }, scan)}`.trim();
+  const names: string[] = [];
+  let front = -1;
+  for (let i = first; i < end; i++) {
+    if (!args(i)) continue;
+    if (front === -1) front = i;
+    names.push(handed.used({ start: i, end: pair[i - 1]! }));
+    i = pair[i - 1]!;
+  }
+  const isName = (t: Token): boolean => t.kind !== "string";
+  return [textOf(tokens, first, front === -1 ? end : front, isName), ...names].join("\n").trim();
 }
