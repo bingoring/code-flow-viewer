@@ -44,7 +44,7 @@ const OF_ANOTHER = /^(?:meta|links?|next|prev(?:ious)?|parents?|back|breadcrumbs
 const ANNOTATIONS =
   /^(?:On\w*|\w*Listener|\w*Listeners|\w*Handler|\w*Consumer|\w*Processor|Process|Cron\w*|Interval|Timeout|Scheduled?|\w*Subscribe\w*|\w*Pattern|\w*Job|Queue\w*|Consume\w*|Worker|\w*Task|Action|Event\w*|Command|Topic\w*|\w*Trigger|Incoming|Input|Receive\w*|Handle\w*|Rabbit\w*|\w*Mapping|\w*Route|\w*Page|\w*Screen|Get|Path)$/;
 
-/** The most brackets around a name that are read. */
+/** The most brackets around a name that are read. Behind them it is not known what the name is of, so it registers nothing. */
 const MAX_AROUND = 10;
 
 /** The index of the key of the entry that the token at `i` stands in, when it is a part of its value: `{ name: "paid" }`, `f(name = "paid")`; -1 for none. */
@@ -85,17 +85,18 @@ export class RegisteredNames {
   isEndpointIn(open: number): boolean {
     const { reader } = this;
     const { tokens, parent } = reader.scan;
-    for (let at = open, n = 0; at !== -1 && n < MAX_AROUND; at = parent[at]!, n++) {
+    for (let at = open, n = 0; at !== -1; at = parent[at]!, n++) {
+      if (n === MAX_AROUND) return false;
       if (isMark(tokens[at], "(")) {
         const call = reader.callOf(at);
         if (call === undefined) return true;
         return (reader.isDecorator(call) ? this.annotations : this.calls).test(reader.nameOf(call));
       }
-      if (!isMark(tokens[at], "{")) continue;
-      if (isMark(tokens[at - 1], ")") || isMark(tokens[at - 1], "=>")) return true;
+      const isObject = isMark(tokens[at], "{");
+      if (isObject && (isMark(tokens[at - 1], ")") || isMark(tokens[at - 1], "=>"))) return true;
       const key = keyBefore(reader, at);
       if (key !== -1 && OF_ANOTHER.test(tokens[key]!.text)) return false;
-      if (this.takesHandler({ name: at, open: at, close: reader.scan.pair[at]! })) return true;
+      if (isObject && this.takesHandler({ name: at, open: at, close: reader.scan.pair[at]! })) return true;
     }
     return true;
   }
@@ -187,7 +188,8 @@ export class RegisteredNames {
     const { tokens, parent } = reader.scan;
     const tells = (call: Call): boolean => !this.putsInto(call.name) && (TELLS.test(reader.nameOf(call)) || (reader.nameOf(call) === "add" && !this.takesHandler(call)));
     if (reader.callsAround(i).some(({ call, isInFunction }) => !isInFunction && tells(call))) return true;
-    for (let at = parent[i]!, n = 0; at !== -1 && n < MAX_AROUND; at = parent[at]!, n++) {
+    for (let at = parent[i]!, n = 0; at !== -1; at = parent[at]!, n++) {
+      if (n === MAX_AROUND) return true;
       const key = keyBefore(reader, at);
       if (key !== -1 && OF_ANOTHER.test(tokens[key]!.text)) return true;
       if (isMark(tokens[at], "(")) return false;

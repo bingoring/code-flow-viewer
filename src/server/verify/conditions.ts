@@ -84,12 +84,13 @@ export function partsBy({ tokens, pair }: Scan, start: number, end: number, sign
 /** The most brackets of a condition that are read. */
 const MAX_DEPTH = 20;
 
-/** Whether the condition between `start` and `end` holds; null when that is not known. */
-export function truthOf(scan: Scan, start: number, end: number, known: Known, depth = 0): boolean | null {
+/** Whether the condition between `from` and `to` holds; null when that is not known. */
+export function truthOf(scan: Scan, from: number, to: number, known: Known, depth = 0): boolean | null {
   const { tokens, pair, parent } = scan;
-  if (start >= end || depth > MAX_DEPTH) return null;
+  let [start, end] = [from, to];
   const isWhole = (open: number): boolean => isMark(tokens[open], "(") && pair[open] === end - 1;
-  if (isWhole(start)) return truthOf(scan, start + 1, end - 1, known, depth + 1);
+  while (isWhole(start)) [start, end] = [start + 1, end - 1];
+  if (start >= end || depth > MAX_DEPTH) return null;
   if (isMark(tokens[start], "!") && isWhole(start + 1)) {
     const truth = truthOf(scan, start + 2, end - 1, known, depth + 1);
     return truth === null ? null : !truth;

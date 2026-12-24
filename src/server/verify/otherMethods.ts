@@ -17,7 +17,7 @@ interface Range {
 
 /** `req . method`, `method`, `request . getMethod ( )` */
 const IS_METHOD = /(?:^|[ .])(?:get|http)?method(?: \( \))?$/i;
-/** The most brackets around a comparison that belong to its condition. */
+/** The most brackets around a comparison that belong to its condition. With more of them, nothing around it is known to run for one method. */
 const MAX_GROUPS = 10;
 
 class OtherMethods {
@@ -48,9 +48,23 @@ class OtherMethods {
       if (isHead && isWord(t, "if")) this.readIf(i);
       else if (isHead && isWord(t, "switch")) this.readSwitch(i + 1);
       else if (t.kind !== "mark" && METHODS.has(t.text)) this.readKey(i);
-      if (t.kind === "string" && this.known.asks(i)) this.readChoice(i);
+      if (t.kind === "string" && this.known.asks(i) && !this.isTooDeep(i)) this.readChoice(i);
     }
     return this.out;
+  }
+
+  /** Whether more brackets stand around the comparison at `i` than are read; then the block around it is left out. */
+  private isTooDeep(i: number): boolean {
+    const { tokens, parent } = this.scan;
+    let around = i;
+    let n = 0;
+    while (parent[around] !== -1 && !isMark(tokens[parent[around]!], "{")) {
+      around = parent[around]!;
+      n++;
+    }
+    if (n <= MAX_GROUPS) return false;
+    this.add(parent[around]! + 1, this.blockEnd(around));
+    return true;
   }
 
   /** Whether the statements between `start` and `end` leave the function, whatever else holds. */
@@ -132,7 +146,7 @@ class OtherMethods {
   private readChoice(i: number): void {
     const { scan } = this;
     const { tokens, pair, parent } = scan;
-    for (let at = i, n = 0; n < MAX_GROUPS; at = parent[at]!, n++) {
+    for (let at = i; ; at = parent[at]!) {
       const open = parent[at]!;
       const head = tokens[open - 1];
       const isOpen = open !== -1 && isMark(tokens[open], "(");
@@ -188,5 +202,12 @@ export function tokensOfOthers(path: string, lines: string[], first: number, las
   if (scan === null || language === null) return NONE;
   const { tokens } = scan;
   const ranges = new OtherMethods(scan, language, method).read(firstTokenAt(tokens, first), firstTokenAt(tokens, last + 1));
-  return ranges.length === 0 ? NONE : new Set(ranges.flatMap((r) => tokens.slice(r.start, r.end)));
+  if (ranges.length === 0) return NONE;
+  const out = new Set<Token>();
+  let from = 0;
+  for (const r of ranges.sort((a, b) => a.start - b.start)) {
+    for (let i = Math.max(from, r.start); i < r.end; i++) out.add(tokens[i]!);
+    from = Math.max(from, r.end);
+  }
+  return out;
 }

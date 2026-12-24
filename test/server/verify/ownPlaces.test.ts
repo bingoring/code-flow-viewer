@@ -104,6 +104,11 @@ describe("the place of an endpoint (R405)", () => {
     ["GET /orders", ["app.use('/api', proxy({ method: 'GET', path: '/orders' }), listOrders);"]],
     ["GET /orders", ["const link = { rel: 'list', target: { method: 'GET', path: '/orders' }, handler: listOrders };"]],
     ["GET /orders", ["log('GET /orders', listOrders);"]],
+    ["GET /orders", ["server.route({ verb: 'POST', name: 'GET', path: '/orders', handler: listOrders });"]],
+    ["GET /orders", ["res.view({ links: [{ method: 'GET', path: '/orders' }], run: listOrders });"]],
+    ["GET /orders", ["export const cart = { links: [{ method: 'GET', path: '/orders' }], show: listOrders };"]],
+    ["GET /orders", ["export const docs = { examples: ['GET', '/orders', listOrders] };"]],
+    ["GET /orders", [`export const docs = { examples: ${"{ a: ".repeat(30)}['GET', '/orders', listOrders]${" }".repeat(30)} };`]],
     ["GET /orders", ["  @ApiLink({ method: 'GET', path: '/orders' }) @Post('carts') createCart() { return 1; }"]],
     ["GET /orders", ["  @ApiOperation({ summary: 'GET /orders' }) @Post('carts') createCart() { return 1; }"]],
     // Every other path.
@@ -138,6 +143,7 @@ describe("the place of an endpoint (R405)", () => {
     ["GET /orders", ["server.route({ method: 'GET', path: '/orders', handler: listOrders });"]],
     ["GET /orders", ["server.route({ method: ['GET', 'HEAD'], url: '/orders', handler: listOrders });"]],
     ["GET /orders", ["{ method: RequestMethod.GET, path: '/orders', handler: listOrders },"]],
+    ["GET /orders", ["server.route({ verb: 'GET', path: '/orders', handler: listOrders });"]],
     ["GET /orders", ["{ path: '/orders', methods: { get: listOrders } },"]],
     ["GET /orders", ["method: 'GET',", "path: '/orders',", "handler: listOrders,"]],
     ["GET /orders", ["'/orders': { GET: listOrders, POST: createOrder },"]],
@@ -146,6 +152,9 @@ describe("the place of an endpoint (R405)", () => {
     ["GET /orders", ["GET: { '/orders': listOrders },"]],
     ["GET /orders", ["'GET /orders': listOrders,"]],
     ["GET /orders", ["['GET', '/orders', listOrders],"]],
+    ["GET /orders", ["export const api = { routes: [['GET', '/orders', listOrders]] };"]],
+    ["GET /orders", ["export const api = { data: () => { const own = ['GET', '/orders', listOrders]; return [own]; } };"]],
+    ["GET /orders", ["export const api = { data: [{ method: 'GET', path: '/orders', handler: listOrders }] };"]],
     ["GET /orders", ["case 'GET /orders': return listOrders(req);"]],
     ["GET /orders", ["if (req.method === 'GET' && req.url === '/orders') return listOrders(req);"]],
     ["GET /orders", ["if (req.method === 'GET' && req.url.startsWith('/orders')) {", "  return listOrders(req);", "}"]],
@@ -257,6 +266,7 @@ describe("what a name leads to (R406)", () => {
     // A condition for every other name.
     ["action:paid", ["if (action !== 'paid') return onOther(msg);"], [], ["onOther"]],
     ["action:paid", ["if (!(action === 'paid')) onOther(msg);"], [], ["onOther"]],
+    ["action:paid", ["if ((((((action === 'paid')))))) onPaid(msg); else onOther(msg);"], ["onPaid"], ["onOther"]],
     ["action:paid", ["if (action !== 'paid') return onOther(msg); else return onPaid(msg);"], ["onPaid"], ["onOther"]],
     ["action:paid", ["if (action !== 'paid') { onOther(msg); } else { onPaid(msg); }"], ["onPaid"], ["onOther"]],
     ["action:paid", ["if (action !== 'paid') return; onPaid(msg);"], ["onPaid"], []],
@@ -382,6 +392,8 @@ describe("what a name leads to (R406)", () => {
     ["action:paid", ["bus.removeListener('paid', onPaid);"]],
     ["action:paid", ["delete handlers.paid;"]],
     ["action:paid", ["log('paid', onPaid);"]],
+    ["action:paid", [`emit(${"[".repeat(300)}{ paid: onPaid }${"]".repeat(300)});`]],
+    ["action:paid", [`export const docs = { examples: ${"{ a: ".repeat(30)}{ paid: onPaid }${" }".repeat(30)} };`]],
     ["socket:paid", ["socket.off('paid', onPaid);"]],
     ["socket:paid", ["socket.emitWithAck('paid', onPaid);"]],
     // Annotations that send, or that name something else.
@@ -524,6 +536,8 @@ describe("the time that a statement with many places takes (R366)", () => {
     ["choices", "action:paid", `x(${many(16_000, "a === 'paid' ? b : ")}c);`],
     ["conditions", "action:paid", many(16_000, "if (a === 'paid') b(); ")],
     ["calls in calls", "GET /orders", `${many(10_000, "f(")}app.get('/orders', a)${many(10_000, ")")};`],
+    ["lists in lists", "action:paid", `x(${many(5_000, "['paid', ")}b${many(5_000, "]")});`],
+    ["brackets of a condition", "action:paid", `if (${many(5_000, "(")}a !== 'paid'${many(5_000, ")")}) b(); else c();`],
     ["screens", "screen:/checkout", many(8_000, "<Route path=\"/checkout\" element={<A />} />")],
   ])("grows with its size: %s", async (_, start, line) => {
     const begin = performance.now();

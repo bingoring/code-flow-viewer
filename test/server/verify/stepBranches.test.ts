@@ -57,6 +57,20 @@ describe("a condition for other names (R399)", () => {
     expect(await calledFrom("queue_action", "action:paid", "src/a.ts", lines, 1)).toEqual(calls);
   });
 
+  it.each<[string, string, string[]]>([
+    ["a value that may be missing", "src/a.ts", ["if (x.action !== 'paid') {", "  ship(x);", "} else if (x?.action === 'cancel') {", "  refund(x);", "} else {", "  charge(x);", "}"]],
+    ["a list in Kotlin", "src/a.kt", ["if (x.action !in listOf(\"paid\")) {", "  ship(x)", "} else if (x.action in listOf(\"held\", \"cancel\")) {", "  refund(x)", "} else {", "  charge(x)", "}"]],
+    ["`equals` in Java", "src/A.java", ["if (!x.action().equals(\"paid\")) {", "  ship(x);", "} else if (x.action().equals(\"cancel\")) {", "  refund(x);", "} else {", "  charge(x);", "}"]],
+    ["`equals` of the text in Java", "src/A.java", ["if (!\"paid\".equals(x.action())) {", "  ship(x);", "} else if (\"cancel\".equals(x.action())) {", "  refund(x);", "} else {", "  charge(x);", "}"]],
+  ])("asks for the same value: %s", async (_, path, lines) => {
+    expect(await calledFrom("queue_action", "action:paid", path, lines, 1)).toEqual(["charge"]);
+  });
+
+  it("asks for another name in many brackets", async () => {
+    const lines = ["if (x.action !== 'paid') {", "  ship(x);", `} else if (${"(".repeat(40)}x.action === 'cancel'${")".repeat(40)}) {`, "  refund(x);", "} else {", "  charge(x);", "}"];
+    expect(await calledFrom("queue_action", "action:paid", "src/a.ts", lines, 1)).toEqual(["charge"]);
+  });
+
   it("a branch that another one in front of it takes is never reached", async () => {
     const lines = ["if (x.action !== 'cancel') {", "  ship(x);", "} else if (x.action === 'paid' || x.held) {", "  refund(x);", "}"];
     expect(await calledFrom("queue_action", "action:paid", "src/a.ts", lines, 3)).toEqual([]);
@@ -75,7 +89,13 @@ describe("a handler of several methods (R399)", () => {
     ["`if` of the method that leaves", inHandler("if (req.method === 'GET') {", "  return list(req);", "}", "return create(req);"), ["list"]],
     ["`if` of the method that does not leave", inHandler("if (req.method === 'GET') {", "  list(req);", "}", "audit(req);"), ["audit", "list"]],
     ["`if` of the method and something else", inHandler("if (req.method === 'GET' && req.query.id) {", "  return list(req);", "}", "return audit(req);"), ["audit", "list"]],
+    ["`if` of the method and something else, in brackets", inHandler("if ((req.method === 'GET' && req.query.id)) {", "  return list(req);", "}", "return audit(req);"), ["audit", "list"]],
     ["`if` for all others", inHandler("if (req.method !== 'GET') {", "  return create(req);", "}", "return list(req);"), ["list"]],
+    ["two other methods", inHandler("if (req.method === 'POST' || req.method === 'PUT') return create(req);", "return list(req);"), ["list"]],
+    ["another method and one of two things", inHandler("if (req.method === 'POST' && (req.query.id || req.body)) return create(req);", "return list(req);"), ["list"]],
+    ["another method and something else, each in brackets", inHandler("if ((req.method === 'POST') && (req.body)) return create(req);", "return list(req);"), ["list"]],
+    ["not the method, in brackets", inHandler("if (!(req.method === 'GET')) return create(req);", "return list(req);"), ["list"]],
+    ["not the method or another one, in brackets", inHandler("if (!(req.method === 'GET' || req.method === 'HEAD')) return create(req);", "return list(req);"), ["list"]],
     ["one line", inHandler("if (req.method === 'POST') return create(req);", "if (req.method === 'GET') return list(req);", "purge(req);"), ["list"]],
     ["a list of methods", inHandler("if (['POST', 'PUT'].includes(req.method)) return create(req);", "return list(req);"), ["list"]],
     ["a list of the others", inHandler("if (!['GET', 'HEAD'].includes(req.method)) return create(req);", "return list(req);"), ["list"]],
@@ -91,6 +111,20 @@ describe("a handler of several methods (R399)", () => {
     ["another value with the name of a method", inHandler("if (req.body.action === 'delete') {", "  return purge(req);", "}", "return list(req);"), ["list", "purge"]],
   ])("the calls for other methods are none of it: %s", async (_, lines, calls) => {
     expect(await calledFrom("endpoint", "GET /api/orders", "pages/api/orders.ts", lines, 1)).toEqual(calls);
+  });
+
+  it.each([
+    ["a condition", (n: number) => [`if (${"(".repeat(n)}req.method === 'POST'${")".repeat(n)}) return create(req);`, "return list(req);"]],
+    ["a choice", (n: number) => [`return ${"(".repeat(n)}req.method === 'POST'${")".repeat(n)} ? create(req) : list(req);`]],
+  ])("the calls for other methods are none of it, however many brackets there are: %s", async (_, body) => {
+    for (const n of [2, 9, 11, 25]) expect.soft(await calledFrom("endpoint", "GET /api/orders", "pages/api/orders.ts", inHandler(...body(n)), 1), `${n}`).not.toContain("create");
+    expect(await calledFrom("endpoint", "GET /api/orders", "pages/api/orders.ts", inHandler(...body(5)), 1)).toEqual(["list"]);
+  });
+
+  it("the calls behind a condition with more brackets than are read are not known to run", async () => {
+    const deep = (n: number): string => `return ${"(req.ok && ".repeat(n)}req.method === 'POST'${")".repeat(n)} ? create(req) : list(req);`;
+    expect(await calledFrom("endpoint", "GET /api/orders", "pages/api/orders.ts", inHandler(deep(5)), 1)).toEqual(["list"]);
+    expect(await calledFrom("endpoint", "GET /api/orders", "pages/api/orders.ts", inHandler(deep(25)), 1)).toEqual([]);
   });
 
   it("in the handler of a route that takes every method", async () => {

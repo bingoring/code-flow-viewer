@@ -130,7 +130,7 @@ export class StatementReader {
     const { tokens, parent } = this.scan;
     const out: { call: Call; isInFunction: boolean }[] = [];
     let isInFunction = false;
-    for (let at = i, n = 0; at !== -1 && n < MAX_AROUND; at = parent[at]!, n++) {
+    for (let at = i; at !== -1; at = parent[at]!) {
       isInFunction ||= this.isBehindArrow(at) || (isMark(tokens[at], "{") && at !== i && (isMark(tokens[at - 1], ")") || isMark(tokens[at - 1], "=>")));
       const call = this.byOpen.get(parent[at]!);
       if (call !== undefined) out.push({ call, isInFunction });
@@ -149,7 +149,7 @@ export class StatementReader {
   }
 }
 
-/** The most brackets around a token that are read, and the most tokens in front of it. */
+/** The most tokens in front of another one in which an arrow is looked for. */
 const MAX_AROUND = 200;
 
 /** Whether what stands between two tokens is made of texts and numbers only, with their keys. */
