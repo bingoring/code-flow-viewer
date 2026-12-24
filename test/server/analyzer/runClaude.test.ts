@@ -72,6 +72,28 @@ describe("runClaude", () => {
     expect(await runClaude(call({ signal: ac.signal }), { claudePath: fake, env: t.env })).toMatchObject({ ok: false, failure: "cancelled" });
   });
 
+  it("R30: an answer is not lost when the process does not end after it, or something else holds its output", async () => {
+    const INIT = '{"type":"system","subtype":"init","tools":["Read","Grep","Glob","StructuredOutput"],"mcp_servers":[]}';
+    const good = JSON.stringify({ type: "result", subtype: "success", is_error: false, num_turns: 1, structured_output: { ok: true } });
+    const bad = JSON.stringify({ type: "result", subtype: "error_max_turns", is_error: true });
+    const linger = (line: string, how: "stays" | "leaves a holder") => {
+      t = home();
+      return installFakeClaude(t, { name: "script", stdout: `${INIT}\n${line}\n`, after: how === "stays" ? "hang" : "holder" });
+    };
+    for (const how of ["stays", "leaves a holder"] as const) {
+      const fake = linger(good, how);
+      expect(await runClaude(call({ timeoutMs: 5000, resultGraceMs: 300 }), { claudePath: fake, env: t.env })).toMatchObject({ ok: true, structuredOutput: { ok: true } });
+      if (how === "stays") expect(await waitFor(fakeGone, 5000)).toBe(true);
+    }
+    // The time limit comes before the grace ends: the answer still counts.
+    expect(await runClaude(call({ timeoutMs: 1500, resultGraceMs: 60_000 }), { claudePath: linger(good, "stays"), env: t.env })).toMatchObject({ ok: true });
+    expect(await runClaude(call({ timeoutMs: 5000, resultGraceMs: 300 }), { claudePath: linger(bad, "stays"), env: t.env })).toMatchObject({ ok: false, failure: "schema_mismatch" });
+    // A stop still wins.
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 1500);
+    expect(await runClaude(call({ signal: ac.signal, resultGraceMs: 60_000 }), { claudePath: linger(good, "stays"), env: t.env })).toMatchObject({ ok: false, failure: "cancelled" });
+  });
+
   it("kills the whole process group and escalates to SIGKILL (R27, R31)", async () => {
     t = home(); const fake = installFakeClaude(t, { name: "stubborn" });
     expect(await runClaude(call({ timeoutMs: 2000 }), { claudePath: fake, env: t.env })).toMatchObject({ ok: false, failure: "timeout" });
@@ -209,6 +231,16 @@ describe("runClaude", () => {
       // a rejected event does not turn a successful result into a failure
       const ok = await run([j({ type: "rate_limit_event", status: "rejected" }), j({ type: "result", subtype: "success", is_error: false, structured_output: { ok: true } })], 0);
       expect(ok).toMatchObject({ ok: true });
+    });
+
+    it("R83: an event that says the call is allowed is no limit, whatever it says about extra usage", async () => {
+      for (const status of ["allowed", "allowed_warning"]) {
+        const event = j({ type: "rate_limit_event", rate_limit_info: { status, rateLimitType: "five_hour", overageStatus: "rejected", overageDisabledReason: "org_level_disabled", isUsingOverage: false } });
+        expect(await run([event, errResult({ subtype: "error_max_structured_output_retries" })])).toMatchObject({ failure: "schema_mismatch" });
+        expect(await run([event, errResult({ api_error_status: 529, result: "API Error: 529 overloaded" })])).toMatchObject({ failure: "process_exit" });
+        // It also ends an earlier rejection.
+        expect(await run([j({ type: "rate_limit_event", rate_limit_info: { status: "rejected" } }), event, errResult({ result: "other" })])).toMatchObject({ failure: "schema_mismatch" });
+      }
     });
 
     it("R328: an answer that is an API error is process_exit with its status, not an answer of a wrong shape", async () => {

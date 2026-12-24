@@ -15,6 +15,8 @@ export interface AnalyzerCall {
   /** A stdout line over this many bytes is dropped up to the next newline (R82, default 64 MiB). */
   maxLineBytes?: number;
   timeoutMs: number;
+  /** How long the process may still run after its result (R30, default 5 s). */
+  resultGraceMs?: number;
   signal?: AbortSignal;
   onProgress?: (p: { toolCalls: number }) => void;
   /** Called right after spawn; the pid equals the process group id (R27). */
@@ -52,6 +54,7 @@ export function withTail(prefix: string, tail: string, max = 500): string {
 
 const STDERR_TAIL_BYTES = 4096;
 const KILL_GRACE_MS = 3000;
+const RESULT_GRACE_MS = 5000;
 
 function groupAlive(pid: number): boolean {
   try {
@@ -158,6 +161,7 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
     let lastApiStatus: number | null = null;
     let rateLimitRejected = false;
     let timer: NodeJS.Timeout | undefined;
+    let grace: NodeJS.Timeout | undefined;
 
     let child: ChildProcessWithoutNullStreams;
     try {
@@ -179,7 +183,8 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
     function finish(outcome: AnalyzerOutcome): void {
       if (finished) return;
       finished = true;
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
+      clearTimeout(grace);
       call.signal?.removeEventListener("abort", onAbort);
       if (child.pid !== undefined && groupAlive(child.pid)) killProcessGroup(child.pid);
       resolve(outcome);
@@ -189,7 +194,7 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
     child.stderr?.on("data", (d: Buffer) => {
       stderrTail = Buffer.concat([stderrTail, d]).subarray(-STDERR_TAIL_BYTES);
     });
-    timer = setTimeout(() => finish(fail("timeout", `시간 초과(${call.timeoutMs}ms)`)), call.timeoutMs);
+    timer = setTimeout(() => (result !== null ? settle(null, null) : finish(fail("timeout", `시간 초과(${call.timeoutMs}ms)`))), call.timeoutMs);
     call.signal?.addEventListener("abort", onAbort, { once: true });
 
     if (!child.stdin || !child.stdout) {
@@ -237,10 +242,14 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
         if (typeof msg.api_error_status === "number") lastApiStatus = msg.api_error_status;
       } else if (msg.type === "rate_limit_event") {
         const info = msg.rate_limit_info !== null && typeof msg.rate_limit_info === "object" ? (msg.rate_limit_info as Record<string, unknown>) : msg;
-        if (info.status === "rejected" || info.overageStatus === "rejected") rateLimitRejected = true;
-        else if (info.status === "allowed") rateLimitRejected = false;
+        // overageStatus is about use beyond the plan's limit: "rejected" with status "allowed" is an account without extra usage, not a limit.
+        if (info.status === "allowed" || info.status === "allowed_warning") rateLimitRejected = false;
+        else if (info.status === "rejected" || info.overageStatus === "rejected") rateLimitRejected = true;
       } else if (msg.type === "result") {
         result = msg;
+        // R30: the answer is here. A process that does not end, or a descendant that holds its stdout, must not cost it.
+        clearTimeout(grace);
+        grace = setTimeout(() => settle(null, null), call.resultGraceMs ?? RESULT_GRACE_MS);
       }
     };
     const splitter = new LineSplitter(call.maxLineBytes ?? DEFAULT_MAX_LINE_BYTES, handleLine);
@@ -283,7 +292,7 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
       return `API 오류${status}${text === "" ? "" : `: ${text}`}`;
     };
 
-    child.on("close", (code, signal) => {
+    const settle = (code: number | null, signal: NodeJS.Signals | null): void => {
       if (finished) return;
       const r = result;
       const succeeded = r !== null && r.subtype === "success" && r.is_error !== true && "structured_output" in r;
@@ -309,6 +318,7 @@ export function runClaude(call: AnalyzerCall, deps: { claudePath: string; env: N
         const how = code !== null ? `끝 코드 ${code}` : `신호 ${signal}`;
         finish(fail("process_exit", withTail(how, stderrTail.toString("utf8").trim())));
       }
-    });
+    };
+    child.on("close", settle);
   });
 }
