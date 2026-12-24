@@ -193,3 +193,4 @@ Build Spec을 쓰면서 새로 정한 다섯 가지([인덱스 §7](2-14-code-ex
 - 2026-12-24 계획 승인(오너, 「추천대로 승인」). DECISIONS에 기록 / 다음: Build Spec
 - 2026-12-24 Build Spec 작성(R421~R461). 계획에 없던 것을 정한 다섯 가지는 인덱스 §7에 모아 오너에게 물음 / 다음: 오너의 확인, 그 뒤 R-1(PR #37)이 머지되면 rebase하고 A부터 구현
 - 2026-12-24 Build Spec의 다섯 가지 확인(오너, 「이대로 확정」). 스펙을 READY로 바꿈 / 다음: R-1(PR #37)이 머지되면 rebase하고 A부터 구현
+- 2026-12-25 스펙을 대조한 뒤 R-1 브랜치가 바뀌었다(`897be06` → `cc3c5af`). 임시 worktree가 오너의 레포에 등록하지 않는 따로 만든 레포로 바뀌어(R411) R423과 business-logic-model §5의 `addDetachedWorktree`가 없어졌다. 지금은 `makeTempCopy`와 `removeTempCopy`다 / 다음: R-1(PR #37)이 머지되면 rebase하고, 스펙을 새 코드와 다시 대조한 뒤 A부터 구현
