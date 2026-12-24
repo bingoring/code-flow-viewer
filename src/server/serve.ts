@@ -12,9 +12,9 @@ import { createEventHub } from "./http/events";
 import { OpenTokens, WebSessions } from "./http/openTokens";
 import { loadWebAssets } from "./http/webAssets";
 import { ingestInbox } from "./inbox";
-import { holdInstance } from "./lifecycle/instanceLock";
+import { fileId, holdInstance } from "./lifecycle/instanceLock";
 import { clearLeftovers, recoverOnStart } from "./lifecycle/recovery";
-import { isAlive } from "./lifecycle/processAlive";
+import { health } from "./lifecycle/serverHealth";
 import { readServerInfo, removeServerInfoIfOwned, writeServerInfo, type ServerInfo } from "./lifecycle/serverInfo";
 import { currentSchemaVersion, migrate, openDatabase } from "./store/db";
 import { deletePartialsOfOtherVersions } from "./store/partialStore";
@@ -64,6 +64,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
   // R382: before anything is read or recovered: what looks left behind may be the work of a server that runs.
   const release = holdInstance(d.instanceLock);
   if (!release) throw new Error("another server already runs with this data folder");
+  const heldFile = fileId(d.instanceLock);
   let db: DatabaseSync;
   try {
     db = openDatabase(d.db);
@@ -222,9 +223,18 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     });
     // R396: no command finds a server that server.json does not name, and none can start another beside it (R382).
     let infoFailed = false;
-    every(opts.serverInfoIntervalMs ?? DEFAULT_SERVER_INFO_INTERVAL_MS, () => {
+    const keepInfo = async (): Promise<void> => {
+      let lockFile: string | null;
+      try {
+        lockFile = fileId(d.instanceLock);
+      } catch {
+        return; // not known now
+      }
+      // R382: the folder was put away, or the file. Another server can hold the data folder now, and this one's database is gone from it.
+      if (lockFile !== heldFile) return stop("server.lock is another file now");
       const named = readServerInfo(d.serverJson);
-      if (named !== null && (named.instanceId === instanceId || isAlive(named.pid))) return;
+      // Whether it runs is asked of the server itself: the number of one that ended is given to other programs.
+      if (named !== null && (named.instanceId === instanceId || (await health(named)) !== null) || stopping !== null) return;
       try {
         writeServerInfo(d.serverJson, info);
         infoFailed = false;
@@ -232,7 +242,8 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
         if (!infoFailed) log(`server.json rewrite failed ${errorCode(err)}`);
         infoFailed = true;
       }
-    });
+    };
+    every(opts.serverInfoIntervalMs ?? DEFAULT_SERVER_INFO_INTERVAL_MS, () => void keepInfo());
 
     log(`listening on 127.0.0.1:${port} version ${opts.version}`);
     return { info, stop, done };

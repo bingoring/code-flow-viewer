@@ -1,4 +1,4 @@
-import { closeSync, existsSync, openSync } from "node:fs";
+import { closeSync, existsSync, openSync, statSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 const SQLITE_BUSY = 5;
@@ -21,6 +21,12 @@ export function holdInstance(file: string, waitMs = 2000): (() => void) | null {
     throw err;
   }
   return () => db.close();
+}
+
+/** Which file it is; null when there is none. A lock is one on a file, not on its name. */
+export function fileId(file: string): string | null {
+  const st = statSync(file, { bigint: true, throwIfNoEntry: false });
+  return st ? `${st.dev}:${st.ino}` : null;
 }
 
 /** R382: whether a server holds the data folder now, answering or not. */

@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { Agent, request as httpRequest } from "node:http";
+import { Agent, createServer as createHttpServer, request as httpRequest } from "node:http";
 import { createConnection, createServer, type AddressInfo } from "node:net";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../helpers/testHome";
@@ -161,7 +161,7 @@ describe("serve", () => {
     const bin = join(t.home, "hung-git");
     const called = join(t.home, "git-called");
     mkdirSync(bin);
-    writeFileSync(join(bin, "git"), `#!/bin/sh\ncase "$*" in *"worktree list"*) echo x >> "${called}"; exec sleep 60 ;; esac\nexit 1\n`);
+    writeFileSync(join(bin, "git"), `#!/bin/sh\ncase "$*" in *git-common-dir*) echo x >> "${called}"; exec sleep 60 ;; esac\nexit 1\n`);
     chmodSync(join(bin, "git"), 0o755);
     const from = performance.now();
     const s = await startServer({ home: t.home, version: "test", env: { ...t.env, PATH: `${bin}:${t.env.PATH}` }, webDir: join(t.home, "no-web"), log: () => {} });
@@ -208,9 +208,15 @@ describe("serve", () => {
       expect(await waitFor(ours, 2000, 10)).toBe(true);
       writeServerInfo(file, { ...s.info, instanceId: "other", pid: ended.pid! });
       expect(await waitFor(ours, 2000, 10)).toBe(true);
-      writeServerInfo(file, { ...s.info, instanceId: "other" });
+      // Its number was given to another program.
+      writeServerInfo(file, { ...s.info, instanceId: "other", port: 1 });
+      expect(await waitFor(ours, 2000, 10)).toBe(true);
+      const other = createHttpServer((_req, res) => res.end(JSON.stringify({ app: "code-flow-viewer", instanceId: "other" }))).listen(0, "127.0.0.1");
+      await once(other, "listening");
+      writeServerInfo(file, { ...s.info, instanceId: "other", pid: ended.pid!, port: (other.address() as AddressInfo).port });
       await new Promise((r) => setTimeout(r, 200));
       expect(ours()).toBe(false);
+      other.closeAllConnections(); other.close();
       rmSync(file); mkdirSync(join(file, "in-the-way"), { recursive: true });
       expect(await waitFor(() => lines.some((l) => l.includes("server.json")), 2000, 10)).toBe(true);
       await new Promise((r) => setTimeout(r, 200));
@@ -220,6 +226,26 @@ describe("serve", () => {
     } finally { await s.stop("test"); }
     await new Promise((r) => setTimeout(r, 100));
     expect(existsSync(file)).toBe(false);
+  });
+
+  it("R382, R396: a server whose lock file is gone ends, and writes nothing more into the data folder", async () => {
+    for (const away of ["server.lock", "."] as const) {
+      t = mk();
+      const dd = dataDirPaths(t.home);
+      const lines: string[] = [];
+      const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), serverInfoIntervalMs: 20, log: (l) => lines.push(l) });
+      try {
+        await new Promise((r) => setTimeout(r, 100));
+        expect(existsSync(dd.serverJson)).toBe(true);
+        renameSync(join(dd.root, away), join(t.home, "away"));
+        // Another server has begun with the folder.
+        ensureDataDir(dd);
+        writeFileSync(dd.instanceLock, "");
+        await Promise.race([s.done, new Promise((_, no) => setTimeout(() => no(new Error("still runs")), 5000))]);
+        expect(existsSync(dd.serverJson)).toBe(false);
+        expect(lines.filter((l) => l.startsWith("stopping:"))).toEqual(["stopping: server.lock is another file now"]);
+      } finally { await s.stop("test"); }
+    }
   });
 
   it("R387, R397: a stop does not wait for the leftovers of an earlier server to be gone, and gives no link meanwhile", async () => {

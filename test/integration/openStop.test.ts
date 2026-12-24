@@ -14,7 +14,7 @@ import { installFakeClaude, readFakeClaudeLast } from "../helpers/fakeClaude";
 import { dataDirPaths, ensureDataDir, type DataDir } from "../../src/server/dataDir";
 import { ENV_ALLOWLIST } from "../../src/server/env";
 import { readServerInfo, writeServerInfo } from "../../src/server/lifecycle/serverInfo";
-import { health } from "../../src/server/cli/client";
+import { health } from "../../src/server/lifecycle/serverHealth";
 import { openCommand } from "../../src/server/cli/open";
 import { screenHeadersOf, type ScreenHeaders } from "../helpers/appSession";
 import { stopCommand } from "../../src/server/cli/stop";

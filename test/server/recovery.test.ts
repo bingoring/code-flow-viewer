@@ -474,7 +474,7 @@ it("R349: a registration of ours whose folder is gone goes from every copy, and 
   }
 });
 
-it("R387: a repo that git cannot be called for does not reject the clearing", async () => {
+it("R387, R410: a registration goes also when git cannot be called to remove it, and one that stays is told", async () => {
   const t = makeTestHome();
   try {
     const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
@@ -485,8 +485,13 @@ it("R387: a repo that git cannot be called for does not reject the clearing", as
     rmSync(lockedWorktree(d, repo, "run1-0", t.env), { recursive: true });
     appendFileSync(join(repo, ".git", "config"), Array.from({ length: 4000 }, (_, i) => `[filter "${String(i).padStart(60, "x")}"]\n\tclean = cat\n`).join(""));
     const lines: string[] = [];
+    const kept = join(repo, ".git", "worktrees");
+    chmodSync(kept, 0o500);
     await recover(d, db, (l) => lines.push(l), undefined, t.env);
-    expect(lines).toEqual(["recovery could not clean worktree registrations of a repo"]);
+    chmodSync(kept, 0o700);
+    expect([readdirSync(kept), lines]).toEqual([["run1-0"], ["recovery could not clean worktree registrations of a repo"]]);
+    await recover(d, db, (l) => lines.push(l), undefined, t.env);
+    expect([readdirSync(kept), lines.length]).toEqual([[], 1]);
   } finally {
     t.cleanup();
   }

@@ -4,8 +4,8 @@ import { closeSync, openSync } from "node:fs";
 import type { DataDir } from "../dataDir";
 import { allowlistedEnv } from "../env";
 import { isAlive } from "../lifecycle/processAlive";
+import { health } from "../lifecycle/serverHealth";
 import { readServerInfo, type ServerInfo } from "../lifecycle/serverInfo";
-import { health } from "./client";
 import { CliError, errorCode } from "./errors";
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
