@@ -302,8 +302,8 @@ code-flow-viewer는 Claude Code의 디버깅 세션을 읽고, 관련된 기능�
 
 ### 4-V1. 검증기: 반례 찾기
 
-- **범위:** `focus/1.diff`가 고친 `src/server/verify/`의 파일과 `src/shared/locator.ts`. 새로 생기거나 거의 새로 쓴 `handedOver.ts`, `registeredNames.ts`, `registration.ts`, `endpointPlaces.ts`, `namedPlaces.ts`, `ownUnits.ts`, `otherMethods.ts`, `conditions.ts`, `sendLines.ts`, `functions.ts`, `inlineParameters.ts`, `namePlaces.ts`, `typeSpans.ts`를 먼저, 가장 깊게 본다.
-- **할 일:** 코드와 다른 단계나 연결이 「확인됨」이 되는 코드를 찾는다. 규칙 R356~R362, R366, R367, R398~R409, R414의 조건마다, 그 조건을 지키는 것처럼 보이지만 실제로는 다르게 실행되는 코드를 지어 검증기에 넣어 본다. 실제 프로젝트에 있을 만한 모양부터 시작한다: Express, Fastify, Hono, Koa, NestJS, Next.js, Spring, Ktor, Kafka와 SQS 소비자, Socket.IO, Redux와 Vuex의 액션, React Router, Vue Router, 표로 적은 라우트, 이름으로 고르는 `switch`와 `if`, HTTP 클라이언트와 큐로 보내는 호출.
+- **범위:** `focus/1.diff`가 고친 `src/server/verify/`의 파일과 `src/shared/locator.ts`. 새로 생기거나 거의 새로 쓴 `handedOver.ts`, `registeredNames.ts`, `registration.ts`, `endpointPlaces.ts`, `namedPlaces.ts`, `ownUnits.ts`, `otherMethods.ts`, `conditions.ts`, `sendLines.ts`, `functions.ts`, `inlineParameters.ts`, `namePlaces.ts`, `typeSpans.ts`와, 문장이 끝나는 곳을 정하는 `statements.ts`, `bodyEnd.ts`, `stepLines.ts`, `nodes.ts`의 등록 문장을 먼저, 가장 깊게 본다.
+- **할 일:** 코드와 다른 단계나 연결이 「확인됨」이 되는 코드를 찾는다. 규칙 R115, R356~R362, R366, R367, R398~R409, R414의 조건마다, 그 조건을 지키는 것처럼 보이지만 실제로는 다르게 실행되는 코드를 지어 검증기에 넣어 본다. 실제 프로젝트에 있을 만한 모양부터 시작한다: Express, Fastify, Hono, Koa, NestJS, Next.js, Spring, Ktor, Kafka와 SQS 소비자, Socket.IO, Redux와 Vuex의 액션, React Router, Vue Router, 표로 적은 라우트, 이름으로 고르는 `switch`와 `if`, HTTP 클라이언트와 큐로 보내는 호출.
 - **함께 볼 것:** 한 모양이 틀리면 같은 까닭으로 틀리는 다른 모양을 더 찾는다. 상한(`MAX_`로 시작하는 상수)을 넘을 때 「확인 안 됨」 쪽으로 가는지 본다. 시간이 입력의 제곱으로 늘어나는 입력, 끝나지 않는 입력, 예외가 나는 입력도 찾는다. 흔한 모양인데 「확인 안 됨」이 되는 것도 LOW로 적는다.
 - **빈도를 적는다:** 지적마다, 그 모양이 실제 프로젝트에서 흔한지, 가끔 있는지, 지어낸 것인지와 그렇게 본 까닭을 한 줄로 적는다.
 
