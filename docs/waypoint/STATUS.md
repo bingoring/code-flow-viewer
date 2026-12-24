@@ -21,7 +21,7 @@
 | 2-10 | Trial Follow-ups | MERGED | | | | [2-10](02-construction/2-10-trial-follow-ups.md) · [PR #30](https://github.com/bingoring/code-flow-viewer/pull/30) · [PR #32](https://github.com/bingoring/code-flow-viewer/pull/32) |
 | 2-11 | Unnamed Filters | MERGED | | | | [2-11](02-construction/2-11-unnamed-filters.md) · [PR #33](https://github.com/bingoring/code-flow-viewer/pull/33) |
 | 2-12 | Named Filters | MERGED | | | | [2-12](02-construction/2-12-named-filters.md) · [PR #35](https://github.com/bingoring/code-flow-viewer/pull/35) |
-| R-1 | Independent Code Review 🔍 | IN_PROGRESS | | 구현: 1회차의 검증기 지적 39건 수정 | | [PR #37](https://github.com/bingoring/code-flow-viewer/pull/37) |
+| R-1 | Independent Code Review 🔍 | IN_PROGRESS | | 구현: 1회차 지적을 모두 고침, 2회차 리뷰 중 | | [PR #37](https://github.com/bingoring/code-flow-viewer/pull/37) |
 | 3-1 | Deployment | PENDING | | | | |
 | 3-2 | Monitoring | PENDING | | | | |
 
