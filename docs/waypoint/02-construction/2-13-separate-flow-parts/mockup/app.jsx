@@ -12,7 +12,7 @@ window.fetch = async (url) => {
   const file = CODE[`${q.get("repo")}:${q.get("path")}`]?.split("\n").slice(0, -1);
   if (!file) return Response.json({ error: "not_in_flow" }, { status: 404 });
   const from = Number(q.get("from")), to = Math.min(Number(q.get("to")), file.length);
-  return Response.json({ from, lines: file.slice(from - 1, to), totalLines: file.length });
+  return Response.json({ content: "analyzed", path: q.get("path"), cutLines: false, from, lines: file.slice(from - 1, to), totalLines: file.length });
 };
 
 const press = (selector) => document.querySelector(selector)?.click();

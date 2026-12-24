@@ -69,5 +69,5 @@ export const DATA = {
   graph: { flow, verdicts: {} },
   run: { kind: "ok", value: { analysis: { warnings: [], codeState: { basis: "current", repos } } } },
   status: { kind: "ok", value: { comparedWithDefault: false, files: [...new Set(steps.map((s) => `${s.node.repoKey}:${s.node.path}`))].map((k) => ({ repoKey: k.split(":")[0], path: k.split(":")[1], state: "same" })) } },
-  view: { kind: "ok", value: { activities: summaries.map(([seq]) => ({ seq, at: `2026-01-01T10:0${seq}:00.000Z`, actor: { kind: "main" }, toolName: seq === 3 ? "Edit" : "Read", inputPreview: "{}", result: "ok" })), fileEdits: [], hiddenEdits: 0 } },
+  view: { kind: "ok", value: { activities: summaries.map(([seq]) => ({ seq, at: `2026-01-01T10:0${seq}:00.000Z`, actor: { kind: "main" }, toolName: seq === 3 ? "Edit" : "Read", inputPreview: "{}", result: "ok" })), edits: [] } },
 };
