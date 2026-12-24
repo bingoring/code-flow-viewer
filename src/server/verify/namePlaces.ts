@@ -1,4 +1,5 @@
 import { afterReturnType, afterTypes, firstTokenAt, isMark, isWord, languageOfPart, partOf, scanFile, scanPart, type Language, type Scan, type Token } from "./codeScan";
+import { searchedColumns } from "./searchedLines";
 import { beginsEntry, escapeName, functionOf, isKotlinFunction, isMember, isMethod, looksDefined } from "./functions";
 import { functionAt } from "./unnamedUses";
 
@@ -97,13 +98,17 @@ export function withoutNames(path: string, lines: string[], line: number, text: 
   const read = tokensOf(path, lines, line, line);
   if (language === null || read === null) return looksDefined(text, name) ? withoutDefinition(text, name) : text;
   const { scan, from, to } = read;
-  let rest = text;
+  const columnOf = searchedColumns(lines, line);
+  let rest = "";
+  let done = 0;
   for (let i = from; i < to; i++) {
     const t = scan.tokens[i]!;
     if (t.text !== name || (t.kind !== "word" && t.kind !== "string")) continue;
     if (!isNoUse(scan, language, i) && !(isHidden && t.kind === "word" && !isMember(scan.tokens, i))) continue;
     const length = t.kind === "string" ? name.length + 2 : name.length;
-    rest = rest.slice(0, t.col) + " ".repeat(length) + rest.slice(t.col + length);
+    const col = columnOf(t.col);
+    rest += text.slice(done, col) + " ".repeat(length);
+    done = col + length;
   }
-  return rest;
+  return rest + text.slice(done);
 }

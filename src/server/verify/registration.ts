@@ -1,7 +1,7 @@
 import type { NodeKind } from "../../shared/analyzerSchema";
 import { containsNeedle, isParam, METHODS, parseLocator, registrationStrings, stringHolds, type Needle, type ParsedLocator } from "../../shared/locator";
 import { endsPath, pathsOf, routePieces } from "./allRoutes";
-import { argumentsOf, firstTokenAt, isMark, isWord, languageOfPart, lineUpTo, partOf, readAnnotation, scanFile, scanPart, type Scan, type Token } from "./codeScan";
+import { argumentsOf, firstTokenAt, isMark, isWord, languageOfPart, lineUpTo, partOf, readAnnotation, scanFile, scanPart, wholeOf, type Scan, type Token } from "./codeScan";
 import { namesOutside, textOf } from "./unnamedUses";
 import { callOpen, isDot, SAME_ROUTER } from "./useOrder";
 
@@ -174,7 +174,7 @@ class EndpointPlaces {
       const args = argumentsOf(reader.scan, call.open);
       if (args.length === 0) return ["/"];
       // `@Get("orders")`, `@PostMapping(value = "/orders")`
-      const texts = args.flatMap(({ start, end }) => (tokens[end - 1]!.kind === "string" && (end === start + 1 || isMark(tokens[end - 2], "=")) ? [tokens[end - 1]!.text] : []));
+      const texts = args.flatMap(({ start, end }) => (tokens[end - 1]!.kind === "string" && (end === start + 1 || isMark(tokens[end - 2], "=")) ? [wholeOf(tokens[end - 1]!)] : []));
       return texts.map((t) => (t.startsWith("/") ? t : `/${t}`));
     }
     const own = pathsOf(reader.scan, call.open).filter((p) => p.startsWith("/"));
@@ -205,11 +205,11 @@ class EndpointPlaces {
     const { reader, method } = this;
     const { tokens, pair, parent } = reader.scan;
     return tokens.flatMap((token, i): Place[] => {
-      if (token.kind !== "string" || !stringHolds(token.text, { text: method, kind: "method" })) return [];
+      if (token.kind !== "string" || !stringHolds(wholeOf(token), { text: method, kind: "method" })) return [];
       const call = reader.callAround(i);
       const name = call === null ? "" : reader.nameOf(call).toLowerCase();
       if (METHODS.has(name.toUpperCase())) return [];
-      const whole = /^\s*[A-Za-z]+\s+(\/\S*)\s*$/.exec(token.text)?.[1];
+      const whole = /^\s*[A-Za-z]+\s+(\/\S*)\s*$/.exec(wholeOf(token))?.[1];
       if (whole !== undefined) return [{ rank: fits(whole, this.endpoint, this.piece), ...unitAt(reader, i), paths: [whole] }];
       let around = parent[i]!;
       for (let n = 0; n < MAX_AROUND && around !== -1; n++) {
@@ -231,7 +231,7 @@ class EndpointPlaces {
     const out: string[] = [];
     for (let i = open + 1; i < pair[open]!; i++) {
       const inList = isMark(tokens[parent[i]!], "[") && parent[parent[i]!] === open;
-      if (i !== but && tokens[i]!.kind === "string" && (parent[i] === open || inList) && tokens[i]!.text.startsWith("/")) out.push(tokens[i]!.text);
+      if (i !== but && tokens[i]!.kind === "string" && (parent[i] === open || inList) && /^(?:\$\{\})?\//.test(wholeOf(tokens[i]!))) out.push(wholeOf(tokens[i]!));
     }
     return out;
   }
@@ -303,7 +303,7 @@ function namedPlaces(reader: StatementReader, name: Needle): Place[] {
     return depth;
   };
   return tokens.flatMap((token, i): Place[] => {
-    const isIt = token.kind === "string" ? stringHolds(token.text, name) : token.kind === "word" && token.text === name.text;
+    const isIt = token.kind === "string" ? stringHolds(wholeOf(token), name) : token.kind === "word" && token.text === name.text;
     if (!isIt) return [];
     return [{ rank: (token.text === name.text ? 0 : 1000) + depthOf(i), ...unitAt(reader, i), paths: null }];
   });
@@ -360,7 +360,7 @@ function pathOf(scan: Scan, call: Call): string[] | null | "" {
   if (first === undefined) return null;
   const token = scan.tokens[first.start]!;
   if (first.end !== first.start + 1 || token.kind !== "string") return isMark(token, "[") || token.kind === "string" || token.behindRegex === true ? null : "";
-  return routePieces(token.text);
+  return routePieces(wholeOf(token));
 }
 
 /** The calls of the chain in front of the registration whose filters a request to it passes. */

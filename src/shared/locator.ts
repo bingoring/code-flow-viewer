@@ -253,6 +253,10 @@ const AFTER_METHOD = /^\s*(?:$|["'`,|]|(?:get|post|put|patch|delete|head|options
 const ONLY_METHODS = /^\s*(?:(?:get|post|put|patch|delete|head|options)[\s,|]+)*$/i;
 /** A text in front of a path that goes on with it and has begun a query or a fragment: `"/login?next=" + `. */
 const QUERY_IN_FRONT = /[?&#][^"'`]*["'`]\s*\+[^"'`;,]*$/;
+/** The most characters in front of a path that are read for it. */
+const MAX_FRONT = 500;
+/** What a language puts into a text: `${id}`, `#{id}`. */
+const INSERTED = /[$#]\{[^{}]*\}/g;
 
 /** Tells for places of a text, asked for from the left to the right, whether they are in a string of the code. */
 class Quotes {
@@ -282,17 +286,17 @@ function endsPiece(text: string, end: number, n: Needle): boolean {
   const next = text.charAt(slash);
   if (next === "/") {
     const after = text.charAt(slash + 1);
-    return n.beforeParam === true || after === "" || AFTER_PATH.test(after);
+    return n.beforeParam === true || after === "" || (AFTER_PATH.test(after) && !text.startsWith("#{", slash + 1));
   }
   // `/orders(/:id)?`, `/orders{/:id}`
-  return next === "" || AFTER_PATH.test(next) || ((next === "(" || next === "{") && text[end + 1] === "/");
+  return next === "" || (AFTER_PATH.test(next) && !text.startsWith("#{", slash)) || ((next === "(" || next === "{") && text[end + 1] === "/");
 }
 
 /** Whether a path that starts at `i` is one of a query or a fragment: `"/login?next=/orders"`, `"/login#/orders"`. */
 function isInQuery(text: string, i: number, quote: number): boolean {
   const start = quote === -1 ? Math.max(...[" ", "\n", '"', "'", "`"].map((c) => text.lastIndexOf(c, i - 1))) : quote;
-  const front = text.slice(start + 1, i).replace(/\$\{[^{}]*\}/g, "");
-  return front.includes("#") || /[?&].*=/s.test(front) || (quote !== -1 && QUERY_IN_FRONT.test(text.slice(0, quote)));
+  const front = text.slice(start + 1, i).replace(INSERTED, "");
+  return front.includes("#") || /[?&].*=/s.test(front) || (quote !== -1 && QUERY_IN_FRONT.test(text.slice(Math.max(0, quote - MAX_FRONT), quote)));
 }
 
 /** R357: whether the text at `i` is the needle, and no part of something longer. */
@@ -304,16 +308,20 @@ function standsAlone(text: string, i: number, n: Needle, quotes: Quotes): boolea
   if (n.kind === "method" && prev === "@" && /^mapping\b/i.test(text.slice(end, end + 8))) return true; // Spring
   if (IDENT.test(next)) return false;
   const quote = quotes.before(i);
-  if (n.kind === "name") return quote === -1 || (prev !== "-" && next !== "-");
+  const isInserted = prev === "}"; // `${PREFIX}paid`
+  if (n.kind === "name") return quote === -1 || (prev !== "-" && next !== "-" && !isInserted);
   if (n.kind === "method") {
     if (prev === "-" || next === "-") return false;
     return quote === -1 || (ONLY_METHODS.test(text.slice(quote + 1, i)) && AFTER_METHOD.test(text.slice(end, end + 20)));
   }
-  if (quote !== -1) return !JOINS.test(prev) && !JOINS.test(next);
+  if (quote !== -1) return !JOINS.test(prev) && !JOINS.test(next) && !isInserted;
   if (/[\-/@#]/.test(prev) || /[\-/@#]/.test(next)) return false;
   // `Actions.paid` and `queues.paid.process(run)`, but not `Actions.paid.late`.
   return next !== "." || /^\.[\p{L}\p{N}_$]+\s*\(/u.test(text.slice(end, end + 100));
 }
+
+/** The most places of a needle in one text that are looked at (R366). */
+const MAX_PLACES = 1000;
 
 /**
  * R113, R357: the index of the first place of the text that holds the needle by itself, or -1. Methods ignore case. In a
@@ -324,7 +332,8 @@ export function needleIndex(text: string, n: Needle): number {
   const hay = n.kind === "method" ? text.toLowerCase() : text;
   const needle = n.kind === "method" ? n.text.toLowerCase() : n.text;
   const quotes = new Quotes(text);
-  for (let i = hay.indexOf(needle); i !== -1; i = hay.indexOf(needle, i + 1)) if (standsAlone(text, i, n, quotes)) return i;
+  let places = 0;
+  for (let i = hay.indexOf(needle); i !== -1 && places < MAX_PLACES; i = hay.indexOf(needle, i + 1), places++) if (standsAlone(text, i, n, quotes)) return i;
   return -1;
 }
 

@@ -1,3 +1,4 @@
+import { joinTexts } from "./joinedTexts";
 import { stripDot } from "./sanitize";
 
 // R287: splits code into tokens for the checks that must tell code from strings and comments (2-10). It is no parser:
@@ -14,6 +15,10 @@ export interface Token {
   line: number;
   /** 0-based, where the token starts on its line. */
   col: number;
+  /** Of a string, where its closing quote is. */
+  close?: { line: number; col: number };
+  /** R403: what the code puts in front of a string and behind it. */
+  whole?: { front: string; back: string };
   /** Nothing stands between this token and the one before. */
   tight: boolean;
   /** R364: of a template the code of its `${…}`, which gives no tokens. */
@@ -314,7 +319,9 @@ function readTokens(text: string, language: Language, firstLine: number, jsx: Js
       const close = text.indexOf(c, at + 1); // no `\\` there, and it may go on for lines
       if (close === -1) return -1;
       push("string", text.slice(at + 1, close), at, close + 1);
-      return skip(at, close + 1);
+      const next = skip(at, close + 1);
+      tokens.at(-1)!.close = { line, col: close - lineStart };
+      return next;
     }
     if (c === "<") {
       TAG.lastIndex = at;
@@ -387,7 +394,9 @@ function readTokens(text: string, language: Language, firstLine: number, jsx: Js
       }
       if (next === -1) return UNSURE;
       push(c === "`" && language !== "js" ? "word" : "string", value, i, next, inside);
+      const quote = language !== "js" && text.startsWith('"""', i) ? 3 : 1;
       i = skip(i, next);
+      tokens.at(-1)!.close = { line, col: next - quote - lineStart };
       continue;
     }
     WORD.lastIndex = i;
@@ -438,7 +447,9 @@ function readTokens(text: string, language: Language, firstLine: number, jsx: Js
     push("mark", text.slice(i, next), i, next);
     i = next;
   }
-  return elements.length > 0 ? UNSURE : { tokens, pair, parent, sure: true, balanced: balanced && open.length === 0 };
+  if (elements.length > 0) return UNSURE;
+  joinTexts({ tokens, pair, parent });
+  return { tokens, pair, parent, sure: true, balanced: balanced && open.length === 0 };
 }
 
 /** The tokens of a file with this text, or of its lines from `firstLine` on. */
@@ -529,6 +540,9 @@ export function lineUpTo(tokens: Token[], i: number): number {
   while (tokens[j]?.line === line && (tokens[j]!.kind === "close" || isMark(tokens[j], ";") || isMark(tokens[j], ","))) j++;
   return tokens[j]?.line === line ? line - 1 : line;
 }
+
+/** R403: a string with what the code puts together with it, `${}` for what is no text. */
+export const wholeOf = ({ text, whole }: Token): string => (whole === undefined ? text : whole.front + text + whole.back);
 
 export function isMark(token: Token | undefined, text: string): boolean {
   return token !== undefined && token.kind !== "string" && token.kind !== "word" && token.text === text;

@@ -4,10 +4,11 @@ import { containsNeedle, isParam, isUnnamedFilter, lastName, normalizeLocator, p
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
 import { conditionLines, stepEnd } from "./bodyEnd";
 import type { CodeReader } from "./codeReader";
-import type { Token } from "./codeScan";
+import { wholeOf, type Token } from "./codeScan";
 import { GAP, isOpaquePath, leadingLiteral, receiverOf, skipGap, USE_CALL } from "./codeText";
 import { definesFunction, handlesErrors } from "./functions";
 import { coversEndpoint, mountedFilters, type MountGoal } from "./mounts";
+import { UNKNOWN } from "./joinedTexts";
 import { hidesFunction, withoutDefinition, withoutNames } from "./namePlaces";
 import { allIn, closesStatement, isStartPoint, START_KINDS } from "./nodes";
 import { lastRegisteringLine, readRegistration, type Registration } from "./registration";
@@ -161,7 +162,7 @@ function beginsAtCode(from: VerifiedNode, firstLine: string): boolean {
 
 /** What tells the tokens that are a name of the start point: its method, its path, its action. */
 function namesOf(from: VerifiedNode): ((t: Token) => boolean)[] {
-  return locatorStrings(from, "receive").map((n) => (t) => (t.kind === "string" ? stringHolds(t.text, n) : t.kind === "word" && t.text === n.text));
+  return locatorStrings(from, "receive").map((n) => (t) => (t.kind === "string" ? stringHolds(wholeOf(t), n) : t.kind === "word" && t.text === n.text));
 }
 
 /**
@@ -229,7 +230,7 @@ function usedRouter(lines: string[], line: number, statement: string, registrati
   const mount = leadingLiteral(firstArg);
   const routes = routePaths(statement, registration).map(pathSegments);
   if (mount === null || routes.length === 0) return null;
-  if (mount.quote === "`" && mount.value.includes("${")) return null;
+  if (mount.value.includes(mount.quote === "`" ? "${" : UNKNOWN)) return null;
   return routes.every((route) => pathSegments(mount.value).every((seg, i) => seg === route[i])) ? use[1]! : null;
 }
 

@@ -1,5 +1,5 @@
 import { containsNeedle, METHODS, needleIndex, type Needle } from "../../shared/locator";
-import { argumentsOf, firstTokenAt, isMark, languageOf, readAnnotation, scanFile, scanPart, scanSure, type Scan } from "./codeScan";
+import { argumentsOf, firstTokenAt, isMark, languageOf, readAnnotation, scanFile, scanPart, scanSure, wholeOf, type Scan } from "./codeScan";
 import { stripDot } from "./sanitize";
 
 // 2-10: sends whose path and method are not on one line. R290-R292 a call over several lines, R293 an annotation.
@@ -228,7 +228,7 @@ export function sendsOverLines(file: string, lines: string[], lineStart: number,
   const last = firstTokenAt(scan.tokens, lineEnd + 1);
   for (let i = firstTokenAt(scan.tokens, lineStart); i < last; i++) {
     const t = scan.tokens[i]!;
-    if (t.kind !== "string" || scan.parent[i] === -1 || !containsNeedle(t.text, path)) continue;
+    if (t.kind !== "string" || scan.parent[i] === -1 || !containsNeedle(wholeOf(t), path)) continue;
     const call = sendAround(scan, i, method, path);
     if (call !== null && call.from >= lineStart && call.to <= lineEnd) out.push(call);
   }
@@ -244,7 +244,7 @@ function hasSendAnnotation(scan: Scan, sendStart: number, fnStart: number, metho
     const a = readAnnotation(scan, i);
     if (a === null) return false;
     if (a.open !== -1 && a.name.toUpperCase() === method) {
-      found ||= tokens.slice(a.open, a.end).some((t) => t.kind === "string" && leadsTo(t.text, path));
+      found ||= tokens.slice(a.open, a.end).some((t) => t.kind === "string" && leadsTo(wholeOf(t), path));
     }
     i = a.end;
   }
