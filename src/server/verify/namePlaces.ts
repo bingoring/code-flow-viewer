@@ -130,8 +130,8 @@ export function withoutDefinition(text: string, name: string): string {
   return rest.replace(new RegExp(String.raw`(?<![\w$])function(?:\s*\*\s*|\s+)${n}(?![\w$])`), "function ");
 }
 
-/** R401: what a line (its text is `text`) says without the names that are no use. With `isHidden` only members are one: `shop.pay()`. */
-export function withoutNames(path: string, lines: string[], line: number, text: string, name: string, isHidden: boolean): string {
+/** R401: what a line (its text is `text`) says without the names that are no use. With `isHidden` only members are one: `shop.pay()`. `others` are the tokens that do not run for the step. */
+export function withoutNames(path: string, lines: string[], line: number, text: string, name: string, { isHidden, others }: { isHidden: boolean; others: ReadonlySet<Token> }): string {
   if (!text.includes(name)) return text;
   const language = languageOfPart(path);
   const read = tokensOf(path, lines, line, line);
@@ -143,7 +143,7 @@ export function withoutNames(path: string, lines: string[], line: number, text: 
   for (let i = from; i < to; i++) {
     const t = scan.tokens[i]!;
     if (t.text !== name || (t.kind !== "word" && t.kind !== "string")) continue;
-    if (!isNoUse(scan, language, i) && !(isHidden && t.kind === "word" && !isMember(scan.tokens, i))) continue;
+    if (!others.has(t) && !isNoUse(scan, language, i) && !(isHidden && t.kind === "word" && !isMember(scan.tokens, i))) continue;
     const length = t.kind === "string" ? name.length + 2 : name.length;
     const col = columnOf(t.col);
     rest += text.slice(done, col) + " ".repeat(length);

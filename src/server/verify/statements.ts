@@ -16,10 +16,12 @@ export function goesOn(t: Token, language: Language): boolean {
   return t.kind !== "string" && t.behindRegex !== true && GOES_ON.has(t.text);
 }
 
-/** Whether the token at `i` ends a value from behind: `a!`, `a++`. */
-function closesValue(tokens: Token[], i: number): boolean {
+/** Whether the token at `i` ends a value or a type from behind: `a!`, `a++`, and in Kotlin `A?`. */
+function closesValue(tokens: Token[], i: number, language: Language): boolean {
   const [before, sign] = [tokens[i - 1], tokens[i]!];
   if (!sign.tight) return false;
+  // `as Order?`, `pay()!!`
+  if (language === "kotlin" && (isMark(sign, "?") || (isMark(sign, "!") && isMark(before, "!")))) return true;
   if (isMark(sign, "!")) return before?.kind === "word" || before?.kind === "close";
   return ["+", "-"].some((m) => isMark(sign, m) && isMark(before, m)) && tokens[i - 2]?.kind !== "mark" && before!.tight;
 }
@@ -29,7 +31,7 @@ export function endsBefore(tokens: Token[], i: number, language: Language): bool
   const [before, next] = [tokens[i - 1]!, tokens[i]!];
   if (next.line === before.line || goesOn(next, language)) return false;
   if (next.behindRegex === true) return true;
-  return before.kind === "word" ? !WORD_GOES_ON.has(before.text) : before.kind === "string" || isMark(before, ">") || isMark(before, "]") || closesValue(tokens, i - 1);
+  return before.kind === "word" ? !WORD_GOES_ON.has(before.text) : before.kind === "string" || isMark(before, ">") || isMark(before, "]") || closesValue(tokens, i - 1, language);
 }
 
 /** The index behind the block or the one statement at `start`, which a condition leads to. */

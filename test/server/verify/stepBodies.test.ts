@@ -43,7 +43,7 @@ describe("the end of a registration without a body (R358)", () => {
   it("the calls of a case are its own", async () => {
     const repo = codeRepo(s, { "src/a.ts": ["switch (action) {", "  case 'paid':", "    await charge(m);", "    break;", "  case 'refunded':", "    await refund(m);", "    break;", "}"], ...SHOP });
     const paid = await repo.node("queue_action", "action:paid", "src/a.ts:2-7");
-    expect.soft(await repo.link("call", paid, await repo.node("function", "src/shop.ts#refund", "src/shop.ts:1"), "src/a.ts:6")).toBe(OUTSIDE);
+    expect.soft(await repo.link("call", paid, await repo.node("function", "src/shop.ts#refund", "src/shop.ts:1"), "src/a.ts:6")).toBe(NONE); // near its branch, where no such call is
   });
 
   it.each<[string, string, string, string[]]>([

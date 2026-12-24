@@ -4,14 +4,15 @@ import { containsNeedle, isParam, isUnnamedFilter, lastName, normalizeLocator, p
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
 import { conditionLines, stepEnd } from "./bodyEnd";
 import type { CodeReader } from "./codeReader";
-import { wholeOf, type Token } from "./codeScan";
+import { scanFile, wholeOf, type Token } from "./codeScan";
 import { GAP, isOpaquePath, leadingLiteral, receiverOf, skipGap, USE_CALL } from "./codeText";
 import { definesFunction, handlesErrors } from "./functions";
 import { coversEndpoint, mountedFilters, type MountGoal } from "./mounts";
 import { UNKNOWN } from "./joinedTexts";
 import { hidesFunction, withoutDefinition, withoutNames } from "./namePlaces";
 import { allIn, closesStatement, isStartPoint, START_KINDS } from "./nodes";
-import { lastRegisteringLine, readRegistration, type Registration } from "./registration";
+import { tokensOfOthers } from "./otherMethods";
+import { lastRegisteringLine, linesOfName, readRegistration, type Registration } from "./registration";
 import { stripDot } from "./sanitize";
 import { sendsByAnnotation, sendsOverLines } from "./sendCalls";
 import { firstCodeLine, ownLines } from "./stepLines";
@@ -181,9 +182,18 @@ function fromRange(from: VerifiedNode, originalLines: string[]): { start: number
   const branch = isAtCode && registrationEnd !== null ? conditionLines(from.path, originalLines, first, namesOf(from)) : null;
   const end = branch === null ? (isAtCode ? stepEnd(from.path, originalLines, first, registrationEnd !== null) : null) : branch.end;
   if (registrationEnd === null) return { start: lineStart, end: Math.min(from.lineEnd, end ?? from.lineEnd) };
-  if (closesStatement(originalLines, first, registrationEnd)) return { start: registrationEnd + 1, end: registrationEnd };
-  if (branch !== null) return { start: Math.max(registrationEnd + 1, branch.start), end: Math.min(from.lineEnd, branch.end) };
-  return { start: registrationEnd + 1, end: Math.min(from.lineEnd, end ?? from.lineEnd, lastRegisteringLine(from, originalLines) ?? from.lineEnd) };
+  // What the name leads to may begin in the lines of the statement and goes on below them: `if (a !== "paid") return;`.
+  const own = linesOfName({ ...from, lineStart: first }, originalLines);
+  if (branch === null && own === null && closesStatement(originalLines, first, registrationEnd)) return { start: registrationEnd + 1, end: registrationEnd };
+  const ends = [from.lineEnd, end, own?.end, branch === null ? lastRegisteringLine(from, originalLines) : null].filter((l) => l != null);
+  const starts = [branch?.start, own?.start].filter((l) => l !== undefined);
+  return { start: Math.max(starts.length === 0 ? registrationEnd + 1 : first + 1, ...starts), end: Math.min(...ends) };
+}
+
+/** R399: the tokens of an endpoint that run for other methods only. */
+function ofOthers(from: VerifiedNode, originalLines: string[]): ReadonlySet<Token> {
+  const p = parseLocator(from.kind, from.locator);
+  return p?.kind === "endpoint" ? tokensOfOthers(from.path, originalLines, from.lineStart, from.lineEnd, p.method) : new Set();
 }
 
 /** The registration statement as one text; `lines` are the masked lines of the node's file. */
@@ -264,7 +274,10 @@ function containsSend(from: VerifiedNode, to: VerifiedNode, originalLines: strin
   const inFile = sameFile(from, to.repoKey, to.path) && sameFile(from, to.repoKey, send.file);
   const range = fromRange(from, originalLines);
   if (!inFile || send.symbol !== ownerSymbol || to.lineEnd > range.end) return false;
-  if (to.lineStart >= range.start) return true;
+  if (to.lineStart >= range.start) {
+    const others = ofOthers(from, originalLines);
+    return others.size === 0 || !(scanFile(from.path, originalLines)?.tokens.some((t) => t.line >= to.lineStart && t.line <= to.lineEnd && others.has(t)) ?? false);
+  }
   // R293: or it starts above the function, at the annotation that makes the function send.
   const method = registrationStrings(send.linkKey, "receive").find((n) => n.kind === "method");
   const path = registrationStrings(send.linkKey, "send").find((n) => n.kind === "path");
@@ -302,6 +315,7 @@ function callSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], origi
   const inner = isInside && to.lineStart > range.start && definesFunction(to.path, originalLines, to.lineStart, name) ? fromRange(to, originalLines) : null;
   const isHidden = !isInside && hidesFunction(from.path, originalLines, range.start, range.end, name);
   const isSelf = symbolName(from)[0]?.text === name;
+  const others = ofOthers(from, originalLines);
   return {
     ...own,
     textAt: (j) => {
@@ -309,7 +323,7 @@ function callSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], origi
       const text = own.textAt(j);
       // The calls in a function of the from node are its own. The line that closes its body may go on with a call.
       if (inner !== null && j > inner.start && (j < inner.end || (j === inner.end && !/^\s*[)\]}]/.test(text)))) return "";
-      const rest = withoutNames(from.path, originalLines, j, text, name, isHidden);
+      const rest = withoutNames(from.path, originalLines, j, text, name, { isHidden, others });
       return isSelf && j === range.start && rest === text ? withoutDefinition(text, name) : rest;
     },
   };

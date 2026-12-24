@@ -1,10 +1,13 @@
 import type { NodeKind } from "../../shared/analyzerSchema";
 import { parseLocator, registrationStrings } from "../../shared/locator";
 import { pathsOf, routePieces } from "./allRoutes";
+import { bodyEnd } from "./bodyEnd";
 import { argumentsOf, isMark, isWord, languageOfPart, lineUpTo, partOf, scanFile, wholeOf, type Scan, type Token } from "./codeScan";
 import { EndpointPlaces, pathsInFront, RANK, type Place } from "./endpointPlaces";
 import { HandedOver } from "./handedOver";
 import { exportedUnits, namedPlaces } from "./namedPlaces";
+import { unitAt } from "./ownUnits";
+import { tokensOfOthers } from "./otherMethods";
 import { holdsOnlyTexts, readStatement, StatementReader, type Call, type Statement, type Unit } from "./statementReader";
 import { valueAround } from "./statements";
 import { callOpen, isDot, SAME_ROUTER } from "./useOrder";
@@ -68,6 +71,33 @@ export function lastRegisteringLine(from: StartPoint, lines: string[]): number |
   }
 }
 
+/**
+ * R358: the lines of what the name of the start point leads to, read in the whole file: the branch of a `case`, the value of
+ * a key, the function below an annotation. null when that is not known, or when a call takes it (`lastRegisteringLine`).
+ */
+export function linesOfName(from: StartPoint, lines: string[]): { start: number; end: number } | null {
+  const read = readPlaces(from, lines, lines);
+  const scan = scanFile(from.path, lines);
+  if (read === null || read.offset === null || scan === null || read.places.length === 0) return null;
+  const { tokens } = scan;
+  const { reader, offset } = read;
+  const { own } = chosen(reader, read.places, from.kind === "endpoint");
+  const [place] = own;
+  if (place?.at === undefined || own.length > 1) return null;
+  if (place.annotationsEnd !== undefined) {
+    let sign = offset + place.at;
+    while (sign > 0 && !isMark(tokens[sign], "@")) sign--;
+    const { line } = tokens[sign]!;
+    const end = bodyEnd(from.path, lines, line);
+    return end === null ? null : { start: line, end };
+  }
+  // `const paid = new Queue("paid")`, `const QUEUE = "paid"`: what runs is below.
+  const at = offset + place.at;
+  if (place.call !== null || ["const", "let", "var", "val"].some((w) => isWord(tokens[at - 1], w))) return null;
+  const unit = unitAt(new StatementReader({ scan, language: reader.language, offset: 0 }), at);
+  return unit === null || unit.start >= unit.end || (unit.start === at + 1 && unit.runs !== true) ? null : { start: tokens[unit.start]!.line, end: lineUpTo(tokens, unit.end - 1) };
+}
+
 /** The pieces of a path that a `.use(` or a `.all(` names, null for one that cannot be compared; "" when it names none. */
 function pathOf(scan: Scan, call: Call): string[] | null | "" {
   const first = argumentsOf(scan, call.open)[0];
@@ -111,7 +141,7 @@ interface Read {
   reader: StatementReader;
   offset: number | null;
   places: Place[];
-  /** Whether a token is one of the statement: the lines of an import are not. */
+  /** Whether a token is one of the statement: the lines of an import are not, nor is what runs for other methods. */
   isCode: (t: Token) => boolean;
 }
 
@@ -122,7 +152,8 @@ function readPlaces(from: StartPoint, lines: string[], masked: string[]): Read |
   if (locator === null || statement === null) return null;
   const reader = new StatementReader(statement);
   const file = scanFile(from.path, lines);
-  const isCode = (t: Token): boolean => masked[t.line - 1] !== "";
+  const others: ReadonlySet<Token> = locator.kind === "endpoint" ? tokensOfOthers(from.path, lines, from.lineStart, from.registrationEnd!, locator.method) : new Set();
+  const isCode = (t: Token): boolean => masked[t.line - 1] !== "" && !others.has(t);
   const name = registrationStrings(locator, "receive")[0];
   const route = locator.kind === "screen" ? locator.route : null;
   const places = locator.kind === "endpoint" ? new EndpointPlaces(reader, locator, lines, isCode, pathsAbove(file, statement)).read() : name === undefined ? [] : namedPlaces(reader, from.kind, name, route, file, isCode);

@@ -16,6 +16,8 @@ export interface Place extends Unit {
   rank: number;
   /** The paths that it registers; null when they are not known. */
   paths: string[] | null;
+  /** The token that names it. */
+  at?: number;
   /** The parts of the unit that count, where not all of it does. */
   parts?: { start: number; end: number }[];
   /** For an annotation, whose unit is the head of the function below it: where the annotations end. */
@@ -136,7 +138,7 @@ export class EndpointPlaces {
     const { tokens } = this.scan;
     const at = tokens.flatMap((t, i) => (this.namesMethod(t, i) && this.isCode(t) ? [i] : []));
     if (at.length > MAX_PLACES) return [];
-    const places = at.flatMap((i) => this.placesAt(i)).filter((p) => p.rank < RANK.other);
+    const places = at.flatMap((i) => this.placesAt(i).map((p) => ({ ...p, at: i }))).filter((p) => p.rank < RANK.other);
     // `.all(` stands for the method only where no call of the method fits.
     return places.length > 0 ? places : this.everyMethod();
   }

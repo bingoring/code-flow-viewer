@@ -45,8 +45,8 @@ export function namedPlaces(reader: StatementReader, kind: NodeKind, name: Needl
       const unit = unitAt(reader, i);
       const rank = rankOf(tokens[i]!) * 1000 + depthOf(i);
       // `@OnEvent("paid")`: the function below it.
-      if (unit !== null && unit.call !== null && reader.isDecorator(unit.call)) return { rank, ...declarationAround(reader.scan, unit.call.name), call: unit.call, paths: null };
-      return { rank, ...(unit ?? NO_UNIT), parts: unit === null ? [] : route === null ? [unit] : withoutChildren(reader.scan, unit), paths: null };
+      if (unit !== null && unit.call !== null && reader.isDecorator(unit.call)) return { rank, at: i, ...declarationAround(reader.scan, unit.call.name), call: unit.call, paths: null };
+      return { rank, at: i, ...(unit ?? NO_UNIT), parts: unit === null ? [] : route === null ? [unit] : withoutChildren(reader.scan, unit), paths: null };
     });
 }
 

@@ -1,4 +1,5 @@
 import { afterReturnType, argumentsOf, isMark, isWord, type Scan, type Token } from "./codeScan";
+import { behindElse, knownFrom } from "./conditions";
 import { afterStatement, endsBefore, holdsFor, valueAround } from "./statements";
 import { afterValue, holdsOnlyTexts, type StatementReader, type Unit } from "./statementReader";
 import { isDot } from "./useOrder";
@@ -130,13 +131,16 @@ function choiceAt(scan: Scan, i: number, holds: boolean, isLast: boolean, langua
   }
 }
 
-/** What an `if` whose condition is in the bracket at `open` leads to: its branch, or where it does not hold its `else` and else what is behind it. */
-function branchUnit({ scan, language }: StatementReader, open: number, holds: boolean): Unit {
+/** What an `if` whose condition is in the bracket at `open` leads to for the name at `i`: its branch, or where it does not hold its `else` and else what is behind it. */
+function branchUnit({ scan, language }: StatementReader, open: number, holds: boolean, i: number): Unit {
   const { tokens, pair, parent } = scan;
   const start = pair[open]! + 1;
   const after = Math.min(afterStatement(scan, start, language), tokens.length);
   if (holds) return { start: Math.min(start, after), end: after, call: null, runs: true };
-  if (isWord(tokens[after], "else")) return { start: after + 1, end: Math.min(afterStatement(scan, after + 1, language), tokens.length), call: null, runs: true };
+  if (isWord(tokens[after], "else")) {
+    const rest = behindElse(scan, after + 1, language, knownFrom(scan, [i]));
+    return { start: Math.min(rest.start, tokens.length), end: Math.min(rest.end, tokens.length), call: null, runs: true };
+  }
   return { start: after, end: Math.max(after, parent[open] === -1 ? tokens.length : pair[parent[open]!]!), call: null, runs: true };
 }
 
@@ -161,7 +165,7 @@ export function conditionUnit(reader: StatementReader, i: number): Unit | null |
       const unit = choiceAt(scan, after, holdsFor(scan, i, level), !isIf && !isCheck && !isGroup, language);
       if (unit !== undefined) return unit;
     }
-    if (isIf) return branchUnit(reader, level, holdsFor(scan, i, level));
+    if (isIf) return branchUnit(reader, level, holdsFor(scan, i, level), i);
     isAsked ||= isCheck;
     if (!isCheck && !isGroup && !(level !== -1 && isMark(tokens[level], "["))) return undefined;
   }

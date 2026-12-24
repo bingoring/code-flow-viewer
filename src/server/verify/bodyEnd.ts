@@ -1,5 +1,6 @@
 import { afterTypes, firstTokenAt, isMark, isWord, languageOf, lineUpTo, readAnnotation, scanFile, type Language, type Scan, type Token } from "./codeScan";
 import { indentOf } from "./codeText";
+import { behindElse, isTakenBefore, knownFrom } from "./conditions";
 import { holdsOnlyTexts } from "./statementReader";
 import { afterStatement, endsBefore, goesOn, holdsFor } from "./statements";
 import { isDot } from "./useOrder";
@@ -73,6 +74,13 @@ function endsAfter(scan: Scan, i: number, { start, isBody, bare, language }: Clo
   return beginsNew || !goesOn(next, language);
 }
 
+/** Whether `get() = …` or `set(value) { … }` of the property in front of it begins at `i`. */
+function isAccessor({ tokens, pair }: Scan, i: number): boolean {
+  const open = i + 1;
+  const isNamed = (isWord(tokens[i], "get") && pair[open] === open + 1) || (isWord(tokens[i], "set") && pair[open] === open + 2 && isWord(tokens[open + 1]));
+  return isNamed && isMark(tokens[open], "(") && ["=", "{", ":"].some((m) => isMark(tokens[pair[open]! + 1], m));
+}
+
 /** Words that begin a declaration, which may have no body: `abstract pay(): void`, `function pay(a: string): void;`. */
 const DECLARATION = new Set(["export", "declare", "default", "abstract", "public", "private", "protected", "internal", "static", "async", "function", "fun", "override", "readonly"]);
 
@@ -127,7 +135,7 @@ export function bodyEnd(file: string, lines: string[], lineStart: number, bare =
   for (let i = start; i < tokens.length; i++) {
     const t = tokens[i]!;
     if (depth === 0) {
-      if (!afterAnnotation && types === 0 && i > start && endsBefore(tokens, i, language)) {
+      if (!afterAnnotation && types === 0 && i > start && endsBefore(tokens, i, language) && !(language === "kotlin" && isAccessor(scan, i))) {
         const end = body ? tokens[i - 1]!.line : withoutBody(i);
         if (end !== undefined) return end;
       }
@@ -149,7 +157,7 @@ export function bodyEnd(file: string, lines: string[], lineStart: number, bare =
     } else if (t.kind === "close") {
       if (depth === 0) return i > start ? (body ? tokens[i - 1]!.line : (withoutBody(i) ?? null)) : null;
       depth--;
-      if (depth === 0 && t.text !== "]" && types === 0 && endsAfter(scan, i, { start, isBody: isBodyAt(tokens, pair[i]!, isValue), bare, language })) {
+      if (depth === 0 && t.text !== "]" && types === 0 && !(language === "kotlin" && isAccessor(scan, i + 1)) && endsAfter(scan, i, { start, isBody: isBodyAt(tokens, pair[i]!, isValue), bare, language })) {
         const end = body ? lineUpTo(tokens, i) : withoutBody(i + 1);
         if (end !== undefined) return end;
       }
@@ -232,15 +240,16 @@ function branchLines(scan: Scan, start: number, language: Language, names: ((t: 
   if (!isWord(tokens[at], "if") || !isMark(tokens[open], "(")) return null;
   const close = pair[open]!;
   const after = afterStatement(scan, close + 1, language);
-  const isAskedFor = names.every((isName) => {
-    const asked = tokens.slice(open, close).flatMap((t, i) => (isName(t) ? [open + i] : []));
-    return asked.length === 0 || asked.some((i) => holdsFor(scan, i, open));
-  });
+  const asked = names.map((isName) => tokens.slice(open, close).flatMap((t, i) => (isName(t) ? [open + i] : [])));
+  const known = knownFrom(scan, asked.flat());
+  if (isTakenBefore(scan, at, known)) return { start: tokens[at]!.line, end: tokens[at]!.line - 1 };
+  const isAskedFor = asked.every((own) => own.length === 0 || own.some((i) => holdsFor(scan, i, open)));
   if (isAskedFor) return { start: tokens[at]!.line, end: lineUpTo(tokens, after - 1) };
   const next = tokens[after];
   if (next === undefined || next.kind === "close") return { start: tokens[at]!.line, end: tokens[at]!.line - 1 };
-  const end = isWord(next, "else") ? afterStatement(scan, after + 1, language) : parent[after] === -1 ? tokens.length : pair[parent[after]!]!;
-  return { start: next.line, end: lineUpTo(tokens, end - 1) };
+  if (!isWord(next, "else")) return { start: next.line, end: lineUpTo(tokens, (parent[after] === -1 ? tokens.length : pair[parent[after]!]!) - 1) };
+  const rest = behindElse(scan, after + 1, language, known);
+  return rest.start >= rest.end ? { start: next.line, end: next.line - 1 } : { start: tokens[rest.start]!.line, end: lineUpTo(tokens, rest.end - 1) };
 }
 
 /** `if (a != "paid")`, `if not a == "paid":`: a condition of a file that is not read for sure, which may hold for every other name. */
@@ -265,7 +274,7 @@ const DECLARES = ["export", "const", "let", "var"];
 export function stepEnd(file: string, lines: string[], lineStart: number, bare = false): number | null {
   const scan = scanFile(file, lines);
   if (scan === null) return endByIndent(lines, lineStart);
-  if (!bare) return bodyEnd(file, lines, lineStart);
+  if (!bare) return bodyEnd(file, lines, lineStart) ?? bodyEnd(file, lines, lineStart, true) ?? lineStart;
   const { tokens, pair } = scan;
   const start = firstTokenAt(tokens, lineStart);
   const first = tokens[start];
