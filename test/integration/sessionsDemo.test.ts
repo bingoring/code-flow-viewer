@@ -124,7 +124,7 @@ describe("demo sessions", () => {
     const url = new URL(await demo().openUrl());
     expect(url.hash).toBe("#/");
     const opened = await fetch(url, { redirect: "manual" });
-    expect([opened.status, opened.headers.get("location")]).toEqual([303, "/"]);
+    expect([opened.status, opened.headers.get("location")]).toEqual([303, expect.stringMatching(/^\/\?k=[A-Za-z0-9_-]{43}$/)]);
   });
 
   it("R171: stop ends the running analysis's model call and leaves no server and no folder", async () => {

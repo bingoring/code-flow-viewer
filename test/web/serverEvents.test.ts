@@ -510,7 +510,7 @@ describe("R184: the status check of the browser", () => {
     for (const [answer, outcome] of [[401, "unauthorized"], [200, "ok"], [503, "ok"], [500, "ok"], ["throw", "network"]] as const) {
       const f = fakeFetch(answer);
       expect([answer, await checkServer(f.fn)]).toEqual([answer, outcome]);
-      expect(f.calls).toEqual([["/api/status", { credentials: "same-origin", signal: expect.any(AbortSignal) }]]);
+      expect(f.calls).toEqual([["/api/status", { credentials: "same-origin", headers: { "x-cfv-page": "" }, signal: expect.any(AbortSignal) }]]);
     }
   });
 

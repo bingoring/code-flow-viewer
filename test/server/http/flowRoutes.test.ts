@@ -94,8 +94,8 @@ function setup() {
     flows: { db, log: (l) => void (logs.push(l), routeLogs.push(l)), env: testHome.env },
   };
   const app = buildApp(deps);
-  const ready = login(app).then(({ cookie }) => cookie);
-  const get = async (url: string) => app.inject({ url, headers: { ...HOST, cookie: await ready } });
+  const ready = login(app).then(({ screen }) => screen);
+  const get = async (url: string) => app.inject({ url, headers: { ...HOST, ...(await ready) } });
   const flowId = (runId: string): number => (db.prepare("SELECT id FROM flows WHERE run_id = ?").get(runId) as { id: number }).id;
   const status = async (runId: string) => {
     const r = await get(`/api/flows/${flowId(runId)}/code-status`);

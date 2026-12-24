@@ -10,6 +10,7 @@ import { SessionBuilder } from "../helpers/sessionBuilder";
 import { buildServerBundle } from "../helpers/bundle";
 import { waitFor } from "../helpers/wait";
 import { dataDirPaths } from "../../src/server/dataDir";
+import { screenHeadersOf } from "../helpers/appSession";
 import { startServer, type RunningServer } from "../../src/server/serve";
 
 const s = scratch();
@@ -49,11 +50,11 @@ describe("analysis run end to end", () => {
     server = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
     const origin = `http://127.0.0.1:${server.info.port}`;
     const tok = (await (await fetch(`${origin}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": server.info.key } })).json()) as { url: string };
-    const cookie = (await fetch(tok.url, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
+    const screen = screenHeadersOf(await fetch(tok.url, { redirect: "manual" }));
     const call = (method: string, path: string, body?: unknown) =>
       fetch(`${origin}${path}`, {
         method,
-        headers: { cookie, origin, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+        headers: { ...screen, origin, ...(body === undefined ? {} : { "content-type": "application/json" }) },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
 
@@ -124,11 +125,11 @@ describe("analysis run end to end", () => {
     server = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
     const origin = `http://127.0.0.1:${server.info.port}`;
     const tok = (await (await fetch(`${origin}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": server.info.key } })).json()) as { url: string };
-    const cookie = (await fetch(tok.url, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
+    const screen = screenHeadersOf(await fetch(tok.url, { redirect: "manual" }));
     const call = (method: string, path: string, body?: unknown) =>
       fetch(`${origin}${path}`, {
         method,
-        headers: { cookie, origin, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+        headers: { ...screen, origin, ...(body === undefined ? {} : { "content-type": "application/json" }) },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
     const activeRun = async () => ((await (await call("GET", "/api/status")).json()) as { activeRun: unknown }).activeRun;

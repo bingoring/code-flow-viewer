@@ -48,7 +48,7 @@ describe("buildApp", () => {
     const app = buildApp(deps);
     const { res, token } = await login(app);
     expect(res.statusCode).toBe(303);
-    expect(res.headers.location).toBe("/");
+    expect(res.headers.location).toMatch(/^\/\?k=[A-Za-z0-9_-]{43}$/);
     expect(res.headers["cache-control"]).toBe("no-store");
     expect(String(res.headers["set-cookie"])).toMatch(/^cfv_session=[A-Za-z0-9_-]{43}; HttpOnly; SameSite=Strict; Path=\/$/);
     const again = await app.inject({ url: `/open?token=${token}`, headers: HOST });
@@ -62,7 +62,7 @@ describe("buildApp", () => {
     const head = await app.inject({ method: "HEAD", url: `/open?token=${token}`, headers: HOST });
     expect(head.statusCode).toBe(404);
     expect(head.headers["set-cookie"]).toBeUndefined();
-    expect(head.headers["content-security-policy"]).toBe("default-src 'self'");
+    expect(head.headers["content-security-policy"]).toBe("default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     const get = await app.inject({ url: `/open?token=${token}`, headers: HOST });
     expect(get.statusCode).toBe(303);
     expect((await app.inject({ method: "HEAD", url: "/", headers: { ...HOST, cookie: String(get.headers["set-cookie"]).split(";")[0]! } })).statusCode).toBe(200);
@@ -72,55 +72,85 @@ describe("buildApp", () => {
     const app = buildApp(deps);
     expect((await app.inject({ url: "/", headers: HOST })).statusCode).toBe(401);
     expect((await app.inject({ url: "/api/status", headers: HOST })).json()).toEqual({ error: "no_session" });
-    const { cookie } = await login(app);
-    expect((await app.inject({ url: "/api/status", headers: { ...HOST, cookie } })).json()).toEqual(deps.status());
-    const page = await app.inject({ url: "/", headers: { ...HOST, cookie } });
+    const { screen } = await login(app);
+    expect((await app.inject({ url: "/api/status", headers: { ...HOST, ...screen } })).json()).toEqual(deps.status());
+    const page = await app.inject({ url: "/", headers: { ...HOST, ...screen } });
     expect(page.headers["content-type"]).toBe("text/html; charset=utf-8");
-    expect((await app.inject({ url: "/assets/app.js", headers: { ...HOST, cookie } })).headers["content-type"]).toBe("text/javascript; charset=utf-8");
+    expect((await app.inject({ url: "/assets/app.js", headers: { ...HOST, ...screen } })).headers["content-type"]).toBe("text/javascript; charset=utf-8");
+  });
+
+  it("R373: the cookie alone, which a browser sends to every port of 127.0.0.1, opens no API route", async () => {
+    const app = buildApp(deps);
+    const { screen } = await login(app);
+    const { cookie } = screen;
+    const status = (headers: Record<string, string>, query = "") => app.inject({ url: `/api/status${query}`, headers: { ...HOST, ...headers } });
+    const page = screen["x-cfv-page"];
+    for (const res of [await status({ cookie }), await status({ cookie, "x-cfv-page": "" }), await status({ cookie, "x-cfv-page": "x".repeat(43) }), await status({ "x-cfv-page": page }), await status({ cookie }, `?page=${page}`)]) {
+      expect([res.statusCode, res.json()]).toEqual([401, { error: "no_session" }]);
+    }
+    const post = await app.inject({ method: "POST", url: "/api/analyzer/probe", headers: { ...HOST, cookie, origin: ORIGIN } });
+    expect(post.statusCode).toBe(401);
+    expect(deps.probe.run).not.toHaveBeenCalled();
+    // What the cookie does open does not tell the key.
+    const html = await app.inject({ url: "/", headers: { ...HOST, cookie } });
+    expect(html.statusCode).toBe(200);
+    expect(html.body + JSON.stringify(html.headers)).not.toContain(page);
+    // A second tab of the same browser has the cookie of its own /open, and the key is the same.
+    const second = (await login(app)).screen;
+    expect(second.cookie).not.toBe(cookie);
+    expect((await status({ cookie: second.cookie, "x-cfv-page": page })).statusCode).toBe(200);
+  });
+
+  it("R372: a cookie of the same name in front of ours, set by a page of another port, does not end the session", async () => {
+    const app = buildApp(deps);
+    const { screen } = await login(app);
+    const res = await app.inject({ url: "/api/status", headers: { ...HOST, ...screen, cookie: `cfv_session=x; ${screen.cookie}` } });
+    expect(res.statusCode).toBe(200);
   });
 
   it("R20 checks Origin on state-changing requests and maps busy to 409", async () => {
-    const app = buildApp(deps); const { cookie } = await login(app);
-    const post = (origin?: string) => app.inject({ method: "POST", url: "/api/analyzer/probe", headers: { ...HOST, cookie, ...(origin ? { origin } : {}) } });
+    const app = buildApp(deps); const { screen } = await login(app);
+    const post = (origin?: string) => app.inject({ method: "POST", url: "/api/analyzer/probe", headers: { ...HOST, ...screen, ...(origin ? { origin } : {}) } });
     expect((await post()).statusCode).toBe(403);
     expect((await post("http://127.0.0.1:9999")).statusCode).toBe(403);
     expect((await post(ORIGIN)).json()).toEqual(probeResult);
     const busyApp = buildApp({ ...deps, probe: { run: async () => { throw new ProbeBusyError(); } } });
     const busyLogin = await login(busyApp);
-    const busy = await busyApp.inject({ method: "POST", url: "/api/analyzer/probe", headers: { ...HOST, cookie: busyLogin.cookie, origin: ORIGIN } });
+    const busy = await busyApp.inject({ method: "POST", url: "/api/analyzer/probe", headers: { ...HOST, ...busyLogin.screen, origin: ORIGIN } });
     expect(busy.statusCode).toBe(409);
     expect(busy.json()).toEqual({ error: "probe_running" });
   });
 
   it("R21 R22 adds security headers everywhere and no CORS", async () => {
-    const app = buildApp(deps); const { cookie } = await login(app);
+    const app = buildApp(deps); const { screen } = await login(app);
     for (const r of [
-      await app.inject({ url: "/nope", headers: { ...HOST, cookie } }),
+      await app.inject({ url: "/nope", headers: { ...HOST, ...screen } }),
       await app.inject({ url: "/cli/health", headers: { ...HOST, "x-cfv-key": KEY } }),
       await app.inject({ url: "/api/status", headers: HOST }),
-      await app.inject({ method: "OPTIONS", url: "/api/status", headers: { ...HOST, cookie, origin: "http://evil.test" } }),
+      await app.inject({ method: "OPTIONS", url: "/api/status", headers: { ...HOST, ...screen, origin: "http://evil.test" } }),
     ]) {
-      expect(r.headers["content-security-policy"]).toBe("default-src 'self'");
+      expect(r.headers["content-security-policy"]).toBe("default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
       expect(r.headers["x-content-type-options"]).toBe("nosniff");
       expect(r.headers["referrer-policy"]).toBe("no-referrer");
+      expect(r.headers["x-frame-options"]).toBe("DENY");
       expect(r.headers["access-control-allow-origin"]).toBeUndefined();
     }
-    expect((await app.inject({ url: "/api/status", headers: { ...HOST, cookie } })).headers["cache-control"]).toBe("no-store");
+    expect((await app.inject({ url: "/api/status", headers: { ...HOST, ...screen } })).headers["cache-control"]).toBe("no-store");
     expect((await app.inject({ url: "/cli/health", headers: { ...HOST, "x-cfv-key": KEY } })).headers["cache-control"]).toBe("no-store");
-    expect((await app.inject({ method: "OPTIONS", url: "/api/status", headers: { ...HOST, cookie, origin: ORIGIN } })).statusCode).toBe(404);
+    expect((await app.inject({ method: "OPTIONS", url: "/api/status", headers: { ...HOST, ...screen, origin: ORIGIN } })).statusCode).toBe(404);
   });
 
   it("R23 never logs secrets", async () => {
-    const app = buildApp(deps); const { token, cookie } = await login(app);
-    await app.inject({ url: "/api/status", headers: { ...HOST, cookie } });
+    const app = buildApp(deps); const { token, screen } = await login(app);
+    await app.inject({ url: "/api/status", headers: { ...HOST, ...screen } });
     const all = logs.join("\n");
-    for (const secret of [KEY, token, cookie.split("=")[1]!]) expect(all).not.toContain(secret);
+    for (const secret of [KEY, token, screen.cookie.split("=")[1]!, screen["x-cfv-page"]]) expect(all).not.toContain(secret);
     for (const l of logs) expect(l).toMatch(/^(GET|POST|OPTIONS) \/\S* \d{3} \d+ms$/);
   });
 
   it("R33 answers 503 when web assets are missing", async () => {
-    const app = buildApp({ ...deps, assets: new Map() }); const { cookie } = await login(app);
-    const res = await app.inject({ url: "/", headers: { ...HOST, cookie } });
+    const app = buildApp({ ...deps, assets: new Map() }); const { screen } = await login(app);
+    const res = await app.inject({ url: "/", headers: { ...HOST, ...screen } });
     expect(res.statusCode).toBe(503);
     expect(res.body).toContain("pnpm build");
   });
@@ -128,8 +158,8 @@ describe("buildApp", () => {
   it("R227: GET /api/status carries activeRun as the runner reports it", async () => {
     const run = { runId: "r", workspaceId: 1, sessionId: "s" };
     for (const activeRun of [run, null]) {
-      const app = buildApp({ ...deps, status: () => ({ ...deps.status(), activeRun }) }); const { cookie } = await login(app);
-      expect((await app.inject({ url: "/api/status", headers: { ...HOST, cookie } })).json().activeRun).toEqual(activeRun);
+      const app = buildApp({ ...deps, status: () => ({ ...deps.status(), activeRun }) }); const { screen } = await login(app);
+      expect((await app.inject({ url: "/api/status", headers: { ...HOST, ...screen } })).json().activeRun).toEqual(activeRun);
     }
   });
 });

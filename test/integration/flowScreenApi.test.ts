@@ -89,7 +89,7 @@ describe("the run helpers", () => {
       const url = new URL(await run.openUrl(run.flowId));
       expect(url.hash).toBe(`#/flows/${run.flowId}`);
       const opened = await fetch(url, { redirect: "manual" });
-      expect([opened.status, opened.headers.get("location")]).toEqual([303, "/"]);
+      expect([opened.status, opened.headers.get("location")]).toEqual([303, expect.stringMatching(/^\/\?k=[A-Za-z0-9_-]{43}$/)]);
       const page = await fetch(new URL("/", url), { headers: { cookie: opened.headers.get("set-cookie")!.split(";")[0]! } });
       expect(await page.text()).toContain("the screen");
     } finally {

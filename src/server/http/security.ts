@@ -1,7 +1,9 @@
 import { timingSafeEqual } from "node:crypto";
 
 export const SECURITY_HEADERS: Record<string, string> = {
-  "Content-Security-Policy": "default-src 'self'",
+  // R372: default-src does not cover the last three. A page of another local port must not put the screen in a frame.
+  "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  "X-Frame-Options": "DENY",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
 };
@@ -24,15 +26,17 @@ export function keysEqual(given: string | undefined, key: string): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-// R16: the Cookie header is split on ";" and read directly.
-export function readCookie(header: string | undefined, name: string): string | null {
-  if (!header) return null;
+// R16: the Cookie header is split on ";" and read directly. R372: every value of the name, because a page of another
+// local port can set one of its own in front of ours.
+export function readCookies(header: string | undefined, name: string): string[] {
+  if (!header) return [];
+  const out: string[] = [];
   for (const part of header.split(";")) {
     const eq = part.indexOf("=");
     if (eq < 0) continue;
     if (part.slice(0, eq).trim() !== name) continue;
     const value = part.slice(eq + 1).trim();
-    return value === "" ? null : value;
+    if (value !== "") out.push(value);
   }
-  return null;
+  return out;
 }

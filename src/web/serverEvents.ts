@@ -2,6 +2,7 @@
 // timers and the visibility, all injected so that it is tested without a DOM; the hooks only wrap it for React.
 import { createContext, createElement, useCallback, useContext, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { SERVER_EVENT_KINDS, type ServerEvent } from "../shared/api";
+import { pageHeaders } from "./pageKey";
 
 /**
  * `attempt` counts the times since the last open that the server answered the status check while the stream would not open;
@@ -248,7 +249,7 @@ export const STATUS_CHECK_TIMEOUT_MS = 10_000;
  */
 export async function checkServer(fetchFn: (url: string, init?: RequestInit) => Promise<{ status: number }> = (url, init) => fetch(url, init)): Promise<"ok" | "unauthorized" | "network"> {
   try {
-    const res = await fetchFn("/api/status", { credentials: "same-origin", signal: AbortSignal.timeout(STATUS_CHECK_TIMEOUT_MS) });
+    const res = await fetchFn("/api/status", { credentials: "same-origin", headers: pageHeaders(), signal: AbortSignal.timeout(STATUS_CHECK_TIMEOUT_MS) });
     return res.status === 401 ? "unauthorized" : "ok";
   } catch {
     return "network";

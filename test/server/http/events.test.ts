@@ -9,7 +9,7 @@ import { KEY } from "../../helpers/appSession";
 import { openEventStream, type EventStreamClient } from "../../helpers/eventStream";
 import { waitFor } from "../../helpers/wait";
 
-const SEC = { "content-security-policy": "default-src 'self'", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
+const SEC = { "content-security-policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'", "x-frame-options": "DENY", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
 const RETRY = "retry: 3000\n\n";
 
 const run = (runId: string, sessionId = "s-1"): ServerEvent => ({ kind: "analysis", data: { runId, workspaceId: 1, sessionId } });
@@ -281,12 +281,12 @@ describe("GET /api/events (R178, R179, R180)", () => {
   }
 
   type Client = EventStreamClient;
-  const get = async (cookie?: string): Promise<Client> => {
-    const c = await openEventStream(port, cookie);
+  const get = async (screen?: ReturnType<typeof screenOf>): Promise<Client> => {
+    const c = await openEventStream(port, screen);
     clients.push(c);
     return c;
   };
-  const cookieOf = (deps: AppDeps): string => `cfv_session=${deps.sessions.create()}`;
+  const screenOf = (deps: AppDeps) => ({ cookie: `cfv_session=${deps.sessions.create()}`, "x-cfv-page": deps.sessions.pageKey });
 
   it("R178: 401 without a cookie; with one, an open event stream with the R21 headers, retry first, then each event as one block at once", async () => {
     const deps = await start();
@@ -296,7 +296,7 @@ describe("GET /api/events (R178, R179, R180)", () => {
     expect(JSON.parse(anon.text())).toEqual({ error: "no_session" });
     expect(hub.size).toBe(0);
 
-    const c = await get(cookieOf(deps));
+    const c = await get(screenOf(deps));
     expect(c.status).toBe(200);
     expect(c.headers["content-type"]).toBe("text/event-stream; charset=utf-8");
     expect(c.headers["cache-control"]).toBe("no-store");
@@ -318,7 +318,7 @@ describe("GET /api/events (R178, R179, R180)", () => {
 
   it("R179: when the client goes away the stream leaves the hub and the request is no longer in flight", async () => {
     const deps = await start();
-    const c = await get(cookieOf(deps));
+    const c = await get(screenOf(deps));
     expect(await waitFor(() => c.text() === RETRY, 2000, 5)).toBe(true);
     expect(hub.size).toBe(1);
     c.destroy();
@@ -332,7 +332,7 @@ describe("GET /api/events (R178, R179, R180)", () => {
     const socket = connect(port, "127.0.0.1");
     clients.push(socket);
     socket.on("error", () => {});
-    socket.write(`GET /api/events HTTP/1.1\r\nhost: 127.0.0.1:${port}\r\ncookie: ${cookieOf(deps)}\r\n\r\n`);
+    socket.write(`GET /api/events HTTP/1.1\r\nhost: 127.0.0.1:${port}\r\ncookie: ${screenOf(deps).cookie}\r\nx-cfv-page: ${deps.sessions.pageKey}\r\n\r\n`);
     expect(await waitFor(() => hub.size === 1, 2000, 5)).toBe(true);
     socket.pause();
     // The socket buffers of the machine take the first part, so this goes on until they are full.
@@ -345,7 +345,7 @@ describe("GET /api/events (R178, R179, R180)", () => {
     expect(hub.size).toBe(0);
     expect(await waitFor(() => app!.inFlight() === 0, 2000, 5)).toBe(true);
     // The place is free, and a client that comes back gets its events.
-    const back = await get(cookieOf(deps));
+    const back = await get(screenOf(deps));
     expect(await waitFor(() => back.text() === RETRY, 2000, 5)).toBe(true);
     hub.publish(e);
     expect(await waitFor(() => back.text() === RETRY + block(e), 2000, 5)).toBe(true);
@@ -353,14 +353,14 @@ describe("GET /api/events (R178, R179, R180)", () => {
 
   it("R180: 16 streams at most (the 17th is 503 too_many_streams); after close every stream ends and new ones are 503 server_stopping", async () => {
     const deps = await start();
-    const cookie = cookieOf(deps);
+    const screen = screenOf(deps);
     const open: Client[] = [];
-    for (let i = 0; i < EVENT_STREAM_LIMIT; i++) open.push(await get(cookie));
+    for (let i = 0; i < EVENT_STREAM_LIMIT; i++) open.push(await get(screen));
     expect(open.every((c) => c.status === 200)).toBe(true);
     expect(await waitFor(() => open.every((c) => c.text() === RETRY), 2000, 5)).toBe(true);
     expect(hub.size).toBe(EVENT_STREAM_LIMIT);
 
-    const extra = await get(cookie);
+    const extra = await get(screen);
     expect(extra.status).toBe(503);
     expect(await extra.ended).toBe(true);
     expect(JSON.parse(extra.text())).toEqual({ error: "too_many_streams" });
@@ -370,7 +370,7 @@ describe("GET /api/events (R178, R179, R180)", () => {
     hub.close();
     expect(await Promise.all(open.map((c) => c.ended))).toEqual(open.map(() => true));
     expect(hub.size).toBe(0);
-    const late = await get(cookie);
+    const late = await get(screen);
     expect(late.status).toBe(503);
     expect(await late.ended).toBe(true);
     expect(JSON.parse(late.text())).toEqual({ error: "server_stopping" });

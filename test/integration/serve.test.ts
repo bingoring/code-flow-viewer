@@ -26,6 +26,7 @@ import { AnalysisRunner } from "../../src/server/analysis/runner";
 import { LoginReader } from "../../src/server/analyzer/authStatus";
 import { ProbeRunner } from "../../src/server/analyzer/probe";
 import { WorkspaceRegistry } from "../../src/server/workspaces/registry";
+import { screenHeadersOf } from "../helpers/appSession";
 import { openEventStream } from "../helpers/eventStream";
 
 // R182: the stop steps that have no class to spy on (the hub, the app, the database) record their calls here while `on`.
@@ -206,8 +207,8 @@ describe("serve", () => {
     setFakeScenario(t, { name: "success", versionDelayMs: 30_000 });
     const base = `http://127.0.0.1:${info.port}`;
     const tok = (await (await fetch(`${base}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": info.key } })).json()) as { url: string };
-    const cookie = (await fetch(tok.url, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
-    const pending = fetch(`${base}/api/analyzer/probe`, { method: "POST", headers: { cookie, origin: base } });
+    const screen = screenHeadersOf(await fetch(tok.url, { redirect: "manual" }));
+    const pending = fetch(`${base}/api/analyzer/probe`, { method: "POST", headers: { ...screen, origin: base } });
     expect(await waitFor(() => (readFakeClaudeVersionPid(t) ?? 0) > 0, 5000, 20)).toBe(true);
     const exited = new Promise<number | null>((r) => child!.on("exit", r));
     const t0 = Date.now();
@@ -314,8 +315,8 @@ describe("startServer (in process)", () => {
     let stopped = false;
     try {
       const tok = (await (await fetch(`${url}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": s.info.key } })).json()) as { url: string };
-      const cookie = (await fetch(tok.url, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
-      const api = (path: string, body: unknown) => fetch(`${url}${path}`, { method: "POST", headers: { cookie, origin: url, "content-type": "application/json" }, body: JSON.stringify(body) });
+      const screen = screenHeadersOf(await fetch(tok.url, { redirect: "manual" }));
+      const api = (path: string, body: unknown) => fetch(`${url}${path}`, { method: "POST", headers: { ...screen, origin: url, "content-type": "application/json" }, body: JSON.stringify(body) });
       const busy = async () => ((await (await fetch(`${url}/cli/health`, { headers: { "x-cfv-key": s.info.key } })).json()) as { busy: boolean }).busy;
       expect(await busy()).toBe(false);
       const ws = (await (await api("/api/workspaces", { path: base })).json()) as { workspace: { id: number } };
@@ -347,9 +348,9 @@ describe("startServer (in process)", () => {
     } finally { await again.stop("test"); }
   });
 
-  const cookieFor = async (port: number, key: string): Promise<string> => {
+  const screenFor = async (port: number, key: string): Promise<ReturnType<typeof screenHeadersOf>> => {
     const tok = (await (await fetch(`http://127.0.0.1:${port}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": key } })).json()) as { url: string };
-    return (await fetch(tok.url, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
+    return screenHeadersOf(await fetch(tok.url, { redirect: "manual" }));
   };
 
   it("R182: with two event streams open, stop() ends within 1 s and both clients get a clean end of the stream", async () => {
@@ -357,8 +358,8 @@ describe("startServer (in process)", () => {
     const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
     const streams: Awaited<ReturnType<typeof openEventStream>>[] = [];
     try {
-      const cookie = await cookieFor(s.info.port, s.info.key);
-      for (let i = 0; i < 2; i++) streams.push(await openEventStream(s.info.port, cookie));
+      const screen = await screenFor(s.info.port, s.info.key);
+      for (let i = 0; i < 2; i++) streams.push(await openEventStream(s.info.port, screen));
       expect(streams.map((c) => c.status)).toEqual([200, 200]);
       expect(await waitFor(() => streams.every((c) => c.text() === "retry: 3000\n\n"), 2000, 5)).toBe(true);
       const t0 = Date.now();
@@ -400,8 +401,8 @@ describe("startServer (in process)", () => {
 
     const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
     expect(kept()).toEqual(["now"]);
-    const cookie = await cookieFor(s.info.port, s.info.key);
-    const estimate = fetch(`http://127.0.0.1:${s.info.port}/api/workspaces/${wsId}/sessions/${sessionId}/estimate`, { headers: { cookie } }).then((r) => r.status, () => null);
+    const screen = await screenFor(s.info.port, s.info.key);
+    const estimate = fetch(`http://127.0.0.1:${s.info.port}/api/workspaces/${wsId}/sessions/${sessionId}/estimate`, { headers: { ...screen } }).then((r) => r.status, () => null);
     expect(await waitFor(() => readFakeClaudeAuthRuns(t).length === 1, 10_000, 20)).toBe(true);
     const { pid } = readFakeClaudeAuthRuns(t)[0]!;
     const from = performance.now();
@@ -480,8 +481,8 @@ describe("startServer (in process)", () => {
     const url = `http://127.0.0.1:${s.info.port}`;
     let stopped = false;
     try {
-      const cookie = await cookieFor(s.info.port, s.info.key);
-      const api = (path: string, body: unknown) => fetch(`${url}${path}`, { method: "POST", headers: { cookie, origin: url, "content-type": "application/json" }, body: JSON.stringify(body) });
+      const screen = await screenFor(s.info.port, s.info.key);
+      const api = (path: string, body: unknown) => fetch(`${url}${path}`, { method: "POST", headers: { ...screen, origin: url, "content-type": "application/json" }, body: JSON.stringify(body) });
       const registered = await api("/api/workspaces", { path: base });
       expect(registered.status).toBe(201);
       const workspaceId = ((await registered.json()) as { workspace: { id: number } }).workspace.id;
@@ -531,10 +532,10 @@ describe("startServer (in process)", () => {
       const sessionId = sb.write().sessionId;
       s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
       const url = `http://127.0.0.1:${s.info.port}`;
-      const cookie = await cookieFor(s.info.port, s.info.key);
+      const screen = await screenFor(s.info.port, s.info.key);
       const api = (path: string, body?: unknown) =>
-        fetch(`${url}${path}`, { method: "POST", headers: { cookie, origin: url, "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
-      const events = await openEventStream(s.info.port, cookie);
+        fetch(`${url}${path}`, { method: "POST", headers: { ...screen, origin: url, "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+      const events = await openEventStream(s.info.port, screen);
       stream = events;
       expect(await waitFor(() => events.text() === "retry: 3000\n\n", 2000, 5)).toBe(true);
       const statusCount = (): number => events.text().split("event: status\n").length - 1;
@@ -578,8 +579,8 @@ describe("startServer (in process)", () => {
       try {
         const tok = (await (await fetch(`${base}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": s.info.key } })).json()) as { url: string };
         const opened = await fetch(tok.url, { redirect: "manual" });
-        const cookie = opened.headers.get("set-cookie")!.split(";")[0]!;
-        const pending = fetch(`${base}/api/analyzer/probe`, { method: "POST", headers: { cookie, origin: base } });
+        const screen = screenHeadersOf(opened);
+        const pending = fetch(`${base}/api/analyzer/probe`, { method: "POST", headers: { ...screen, origin: base } });
         const busy = async () => ((await (await fetch(`${base}/cli/health`, { headers: { "x-cfv-key": s.info.key } })).json()) as { busy: boolean }).busy;
         expect(await waitFor(() => ready(busy), 5000, 20)).toBe(true);
         const t0 = Date.now();

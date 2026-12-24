@@ -1,5 +1,6 @@
 // One analysis of the examples/shop repos with the fake claude, through a real server: for integration tests and the
 // demo server. The demo calls these helpers too, so they throw plain errors and use nothing from vitest.
+import { screenHeadersOf } from "./appSession";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startServer, type RunningServer } from "../../src/server/serve";
@@ -99,11 +100,11 @@ export async function serveSignedIn(t: TestHome, opts: { webDir?: string } = {})
       return ((await r.json()) as OpenTokenResponse).url;
     };
     const opened = await fetch(await signInUrl(), { redirect: "manual" });
-    const cookie = opened.headers.get("set-cookie")!.split(";")[0]!;
+    const screen = screenHeadersOf(opened);
     const call = (method: string, path: string, body?: unknown): Promise<Response> =>
       fetch(`${origin}${path}`, {
         method,
-        headers: { cookie, origin, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+        headers: { ...screen, origin, ...(body === undefined ? {} : { "content-type": "application/json" }) },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
     const answer = async <T>(method: string, path: string, status: number, body?: unknown): Promise<T> => {

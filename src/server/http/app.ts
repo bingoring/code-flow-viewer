@@ -1,14 +1,15 @@
 import { STATUS_CODES } from "node:http";
 import type { Socket } from "node:net";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import { PAGE_KEY_HANDOVER, PAGE_KEY_HEADER, PAGE_KEY_QUERY } from "../../shared/pageKey";
 import type { HealthResponse, OpenTokenResponse, ProbeResult, StatusResponse, StopResponse } from "../../shared/api";
 import { ProbeBusyError } from "../analyzer/probe";
 import { registerAnalysisRoutes, type AnalysisRouteDeps } from "./analysisRoutes";
-import { registerEventRoutes, type EventHub } from "./events";
+import { EVENTS_PATH, registerEventRoutes, type EventHub } from "./events";
 import { registerSettingsRoutes, type SettingsRouteDeps } from "./settingsRoutes";
 import { registerFlowRoutes, type FlowRouteDeps } from "./flowRoutes";
 import type { OpenTokens, WebSessions } from "./openTokens";
-import { isAllowedHost, isAllowedOrigin, keysEqual, readCookie, SECURITY_HEADERS } from "./security";
+import { isAllowedHost, isAllowedOrigin, keysEqual, readCookies, SECURITY_HEADERS } from "./security";
 import type { WebAsset } from "./webAssets";
 import { registerWorkspaceRoutes, type WorkspaceRouteDeps } from "./workspaceRoutes";
 
@@ -146,9 +147,10 @@ export function buildApp(deps: AppDeps): App {
       return;
     }
 
-    // R19: everything except /open needs a valid session cookie.
+    // R19: everything except /open needs a valid session cookie, and R373 every API request the page key too.
     if (kind !== "open") {
-      if (!deps.sessions.has(readCookie(request.headers.cookie, COOKIE_NAME))) {
+      const page = request.headers[PAGE_KEY_HEADER] ?? (request.routeOptions?.url === EVENTS_PATH ? (request.query as Record<string, unknown>)[PAGE_KEY_QUERY] : undefined);
+      if (!deps.sessions.has(readCookies(request.headers.cookie, COOKIE_NAME)) || (kind === "api" && !deps.sessions.isPageKey(page))) {
         if (kind === "api") return reject(reply, 401, "no_session");
         return reply.code(401).header("content-type", HTML).send(NO_SESSION);
       }
@@ -201,7 +203,7 @@ export function buildApp(deps: AppDeps): App {
     return reply
       .code(303)
       .header("set-cookie", `${COOKIE_NAME}=${id}; HttpOnly; SameSite=Strict; Path=/`)
-      .header("location", "/")
+      .header("location", `/?${PAGE_KEY_HANDOVER}=${deps.sessions.pageKey}`)
       .send();
   });
 

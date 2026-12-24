@@ -56,10 +56,10 @@ async function setup(scenario: FakeScenario, opts: Partial<AnalysisRunnerDeps> =
     analyses: { runner: (wrap ? wrap(runner) : runner) as AnalysisRunner, registry, log: (l) => logs.push(l), settings: opts.settings ?? { model: () => null }, login: () => loginReader.read() },
   };
   const app = buildApp(deps);
-  const { cookie } = await login(app);
+  const { screen } = await login(app);
   const post = (url: string, payload?: unknown, headers: Record<string, string> = {}) =>
-    app.inject({ method: "POST", url, payload: payload as object, headers: { ...HOST, cookie, origin: ORIGIN, ...headers } });
-  const get = (url: string) => app.inject({ url, headers: { ...HOST, cookie } });
+    app.inject({ method: "POST", url, payload: payload as object, headers: { ...HOST, ...screen, origin: ORIGIN, ...headers } });
+  const get = (url: string) => app.inject({ url, headers: { ...HOST, ...screen } });
   const writeSession = (reads: number): string => {
     const b = new SessionBuilder({ home: t.home, cwd: shop.api, branch: "main" });
     b.user("주문 생성 흐름을 고쳐 줘");
@@ -78,7 +78,7 @@ describe("analysis routes", () => {
     // 2-1 R19, R20: no cookie is 401, no Origin on POST is 403; R21 headers are on every answer.
     const anon = await x.app.inject({ url: `/api/workspaces/${x.workspaceId}/analyses`, headers: HOST });
     expect([anon.statusCode, anon.json()]).toEqual([401, { error: "no_session" }]);
-    const noOrigin = await x.app.inject({ method: "POST", url: `/api/analyses/${NO_SUCH}/cancel`, headers: { ...HOST, cookie: (await login(x.app)).cookie } });
+    const noOrigin = await x.app.inject({ method: "POST", url: `/api/analyses/${NO_SUCH}/cancel`, headers: { ...HOST, ...(await login(x.app)).screen } });
     expect([noOrigin.statusCode, noOrigin.json()]).toEqual([403, { error: "origin_not_allowed" }]);
     const listed = await x.get(`/api/workspaces/${x.workspaceId}/analyses`);
     expect([listed.statusCode, listed.json()]).toEqual([200, { analyses: [] }]);
