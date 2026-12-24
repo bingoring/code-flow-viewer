@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { uptime } from "node:os";
 import { dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { DataDir } from "../dataDir";
@@ -59,6 +60,7 @@ export async function recoverOnStart(
   log: (line: string) => void,
   reported?: Set<string>,
   env: NodeJS.ProcessEnv = {},
+  bootedAt: number = Date.now() - uptime() * 1000,
 ): Promise<{ clearedRuns: number; restartedRuns: number; inbox: IngestResult }> {
   // R102 ①②: one transaction marks the runs; then every recorded live group is killed.
   let restartedRuns = 0;
@@ -66,6 +68,8 @@ export async function recoverOnStart(
     const restarted = markUnfinishedRunsRestarted(db, new Date().toISOString());
     restartedRuns = restarted.length;
     for (const run of restarted) {
+      // R371: no process outlives a restart of the computer, so a recorded pid now names another program, maybe the user's own claude.
+      if (Date.parse(run.startedAt) < bootedAt) continue;
       for (const pid of run.pgids) {
         if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) continue;
         const kind = await processKind(pid, env);

@@ -312,16 +312,16 @@ export function listUnfinishedRuns(db: DatabaseSync): AnalysisRunRow[] {
 }
 
 /** R102 / W4: marks every unfinished run failed with server_restart in one transaction and returns the pgids they held. */
-export function markUnfinishedRunsRestarted(db: DatabaseSync, now: string): { id: string; pgids: number[] }[] {
+export function markUnfinishedRunsRestarted(db: DatabaseSync, now: string): { id: string; startedAt: string; pgids: number[] }[] {
   db.exec("BEGIN");
   try {
-    const rows = db.prepare(`SELECT id, pgids_json FROM analysis_runs WHERE ${UNFINISHED}`).all() as { id: string; pgids_json: string }[];
+    const rows = db.prepare(`SELECT id, started_at, pgids_json FROM analysis_runs WHERE ${UNFINISHED}`).all() as { id: string; started_at: string; pgids_json: string }[];
     const upd = db.prepare(
       `UPDATE analysis_runs SET stopped_phase = status, status = 'failed', failure_code = 'server_restart', failure_detail = ?, pgids_json = '[]', finished_at = ?, duration_ms = NULL WHERE id = ?`,
     );
     for (const r of rows) upd.run(RESTART_DETAIL, now, r.id);
     db.exec("COMMIT");
-    return rows.map((r) => ({ id: r.id, pgids: JSON.parse(r.pgids_json) as number[] }));
+    return rows.map((r) => ({ id: r.id, startedAt: r.started_at, pgids: JSON.parse(r.pgids_json) as number[] }));
   } catch (e) {
     db.exec("ROLLBACK");
     throw e;
