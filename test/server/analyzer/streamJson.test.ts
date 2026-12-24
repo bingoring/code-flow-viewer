@@ -17,6 +17,13 @@ it("compares tools as a set and requires no MCP servers (R28)", () => {
   expect(!extra.ok && extra.detail).toContain("MCP 1");
 });
 
+it("one tool too many, or one MCP server, is enough to refuse the start (R28)", () => {
+  const start = { type: "system", subtype: "init", tools: ["Read", "Grep", "Glob", "StructuredOutput"], mcp_servers: [] as unknown[] };
+  expect(checkInit(start)).toEqual({ ok: true });
+  expect(checkInit({ ...start, tools: [...start.tools, "Bash"] })).toEqual({ ok: false, detail: "남는 도구: Bash" });
+  expect(checkInit({ ...start, mcp_servers: [{ name: "x" }] })).toEqual({ ok: false, detail: "MCP 1개" });
+});
+
 it("fails closed when mcp_servers is missing or not an array (R28)", () => {
   const base = { type: "system", subtype: "init", tools: ["Read", "Grep", "Glob", "StructuredOutput"] };
   expect(checkInit(base).ok).toBe(false);
