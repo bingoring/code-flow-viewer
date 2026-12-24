@@ -1,7 +1,7 @@
 ---
 build-spec: 2-14-code-explanations
 stage: 02-construction/2-14-code-explanations
-status: READY
+status: QUESTIONS_OPEN
 depth: comprehensive
 updated: 2026-12-24
 ---
@@ -67,7 +67,7 @@ updated: 2026-12-24
 
 ## §3. 미해결 질문
 
-없음. 계획의 질문 둘은 2026-12-24에 추천대로 승인되었다(DECISIONS). 스펙을 쓰면서 새로 정한 것은 §7에 있다.
+계획의 질문 둘은 2026-12-24에 추천대로 승인되었다(DECISIONS). 스펙을 쓰면서 정한 다섯 가지(§7)는 오너의 확인을 기다린다. 확인받으면 `READY`로 바꾼다.
 
 ## §4. 구현 체크리스트
 
