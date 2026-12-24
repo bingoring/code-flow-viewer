@@ -35,14 +35,14 @@ updated: 2026-12-15
 
 | 조항 | 2-3 | 넘김 |
 |---|---|---|
-| §3.2 시작할 때의 복구(미완료 분석 실행, 자식 프로세스 그룹, `worktrees/`와 `prune`) | 전부(R102) | |
+| §3.2 시작할 때의 복구(미완료 분석 실행, 자식 프로세스 그룹, `worktrees/`와 남은 등록) | 전부(R102) | |
 | §4.1 `addDirs`, `model`, 동시 호출 수, 프로세스 그룹 id 기록, CLI 경로·버전 기록, 출력 한도 환경 변수 | 전부(R83, R92, R97, R102) | 모델 선택 UI는 2-6 |
 | §4.2 분석기 입력 파일, 흐름 호출 1회 + 작업 묶음 호출 N회, 합치기·완전성 검사·재시도 | 전부(R92~R98) | |
 | §4.3 출력 스키마의 원본(Zod 4) — CLI용과 서버 검증(40자 자르기) 두 변형 | 전부(R95) | |
 | §4.4 코드 준비(사본 정하기, 수정 비교, 임시 worktree, 지금 코드 폴백, 경고, worktree 정리) | 전부(R87~R91) | 이후 코드 보기·「코드 바뀜」 비교는 2-4·2-5 |
 | §4.5 실패 이유 구별(`auth_failed`, `usage_limit`, `incomplete_output`, `server_restart`), 시작 전 예상, 이어서 하기 없음 | 전부(R83, R97, R99, R100) | 진행 화면 표시는 2-6 |
 | §6 저장소(마이그레이션 3: `analysis_runs`, 세션 스냅숏·분석기 출력 저장) | `analysis_runs` 표(R101) | 지도 노드·연결·흐름·디버깅 경로 표는 2-4 |
-| §7 git 호출 규칙(임시 worktree 생성 `--detach`, 훅·LFS 끄기, 제거·prune) | 전부(R89~R91) | |
+| §7 git 호출 규칙(임시 worktree 생성 `--detach`, 훅·LFS 끄기, 제거) | 전부(R89~R91) | |
 | §8 SSE 진행 알림 | | 2-6(진행 화면과 함께 연결) |
 
 ### 2-1 · 2-2에서 넘긴 항목의 배정
@@ -68,7 +68,7 @@ updated: 2026-12-15
 |---|---|---|---|
 | 선결 이월 수정 | `src/server/analyzer/runClaude.ts`, `claudeBinary.ts`, `src/server/sessions/fileEdits.ts`, `readSession.ts`, `listSessions.ts`, `src/server/repos/repoKey.ts` | 줄 읽기·길이 상한·`onProgress` 가드·`auth_failed`/`usage_limit`·출력 한도 env, `--version` 그룹 종료, R71 창 수정, full `tool_result` 수집 옵션, `identifyRepoAt` 정규화, 중복 세션 선택 | `env`, `paths` |
 | 출력 스키마·API 타입 | `src/shared/analyzerSchema.ts`, `src/shared/api.ts` | Zod 4 `flows`/`activities` 스키마, CLI용 JSON Schema 변환, 40자/80자/10개 자르기 검증기, 분석 API 타입 | `zod` |
-| git 쓰기/상태 호출 | `src/server/git/git.ts`, `src/server/analysis/worktree.ts` | 임시 worktree 생성(`--detach`, 훅/LFS 끄기)·제거·`prune`, 레포 커밋/브랜치/`dirty` 읽기 | `runGit`, `env` |
+| git 쓰기/상태 호출 | `src/server/git/git.ts`, `src/server/analysis/worktree.ts` | 임시 worktree 생성(`--detach`, 훅/LFS 끄기)·제거, 레포 커밋/브랜치/`dirty` 읽기 | `runGit`, `env` |
 | 코드 준비 | `src/server/analysis/prepareCode.ts` | 사본 정하기(R87), 수정 비교(R88), 임시 worktree 시도·폴백(R89), `CodeState`(R90), 최종 `outsideAddDirs` | `repoKey`, `worktree`, `readSession` |
 | 분석기 입력·프롬프트 | `src/server/analysis/inputs.ts`, `src/server/analysis/prompts.ts` | `runs/<id>/` 입력 파일 쓰기(원문 `tool_result` 및 `cwd` 포함), 흐름 호출/작업 묶음 호출 프롬프트 | `shared/analyzerSchema` |
 | 나눠 부르기·합치기 | `src/server/analysis/merge.ts`, `src/server/analysis/runner.ts` | 흐름 호출 1회, 작업 묶음 호출 N회(동시성·1회 재시도), 완전성/DAG 검사, 셸 수정 보완, 실행 수명주기·취소·대기 | `runClaude`, `prepareCode`, `inputs`, `store` |

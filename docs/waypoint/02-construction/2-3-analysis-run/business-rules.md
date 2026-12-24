@@ -36,6 +36,8 @@ updated: 2026-12-14
 
 > R-1 계약 확장: `git worktree prune`은 쓰지 않고 앱이 만든 worktree의 등록만 지운다. `status`만 실패하면 커밋과 브랜치는 그대로 쓴다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R349, R355
 
+> R-1 계약 확장: 세션이 고친 파일은 보통 파일만 읽어 비교하고, 줄 끝은 LF로 맞춘다(R88). git 쓰기·상태 호출은 레포 자신의 설정이 이름을 댄 명령을 실행하지 않는다(R90). 데이터 폴더를 품은 작업 폴더나 사본은 분석하지 않는다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R368~R370, R376
+
 ### 1.3 분석기 입력과 스키마 (`architecture §4.1~§4.3`)
 
 | ID | 규칙 | 적용 대상 | 위반 시 동작 | 근거 |
@@ -66,6 +68,8 @@ updated: 2026-12-14
 | R105 | 테스트 격리: 자동 테스트는 `makeTestHome()`/`scratch()`, `examples/shop` 임시 git 레포, 가짜 `claude`만 쓰며 진짜 `~/.claude`와 진짜 `claude`를 부르지 않는다. 실제 로컬 세션 측정은 수동 검증으로 수행하고 집계 수치만 기록한다 | `test/**` | 해당 없음 | 2-1 R40, 2-2 R80, 공개 레포 규칙 |
 
 > R-1 계약 확장: R102의 `prune`은 R349로 바꾸었다. 끝 상태를 쓰지 못한 실행도 취소할 수 있다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R349, R353
+
+> R-1 계약 확장: 프로세스는 번호와 시작한 시각이 모두 맞고 컴퓨터를 켠 뒤에 기록한 것일 때만 끝낸다. 남은 worktree의 정리는 요청을 받기 시작한 뒤에도 이어지고, 분석은 그 정리를 기다린다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R371, R387, R388
 
 ## 2. HTTP 오류 코드 표
 
