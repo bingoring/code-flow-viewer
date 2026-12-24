@@ -11,7 +11,10 @@ import { isInsideOrEqual, realPathOrSelf, realPathWithMissingTail } from "../pat
 type Flow = Flows[number];
 type Step = Flow["steps"][number];
 type Activities = ActivityBatchOutput["activities"];
-export type SanitizedFlow = Omit<Flow, "sessionTaskIndex"> & { sessionTaskIndex: number | null };
+type Link = Flow["links"][number];
+/** A link with the places and the keys of those that said the same after it. */
+export type SanitizedLink = Link & { again?: Pick<Link, "evidence" | "linkKey">[] };
+export type SanitizedFlow = Omit<Flow, "sessionTaskIndex" | "links"> & { sessionTaskIndex: number | null; links: SanitizedLink[] };
 
 export interface SanitizeContext {
   /** The session's activity seqs. */
@@ -164,7 +167,7 @@ export async function sanitizeFlows(flows: Flows, activities: Activities, ctx: S
     }
 
     // R108: link evidence.
-    let links = [];
+    let links: SanitizedLink[] = [];
     for (const l of flow.links) {
       const evidence = [];
       for (const ev of l.evidence) evidence.push({ ...ev, path: (await checkPath(ev.repo, ev.path)).path });
@@ -215,13 +218,14 @@ export async function sanitizeFlows(flows: Flows, activities: Activities, ctx: S
       counts.triggers++;
     }
 
-    // R110 (1): duplicate links. The one that stays takes the first text of them (R269).
-    const seenLinks = new Map<string, (typeof links)[number]>();
+    // R110 (1): duplicate links. The one that stays takes the first text of them (R269), and the places of the others in case its own does not hold (R409).
+    const seenLinks = new Map<string, SanitizedLink>();
     links = links.filter((l) => {
       const key = `${l.from}\0${l.to}\0${l.kind}`;
       const first = seenLinks.get(key);
       if (first !== undefined) {
         first.why ??= l.why;
+        (first.again ??= []).push({ evidence: l.evidence, linkKey: l.linkKey });
         counts.dupLinks++;
         return false;
       }

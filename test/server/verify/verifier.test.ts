@@ -740,6 +740,32 @@ describe("verifyRun on a run as a whole (R-1)", () => {
     expect((await run([wrong, wrong], repos)).links.map((l) => l.verdict.confirmed)).toEqual([false]);
   });
 
+  it("R409: so is one that a flow claims twice, and it stays one link", async () => {
+    const { root, repos } = copy();
+    writeFileSync(join(root, "src", "a.ts"), "export function alpha() {\n  one();\n  two();\n  three();\n  four();\n  beta();\n}\nexport function beta() {}\n");
+    const steps = [step("s1", "alpha", 1, 7), step("s2", "beta", 8)];
+    const [wrong, right] = [link("s1", "s2", 2), link("s1", "s2", 6)];
+    for (const links of [[wrong, right], [right, wrong], [wrong, wrong, right], [{ ...wrong, evidence: [] }, right]]) {
+      const out = await run([flow({ steps, links })], repos);
+      expect.soft(out.links.map((l) => [l.verdict, l.evidence?.line])).toEqual([[{ confirmed: true }, 6]]);
+      expect.soft(out.flows[0]!.links).toHaveLength(1);
+    }
+    const out = await run([flow({ steps, links: [wrong, { ...wrong, evidence: [{ repo: "app", path: "src/a.ts", line: 3 }] }] })], repos);
+    expect(out.links.map((l) => [l.verdict.confirmed, l.claimedLine])).toEqual([[false, 2]]);
+  });
+
+  it("R409: a link key of the later one counts too, and a place outside the copies does not", async () => {
+    const { root, repos } = copy();
+    writeFileSync(join(root, "src", "api.ts"), "export async function pay(id) {\n  await axios.post(`/orders/${id}/pay`);\n}\n");
+    writeFileSync(join(root, "src", "r.ts"), "router.post('/orders/:id/pay', settle);\n");
+    const at = (ref: string, kind: "send" | "endpoint", locator: string, path: string, line: number): Step => ({ ref, node: { repo: "app", kind, locator, name: ref, path, lineStart: line, lineEnd: line, inputs: [], outputs: [] } });
+    const steps = [at("s1", "send", "send:http:POST /orders/:id/pay@src/api.ts#pay", "src/api.ts", 2), at("s2", "endpoint", "POST /orders/:id/pay", "src/r.ts", 1)];
+    const to = (value: string, path = "src/api.ts"): Flow["links"][number] => ({ ...link("s1", "s2", 2, path), kind: "boundary", linkKey: { type: "http", value } });
+    const verdicts = async (links: Flow["links"]) => (await run([flow({ steps, links })], repos)).links.map((l) => l.verdict.confirmed);
+    expect.soft(await verdicts([to("POST /orders/:id/refund"), to("POST /orders/:id/pay")])).toEqual([true]);
+    expect.soft(await verdicts([to("POST /orders/:id/refund"), to("POST /orders/:id/pay", "../api.ts")])).toEqual([false]);
+  });
+
   it("R363: the spelling of a path does not make two files of one", async () => {
     const { root, repos } = copy();
     writeFileSync(join(root, "src", "api.ts"), "export async function pay(id) {\n  await axios.post(`/orders/${id}/pay`);\n}\n");
