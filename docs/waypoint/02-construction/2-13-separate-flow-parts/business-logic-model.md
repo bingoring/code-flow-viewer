@@ -11,7 +11,7 @@ export interface FlowEntry { stepId: number; cardId: number; scope: CardScope; t
 FlowModel += { entries: FlowEntry[] }                                   // 주 진입 경로가 먼저, 나머지는 저장된 순서
 
 // layout.ts
-export interface FlowPart {
+export interface LayoutPart {
   /** 제목 자리의 위쪽 끝, 흐름도 좌표. */
   y: number;
   /** 그려진 단계 카드의 id, 그리는 순서. 트리거는 없다. */
@@ -21,7 +21,7 @@ export interface FlowPart {
   /** 첫 카드의 data-key: `trigger:<단계 id>` 또는 `card:<id>`. */
   first: string;
 }
-FlowLayout += { parts: FlowPart[] }                                     // 묶음이 하나이면 []
+FlowLayout += { parts: LayoutPart[] }                                     // 묶음이 하나이면 []
 FlowLayout.lanes[n] += { part: number }                                 // 묶음이 하나이면 0
 ```
 
@@ -90,4 +90,4 @@ edgeParts(parts, viewport, size): { above: number | null; below: number | null }
 | `test/web/camera.test.ts`, `useCamera.test.ts` | `fill`이 거짓이면 지금 값과 같음, 위아래 빈 곳, 에러 단계가 둘째 묶음에 있을 때 그 제목이 보임, `partView`의 폭 640px 경계, `showPart` 뒤에 포커스가 화면을 다시 옮기지 않음, 움직임 줄이기 |
 | `test/web/flowCanvas.test.tsx` | 노드의 순서, 같은 레포 레인 둘, 버튼의 자리와 이름, 포커스가 있는 버튼이 남음, 묶음이 하나이면 제목과 버튼이 없음 |
 | `test/web/stepCard.test.tsx`, `triggers.test.tsx` | R416의 이름. 첫 카드가 아닌 카드와 묶음이 하나인 흐름은 지금 이름 그대로 |
-| `test/server/…`의 데모 테스트 | 데모 `parts`가 만들어지고 묶음이 둘임 |
+| `test/integration/flowScreenApi.test.ts`의 데모 테스트 | 데모 `parts`가 만들어지고 묶음이 둘임 |
