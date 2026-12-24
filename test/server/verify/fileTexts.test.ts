@@ -80,6 +80,17 @@ describe("the files a flow names, then and now (R327)", () => {
     expect(await x.changed(await readFileTexts(names, x.roots, Infinity), "src/a.ts", "src/b.ts", "src/moved.ts")).toEqual([false, false, false]);
   });
 
+  it("R352: a file with a time in the future is not one that was written since", async () => {
+    const x = setup("a\n");
+    const later = new Date(Date.now() + 86_400_000);
+    utimesSync(join(x.root, "src/a.ts"), later, later);
+    await new Promise((r) => setTimeout(r, 20));
+    const since = Date.now();
+    expect(await x.changed(await readFileTexts([file("src/a.ts")], x.roots, since), "src/a.ts")).toEqual([false]);
+    x.write("a\n");
+    expect(await x.changed(await readFileTexts([file("src/a.ts")], x.roots, since), "src/a.ts")).toEqual([true]);
+  });
+
   it("R112: looking at a file leaves no file state, and it is read once", async () => {
     const x = setup("a\n");
     const reads: string[] = [];

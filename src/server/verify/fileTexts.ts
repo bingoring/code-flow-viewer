@@ -23,13 +23,16 @@ async function hashOf(reader: CodeReader, repoKey: string, path: string): Promis
 /** In place of a hash: the file was written while the analyzer worked, so nobody knows which text it read. Equal to no hash. */
 const UNKNOWN_TEXT = "";
 
-/** Whether the file, or its entry in the folder, is from `since` (ms) or later. ctime also moves when an older file takes its place. */
+/**
+ * Whether the file, or its entry in the folder, is from `since` (ms) or later. ctime also moves when an older file takes its
+ * place. An mtime of the future was set by hand: it says nothing.
+ */
 async function writtenSince(root: string | undefined, path: string, since: number): Promise<boolean> {
   const abs = root === undefined ? null : await resolveInCopy(root, stripDot(path));
   if (abs === null) return false;
   try {
     const st = await stat(abs);
-    return st.mtimeMs >= since || st.ctimeMs >= since;
+    return (st.mtimeMs >= since && st.mtimeMs <= Date.now()) || st.ctimeMs >= since;
   } catch {
     return true;
   }
