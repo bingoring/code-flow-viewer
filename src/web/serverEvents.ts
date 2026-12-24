@@ -85,9 +85,8 @@ export function nextLiveState(s: LiveState, input: LiveInput): LiveStep {
         const attempt = s.attempt + 1;
         return step({ kind: "stopped", attempt, retryInMs: RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length) - 1]! });
       }
-      // Another state makes the answer on its way stale, so it checks anew.
-      if (s.kind === "checking" && s.waited && input.type === "retry_now") return step({ kind: "checking", attempt: s.attempt }, { checkStatus: true });
-      if (s.kind === "offline" && input.type === "retry_now") return step({ kind: "connecting", errors: 0, attempt: s.attempt }, { openSource: true });
+      // While it checks, the button is there only when it tries by itself (R392).
+      if ((s.kind === "offline" || s.waited) && input.type === "retry_now") return step({ kind: "connecting", errors: 0, attempt: s.attempt }, { openSource: true });
       return stay;
     case "stopped":
       if (input.type === "wait_over") return step({ kind: "connecting", errors: 0, attempt: s.attempt, waited: true }, { openSource: true });

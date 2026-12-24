@@ -34,16 +34,22 @@ export const selectValueOf = (model: string | null): string => (model === null ?
 
 /**
  * `draft`: the text of the 「직접 입력」 input while the user has it (null when it shows the stored value).
+ * `filled`: the text is the stored name that the input was opened with, and the user did not change it.
  * `pending`: the model being saved, shown until the stored value is read again; `typed` when it comes from 「직접 입력」.
  */
 export interface ModelLocal {
   draft: string | null;
+  filled?: true | undefined;
   pending: { model: string | null; typed?: boolean } | null;
 }
 
-/** R219, R393: a refusal and where it is said: under the input for a typed name, under the select for a preset. */
+/**
+ * R219, R393: a refusal and where it is said: under the input for a typed name, under the select for a preset. `alert`: the
+ * focus does not move to the input to say it, as it is there already.
+ */
 export interface ModelError {
   at: "select" | "input";
+  alert?: true;
   text: string;
 }
 
@@ -74,24 +80,27 @@ export function modelLocalAfterRead<L extends ModelLocal & { sending: boolean }>
  */
 export function modelLocalAfterCustom<L extends ModelLocal & { sending: boolean; error: ModelError | null }>(local: L, saved: string | null): L {
   const stored = local.pending === null || local.sending ? modelViewOf(saved, { draft: null, pending: null }).custom : null;
-  return { ...local, draft: modelViewOf(saved, local).custom ?? stored ?? "", pending: local.pending?.typed === true ? local.pending : null, error: null };
+  const shown = modelViewOf(saved, local).custom;
+  return { ...local, draft: shown ?? stored ?? "", filled: shown === null && stored !== null ? true : undefined, pending: local.pending?.typed === true ? local.pending : null, error: null };
 }
 
 /**
  * R219, R393: after a save that was done. What the user typed meanwhile (「직접 입력」 chosen while a preset was being saved, or
- * the name changed after it was sent) stays in its input; what was saved is said beside it.
+ * the name changed after it was sent) stays in its input; what was saved is said beside it. The name that was replaced does
+ * not stay there as if it were the stored one: the input is open and empty.
  */
 export function modelLocalAfterSave<L extends ModelLocal & { sending: boolean; error: ModelError | null; saved: string | null }>(local: L, model: string | null, typed: boolean): L {
   const typing = local.draft !== null && !(typed && local.draft.trim() === model);
-  return { ...local, draft: typing ? local.draft : null, pending: typing ? null : { model, typed }, sending: false, error: null, saved: modelSavedText(model) };
+  return { ...local, draft: typing ? (local.filled ? "" : local.draft) : null, filled: undefined, pending: typing ? null : { model, typed }, sending: false, error: null, saved: modelSavedText(model) };
 }
 
 /**
  * R219, R393: after a save that was refused. The select goes back to the saved model; a typed name stays in its input. The
  * refusal of a preset is said under the select, also when 「직접 입력」 was opened meanwhile: nothing typed was refused.
+ * `isInInput`: the focus is in the input by now (the user went on typing).
  */
-export function modelLocalAfterRefusal<L extends ModelLocal & { sending: boolean; error: ModelError | null; saved: string | null }>(local: L, model: string | null, typed: boolean, text: string): L {
-  return { ...local, draft: local.draft ?? (typed ? model : null), pending: null, sending: false, error: { at: typed ? "input" : "select", text }, saved: null };
+export function modelLocalAfterRefusal<L extends ModelLocal & { sending: boolean; error: ModelError | null; saved: string | null }>(local: L, model: string | null, typed: boolean, text: string, isInInput = false): L {
+  return { ...local, draft: local.draft ?? (typed ? model : null), pending: null, sending: false, error: { at: typed ? "input" : "select", text, ...(typed && isInInput && { alert: true }) }, saved: null };
 }
 
 /** R219: the model a choice of the select saves at once; null for 「직접 입력」, which waits for its name. */

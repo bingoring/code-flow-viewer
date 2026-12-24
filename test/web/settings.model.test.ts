@@ -391,7 +391,12 @@ describe("R219: the analysis model", () => {
       expect(view(chosen)).toEqual({ select: CUSTOM_MODEL, custom: "" });
       expect([chosen.sending, chosen.error]).toEqual([sending, null]);
     }
-    // The answer of the preset's save leaves the input, and says what was saved.
+    // The name that it replaces is not left there as if it were stored: the input stays open for another.
+    const untouched = modelLocalAfterSave(modelLocalAfterCustom({ ...local, sending: true }, "claude-y"), "opus", false);
+    expect([modelViewOf("claude-y", untouched), untouched.saved]).toEqual([{ select: CUSTOM_MODEL, custom: "" }, modelSavedText("opus")]);
+    // Refused, it still is the stored one.
+    expect(modelLocalAfterRefusal(modelLocalAfterCustom({ ...local, sending: true }, "claude-y"), "opus", false, "t").draft).toBe("claude-y");
+    // The answer of the preset's save leaves what was typed, and says what was saved.
     const typing = { ...modelLocalAfterCustom({ ...local, sending: true }, "sonnet"), draft: "claude-x" };
     const done = modelLocalAfterSave(typing, "opus", false);
     expect(view(done)).toEqual({ select: CUSTOM_MODEL, custom: "claude-x" });
@@ -425,6 +430,9 @@ describe("R219: the analysis model", () => {
     const typed: ModelSettingLocal = { ...sending, pending: { model: "claude-a", typed: true } };
     expect(modelLocalAfterRefusal(typed, "claude-a", true, "t")).toMatchObject({ draft: "claude-a", error: { at: "input", text: "t" } });
     expect(modelLocalAfterRefusal({ ...typed, draft: "claude-a-2" }, "claude-a", true, "t").draft).toBe("claude-a-2");
+    // With the focus in the input already, moving it there says nothing.
+    expect(modelLocalAfterRefusal(typed, "claude-a", true, "t", true).error).toEqual({ at: "input", text: "t", alert: true });
+    expect(modelLocalAfterRefusal(sending, "opus", false, "t", true).error).toEqual({ at: "select", text: "t" });
   });
 
   it("R219: what a save says, and what a typed name must be", () => {

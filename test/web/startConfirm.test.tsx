@@ -222,9 +222,9 @@ describe("R198: starting", () => {
     const after = (status: number, body: Record<string, unknown>) =>
       run(STATES.sending!, sentActionOf(status === 202 ? { ok: true, status, value: body as never } : { ok: false, status, body }));
     expect(after(202, { analysis: { id: RUN } })).toEqual({ kind: "started", runId: RUN, view: VIEW });
-    expect(after(409, { error: "analysis_running", activeRunId: RUN })).toEqual({ kind: "blocked", blocker: { runId: RUN, title: null } });
-    expect(after(409, { error: "analysis_running", activeRunId: null })).toEqual({ kind: "blocked", blocker: { runId: null, title: null } });
-    expect(after(409, { error: "confirmation_required", estimate: OVER.estimate })).toEqual({ kind: "ready", view: { ...VIEW, estimate: OVER.estimate }, refreshing: false });
+    expect(after(409, { error: "analysis_running", activeRunId: RUN })).toEqual({ kind: "blocked", blocker: { runId: RUN, title: null }, refused: "running" });
+    expect(after(409, { error: "analysis_running", activeRunId: null })).toEqual({ kind: "blocked", blocker: { runId: null, title: null }, refused: "running" });
+    expect(after(409, { error: "confirmation_required", estimate: OVER.estimate })).toEqual({ kind: "ready", view: { ...VIEW, estimate: OVER.estimate }, refreshing: false, refused: "grown" });
     expect(after(404, { error: "session_not_found" })).toEqual({ kind: "not_found", error: "session_not_found" });
     expect(after(404, { error: "workspace_not_found" })).toEqual({ kind: "not_found", error: "workspace_not_found" });
     expect(after(503, { error: "server_stopping" })).toEqual({ kind: "send_failed", view: VIEW, error: "server_stopping" });
@@ -301,15 +301,16 @@ describe("R198: what the screen does around a start", () => {
     expect(back).toEqual({ key: A, sending: true, unseen: false, takeFocus: false, held: null });
   });
 
-  it("R391: a start that ended while its row was away keeps its place through the filters until it is said, and gives way to another one", () => {
+  it("R391: a start that ended while its row was away keeps its place through the filters, and gives way to another one", () => {
     const away = slot({ type: "toggle", key: A, open: true, held: null }, { type: "busy", key: A, busy: true, unseen: false }, { type: "filter" }, { type: "busy", key: A, busy: false, unseen: true });
     expect(away).toEqual({ key: A, sending: false, unseen: true, takeFocus: false, held: null });
     expect(confirmSlotReducer(away, { type: "filter" })).toBe(away);
     expect(confirmSlotReducer(away, { type: "toggle", key: B, open: true, held: null })).toEqual({ key: B, sending: false, unseen: false, takeFocus: true, held: null });
     expect(confirmSlotReducer(away, { type: "toggle", key: A, open: false, held: null })).toEqual(NO_CONFIRM);
-    const said = confirmSlotReducer(away, { type: "busy", key: A, busy: false, unseen: false });
-    expect(said).toEqual({ ...away, unseen: false });
-    expect(confirmSlotReducer(said, { type: "filter" })).toEqual(NO_CONFIRM);
+    // Sent again and answered in sight, it goes as any other.
+    const again = [{ type: "busy", key: A, busy: true, unseen: false }, { type: "busy", key: A, busy: false, unseen: false }] as const;
+    expect(again.reduce(confirmSlotReducer, away)).toEqual({ ...away, unseen: false });
+    expect(confirmSlotReducer(again.reduce(confirmSlotReducer, away), { type: "filter" })).toEqual(NO_CONFIRM);
   });
 });
 
@@ -449,7 +450,7 @@ describe("R391: a start whose confirm goes and comes back while it is on its way
     expect([openingState(null, start, OF).kind, openingState(BLOCKER, start, OF).kind]).toEqual(["loading", "blocked"]);
   });
 
-  it("R198, R391: with none drawn the answer waits and is said once by the confirm that is drawn again, unless the run started", () => {
+  it("R198, R391: with none drawn the answer waits and is said by every confirm that is drawn again, unless the run started", () => {
     const answered = (answer: StartConfirmAction) => {
       const { start, drawAgain } = sent();
       drawAgain().gone();
@@ -462,11 +463,45 @@ describe("R391: a start whose confirm goes and comes back while it is on its way
     expect(openingState(null, start, readPathOf(1, SESSION, RUN))).toEqual({ kind: "loading" });
     const back = drawAgain();
     expect(back.state).toEqual({ kind: "send_failed", view: VIEW, error: "other" });
+    // Each letter of a search may take its row away and bring it back.
     back.gone();
-    expect(openingState(null, start, OF)).toEqual({ kind: "loading" });
+    expect(drawAgain().state).toEqual({ kind: "send_failed", view: VIEW, error: "other" });
+    // It is over once the user sends again, or opens this confirm or another one by its button.
+    start.begin(OF, VIEW);
+    expect(openingState(null, start, OF)).toEqual({ kind: "sending", view: VIEW });
+    const opened = answered(failed);
+    expect(openingState(null, opened.start, OF, true)).toEqual({ kind: "loading" });
+    const takes: StartConfirmAction[] = [];
+    opened.start.show((answer) => void takes.push(answer), true)();
+    expect([takes, openingState(null, opened.start, OF)]).toEqual([[], { kind: "loading" }]);
     // What it has to confirm anew is kept as well.
     const grown = answered(sentActionOf({ ok: false, status: 409, body: { error: "confirmation_required", estimate: OVER.estimate } }));
-    expect(grown.drawAgain().state).toEqual({ kind: "ready", view: { ...VIEW, estimate: OVER.estimate }, refreshing: false });
+    expect(grown.drawAgain().state).toEqual({ kind: "ready", view: { ...VIEW, estimate: OVER.estimate }, refreshing: false, refused: "grown" });
+  });
+
+  it("R391: an answer that comes between the drawing of a confirm and its taking answers is given to it", () => {
+    const { start } = sent();
+    const drawn = { state: openingState(BLOCKER, start, OF) };
+    expect(start.end(failed, false).waits).toBe(true);
+    expect(drawn.state.kind).toBe("sending");
+    start.show((answer) => void (drawn.state = startConfirmReducer(drawn.state, answer)));
+    expect(drawn.state).toEqual({ kind: "send_failed", view: VIEW, error: "other" });
+  });
+
+  it("R198, R391: a confirm that shows an estimate again says why the start before was not begun, until it is pressed", () => {
+    const running = run(STATES.sending!, sentActionOf({ ok: false, status: 409, body: { error: "analysis_running", activeRunId: RUN } }));
+    // The other analysis ended by now: the estimate is read anew.
+    const read = run(running, { type: "judge", blocker: BLOCKER }, { type: "judge", blocker: null }, { type: "estimate_loaded", view: VIEW });
+    expect(read).toEqual({ kind: "ready", view: VIEW, refreshing: false, refused: "running" });
+    const grown = run(STATES.sending!, sentActionOf({ ok: false, status: 409, body: { error: "confirmation_required", estimate: OVER.estimate } }), { type: "refresh" }, { type: "estimate_loaded", view: OVER });
+    expect(grown).toEqual({ kind: "ready", view: OVER, refreshing: false, refused: "grown" });
+    for (const [state, text] of [[read, "그때 다른 세션을 분석하고 있어 시작하지 않았습니다."], [grown, "그사이 세션이 길어져 시작하지 않았습니다."]] as const) {
+      const html = renderToStaticMarkup(<StartConfirmView state={state} titleId="c1" title="t" previousFlows={null} onAction={() => {}} onStart={() => {}} onRestart={null} />);
+      expect(html).toContain(`</h4><p role="alert">${text}`);
+      expect(run(state, { type: "start" })).not.toHaveProperty("refused");
+    }
+    // A block that was there when the confirm opened refused nothing.
+    expect(run(open(BLOCKER), { type: "judge", blocker: null }, { type: "estimate_loaded", view: VIEW })).toEqual({ kind: "ready", view: VIEW, refreshing: false });
   });
 
   it("R198, R391: a user who left the screen is not taken anywhere, also when back at the same address", () => {
@@ -500,12 +535,12 @@ describe("R318: the confirm of a resume is the same machine", () => {
     const after = (status: number, body: Record<string, unknown>) => run(sending, sentActionOf({ ok: false, status, body }));
     const next = { ...PREVIEW, changedFiles: [changed("src/app.ts")], codeVersion: "b".repeat(64) };
     const again = after(409, { error: "resume_changed", resume: next });
-    expect(again).toEqual({ kind: "ready", view: { kind: "resume", resume: next, login: MAX }, refreshing: false, changed: true });
+    expect(again).toEqual({ kind: "ready", view: { kind: "resume", resume: next, login: MAX }, refreshing: false, refused: "files" });
     // Pressed again, the notice goes and the new version is sent.
     expect(run(again, { type: "start" })).toEqual({ kind: "sending", view: resumeView(next) });
     expect(after(409, { error: "resume_unavailable" })).toEqual({ kind: "unavailable" });
     expect(after(404, { error: "analysis_not_found" })).toEqual({ kind: "unavailable" });
-    expect(after(409, { error: "analysis_running", activeRunId: RUN })).toEqual({ kind: "blocked", blocker: { runId: RUN, title: null } });
+    expect(after(409, { error: "analysis_running", activeRunId: RUN })).toEqual({ kind: "blocked", blocker: { runId: RUN, title: null }, refused: "running" });
     expect(after(503, { error: "server_stopping" })).toEqual({ kind: "send_failed", view: resumeView(), error: "server_stopping" });
     // An answer of the other kind of confirm is no answer to this one.
     expect(after(409, { error: "confirmation_required", estimate: OVER.estimate })).toEqual({ kind: "send_failed", view: resumeView(), error: "other" });
@@ -599,7 +634,7 @@ describe("R312, R315, R319, R320: what the confirm says", () => {
   });
 
   it("R320: files that changed meanwhile are said first, as an alert; a run that cannot be resumed offers to start over", () => {
-    expect(draw({ kind: "ready", view: resumeView({ changedFiles: [changed("src/a.ts")] }), refreshing: false, changed: true })).toContain(
+    expect(draw({ kind: "ready", view: resumeView({ changedFiles: [changed("src/a.ts")] }), refreshing: false, refused: "files" })).toContain(
       '</h4><p role="alert">그사이 파일이 달라져 시작하지 않았습니다. 내용을 확인하고 다시 누르세요.</p>',
     );
     expect(draw({ kind: "unavailable" })).toContain(

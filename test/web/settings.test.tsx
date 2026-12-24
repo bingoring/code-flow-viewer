@@ -302,6 +302,7 @@ describe("R219: the analysis model", () => {
     const html = model("opus", { draft: "opus[1m]", error: { at: "input", text: "영문, 숫자와 . _ : / -만 쓸 수 있습니다." } });
     expect(html).toMatch(/<input id="model-custom"[^>]*aria-invalid="true"[^>]*aria-describedby="model-custom-err"/);
     expect(html).toMatch(/<p class="field-error" id="model-custom-err"><svg[^]*<\/svg>영문, 숫자와 \. _ : \/ -만 쓸 수 있습니다\.<\/p>/);
+    expect(model("opus", { draft: "claude-a", error: { at: "input", text: "t", alert: true } })).toMatch(/<p class="field-error" id="model-custom-err" role="alert">/);
   });
 
   it("R219: a refused save of a preset is said under the select", () => {

@@ -39,7 +39,7 @@ import {
   restartOffered,
   RESUME_BUTTON,
   saysKept,
-  RESUME_CHANGED_TEXT,
+  REFUSED_TEXT,
   resumeText,
   resumeTitleText,
   SEND_FAILED_TEXT,
@@ -72,7 +72,7 @@ export interface StartConfirmProps {
   takeFocus: boolean;
   /** The title took the focus. */
   onOpened(): void;
-  /** R198, R391: sending started, its answer came (`unseen`: while this confirm was not drawn), or that answer is said now. */
+  /** R198, R391: sending started, or its answer came (`unseen`: while this confirm was not drawn). */
   onBusy(busy: boolean, unseen: boolean): void;
   /** The confirm closed. The opener gives the focus back to its button and reads the list again when asked. */
   onClose(how: { returnFocus: boolean; reloadList: boolean }): void;
@@ -113,7 +113,7 @@ function OpenedConfirm(props: StartConfirmProps) {
   const { workspaceId, session, resume, previousFlows, blockedBy, judgeKey, takeFocus, onOpened, onBusy, onClose, onRestart, onRunning } = props;
   const start = useContext(StartOfScreen);
   const reads = readPathOf(workspaceId, session.id, resume);
-  const [state, dispatch] = useReducer(startConfirmReducer, blockedBy, (blocker) => openingState(blocker, start, reads));
+  const [state, dispatch] = useReducer(startConfirmReducer, blockedBy, (blocker) => openingState(blocker, start, reads, takeFocus));
   const titleId = useId();
   const title = useRef<HTMLHeadingElement>(null);
   const shown = useRef(state);
@@ -131,10 +131,12 @@ function OpenedConfirm(props: StartConfirmProps) {
     });
   }, []);
 
-  // R391: drawn (again): it takes the answer of its start, or has said by now how that ended.
+  // R391: drawn (again): it takes the answer of its start, or says how that ended.
   useEffect(() => {
-    if (!start.sending) onBusy(false, false);
-    return start.show(dispatch);
+    const gone = start.show(dispatch, takeFocus);
+    // The model may have changed while it was not drawn (R197).
+    if (!takeFocus && resume === null) dispatch({ type: "refresh" });
+    return gone;
   }, [start]);
 
   // R195, R228: opened by its button, the focus goes to the title (it is there in every state).
@@ -320,7 +322,7 @@ export function StartConfirmView({ state, titleId, titleRef, title, previousFlow
       )}
       {(state.kind === "ready" || state.kind === "sending" || state.kind === "send_failed" || state.kind === "started") && (
         <>
-          {state.kind === "ready" && state.changed && <p role="alert">{RESUME_CHANGED_TEXT}</p>}
+          {state.kind === "ready" && state.refused !== undefined && <p role="alert">{REFUSED_TEXT[state.refused]}</p>}
           <WhatItDoes view={state.view} previousFlows={previousFlows} />
           {state.kind === "send_failed" && <p role="alert">{SEND_FAILED_TEXT[state.error]}</p>}
           <div className="actions">

@@ -83,7 +83,8 @@ export function ModelSetting({ model, on }: ModelSettingProps) {
       else {
         // R219: the input of a typed name takes the focus.
         focusInput.current = typed;
-        setLocal((l) => modelLocalAfterRefusal(l, next, typed, modelSaveErrorText(res)));
+        const isInInput = customInput.current !== null && document.activeElement === customInput.current;
+        setLocal((l) => modelLocalAfterRefusal(l, next, typed, modelSaveErrorText(res), isInInput));
       }
     });
   };
@@ -116,7 +117,7 @@ export function ModelSetting({ model, on }: ModelSettingProps) {
       local={local}
       customRef={customInput}
       onSelect={onSelect}
-      onDraft={(text) => setLocal((l) => ({ ...l, draft: text }))}
+      onDraft={(text) => setLocal((l) => ({ ...l, draft: text, filled: undefined }))}
       onSave={onSave}
       onRetry={on.retry}
     />
@@ -138,7 +139,7 @@ export function ModelSettingView({ model, local, customRef, onSelect, onDraft, o
   const view = model.value !== null ? modelViewOf(model.value.model, local) : null;
   const custom = view?.custom ?? null;
   const selectError = local.error?.at === "select" ? local.error.text : null;
-  const inputError = local.error?.at === "input" ? local.error.text : null;
+  const inputError = local.error?.at === "input" ? local.error : null;
   return (
     <div className="model">
       {model.failedAt !== null && <WarnBand text={MODEL_FAILED_TEXT} at={model.failedAt} retryText={MODEL_RETRY_TEXT} onRetry={onRetry} />}
@@ -189,9 +190,9 @@ export function ModelSettingView({ model, local, customRef, onSelect, onDraft, o
                 onChange={(e) => onDraft(e.target.value)}
               />
               {inputError !== null && (
-                <p className="field-error" id="model-custom-err">
+                <p className="field-error" id="model-custom-err" role={inputError.alert ? "alert" : undefined}>
                   <Icon name="error" />
-                  {inputError}
+                  {inputError.text}
                 </p>
               )}
             </div>

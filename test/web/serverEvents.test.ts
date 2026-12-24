@@ -98,7 +98,8 @@ describe("R183, R184: nextLiveState, every row of the table", () => {
     expect(nextLiveState(checked, status("ok")).state).toEqual(stopped(2));
     expect(nextLiveState(checked, status("network")).state).toEqual(offline(1));
     expect(nextLiveState(once, RETRY)).toEqual({ ...NOTHING, state: connecting(1, 1) });
-    expect(nextLiveState(checked, RETRY)).toEqual({ ...NOTHING, state: checking(1), checkStatus: true });
+    // While it reads the status there is no source to end: a new one is opened at once, as from the stop.
+    expect(nextLiveState(checked, RETRY)).toEqual({ ...NOTHING, state: connecting(0, 1), openSource: true });
   });
 
   it("R184: no session is the end, whatever comes", () => {
@@ -352,14 +353,15 @@ describe("R184: LiveConnection when the stream fails", () => {
     t.fireTimer();
     expect(t.sources).toHaveLength(2);
     expect(t.conn.state).toEqual(waited(connecting(0, 1)));
-    // Pressed while the check of that try is on its way: checked anew, and the old answer counts no more.
+    // Pressed while the check of that try is on its way: a source is opened at once, and the answer counts no more.
     t.last().fail(2);
     expect([t.conn.state, t.checks.length]).toEqual([waited(checking(1)), 3]);
     t.conn.retryNow();
-    expect([t.conn.state, t.checks.length]).toEqual([checking(1), 4]);
+    expect([t.conn.state, t.checks.length, t.sources.length]).toEqual([connecting(0, 1), 3, 3]);
     t.checks[2]!("network");
     await settle();
-    expect(t.conn.state).toEqual(checking(1));
+    expect(t.conn.state).toEqual(connecting(0, 1));
+    t.last().fail(2);
     t.checks[3]!("ok");
     await settle();
     expect(t.conn.state).toEqual(stopped(2));
