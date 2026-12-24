@@ -43,15 +43,6 @@ export function indentOf(line: string): number {
   return line.length - line.trimStart().length;
 }
 
-/**
- * R118: no line from the `.use(` line to a later statement leaves its block, the statement's first line included: another
- * function may reuse the variable name, and a `.use(` that is deeper than the statement hangs on a condition.
- */
-export function staysInBlock(originalLines: string[], useLine: number, statementStart: number): boolean {
-  const depth = indentOf(originalLines[useLine - 1]!);
-  return originalLines.slice(useLine, statementStart).every((l) => l.trim() === "" || indentOf(l) >= depth);
-}
-
 /** Index after the string that starts at `i`; an unclosed quote ends with its line. */
 function afterString(text: string, i: number): number {
   const quote = text[i]!;

@@ -546,8 +546,8 @@ describe("verifyLink", () => {
       const route = ["  router.get('/x', async (req, res) => {", "  });", "}"];
       expect(await judged([open, "  router.use(guard);", "", "    // deeper", "  x();", ...route], 2, 6)).toEqual(ok(at("w", "src/r.ts", 2)));
       expect(await judged(["function adminRoutes(router) {", "  router.use(guard);", "}", open, ...route], 2, 5)).toEqual(no("registration_misplaced", 2));
-      // Indentation is read from the code as written: an import line counts although it is never searched.
-      expect(await judged([open, "  router.use(guard);", "const y = require('./y');", "", ...route], 2, 5)).toEqual(no("registration_misplaced", 2));
+      // R342 (2-12): the brackets tell, not the indentation: a line at the edge does not leave the function.
+      expect(await judged([open, "  router.use(guard);", "const y = require('./y');", "", ...route], 2, 5)).toEqual(ok(at("w", "src/r.ts", 2)));
     });
 
     it("R118: inside a class the router is `this.router`, and only that member's .use( covers its routes", async () => {

@@ -342,11 +342,11 @@ describe("an unnamed filter in the endpoint's own file (R335)", () => {
   );
 
   it("the link of a socket event finds it in its own file only", async () => {
-    const lines = ["io.use((socket, next) => {", "  next();", "});", "io.on('order.updated', (socket) => {", "  socket.emit('x');", "});"];
+    const lines = ["socket.use((packet, next) => {", "  next();", "});", "socket.on('order.updated', (id) => {", "  socket.emit('x');", "});"];
     const w = world({ "src/socket.ts": lines, "src/other.ts": lines });
     const from = await w.node("socket_event", "socket:order.updated", "src/socket.ts", 4, 6);
-    const here = await w.node("filter", "src/socket.ts#io.use#1", "src/socket.ts", 1, 3);
-    const there = await w.node("filter", "src/other.ts#io.use#1", "src/other.ts", 1, 3);
+    const here = await w.node("filter", "src/socket.ts#socket.use#1", "src/socket.ts", 1, 3);
+    const there = await w.node("filter", "src/other.ts#socket.use#1", "src/other.ts", 1, 3);
     expect((await w.link("register", from, here, { path: "src/socket.ts", line: 1 })).result).toBe("confirmed");
     expect((await w.link("register", from, there, { path: "src/other.ts", line: 1 })).result).toBe("registration_misplaced");
     expect((await w.link("register", from, there, { path: "src/socket.ts", line: 1 })).result).toBe("registration_misplaced");

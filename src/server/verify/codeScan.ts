@@ -14,6 +14,8 @@ export interface Token {
   line: number;
   /** Nothing stands between this token and the one before. */
   tight: boolean;
+  /** Set when a regular expression, which is no token, stands between this token and the one before. */
+  behindRegex?: true;
 }
 
 export interface Scan {
@@ -158,8 +160,10 @@ export function scanText(text: string, language: Language, firstLine = 1): Scan 
   let balanced = true;
   let line = firstLine;
   let end = -1;
+  let regex = false;
   const push = (kind: Token["kind"], value: string, at: number, next: number): void => {
-    tokens.push({ kind, text: value, line, tight: at === end });
+    tokens.push({ kind, text: value, line, tight: at === end, ...(regex && { behindRegex: true }) });
+    regex = false;
     pair.push(-1);
     parent.push(open.at(-1) ?? -1);
     end = next;
@@ -218,6 +222,7 @@ export function scanText(text: string, language: Language, firstLine = 1): Scan 
       const next = starts ? closeRegex(text, i) : i;
       if (next !== i) {
         i = next;
+        regex = true;
         continue;
       }
     }
@@ -314,6 +319,39 @@ export function afterTypes(tokens: Token[], i: number): number {
     else if (tokens[j]!.kind === "mark" && NO_TYPE.has(tokens[j]!.text)) return i;
   }
   return i;
+}
+
+/** The most tokens of a return type that are read: the `:` may be that of `a ? (b) : c`. */
+const MAX_RETURN_TYPE = 500;
+/** Words that a type goes on behind: `a is B`, `keyof T`, `abstract new () => A`. */
+const IN_TYPE = new Set(["is", "keyof", "typeof", "readonly", "unique", "asserts", "new", "abstract", "import"]);
+
+/** Whether a type ends in front of `i`: two names in a row are no type, so the next statement begins there. */
+function endsType(tokens: Token[], i: number): boolean {
+  const before = tokens[i - 1]!;
+  const isName = before.kind === "string" || before.kind === "close" || (before.kind === "word" && !IN_TYPE.has(before.text));
+  return isName && ((isWord(tokens[i]) && !isWord(tokens[i], "is")) || isMark(tokens[i], "("));
+}
+
+/** Index after the return type that starts at `i`, where `end` stands (`{` or `=>`); -1 when it does not come. */
+export function afterReturnType({ tokens, pair }: Scan, i: number, end: "{" | "=>"): number {
+  if (!isMark(tokens[i], ":")) return isMark(tokens[i], end) ? i : -1;
+  const last = Math.min(tokens.length, i + MAX_RETURN_TYPE);
+  for (let j = i + 1; j < last; j++) {
+    const joins = [":", "|", "&", "=>"].some((m) => isMark(tokens[j - 1], m)) || isWord(tokens[j - 1], "is");
+    if (isMark(tokens[j], end) && !(end === "{" && joins)) return j;
+    if (endsType(tokens, j)) return -1;
+    if (tokens[j]!.kind === "open") {
+      if (pair[j] === -1) return -1;
+      j = pair[j]!;
+    } else if (tokens[j]!.kind === "close" || [",", ";", "?"].some((m) => isMark(tokens[j], m))) return -1;
+    else if (isMark(tokens[j], "<")) {
+      const after = afterTypes(tokens, j);
+      if (after === j) return -1;
+      j = after - 1;
+    }
+  }
+  return -1;
 }
 
 /** Index after the annotation at `i` (`@a.B("…")`), with its name and its brackets; null when none starts there. */

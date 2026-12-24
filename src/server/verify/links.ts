@@ -4,11 +4,12 @@ import { containsNeedle, isParam, isUnnamedFilter, lastName, needleIndex, normal
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
 import { bodyEnd } from "./bodyEnd";
 import type { CodeReader } from "./codeReader";
-import { GAP, isOpaquePath, leadingLiteral, receiverOf, skipBlockGap, skipGap, staysInBlock, USE_CALL } from "./codeText";
+import { GAP, isOpaquePath, leadingLiteral, receiverOf, skipBlockGap, skipGap, USE_CALL } from "./codeText";
 import { coversEndpoint, mountedFilters, type MountGoal } from "./mounts";
 import { allIn, closesStatement } from "./nodes";
 import { stripDot } from "./sanitize";
 import { sendsByAnnotation, sendsOverLines } from "./sendCalls";
+import { passesUse } from "./socketEvents";
 import type { VerifiedLink, VerifiedNode } from "./types";
 import { registersOn, runsBefore } from "./useOrder";
 import { argumentNames, unnamedBody, unnamedFilter, type UnnamedUse } from "./unnamedUses";
@@ -176,19 +177,19 @@ function pathSegments(path: string): string[] {
   return path.split("/").filter((seg) => seg.length > 0);
 }
 
-/** A `<router>.use(` line that covers the statement: same router variable, and its path (if any) leads the route path. */
-function isRouterUse(line: string, statement: string): boolean {
+/** The router of a `<router>.use(` line that covers the statement: same router variable, and its path (if any) leads the route path. */
+function usedRouter(line: string, statement: string): string | null {
   const use = USE_CALL.exec(line);
-  if (use === null || receiverOf(statement.split("\n")[0]!) !== use[1]) return false;
+  if (use === null || receiverOf(statement.split("\n")[0]!) !== use[1]) return null;
   const firstArg = skipBlockGap(line.slice(use[0].length));
-  if (isOpaquePath(firstArg)) return false;
-  if (!/^["'`]/.test(firstArg)) return true; // not a string literal: no path to compare
+  if (isOpaquePath(firstArg)) return null;
+  if (!/^["'`]/.test(firstArg)) return use[1]!; // not a string literal: no path to compare
   const mount = leadingLiteral(firstArg);
   const route = leadingLiteral(skipGap(statement.slice(FIRST_PAREN.exec(statement)?.[0].length ?? statement.length)));
-  if (mount === null || route === null) return false;
-  if (mount.quote === "`" && mount.value.includes("${")) return false;
+  if (mount === null || route === null) return null;
+  if (mount.quote === "`" && mount.value.includes("${")) return null;
   const routeSegs = pathSegments(route.value);
-  return pathSegments(mount.value).every((seg, i) => seg === routeSegs[i]);
+  return pathSegments(mount.value).every((seg, i) => seg === routeSegs[i]) ? use[1]! : null;
 }
 
 function escapeRegExp(text: string): string {
@@ -262,11 +263,16 @@ function callSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], origi
   return { ...search, textAt: (j) => (j === range.start ? withoutDefinition(search.textAt(j), own) : search.textAt(j)) };
 }
 
+const registrationOf = (from: VerifiedNode): { line: number; end: number } => ({ line: from.lineStart, end: from.registrationEnd ?? from.lineStart });
+
+/** Filter row: the registration statement itself, or a `.use(` line of the same file that runs before it (R342). */
 function filterSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], originalLines: string[]): Search {
   const statement = statementOf(from, lines);
   const inStatement = (j: number): boolean => from.registrationEnd !== null && j >= from.lineStart && j <= from.registrationEnd;
-  const isUse = (j: number): boolean =>
-    statement !== null && j < from.lineStart && isRouterUse(lines[j - 1]!, statement) && staysInBlock(originalLines, j, from.lineStart);
+  const isUse = (j: number): boolean => {
+    const receiver = statement === null ? null : usedRouter(lines[j - 1]!, statement);
+    return receiver !== null && passesUse(from.path, originalLines, from.locator, receiver) && runsBefore(from.path, originalLines, { line: j, receiver }, registrationOf(from));
+  };
   return {
     placeOk: (j) => inStatement(j) || isUse(j),
     textAt: (j) => (inStatement(j) ? statement! : (argumentNames(from.path, originalLines, j) ?? lines[j - 1]!)),
@@ -275,14 +281,13 @@ function filterSearch(from: VerifiedNode, to: VerifiedNode, lines: string[], ori
   };
 }
 
-/** The router of the endpoint `from`, for a search in another file; null when its statement names none. */
+/** The router that the endpoint `from` is registered on, for a search in another file; null when it names none, or only a part of one (`router.admin.get(…)`). */
 async function mountGoal(from: VerifiedNode, reader: CodeReader): Promise<MountGoal | null> {
   const router = receiverOf((await readStatement(from, reader)) ?? "");
-  return router === null ? null : { repoKey: from.repoKey, path: stripDot(from.path), line: from.lineStart, router };
+  const read = await reader.read(from.repoKey, from.path);
+  if (router === null || !read.ok || !registersOn(from.path, read.lines, registrationOf(from), router)) return null;
+  return { repoKey: from.repoKey, path: stripDot(from.path), line: from.lineStart, router };
 }
-
-/** What socket.io tells a socket itself: no message comes in, so nothing that `socket.use` takes runs. */
-const OWN_SOCKET_EVENTS = new Set(["socket:disconnect", "socket:disconnecting", "socket:error"]);
 
 /**
  * R334: the place of a filter without a name. Its number tells which statement it is, so nothing is looked for in the text:
@@ -291,12 +296,11 @@ const OWN_SOCKET_EVENTS = new Set(["socket:disconnect", "socket:disconnecting", 
 async function unnamedFilterSearch(from: VerifiedNode, to: VerifiedNode, evidence: { repo: string; path: string }, lines: string[], reader: CodeReader): Promise<Search> {
   // R327: of a step whose file changed, the link says so too when the filter still fits.
   const known = to.verdict.confirmed || to.verdict.reason === "file_changed";
-  const use = known && !OWN_SOCKET_EVENTS.has(from.locator) && sameFile(to, evidence.repo, evidence.path) ? unnamedStatement(to, lines) : undefined;
-  const registration = { line: from.lineStart, end: from.registrationEnd ?? from.lineStart };
+  const use = known && sameFile(to, evidence.repo, evidence.path) ? unnamedStatement(to, lines) : undefined;
   const inPlace = async (u: UnnamedUse): Promise<boolean> => {
-    if (sameFile(from, evidence.repo, evidence.path)) return runsBefore(evidence.path, lines, u, registration);
-    const [goal, router] = [await mountGoal(from, reader), await reader.read(from.repoKey, from.path)];
-    return goal !== null && router.ok && registersOn(from.path, router.lines, registration, goal.router) && coversEndpoint(reader, goal, evidence.path, u);
+    if (sameFile(from, evidence.repo, evidence.path)) return passesUse(evidence.path, lines, from.locator, u.receiver) && runsBefore(evidence.path, lines, u, registrationOf(from));
+    const goal = await mountGoal(from, reader);
+    return goal !== null && coversEndpoint(reader, goal, evidence.path, u);
   };
   const line = use !== undefined && (await inPlace(use)) ? use.line : null;
   return { placeOk: (j) => j === line, textAt: () => to.locator, needles: [{ text: to.locator, kind: "name" }] };
