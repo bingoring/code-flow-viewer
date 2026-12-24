@@ -109,6 +109,7 @@ export interface StartExplanationsRequest { expectedCalls: number }
 export interface StartExplanationsResponse { runId: string }
 
 StatusResponse.activeRun += { kind: "analysis" | "explain" }
+// 409 analysis_running의 본문 += { activeKind: "analysis" | "explain" | null }   시작하는 중이면 null
 AnalysisRunDetail += { explain: { status: "running" | "done" | "stopped" | "failed"; done: number; total: number; failureCode: FailureCode | null } | null }
 ```
 
