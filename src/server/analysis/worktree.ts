@@ -1,6 +1,6 @@
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { dirname } from "node:path";
-import { runGit, runGitWrite } from "../git/git";
+import { readGitStatus, runGit, runGitWrite } from "../git/git";
 
 export interface RepoGitState {
   commit: string;
@@ -18,7 +18,7 @@ export async function readRepoGitState(copyPath: string, env: NodeJS.ProcessEnv)
   // exit 1 means detached HEAD; anything else is a read failure.
   if (!br.ok && !(br.reason === "exit" && br.code === 1)) return null;
   const branch = br.ok ? br.stdout.trim() || null : null;
-  const st = await runGit(copyPath, ["status", "--porcelain"], { env });
+  const st = await readGitStatus(copyPath, { env });
   // A listing too long to hold is certainly not empty. One that could not be read says nothing: not known to be clean.
   if (!st.ok) return { commit, branch, dirty: true };
   return { commit, branch, dirty: st.stdout.trim() !== "" };
@@ -51,13 +51,9 @@ export async function hasLocalBranch(repoPath: string, branch: string, env: Node
   return r.ok;
 }
 
-/** R89/R90: detached worktree of a local branch; hooks are disabled before the subcommand. Returns false on any failure. */
+/** R89/R90: detached worktree of a local branch. Returns false on any failure. */
 export async function addDetachedWorktree(repoPath: string, wtDir: string, branch: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<boolean> {
-  const r = await runGitWrite(
-    repoPath,
-    ["-c", "core.hooksPath=/dev/null", "worktree", "add", "--detach", "--", wtDir, `refs/heads/${branch}`],
-    { env, ...(signal ? { signal } : {}) },
-  );
+  const r = await runGitWrite(repoPath, ["worktree", "add", "--detach", "--", wtDir, `refs/heads/${branch}`], { env, ...(signal ? { signal } : {}) });
   return r.ok;
 }
 

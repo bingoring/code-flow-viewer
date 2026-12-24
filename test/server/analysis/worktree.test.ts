@@ -1,10 +1,10 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scratch } from "../../helpers/scratch";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
-import { materializeShop } from "../../helpers/exampleRepos";
+import { makeGitRepo, materializeShop } from "../../helpers/exampleRepos";
 import {
   addDetachedWorktree,
   hasLocalBranch,
@@ -142,5 +142,103 @@ describe("worktree helpers", () => {
     expect(await removeTempWorktree(repo, wt, env)).toBe(true);
     expect(existsSync(wt)).toBe(false);
     expect(git(repo, env, "worktree", "list", "--porcelain")).not.toContain(wt);
+  });
+});
+
+describe("R368 (R-1): commands that the settings of a repo name", () => {
+  /** A repo with a branch and a filter for its files, and the file that every planted command writes to. */
+  function planted(...settings: [string, string][]) {
+    const { env, base } = setup();
+    const repo = join(base, "planted");
+    makeGitRepo(repo, { "a.txt": "one\n" }, { env });
+    const ran = join(base, "ran");
+    git(repo, env, "branch", "side");
+    appendFileSync(join(repo, ".git", "info", "attributes"), "* filter=ev=i.l\n");
+    for (const [key, value] of settings) git(repo, env, "config", "--add", key, value.replaceAll("MARK", `echo ran >> '${ran}'`));
+    // A file whose times changed makes `git status` read it again, through its filter.
+    const stale = (): void => utimesSync(join(repo, "a.txt"), new Date(0), new Date(0));
+    return { env, base, repo, ran: () => (existsSync(ran) ? readFileSync(ran, "utf8") : ""), stale };
+  }
+
+  it.each<[string, [string, string][]]>([
+    ["a program that watches files", [["core.fsmonitor", "MARK; false"]]],
+    ["a filter", [["filter.ev=i.l.clean", "MARK; cat"], ["filter.ev=i.l.smudge", "MARK; cat"], ["filter.ev=i.l.required", "true"]]],
+    ["a filter that goes on running", [["filter.ev=i.l.process", "MARK; false"], ["filter.ev=i.l.required", "true"]]],
+    ["a hook", [["hook.a=b.c.command", "MARK"], ["hook.a=b.c.event", "post-checkout"], ["hook.a=b.c.event", "reference-transaction"], ["hook.a=b.c.enabled", "true"]]],
+  ])("%s is not run", async (_, settings) => {
+    const x = planted(...settings);
+    x.stale();
+    expect(await readRepoGitState(x.repo, x.env)).toMatchObject({ branch: "main", dirty: false });
+    const wt = join(x.base, "wt-r");
+    expect(await addDetachedWorktree(x.repo, wt, "side", x.env)).toBe(true);
+    expect(readFileSync(join(wt, "a.txt"), "utf8")).toBe(readFileSync(join(x.repo, "a.txt"), "utf8"));
+    expect(await readRepoGitState(wt, x.env)).toMatchObject({ dirty: false });
+    expect(await removeTempWorktree(x.repo, wt, x.env)).toBe(true);
+    expect(x.ran()).toBe("");
+    // The commands are ones that git runs when nothing stops them.
+    x.stale();
+    spawnSync("git", ["-C", x.repo, "status"], { env: x.env });
+    spawnSync("git", ["-C", x.repo, "worktree", "add", "--detach", join(x.base, "wt-plain"), "side"], { env: x.env });
+    expect(x.ran()).toContain("ran");
+  });
+
+  it("one in a file that the settings include is not run", async () => {
+    const x = planted(["include.path", "more"]);
+    writeFileSync(join(x.repo, ".git", "more"), `[filter "ev=i.l"]\n\tclean = "echo ran >> '${join(x.base, "ran")}'; cat"\n`);
+    x.stale();
+    expect(await readRepoGitState(x.repo, x.env)).toMatchObject({ dirty: false });
+    expect(x.ran()).toBe("");
+  });
+
+  it("one of a submodule is not run", async () => {
+    const x = planted();
+    const sub = join(x.base, "sub-source");
+    mkdirSync(sub);
+    git(sub, x.env, "init", "-q");
+    writeFileSync(join(sub, "a.txt"), "a\n");
+    git(sub, x.env, "add", ".");
+    git(sub, x.env, "-c", "user.name=n", "-c", "user.email=n@example.com", "commit", "-qm", "a");
+    git(x.repo, x.env, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub, "sub");
+    git(x.repo, x.env, "-c", "user.name=n", "-c", "user.email=n@example.com", "commit", "-qm", "sub");
+    git(join(x.repo, "sub"), x.env, "config", "filter.x.clean", `echo ran >> '${join(x.base, "ran")}'; cat`);
+    appendFileSync(join(x.repo, ".git", "modules", "sub", "info", "attributes"), "* filter=x\n");
+    utimesSync(join(x.repo, "sub", "a.txt"), new Date(0), new Date(0));
+    expect(await readRepoGitState(x.repo, x.env)).toMatchObject({ dirty: false });
+    expect(x.ran()).toBe("");
+  });
+
+  it("the filters of the user stay", async () => {
+    const x = planted();
+    writeFileSync(join(x.env.HOME!, ".gitconfig"), `[filter "ev=i.l"]\n\tsmudge = "echo ran >> '${join(x.base, "ran")}'; cat"\n`);
+    expect(await addDetachedWorktree(x.repo, join(x.base, "wt-u"), "side", x.env)).toBe(true);
+    expect(x.ran()).toContain("ran");
+  });
+
+  describe("a clone without the files of its branches", () => {
+    function partial() {
+      const x = planted();
+      git(x.repo, x.env, "config", "uploadpack.allowFilter", "true");
+      const clone = join(x.base, "clone");
+      git(x.base, x.env, "clone", "-q", "--no-checkout", "--filter=blob:none", `file://${x.repo}`, clone);
+      return { ...x, clone };
+    }
+
+    it("gets them for a worktree", async () => {
+      const x = partial();
+      expect(await addDetachedWorktree(x.clone, join(x.base, "wt-p"), "main", x.env)).toBe(true);
+      expect(existsSync(join(x.base, "wt-p", "a.txt"))).toBe(true);
+    });
+
+    it.each([["core.sshCommand"], ["remote.origin.uploadpack"], ["remote.origin.url"]])("does not when %s of the clone names a program", async (key) => {
+      const x = partial();
+      const mark = `echo ran >> '${join(x.base, "ran")}'`;
+      if (key === "core.sshCommand") git(x.clone, x.env, "config", "remote.origin.url", "ssh://nowhere.example.com/x");
+      if (key === "remote.origin.url") git(x.clone, x.env, "config", "protocol.ext.allow", "always");
+      git(x.clone, x.env, "config", key, key === "remote.origin.url" ? `ext::sh -c echo% ran% >>${join(x.base, "ran")}` : `${mark}; false`);
+      expect(await addDetachedWorktree(x.clone, join(x.base, "wt-p"), "main", x.env)).toBe(false);
+      expect(x.ran()).toBe("");
+      spawnSync("git", ["-C", x.clone, "worktree", "add", "--detach", join(x.base, "wt-q"), "main"], { env: x.env });
+      expect(x.ran()).toContain("ran");
+    });
   });
 });
