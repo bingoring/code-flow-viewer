@@ -1,0 +1,11 @@
+/* What 2-14 would add to flow.css. */
+.panel-role:has(+ .panel-how) { font-weight: 600; }
+.panel .panel-how { margin-block-start: -12px; line-height: 1.6; text-wrap: pretty; word-break: keep-all; }
+.word-code { font-family: var(--font-mono, ui-monospace, "SF Mono", Menlo, monospace); font-size: 0.92em; overflow-wrap: anywhere; }
+.sources { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.source { display: grid; gap: 4px; min-width: 0; }
+.source p { margin: 0; line-height: 1.5; word-break: keep-all; }
+.source .code-fold { min-width: 0; }
+.flow-screen .source-go { justify-self: start; font-family: inherit; }
+.missing { display: grid; gap: 2px; margin: 0; padding-inline-start: 18px; color: var(--muted); }
+.is-full .panel-body > .panel-how { grid-column: 1 / -1; max-width: 72ch; }
