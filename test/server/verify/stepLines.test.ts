@@ -101,9 +101,43 @@ describe("the name of a function where it is no call (R401)", () => {
     ["a parameter of a function", "  return function (pay, b) { return b; };"],
     ["a variable", "  let pay;"],
     ["a class", "  class pay {}"],
+    ["the type of a variable", "  let paid: pay;"],
+    ["the type of a variable with a value", "  const paid: pay = order.paid;"],
+    ["the type of a parameter", "  return (order: pay) => order.total;"],
+    ["the type of an optional parameter", "  return (order?: pay) => order.total;"],
+    ["the type that a function gives", "  return (order): pay => order.total;"],
+    ["the type that a method gives", "  return { total(order): pay { return order; } };"],
+    ["a type of a function that is asked for", "  let paid: ReturnType<typeof pay>;"],
+    ["the type of a member that is asked for", "  let paid: Parameters<typeof shop.pay>[0];"],
+    ["a type in a type", "  let paid: Promise<pay>;"],
+    ["a type in a type among others", "  let paid: Promise<Map<string, pay>>;"],
+    ["one of several types", "  let paid: string | null | pay;"],
+    ["a list of a type", "  let paid: pay[];"],
+    ["the type of an object that is taken apart", "  const { total }: pay = order;"],
+    ["a type of a call", "  const [paid] = useState<pay>(null);"],
+    ["a type behind as", "  return order.paid as pay;"],
+    ["a type behind satisfies", "  return order.paid satisfies pay;"],
+    ["what a class extends", "  class Paid extends pay {}"],
+    ["a kind that is asked for", "  if (order instanceof pay) return 1;"],
+    ["whether it is a function", "  if (typeof pay === 'function') return 1;"],
   ])("%s", async (_, line) => {
     const link = await from([line]);
     expect.soft(await link(1)).toBe("string_missing");
+  });
+
+  it.each([
+    ["the type of a variable in Java", "src/A.java", "    pay paid = order.paid();"],
+    ["the type of a list in Java", "src/A.java", "    List<pay> paid = order.paid();"],
+    ["a kind that is asked for in Java", "src/A.java", "    if (order instanceof pay) return;"],
+    ["the type of a variable in Kotlin", "src/A.kt", "    val paid: pay = order.paid()"],
+    ["a type behind as in Kotlin", "src/A.kt", "    val paid = order.paid() as pay"],
+    ["a kind that is asked for in Kotlin", "src/A.kt", "    if (order is pay) return"],
+  ])("%s", async (_, path, line) => {
+    const head = path.endsWith(".kt") ? "  fun checkout(order: Order) {" : "  void checkout(Order order) {";
+    const repo = codeRepo(s, { [path]: ["class A {", head, line, "  }", "}"], ...SHOP });
+    const start = await repo.node("function", `${path}#A.checkout`, `${path}:2-4`);
+    expect.soft(start.verdict).toEqual({ confirmed: true });
+    expect.soft(await repo.link("call", start, await repo.node(...PAY), `${path}:3`)).toBe("string_missing");
   });
 
   it.each([
@@ -121,8 +155,22 @@ describe("the name of a function where it is no call (R401)", () => {
     ["a call with a block behind it", "  if (pay(order)) { return; }"],
     ["a call of the function that a hook gives", "  const { pay } = usePay(); pay(order);"],
     ["the member of the same name", "  const pay = () => shop.pay(order);"],
-  ])("but %s is one", async (_, line) => {
-    const link = await from([line]);
+    ["the kind of what it gives", "  if (typeof pay(order) === 'object') return 1;"],
+    ["the kind of what a member gives", "  if (typeof shop.pay(order) === 'object') return 1;"],
+    ["a function that is given a type", "  return (pay as Handler)(order);"],
+    ["a class that a call makes", "  class Paid extends pay(Base) {}"],
+    ["a function in a choice", "  const run = order.open ? skip : pay;"],
+    ["a function for a key", "  return { onPaid: pay };"],
+    ["a function for a key among others", "  return { a: 1, onPaid: pay, b: 2 };"],
+    ["a function that a function gives", "  return (order) => pay;"],
+    ["a comparison in front of it", "  return order.total < pay(order);"],
+    ["a call of a case", "  switch (order.kind) { case 1: pay(order); }"],
+    ["a component", "  return <pay order={order} />;", "src/a.tsx"],
+    ["a component with something in it", "  return <pay>{order.id}</pay>;", "src/a.tsx"],
+    ["a component behind a condition", "  return order.open && <pay>{order.id}</pay>;", "src/a.tsx"],
+    ["a component in another", "  return <div>Hello <pay>{order.id}</pay></div>;", "src/a.tsx"],
+  ])("but %s is one", async (_, line, path = "src/a.ts") => {
+    const link = await from([line], path);
     expect.soft(await link(1)).toBe(OK);
   });
 

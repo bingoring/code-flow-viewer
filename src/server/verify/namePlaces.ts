@@ -2,6 +2,7 @@ import { afterReturnType, afterTypes, firstTokenAt, isMark, isWord, languageOfPa
 import { searchedColumns } from "./searchedLines";
 import { beginsEntry, escapeName, functionOf, isKotlinFunction, isMember, isMethod, looksDefined } from "./functions";
 import { functionAt } from "./functionAt";
+import { isDot } from "./useOrder";
 
 // R401 (R-1): which names on a line are no use of what they name: that of a definition, a key, a parameter, a type. Such a
 // line is no evidence of a call.
@@ -37,6 +38,44 @@ function isBound(scan: Scan, language: Language, i: number): boolean {
   return open !== -1 && isParameters(scan, language, open);
 }
 
+/** Words in front of a type, and those that only ask for the kind of a value. */
+const BEFORE_TYPE = new Set(["as", "satisfies", "implements", "extends", "instanceof", "is", "keyof", "typeof"]);
+/** Words that a value stands behind: the `<` behind one begins an element, `return <Order>`. */
+const BEFORE_VALUE = new Set(["return", "yield", "await", "default", "else", "case", "in", "of", "do"]);
+/** The most tokens in front of a name in which the types around it begin. */
+const MAX_TYPES = 50;
+
+/** The first token of the members that end at `i`, and of the types in front of it that it is one of: `a.B | c.D`. */
+function typeStart(tokens: Token[], i: number): number {
+  let first = i;
+  for (;;) {
+    while (isDot(tokens[first - 1]) && isWord(tokens[first - 2])) first -= 2;
+    if (!(isMark(tokens[first - 1], "|") || isMark(tokens[first - 1], "&")) || !isWord(tokens[first - 2])) return first;
+    first -= 2;
+  }
+}
+
+/** Whether the name at `i` stands for a type, or its kind is asked for: `let a: pay`, `Promise<pay>`, `typeof pay`. */
+function isType(scan: Scan, language: Language, i: number): boolean {
+  const { tokens, parent, pair } = scan;
+  const next = tokens[i + 1];
+  if (isMark(next, "(")) return false;
+  if (isMark(next, "[") && isMark(tokens[i + 2], "]")) return true;
+  if (language === "java" && isWord(next) && !isWord(next, "instanceof")) return true;
+  for (let j = i - 1; j > 0 && j > i - MAX_TYPES && tokens[j]!.kind !== "open" && !isMark(tokens[j], ";"); j--) {
+    if (isMark(tokens[j], "<") && isWord(tokens[j - 1]) && !BEFORE_VALUE.has(tokens[j - 1]!.text) && afterTypes(tokens, j) > i) return true;
+  }
+  const first = typeStart(tokens, i);
+  const before = tokens[first - 1];
+  if (isWord(before) && BEFORE_TYPE.has(before!.text) && !isDot(tokens[first - 2])) return true;
+  if (!isMark(before, ":")) return false;
+  const named = first - (isMark(tokens[first - 2], "?") || isMark(tokens[first - 2], "!") ? 3 : 2);
+  if (isMark(tokens[named], ")")) return isMark(next, "=>") || isMark(next, "{"); // `(a): pay => a`
+  const head = tokens[named]?.kind === "close" ? pair[named]! - 1 : named - 1; // `const { a }: pay`
+  const open = parent[i]!;
+  return (isWord(tokens[head]) && BINDS.has(tokens[head]!.text)) || (open !== -1 && isMark(tokens[open], "(") && isParameters(scan, language, open));
+}
+
 /** Whether the name at `i` (a word, or a key in quotes) is no use of what it names. */
 function isNoUse(scan: Scan, language: Language, i: number): boolean {
   const { tokens } = scan;
@@ -45,7 +84,7 @@ function isNoUse(scan: Scan, language: Language, i: number): boolean {
   const isKey = isMark(next, ":") || (language === "js" && isMark(next, "?") && isMark(tokens[i + 2], ":"));
   if (isKey && !isMember(tokens, i) && beginsEntry(tokens, i)) return true;
   if (tokens[i]!.kind === "string") return false;
-  if (language === "kotlin" && isKotlinFunction(tokens, i)) return true;
+  if (isType(scan, language, i) || (language === "kotlin" && isKotlinFunction(tokens, i))) return true;
   if (isMember(tokens, i)) return false;
   if (isMark(next, "=>") || isMark(next, "->")) return !isWord(tokens[i - 1], "case");
   const before = isMark(tokens[i - 1], "*") ? tokens[i - 2] : tokens[i - 1];
