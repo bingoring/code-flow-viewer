@@ -72,12 +72,13 @@ describe("R214: registering a workspace", () => {
     expect(rootInputError(" /home/dev/projects ")).toBeNull();
   });
 
-  it("R214: the six answers of the server have their own words; an overlap names the workspace it overlaps", () => {
+  it("R214: the seven answers of the server have their own words; an overlap names the workspace it overlaps", () => {
     const list = [SHOP, NOTES];
     const table: [HttpResult<never>, string][] = [
       [refused(400, { error: "invalid_path" }), "쓸 수 없는 경로입니다. /로 시작하는 절대 경로를 적으세요."],
       [refused(404, { error: "path_not_found" }), "그 경로에 폴더가 없습니다."],
       [refused(400, { error: "not_a_directory" }), "파일 경로입니다. 폴더 경로를 적으세요."],
+      [refused(400, { error: "data_folder" }), "이 프로그램의 데이터 폴더(~/.code-flow-viewer)와 겹치는 폴더는 등록할 수 없습니다. 분석기가 접근 키와 저장된 세션을 읽게 되기 때문입니다. 더 좁은 폴더를 적으세요."],
       [refused(409, { error: "workspace_overlap", conflictId: 1 }), "이미 등록한 「shop」 작업 폴더와 겹칩니다. 겹치지 않는 폴더를 적으세요."],
       [refused(503, { error: "server_stopping" }), "서버가 멈추는 중이라 등록하지 못했습니다."],
       [refused(500, { error: "workspaces_file_write_failed" }), "작업 폴더를 등록하지 못했습니다. 잠시 뒤 다시 시도하세요."],

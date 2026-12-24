@@ -123,6 +123,9 @@ export class WorkspaceRegistry {
     if (this.stopped) throw new RegistryStoppedError(); // shutdown came while the path was checked
     if (!norm.ok) return { ok: false, status: norm.error === "path_not_found" ? 404 : 400, error: norm.error };
     const root = norm.root;
+    // R370: the data folder holds the access key and every stored session, and the analyzer reads the whole workspace.
+    if (pathsOverlap(root, await realPathOrSelf(this.dataDir.root))) return { ok: false, status: 400, error: "data_folder" };
+    if (this.stopped) throw new RegistryStoppedError();
 
     // R45: no await from here to the end of the transaction.
     const clash = listWorkspaces(this.db).find((w) => pathsOverlap(root, w.root));

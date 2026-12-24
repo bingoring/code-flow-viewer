@@ -53,6 +53,15 @@ describe("WorkspaceRegistry.register", () => {
     expect(await reg.register(file)).toMatchObject({ ok: false, status: 400, error: "not_a_directory" });
   });
 
+  it("R370: a folder that holds the data folder, lies in it or is it, is refused, also through a symlink", async () => {
+    const { reg, base } = setup();
+    const link = join(base, "home");
+    symlinkSync(t.home, link);
+    for (const p of [t.home, link, d.root, d.worktrees]) expect(await reg.register(p)).toEqual({ ok: false, status: 400, error: "data_folder" });
+    expect(reg.list()).toEqual([]);
+    expect(await reg.register(dir(t.home, "projects"))).toMatchObject({ ok: true });
+  });
+
   it("R45: overlap through a symlink, inside, containing and equal roots are 409 with conflictId", async () => {
     const { reg, base } = setup();
     const root = dir(base, "ws");

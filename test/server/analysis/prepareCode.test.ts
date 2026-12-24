@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { scratch } from "../../helpers/scratch";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
 import { materializeShop } from "../../helpers/exampleRepos";
+import { makeGitRepo } from "../../helpers/exampleRepos";
 import { dataDirPaths, ensureDataDir } from "../../../src/server/dataDir";
 import { identifyRepoAt } from "../../../src/server/repos/repoKey";
 import { prepareCode, PrepareCodeError } from "../../../src/server/analysis/prepareCode";
@@ -160,6 +161,47 @@ describe("prepareCode", () => {
     expect(p.codeState.missingEditFiles).toEqual([]);
     expect(p.codeState.skippedEditFiles).toEqual([join(x.shop.api, "src/orders/service.ts"), join(x.shop.api, "src/queue/messages.ts")]);
     expect(p.codeState.repos.find((r) => r.repoKey === x.repos[1]!.key)!.dirty).toBe(true);
+  });
+
+  it("R369: a FIFO where a session edited a file does not stop the run; the edit counts as missing", async () => {
+    const x = await setup();
+    const file = join(x.shop.api, API_FILE);
+    const text = readFileSync(file, "utf8");
+    rmSync(file);
+    execFileSync("mkfifo", [file]);
+    try {
+      const r = await Promise.race([
+        prepareCode({ runId: "r1", workspace: x.workspace, repos: x.repos, outsideCopies: [], session: session([x.shop.api], [edit(file, text)], ["none"]), dataDir: x.dataDir, env: x.env }),
+        new Promise<"waits">((done) => setTimeout(() => done("waits"), 5000)),
+      ]);
+      expect(r).toMatchObject({ codeState: { basis: "current_fallback", missingEditFiles: [file] } });
+    } finally {
+      // Lets a read that waits for a writer go on, so that the test process can end.
+      execFileSync("sh", ["-c", `(: <> "$1") 2>/dev/null`, "sh", file]);
+    }
+  });
+
+  it("R369: a file of more than the reader keeps, and one with a zero byte, still count as the session left them", async () => {
+    const x = await setup();
+    const files = [["big.txt", "가나다\n".repeat(500_000)], ["nul.txt", "a\0b\n"]] as const;
+    for (const [name, text] of files) writeFileSync(join(x.shop.api, name), text);
+    const run = (change: string) =>
+      prepareCode({ runId: "r1", workspace: x.workspace, repos: x.repos, outsideCopies: [], session: session([x.shop.api], files.map(([n, text]) => edit(join(x.shop.api, n), text + change)), ["none"]), dataDir: x.dataDir, env: x.env });
+    expect((await run("")).codeState).toMatchObject({ basis: "session_copy", missingEditFiles: [] });
+    expect((await run("x")).codeState).toMatchObject({ basis: "current_fallback", missingEditFiles: files.map(([n]) => join(x.shop.api, n)) });
+  });
+
+  it("R370: refuses to read a folder that holds the data folder: the workspace itself, or a copy outside of it", async () => {
+    const x = await setup();
+    const common = { runId: "r1", repos: x.repos, outsideCopies: [], dataDir: x.dataDir, env: x.env };
+    await expect(prepareCode({ ...common, workspace: { ...x.workspace, root: x.home }, session: session([], []) })).rejects.toThrow(/데이터 폴더/);
+    makeGitRepo(x.home, { ".gitignore": "*\n" }, { env: x.env });
+    const id = await identifyRepoAt(x.home, x.env);
+    if (!id.ok) throw new Error("not a repo");
+    const home: ScanResult["repos"][number] = { key: id.key, displayName: "home", defaultCopyPath: x.home, defaultCopyBy: "auto", copies: [{ path: x.home, kind: "checkout", branch: "main" }] };
+    const err = await prepareCode({ ...common, repos: [...x.repos, home], workspace: x.workspace, session: session([], []) }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(PrepareCodeError);
+    expect((err as Error).message).toMatch(/데이터 폴더/);
   });
 
   it("R89/R90: creates temp worktree on last session branch when copy lacks edits -> temp_worktree with wtDir in addDirs", async () => {

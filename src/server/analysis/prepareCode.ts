@@ -1,9 +1,10 @@
-import { existsSync, promises as fs } from "node:fs";
+import { existsSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import type { CodeBasis, CodeState, FileEdit, RepoCodeState, ScanResult, SessionRead, Workspace } from "../../shared/api";
 import type { DataDir } from "../dataDir";
-import { isInsideOrEqual, realPathWithMissingTail } from "../paths";
+import { isInsideOrEqual, pathsOverlap, realPathOrSelf, realPathWithMissingTail } from "../paths";
 import { identifyRepoAt, type IdentifyResult } from "../repos/repoKey";
+import { blobSha1OfBytes, readBlob } from "../verify/codeReader";
 import { addDetachedWorktree, hasLocalBranch, listWorktreePaths, readRepoGitState, removeTempWorktree } from "./worktree";
 
 export class PrepareCodeError extends Error {
@@ -51,6 +52,7 @@ interface Mapped {
 }
 
 const EMPTY_REPOS_MESSAGE = "등록된 레포가 없습니다. 먼저 작업 폴더 레포를 찾으세요.";
+const DATA_FOLDER_MESSAGE = "분석기가 읽을 폴더에 이 프로그램의 데이터 폴더(~/.code-flow-viewer)가 들어 있습니다. 데이터 폴더를 품지 않는 더 좁은 폴더를 작업 폴더로 등록하세요.";
 
 /** R88: target edits whose selected-copy file differs (or cannot be read). Paths are FileEdit.path values. */
 async function findMismatches(mapped: Mapped[], copyOf: Map<string, string>): Promise<string[]> {
@@ -61,8 +63,9 @@ async function findMismatches(mapped: Mapped[], copyOf: Map<string, string>): Pr
     const file = join(copyOf.get(m.repoKey)!, m.relPath);
     let ok: boolean;
     try {
-      const text = await fs.readFile(file, "utf8");
-      ok = after.text !== null && text === after.text;
+      // R369: not readFile, which waits forever on a FIFO, and with it the run, its cancel and the stop of the server.
+      const blob = await readBlob(file);
+      ok = after.text !== null && (blob.content !== null ? blob.content.toString("utf8") === after.text : blob.sha1 === blobSha1OfBytes(Buffer.from(after.text)));
     } catch (e) {
       ok = after.text === null && (e as NodeJS.ErrnoException).code === "ENOENT";
     }
@@ -85,6 +88,9 @@ function goneClaudeWorktree(topLevel: string, real: string): string | null {
 export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode> {
   const { runId, workspace, repos, session, dataDir, env, signal } = input;
   if (repos.length === 0) throw new PrepareCodeError(EMPTY_REPOS_MESSAGE);
+  // R370: the analyzer reads these folders, and the data folder holds the access key and every stored session.
+  const dataRoot = await realPathOrSelf(dataDir.root);
+  if (pathsOverlap(workspace.root, dataRoot)) throw new PrepareCodeError(DATA_FOLDER_MESSAGE);
 
   const registered = new Set(repos.map((r) => r.key));
   const identCache = new Map<string, IdentifyResult>();
@@ -262,6 +268,8 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
         dirty: st?.dirty ?? false,
       });
     }
+    // R370: a copy outside the workspace can hold the data folder too. Only a temporary worktree lies in it on purpose.
+    if (repoStates.some((r) => !r.usedTempWorktree && pathsOverlap(r.copyPath, dataRoot))) throw new PrepareCodeError(DATA_FOLDER_MESSAGE);
   } catch (err) {
     await cleanup();
     throw err;
