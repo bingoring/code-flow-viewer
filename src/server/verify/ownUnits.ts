@@ -2,6 +2,7 @@ import { afterReturnType, argumentsOf, isMark, isWord, type Scan, type Token } f
 import { behindElse, knownFrom } from "./conditions";
 import { afterStatement, endsBefore, holdsFor, valueAround } from "./statements";
 import { afterValue, holdsOnlyTexts, type StatementReader, type Unit } from "./statementReader";
+import { isInTypes } from "./typeSpans";
 import { isDot } from "./useOrder";
 
 // R406 (R-1): what a name in the code leads to: the value of its key, the arguments of its call, its object, its branch, its
@@ -199,8 +200,17 @@ function entriesAround(scan: Scan, i: number): Unit {
   return { start, end: Math.min(end, tokens.length), call: null };
 }
 
+/** Whether the `{` at `open` is the body of what one of the words declares, with its types and what it extends between them. */
+function isBodyOf(scan: Scan, open: number, words: string[]): boolean {
+  const { tokens } = scan;
+  const isDeclared = (j: number): boolean => words.some((w) => isWord(tokens[j], w)) && !isDot(tokens[j - 1]) && !(isMark(tokens[j - 1], ":") && isMark(tokens[j - 2], ":")); // `Order::class`
+  return lookBack(scan, open, isDeclared, (j) => isOneOf(tokens[j], [";", "=", "=>", "}"]) && !isInTypes(scan, j)) !== -1;
+}
+
 /** Whether the `{` at `open` is the body of a class. */
-export const isClassBody = (scan: Scan, open: number): boolean => lookBack(scan, open, (j) => ["class", "object", "interface"].some((w) => isWord(scan.tokens[j], w)), (j) => isOneOf(scan.tokens[j], [";", "=", ":"]) && !isWord(scan.tokens[j - 1])) !== -1;
+export const isClassBody = (scan: Scan, open: number): boolean => isBodyOf(scan, open, ["class", "object", "interface"]);
+/** Whether the `{` at `open` is the body of an enum. */
+export const isEnumBody = (scan: Scan, open: number): boolean => isBodyOf(scan, open, ["enum"]);
 
 /** What follows the members behind a name: `queues.paid.process(run)`, `handlers.paid.run = pay`; undefined for nothing that it leads to. */
 function memberUnit(reader: StatementReader, dot: number): Unit | undefined {

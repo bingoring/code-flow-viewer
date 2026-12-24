@@ -1,0 +1,121 @@
+import { afterAll, describe, expect, it } from "vitest";
+import { codeRepo } from "../../helpers/codeRepo";
+import { scratch } from "../../helpers/scratch";
+
+// R114, R414 (R-1): a line that holds the strings of a send is one only where its code sends with them.
+
+const s = scratch();
+afterAll(() => s.cleanup());
+
+const OK = "confirmed";
+const NO = "not_in_registration";
+
+async function send(key: string, lines: string[], path = "src/a.tsx"): Promise<string> {
+  const repo = codeRepo(s, { [path]: ["export async function run(o, method) {", ...lines, "}"] });
+  return repo.step("send", `send:${key}@${path}#run`, `${path}:2-${lines.length + 1}`);
+}
+
+describe("a line that sends an action (R414)", () => {
+  it.each([
+    ["a call", "  queue.send('paid', o);"],
+    ["a call of any name", "  await tell('paid');"],
+    ["the key of a message", "  await queue.send({ type: 'paid', o });"],
+    ["the key of a message in a text", "  sqs.send(JSON.stringify({ action: 'paid' }));"],
+    ["a message that is given back", "  return { type: 'paid', payload: o };"],
+    ["a message that is kept", "  const message = { action: 'paid', o };"],
+    ["a name that is kept", "  const name = 'paid';"],
+    ["a call behind a condition", "  if (o.type === 'held') queue.send('paid', o);"],
+    ["a call behind a condition of the same name", "  if (o.type === 'paid') queue.send('paid', o);"],
+    ["a call and a line of a log", "  log('paid'); queue.send('paid', o);"],
+    ["a choice", "  queue.send(o.total > 0 ? 'paid' : 'free', o);"],
+    ["a choice by another name", "  queue.send(o.type === 'held' ? 'paid' : 'free', o);"],
+  ])("%s is one", async (_, line) => {
+    expect(await send("action:paid", [line])).toBe(OK);
+  });
+
+  it.each([
+    ["a condition", "  if (o.type === 'paid') return;"],
+    ["a condition the other way round", "  if ('paid' !== o.type) return;"],
+    ["a list that is asked", "  if (['held', 'paid'].includes(o.type)) return;"],
+    ["a member that is asked", "  if (o.type.startsWith('paid')) return;"],
+    ["a case", "  switch (o.type) { case 'paid': return; }"],
+    ["a log", "  log('paid');"],
+    ["the log of a member", "  console.info('paid', o);"],
+    ["the log of a logger", "  this.logger.debug({ type: 'paid' });"],
+    ["a call that listens", "  queue.on('paid', o);"],
+    ["a call that stops listening", "  queue.removeListener('paid', o);"],
+    ["the condition of a choice", "  queue.send(o.type === 'paid' ? 'held' : 'free', o);"],
+  ])("%s is none", async (_, line) => {
+    expect(await send("action:paid", [line])).toBe(NO);
+  });
+
+  it("leads to nothing that receives it", async () => {
+    const repo = codeRepo(s, { "src/a.ts": ["export function run(o) {", "  if (o.type === 'paid') return;", "}"], "src/q.ts": ["queue.on('paid', pay);"] });
+    const from = await repo.node("send", "send:action:paid@src/a.ts#run", "src/a.ts:2");
+    expect(await repo.link("boundary", from, await repo.node("queue_action", "action:paid", "src/q.ts:1"), "src/a.ts:2")).not.toBe(OK);
+  });
+
+  it("is judged by its text in other languages", async () => {
+    const repo = codeRepo(s, { "src/a.py": ["def run(o):", "    queue.send('paid', o)"] });
+    expect(await repo.step("send", "send:action:paid@src/a.py#run", "src/a.py:2")).toBe(OK);
+  });
+});
+
+describe("a line that sends a request (R414)", () => {
+  it.each([
+    ["a call by its method", "  await api.post('/orders', o);"],
+    ["a call by its method on any object", "  await this.orders.post(`${base}/orders`, o);"],
+    ["an address that a call makes", "  await api.post(url('/orders'), o);"],
+    ["an address in a list", "  await api.post(['', 'orders'].join('/') + '/orders', o);"],
+    ["the method in the options", "  await fetch('/orders', { method: 'POST', body: o });"],
+    ["the method in the options of an address that a call makes", "  await fetch(url('/orders'), { method: 'post' });"],
+    ["the method in front of the address", "  await request('POST', '/orders', o);"],
+    ["the method behind the address", "  await call('/orders', 'POST', o);"],
+    ["a request in an object", "  await axios({ method: 'post', url: '/orders', data: o });"],
+    ["a request that is kept", "  const request = { method: 'POST', url: '/orders' };"],
+    ["the method as a member", "  await call(Method.POST, '/orders');"],
+    ["the method of an old request", "  $.ajax({ type: 'POST', url: '/orders' });"],
+    ["a method that is chosen", "  await fetch('/orders', { method: o.id ? 'PUT' : 'POST' });"],
+    ["a call in another one", "  router.get('/', () => api.post('/orders', o));"],
+    ["the method and the address in a text", "  await call('POST /orders', o);"],
+    ["a method of the request that a call makes", "  await request(app).post('/orders').send(o);"],
+    ["a method behind the address", "  await wretch('/orders').headers({ a: 1 }).post(o);"],
+    ["a call with a type of several members", "  const res = await api<{ id: number; tags: Record<number, string[]>; name: string }>('POST', '/orders', o);"],
+    ["a method in brackets", "  await api['post']('/orders', o);"],
+    ["a form", "  return <form method=\"post\" action=\"/orders\" />;"],
+    ["another key of the options", "  await fetch('/orders', { headers: { 'X-Type': 'a' }, method: 'POST' });"],
+  ])("%s is one", async (_, line) => {
+    expect(await send("http:POST /orders", [line])).toBe(OK);
+  });
+
+  it.each([
+    ["the address in the data", "  await api.post('/log', { path: '/orders' });"],
+    ["the address in the data behind it", "  await api.post(url, '/orders');"],
+    ["another method", "  await api.put('/orders', { type: 'post' });"],
+    ["another method in the options", "  await fetch('/orders', { method: 'PUT', headers: { 'X-HTTP-Method-Override': 'POST' } });"],
+    ["the method in the headers", "  await fetch('/orders', { headers: { 'X-HTTP-Method-Override': 'POST' } });"],
+    ["the method in the data", "  await axios({ method: 'put', url: '/orders', data: { method: 'post' } });"],
+    ["the method of another call", "  await api.get('/orders').then(() => api.post('/log'));"],
+    ["the method of the call around it", "  await api.post('/log', () => api.get('/orders'));"],
+    ["a condition", "  if (o.method === 'POST' && o.path === '/orders') return;"],
+    ["a log", "  console.log('POST', '/orders');"],
+    ["a log of a text", "  log.info('POST /orders');"],
+    ["another method behind the address", "  await wretch('/orders').put(o, 'post');"],
+    ["a form that asks", "  return <form method=\"get\" action=\"/orders\" name=\"post\" />;"],
+    ["a method that is not known", "  await fetch('/orders', { method, body: { type: 'POST' } });"],
+  ])("%s is none", async (_, line) => {
+    expect(await send("http:POST /orders", [line])).toBe(NO);
+  });
+
+  it.each([
+    ["a call by its method", "  await api.get('/orders');", OK],
+    ["a call that names no method", "  await fetch('/orders');", OK],
+    ["a call of any name", "  await load('/orders');", OK],
+    ["a link", "  return <a href=\"/orders\">Orders</a>;", OK],
+    ["another method", "  await api.post('/orders', o);", NO],
+    ["another method in the options", "  await fetch('/orders', { method: 'POST' });", NO],
+    ["a condition", "  if (o.path === '/orders') return;", NO],
+  ])("GET is what a call sends that names no method: %s", async (_, line, want) => {
+    expect(await send("http:GET /orders", [line])).toBe(want);
+  });
+});

@@ -7,6 +7,7 @@ import { methodCalls, receiverOf } from "./codeText";
 import { registersStart } from "./registration";
 import { stripDot } from "./sanitize";
 import { sendsOverLines } from "./sendCalls";
+import { sendsOnLine } from "./sendLines";
 import { firstCodeLine, ownLines } from "./stepLines";
 import { belongsToOwner, namesInFile } from "./symbolOwner";
 import { argumentNames, unnamedFilter } from "./unnamedUses";
@@ -275,8 +276,8 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
     case "send": {
       const needles = registrationStrings(p, "send");
       if (needles.length === 0) return fail("string_missing"); // R114: an empty list never passes
-      // R290: the path and the method of one call may stand on two lines.
-      const sends = range.some((l) => allIn(l, needles)) || sendsOverLines(path, lines, lineStart, lineEnd, needles).length > 0;
+      // R414: a line that only compares or logs them sends nothing. R290: the path and the method of one call may stand on two lines.
+      const sends = range.some((l, i) => allIn(l, needles) && sendsOnLine(path, lines, lineStart + i, needles)) || sendsOverLines(path, lines, lineStart, lineEnd, needles).length > 0;
       if (!sends) return fail("not_in_registration");
       return isStartPoint(p.symbol) || namesInFile(path, lines, p.symbol.replace(/#\d+$/, "").split(".")) ? { verdict: OK, registrationEnd: null } : fail("symbol_missing");
     }

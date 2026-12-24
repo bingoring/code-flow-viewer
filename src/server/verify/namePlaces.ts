@@ -2,6 +2,9 @@ import { afterReturnType, afterTypes, firstTokenAt, isMark, isWord, languageOfPa
 import { searchedColumns } from "./searchedLines";
 import { beginsEntry, escapeName, functionOf, isKotlinFunction, isMember, isMethod, looksDefined } from "./functions";
 import { functionAt } from "./functionAt";
+import { isInlineParameter } from "./inlineParameters";
+import { isClassBody, isEnumBody } from "./ownUnits";
+import { isInTypes } from "./typeSpans";
 import { isDot } from "./useOrder";
 
 // R401 (R-1): which names on a line are no use of what they name: that of a definition, a key, a parameter, a type. Such a
@@ -19,6 +22,13 @@ function isParameters(scan: Scan, language: Language, open: number): boolean {
   return isFunction || isWord(tokens[open - 1], "catch") || (isWord(tokens[open - 1]) && isMethod(scan, language, open - 1, open));
 }
 
+/** Whether a value is given to the pattern at `open`: `({ pay } = order)`, `[pay] = order`, but not `runs[pay] = order`. */
+function isGiven({ tokens, pair }: Scan, open: number): boolean {
+  const before = tokens[open - 1];
+  const isPlace = isMark(tokens[open], "[") && (before?.kind === "word" || before?.kind === "close" || before?.kind === "string");
+  return isMark(tokens[pair[open]! + 1], "=") && !isPlace;
+}
+
 /** Whether the name at `i` is bound by a pattern or is a parameter: `const { pay } = order`, `(pay) =>`, `[a, pay]: B`. */
 function isBound(scan: Scan, language: Language, i: number): boolean {
   const { tokens, parent } = scan;
@@ -31,19 +41,47 @@ function isBound(scan: Scan, language: Language, i: number): boolean {
   let open = parent[i]!;
   while (open !== -1 && !isMark(tokens[open], "(")) {
     const head = tokens[open - 1];
-    if (isWord(head) && BINDS.has(head!.text)) return true;
+    if ((isWord(head) && BINDS.has(head!.text)) || (language === "js" && isGiven(scan, open))) return true;
     if (!isPart(head)) return false;
     open = parent[open]!;
   }
   return open !== -1 && isParameters(scan, language, open);
 }
 
+/** Words that a label stands behind. */
+const BEFORE_LABEL = new Set(["break", "continue"]);
+/** Those that a label stands behind in Kotlin: `return@pay`. */
+const BEFORE_AT = new Set([...BEFORE_LABEL, "return", "this", "super"]);
+
+/** Whether the name at `i` is a label that is left or gone on with. */
+function isLabel(tokens: Token[], language: Language, i: number): boolean {
+  const before = tokens[i - 1];
+  if (language === "kotlin") return isMark(before, "@") && isWord(tokens[i - 2]) && BEFORE_AT.has(tokens[i - 2]!.text);
+  return isWord(before) && BEFORE_LABEL.has(before!.text) && !isDot(tokens[i - 2]) && before!.line === tokens[i]!.line;
+}
+
+/** Whether the token at `i` stands right behind an annotation with arguments: `@Input() pay`. */
+function isBehindAnnotation({ tokens, pair }: Scan, i: number): boolean {
+  if (!isMark(tokens[i - 1], ")")) return false;
+  let name = pair[i - 1]! - 1;
+  while (isDot(tokens[name - 1])) name -= 2;
+  return isWord(tokens[name]) && isMark(tokens[name - 1], "@");
+}
+
+/** Whether the name at `i` is a field of a class, a constant of an enum, or a member of a type that may be missing: `pay;`, `pay?(id: string): void`. */
+function isDeclaredMember(scan: Scan, language: Language, i: number): boolean {
+  const { tokens, parent } = scan;
+  const open = parent[i]!;
+  if (open === -1 || !isMark(tokens[open], "{") || !(beginsEntry(tokens, i) || isBehindAnnotation(scan, i))) return false;
+  const next = tokens[i + 1];
+  if (isEnumBody(scan, open)) return true;
+  if (language !== "js") return false;
+  if (isMark(next, "?") && next!.tight && isMark(tokens[i + 2], "(") && tokens[i + 2]!.tight) return true;
+  return isClassBody(scan, open);
+}
+
 /** Words in front of a type, and those that only ask for the kind of a value. */
 const BEFORE_TYPE = new Set(["as", "satisfies", "implements", "extends", "instanceof", "is", "keyof", "typeof"]);
-/** Words that a value stands behind: the `<` behind one begins an element, `return <Order>`. */
-const BEFORE_VALUE = new Set(["return", "yield", "await", "default", "else", "case", "in", "of", "do"]);
-/** The most tokens in front of a name in which the types around it begin. */
-const MAX_TYPES = 50;
 
 /** The first token of the members that end at `i`, and of the types in front of it that it is one of: `a.B | c.D`. */
 function typeStart(tokens: Token[], i: number): number {
@@ -62,9 +100,7 @@ function isType(scan: Scan, language: Language, i: number): boolean {
   if (isMark(next, "(")) return false;
   if (isMark(next, "[") && isMark(tokens[i + 2], "]")) return true;
   if (language === "java" && isWord(next) && !isWord(next, "instanceof")) return true;
-  for (let j = i - 1; j > 0 && j > i - MAX_TYPES && tokens[j]!.kind !== "open" && !isMark(tokens[j], ";"); j--) {
-    if (isMark(tokens[j], "<") && isWord(tokens[j - 1]) && !BEFORE_VALUE.has(tokens[j - 1]!.text) && afterTypes(tokens, j) > i) return true;
-  }
+  if (isInTypes(scan, i)) return true;
   const first = typeStart(tokens, i);
   const before = tokens[first - 1];
   if (isWord(before) && BEFORE_TYPE.has(before!.text) && !isDot(tokens[first - 2])) return true;
@@ -85,7 +121,9 @@ function isNoUse(scan: Scan, language: Language, i: number): boolean {
   if (isKey && !isMember(tokens, i) && beginsEntry(tokens, i)) return true;
   if (tokens[i]!.kind === "string") return false;
   if (isType(scan, language, i) || (language === "kotlin" && isKotlinFunction(tokens, i))) return true;
+  if (isLabel(tokens, language, i) || isDeclaredMember(scan, language, i)) return true;
   if (isMember(tokens, i)) return false;
+  if (isInlineParameter(scan, language, i)) return true;
   if (isMark(next, "=>") || isMark(next, "->")) return !isWord(tokens[i - 1], "case");
   const before = isMark(tokens[i - 1], "*") ? tokens[i - 2] : tokens[i - 1];
   if (isWord(before) && DEFINES.has(before!.text)) return true;

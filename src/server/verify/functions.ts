@@ -2,6 +2,7 @@ import { afterReturnType, afterTypes, firstTokenAt, isMark, isWord, languageOf, 
 import { stripDot } from "./sanitize";
 import { isDot } from "./useOrder";
 import { functionAt, parameterCount } from "./functionAt";
+import { afterValue } from "./statementReader";
 
 // R359, R367 (R-1): what a line says of the function that it names: whether it defines it, and with which parameters.
 
@@ -113,12 +114,56 @@ function takesFour(scan: Scan, fn: { open: number; body: number }, depth = 0): b
   return given.length === 0 ? parameterCount(scan, fn.open) === 4 : given.some((g) => takesFour(scan, g, depth + 1));
 }
 
+/** The type that Express gives a function with four parameters. */
+const ERROR_TYPE = "ErrorRequestHandler";
+
+/** Index of the value that a line gives the name at `i`: behind the `=` of a variable, or the `:` of a key; -1 when it gives none. */
+function valueOf(scan: Scan, i: number): number {
+  const { tokens, pair } = scan;
+  if (isMark(tokens[i + 1], "=")) return i + 2;
+  if (!isMark(tokens[i + 1], ":")) return -1;
+  if (!["const", "let", "var"].some((w) => isWord(tokens[i - 1], w))) return beginsEntry(tokens, i) ? i + 2 : -1;
+  let j = i + 2;
+  while (j < tokens.length && !isMark(tokens[j], "=") && !isMark(tokens[j], ";") && tokens[j]!.kind !== "close") j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
+  return isMark(tokens[j], "=") ? j + 1 : -1;
+}
+
+/** Whether the value between `start` and `end` is a function for errors, or holds one in brackets or in calls: `wrap((err, req, res, next) => …)`. */
+function holdsErrorHandler(scan: Scan, start: number, end: number): boolean {
+  const { tokens } = scan;
+  for (let i = start; i < end; i++) {
+    if (isWord(tokens[i], ERROR_TYPE)) return true;
+    const fn = functionAt(scan, i);
+    if (fn !== null) {
+      if (takesFour(scan, fn)) return true;
+      i = fn.end - 1;
+    } else if (tokens[i]!.kind === "open" && !isMark(tokens[i], "(")) i = scan.pair[i]!;
+  }
+  return false;
+}
+
+/** Whether the function that a line gives the name at `i` is one for errors; null when it gives none. */
+function isErrorHandler(scan: Scan, i: number): boolean | null {
+  const { tokens, pair } = scan;
+  const fn = functionOf(scan, i);
+  if (fn !== null && !isMark(tokens[i + 1], "=") && !isMark(tokens[i + 1], ":")) {
+    const type = isMark(tokens[fn.open], "(") ? tokens.slice(pair[fn.open]! + 1, fn.body) : [];
+    return type.some((t) => isWord(t, ERROR_TYPE)) || takesFour(scan, fn);
+  }
+  const value = valueOf(scan, i);
+  if (value === -1) return null;
+  return tokens.slice(i, value).some((t) => isWord(t, ERROR_TYPE)) || holdsErrorHandler(scan, value, afterValue(scan, value, "js"));
+}
+
+/** R402: whether the tokens of a file give the name to a function for errors. */
+export function isErrorHandlerIn(scan: Scan, name: string): boolean {
+  return scan.tokens.some((t, i) => t.kind === "word" && t.text === name && isErrorHandler(scan, i) === true);
+}
+
 /** R402: whether a name is a function with four parameters: the one that the line defines, or for a line that only uses it one of the file. */
 export function handlesErrors(path: string, lines: string[], line: number, name: string): boolean {
   const scan = scanJs(path, lines);
   if (scan === null) return false;
-  const defined = (at: number[]): { open: number; body: number }[] => at.flatMap((i) => functionOf(scan, i) ?? []);
-  const here = defined(namesOn(scan, line, name));
-  const all = here.length > 0 ? here : defined(scan.tokens.flatMap((t, i) => (t.kind === "word" && t.text === name ? [i] : [])));
-  return all.some((fn) => takesFour(scan, fn));
+  const here = namesOn(scan, line, name).flatMap((i) => isErrorHandler(scan, i) ?? []);
+  return here.length > 0 ? here.includes(true) : isErrorHandlerIn(scan, name);
 }

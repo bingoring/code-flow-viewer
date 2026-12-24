@@ -196,6 +196,8 @@ describe("a statement that gets a module (R404)", () => {
     ["`require` with a member", ["const p = require('./fns').pay;"]],
     ["`require` over lines", ["const {", "  pay: p,", "} = require(", "  './fns',", ");"]],
     ["`require` without a declaration", ["p = require('./fns').pay;"]],
+    ["two of them in a statement", ["const p = require('./fns').pay, q = require('./other').pay;"]],
+    ["two of them on a line", ["const p = require('./fns').pay; const q = require('./other').pay;"]],
   ])("is no call: %s", async (_, lines) => {
     expect(await called(...lines)).toBe("string_missing");
   });
@@ -204,6 +206,10 @@ describe("a statement that gets a module (R404)", () => {
     ["what it gives is called", ["const total = (await import('./fns')).pay(o);"]],
     ["the next statement of the line calls", ["const { pay } = await import('./fns'); pay(o);"]],
     ["`then` calls", ["import('./fns').then((m) => m.pay(o));"]],
+    ["the next statement calls what `require` gives", ["const { pay } = require('./fns'); pay(o);"]],
+    ["what `require` gives is called", ["const total = require('./fns').pay(o);"]],
+    ["what a list of `require` gives is called", ["const {", "  pay,", "} = require('./fns'); pay(o);"].slice(2).map((l) => `const { a ${l}`)],
+    ["a statement in front of it calls", ["pay(o); const { pay: p } = require('./fns');"]],
     ["it is returned from a call", ["const total = await load(await import('./fns')).pay(o);"]],
   ])("a line that calls stays one: %s", async (_, lines) => {
     expect(await called(...lines)).toBe(OK);

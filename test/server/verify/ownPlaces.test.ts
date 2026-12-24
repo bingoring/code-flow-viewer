@@ -234,6 +234,12 @@ describe("the place of an endpoint (R405)", () => {
     ["GET /orders", ["app.get('/orders', listOrders as RequestHandler);"], ["listOrders"], []],
     ["GET /orders", ["app.get('/orders', isNew ? listOrders : showOrder);"], ["listOrders", "showOrder"], []],
     ["GET /orders", ["app.get('/orders', handlers['listOrders']);"], ["listOrders"], []],
+    // Behind the handler a function for errors may stand.
+    ["GET /orders", ["app.get('/orders', auth, listOrders, onError);"], ["listOrders"], ["auth", "onError"]],
+    ["GET /orders", ["app.get('/orders', auth, listOrders, errors.handleError());"], ["listOrders"], ["auth"]],
+    ["GET /orders", ["app.get('/orders', auth, listOrders, (err, req, res, next) => next(err));"], ["listOrders"], ["auth"]],
+    ["GET /orders", ["app.get('/orders', auth, listOrders, limit);", "", "function limit(err, req, res, next) {}"], ["listOrders"], ["auth", "limit"]],
+    ["GET /orders", ["app.get('/orders', onError);"], ["onError"], []],
     ["GET /orders", ["app.get('/orders', 'Orders.listOrders');"], ["listOrders"], []],
     ["GET /orders", ["app.get('/orders', <Handler>listOrders);"], ["listOrders"], []],
     ["GET /orders", ["app.get('/orders', listOrders!);"], ["listOrders"], []],

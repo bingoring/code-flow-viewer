@@ -215,6 +215,11 @@ describe("the time a file takes (R366)", () => {
     ["comments on a line", [many(400_000, () => "/* a */").join(" ")]],
     ["blocks in blocks", deep(80_000, "{", "var a;")],
     ["conditions in conditions", deep(80_000, "if (on) {", "var a;")],
+    ["modules on a line", [many(64_000, (i) => `a${i} = require('b');`).join(" ")]],
+    ["spaces behind a variable", [`const pay =${" ".repeat(64_000)}1;`]],
+    ["spaces behind a module", [`const pay = await import('a')${" ".repeat(64_000)}+ 1;`]],
+    ["types in types", [`type A = ${"B<".repeat(16_000)}C${">".repeat(16_000)};`]],
+    ["comparisons", [`const pay = [${many(32_000, (i) => `a${i}<b`).join(", ")}];`]],
   ])("grows with its size: %s", async (_, lines) => {
     const start = performance.now();
     expect(await judge([...HEAD, USE, ...GAP, ...lines, ...ROUTE])).toBe(OK);
@@ -231,6 +236,22 @@ describe("the time a file takes (R366)", () => {
     const start = performance.now();
     await judge(["wss.use(requireUser);", ...GAP, `${"wss.".repeat(40_000)}wss;`, "wss.on('order.updated', (id) => {", "  log();", "});"], { start: "socket:order.updated", mark: "'order.updated'" });
     expect(performance.now() - start).toBeLessThan(LIMIT);
+  });
+
+  it.each<[string, string]>([
+    ["an object", `const x = { ${many(16_000, (i) => `a${i}: { pay() {} }`).join(", ")} };`],
+    ["variables", `var ${many(16_000, (i) => `a${i}={pay(){}}`).join(",")};`],
+    ["functions", `const x = { ${many(16_000, (i) => `a${i}: function () { return { pay() {} }; }`).join(", ")} };`],
+  ])("grows with its size: the owners of many methods in %s", async (_, line) => {
+    const repo = codeRepo(s, { "src/a.js": [line] });
+    const start = performance.now();
+    expect.soft(await repo.step("function", "src/a.js#B.pay", "src/a.js:1")).toBe("symbol_missing");
+    expect(performance.now() - start).toBeLessThan(LIMIT);
+  });
+
+  it("a sum with a bracket that does not close leaves the rest of the file readable", async () => {
+    const repo = codeRepo(s, { "src/a.js": ["export function pay(o) {", "  return 1;", "}", 'const url = base + (id + "/x";'] });
+    expect(await repo.step("function", "src/a.js#pay", "src/a.js:1-3")).toBe(OK);
   });
 
   it("grows with its size: open brackets in a registration", async () => {

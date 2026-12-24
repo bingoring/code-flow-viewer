@@ -18,7 +18,7 @@ interface Range {
 /** Words before a `(` that is no call. */
 const NO_CALL = new Set(["if", "for", "while", "switch", "catch", "return", "function", "fun", "await", "typeof", "in", "of", "when", "with"]);
 const DEFINES = new Set(["function", "fun"]);
-const URL_KEYS = new Set(["url", "uri"]);
+export const URL_KEYS = new Set(["url", "uri"]);
 /** `/orders/:id` as it is written in a route: nothing is sent there. */
 const ROUTE_PARAM = /\/:[A-Za-z_]/;
 
@@ -26,7 +26,7 @@ const ROUTE_PARAM = /\/:[A-Za-z_]/;
 // counts only when every word of its names is one of these. `httpClient` is `http` and `client`; `clientRoutes` is not known.
 
 /** Calls that do nothing but send. */
-const SENDS = new Set(["fetch", "$fetch", "ofetch", "ajax", "request", "axios"]);
+export const SENDS = new Set(["fetch", "$fetch", "ofetch", "ajax", "request", "axios"]);
 /** Words of a variable that is an HTTP client. */
 const CLIENT_WORDS = new Set(["axios", "fetch", "fetcher", "ajax", "request", "superagent", "ky", "got"]);
 /** Words of a variable that may be a router or a mock just as well. */
@@ -48,7 +48,7 @@ const READS_ANSWER = new Set(["then", "catch", "finally", "subscribe", "pipe", "
 const MAX_TYPES = 500;
 
 /** The index of the name a call has: the word before its `(` or before its type arguments. */
-function calleeOf({ tokens }: Scan, open: number): number | null {
+export function calleeOf({ tokens, pair }: Scan, open: number): number | null {
   let i = open - 1;
   if (isMark(tokens[i], ">")) {
     let depth = 0;
@@ -56,6 +56,7 @@ function calleeOf({ tokens }: Scan, open: number): number | null {
     for (; i >= last; i--) {
       if (isMark(tokens[i], ">")) depth++;
       else if (isMark(tokens[i], "<") && --depth === 0) break;
+      else if (tokens[i]!.kind === "close") i = pair[i]!; // `api<{ id: number; name: string }>(`
       else if (isMark(tokens[i], ";")) return null;
     }
     i--;
@@ -66,7 +67,7 @@ function calleeOf({ tokens }: Scan, open: number): number | null {
 }
 
 /** The names a call is made on, `this` and `http` for `this.http.post(`, and where they begin; null when one is no plain name. */
-function ownersOf({ tokens }: Scan, callee: number): { start: number; owners: string[] } | null {
+export function ownersOf({ tokens }: Scan, callee: number): { start: number; owners: string[] } | null {
   const owners: string[] = [];
   let start = callee;
   while (isMark(tokens[start - 1], ".") || isMark(tokens[start - 1], "?.")) {
@@ -141,7 +142,7 @@ function leadsTo(whole: string, path: Needle): boolean {
 }
 
 /** The entries of an object with their key; no key for a shorthand or a spread, whose value starts at the entry. */
-function entriesOf(scan: Scan, open: number): { key: string | null; start: number; end: number }[] {
+export function entriesOf(scan: Scan, open: number): { key: string | null; start: number; end: number }[] {
   return argumentsOf(scan, open).map(({ start, end }) => {
     const keyed = isMark(scan.tokens[start + 1], ":") && (scan.tokens[start]!.kind === "word" || scan.tokens[start]!.kind === "string");
     return keyed ? { key: scan.tokens[start]!.text, start: start + 2, end } : { key: null, start, end };

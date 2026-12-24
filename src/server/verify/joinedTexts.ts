@@ -139,7 +139,7 @@ class Joins {
   }
 
   private closeOf(i: number): number {
-    return this.tokens[i]!.kind !== "open" ? i : this.pair[i] === -1 ? this.tokens.length : this.pair[i]!;
+    return this.tokens[i]!.kind !== "open" ? i : this.pair[i] === -1 ? this.tokens.length - 1 : this.pair[i]!;
   }
 
   /** Where the value begins that ends in front of `end`. */

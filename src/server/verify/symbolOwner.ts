@@ -37,8 +37,8 @@ function isAround({ path, scan, language }: File, names: string[], around: Itera
   let isInFile = true;
   for (const owner of around) {
     if (next === names.length) return true;
-    // `new Orders({ pay() {} })` is no part of the class `Orders`.
-    const isOther = owner.isCalled === true && isDeclared(scan, language, owner.name);
+    // `new Orders({ pay() {} })` is no part of the class `Orders`, and `register(class Orders { pay() {} })` none of `register`.
+    const isOther = owner.isCalled === true && (isDeclared(scan, language, owner.name) || !isInFile);
     if (owner.name === names[next] && !isOther) next++;
     else if (next === 0) {
       if (owner.isSoft !== true) return false;

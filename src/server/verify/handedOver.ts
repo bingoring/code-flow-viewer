@@ -1,5 +1,6 @@
 import { afterTypes, argumentsOf, isMark, isWord, readAnnotation, type Language, type Scan, type Token } from "./codeScan";
-import { functionAt, methodEnd, textOf } from "./functionAt";
+import { functionAt, methodEnd, parameterCount, textOf } from "./functionAt";
+import { isErrorHandlerIn } from "./functions";
 import { holdsOnlyTexts } from "./statementReader";
 import { isDot } from "./useOrder";
 
@@ -52,6 +53,8 @@ const PARAMETERS = /^(?:Body|Param|Query|Headers?|Cookies?|Session|Request(?:Par
 const CHECKS = /^(?!(?:Skip|No|Public|Disable|Ignore|Allow|Without|Un)[A-Z])\w*(?:Auth|Guard|Role|Permission|Limit|Throttl|Valid|Csrf|Secur|Protect|Requir|Check|Verif|Polic|Scope|Admin|Session)\w*$/;
 /** Names of an argument that is none of a function: `LIMIT`, `options`, `5`. */
 const NO_FUNCTION = /^(?:\d.*|true|false|null|undefined|[A-Z][A-Z0-9_]+|(?:\w*_)?(?:opts?|options?|config|settings|schema|params)|\w+(?:Opts|Options|Config|Settings|Schema))$/;
+/** Names of a function that is called for errors: `onError`, `errorHandler`, `handleErrors`. */
+const FOR_ERRORS = /^(?:on|handle|catch|send|report)?(?:err|errors?)(?:Handler|Middleware)?$/i;
 /** A handler that a text names: `"OrderController.show"`, `"orders#show"`. */
 const NAMED_IN_TEXT = /^[\w$]+(?:[.@#:][\w$]+)+$/;
 /** Words in front of a bracket that is no call. */
@@ -224,11 +227,25 @@ export class HandedOver {
   /** Which of the arguments is the handler: the last one of an endpoint, and the first one behind a name. -1 when none is known to be. */
   private handlerAmong(entries: Range[], isEndpoint: boolean): number {
     const may = entries.map((e, i) => this.mayHandle(e, i > 0 || entries.length === 1) && (isEndpoint || !this.asksFor(e)));
-    if (isEndpoint) return may.lastIndexOf(true);
+    if (isEndpoint) {
+      // R402: behind the handler a function for errors may stand.
+      const last = may.findLastIndex((m, i) => m && !this.isForErrors(entries[i]!));
+      return last === -1 ? may.lastIndexOf(true) : last;
+    }
     const at = may.indexOf(true);
     // `on(paid, run)`: the first name is that of the start point.
     const isSaid = at === -1 || !this.isOwn(entries[at]!) || entries.slice(0, at).some((e) => this.scan.tokens[e.start]!.text === this.own);
     return isSaid ? at : Math.max(at, may.indexOf(true, at + 1));
+  }
+
+  /** Whether an argument is a function for errors: one with four parameters, or a name that says so. */
+  private isForErrors({ start, end }: Range): boolean {
+    const { tokens } = this.scan;
+    const fn = functionAt(this.scan, start);
+    if (fn !== null) return parameterCount(this.scan, fn.open) === 4;
+    let name = start;
+    while (isWord(tokens[name]) && isDot(tokens[name + 1]) && name + 2 < end) name += 2;
+    return isWord(tokens[name]) && (name + 1 === end || isMark(tokens[name + 1], "(")) && (FOR_ERRORS.test(tokens[name]!.text) || (name === start && isErrorHandlerIn(this.file, tokens[name]!.text)));
   }
 
   /** Whether an argument only asks for the name: `(a) => a.type === "paid"`. */

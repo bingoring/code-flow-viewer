@@ -29,6 +29,7 @@ describe("the names around a step (R408)", () => {
     ["the receiver of an extension", "src/O.kt", "Order.pay", ["suspend fun Order.pay(id: String) { ◆", "}"]],
     ["a sealed class in a class", "src/O.kt", "Order.State.pay", ["class Order {", "  sealed class State {", "    fun pay() { ◆", "    }", "  }", "}"]],
     ["a value of `lazy`", "src/O.kt", "Order.handlers.pay", ["class Order {", "  val handlers by lazy {", "    fun pay() { ◆", "    }", "  }", "}"]],
+    ["a call of a name that every object has", "src/a.js", "orders.pay", ["const orders = lib.constructor(Base, {", "  pay(id) { ◆", "  },", "});"]],
     ["a method that is set on the prototype", "src/a.js", "Orders.pay", ["function Orders() {}", "Orders.prototype.pay = function (id) { ◆", "};"]],
     ["an object that is set as the prototype", "src/a.js", "Orders.pay", ["function Orders() {}", "Orders.prototype = {", "  pay: function (id) { ◆", "  },", "};"]],
     ["a static method that is set", "src/a.js", "Orders.pay", ["class Orders {}", "Orders.pay = async (id) => { ◆", "};"]],
@@ -62,12 +63,18 @@ describe("the names around a step (R408)", () => {
     ["a function of a file, by the name of the file", "src/order.service.ts", "OrderService.pay", ["import { db } from './db';", "", "export async function pay(id) { ◆", "}"]],
     ["a function in a wrapper, by the name of the file", "src/orders.js", "orders.pay", ["(function () {", "  'use strict';", "  function pay(id) { ◆", "  }", "})();"]],
     ["a function in a condition, by the name of the file", "src/orders.js", "orders.pay", ["if (enabled) {", "  exports.pay = function (id) { ◆", "  };", "}"]],
+    ["the class whose prototype gets an object", "src/a.js", "Orders.pay", ["function Orders() {}", "Object.assign(Orders.prototype, {", "  pay(id) { ◆", "  },", "});"]],
+    ["the object that gets others", "src/a.js", "orders.pay", ["const orders = Object.assign(base, {", "  pay(id) { ◆", "  },", "});"]],
+    ["the file that exports an object", "src/orders.js", "orders.pay", ["Object.assign(module.exports, {", "  pay(id) { ◆", "  },", "});"]],
     ["the file around a class", "src/orders.ts", "orders.Gifts.pay", ["export class Gifts {", "  pay(id) { ◆", "  }", "}"]],
   ])("takes %s", async (_, file, symbol, code) => {
     expect(await judge(file, symbol, code)).toBe("confirmed");
   });
 
   it.each<Row>([
+    ["the file around the prototype of a class", "src/orders.ts", "Orders.pay", ["Object.assign(Carts.prototype, {", "  pay(id) { ◆", "  },", "});"]],
+    ["the file around an object with a name", "src/orders.js", "orders.pay", ["Object.assign(carts, {", "  pay(id) { ◆", "  },", "});"]],
+    ["the call around a class with a name", "src/a.ts", "register.pay", ["register(class Carts {", "  pay(id) { ◆", "  }", "});"]],
     ["the class around the method of an object that is given back", "src/a.ts", "OrderService.pay", ["export class OrderService {", "  helper() {", "    return {", "      pay(o) { return 1; }, ◆", "    };", "  }", "  pay(o) {", "  }", "}"]],
     ["the class around an object in a constant", "src/a.ts", "OrderService.pay", ["export class OrderService {", "  helper() {", "    const cb = {", "      pay(o) { return 1; }, ◆", "    };", "  }", "}"]],
     ["the class around an object in a field", "src/a.ts", "OrderService.pay", ["export class OrderService {", "  private handlers: Record<string, Handler> = {", "    pay: (o) => 1, ◆", "  };", "  pay(o) {}", "}"]],

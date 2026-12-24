@@ -10,12 +10,12 @@ const isEqual = (t: Token | undefined): boolean => EQUALS.some((m) => isMark(t, 
 const ASKS_LIST = /^(?:includes|indexOf|has|contains)$/;
 const COMPARES = /^(?:equals|equalsIgnoreCase)$/;
 /** Calls that ask for a part of a value. */
-const ASKS_PART: Record<string, (value: string, part: string) => boolean> = {
-  startsWith: (value, part) => value.startsWith(part),
-  endsWith: (value, part) => value.endsWith(part),
-  includes: (value, part) => value.includes(part),
-  contains: (value, part) => value.includes(part),
-};
+const ASKS_PART = new Map<string, (value: string, part: string) => boolean>([
+  ["startsWith", (value, part) => value.startsWith(part)],
+  ["endsWith", (value, part) => value.endsWith(part)],
+  ["includes", (value, part) => value.includes(part)],
+  ["contains", (value, part) => value.includes(part)],
+]);
 /** The most brackets of a list: `new Set(["paid"]).has(a)`. */
 const MAX_LISTS = 3;
 
@@ -58,7 +58,7 @@ export interface Known {
 export function knownFrom(scan: Scan, at: number[]): Known {
   const { tokens, parent } = scan;
   const values = new Map<string, Set<string>>();
-  const asksPart = (i: number): ((value: string, part: string) => boolean) | undefined => (tokens[i]!.kind === "string" ? ASKS_PART[nameInFront(scan, parent[i]!)] : undefined);
+  const asksPart = (i: number): ((value: string, part: string) => boolean) | undefined => (tokens[i]!.kind === "string" ? ASKS_PART.get(nameInFront(scan, parent[i]!)) : undefined);
   const partOf = (i: number): string | null => (asksPart(i) === undefined ? null : inFront(scan, parent[i]!));
   for (const i of at) {
     const subject = subjectOf(scan, i) ?? partOf(i);

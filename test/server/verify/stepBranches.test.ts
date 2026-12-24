@@ -49,6 +49,8 @@ describe("a condition for other names (R399)", () => {
     ["`else if` asks for another name, and nothing is left", ["if (x.action !== 'paid') {", "  ship(x);", "} else if (x.action === 'cancel') {", "  refund(x);", "}"], []],
     ["`else if` asks for the beginning of another name", ["if (x.action !== 'paid') {", "  ship(x);", "} else if (x.action.startsWith('order.')) {", "  refund(x);", "} else {", "  charge(x);", "}"], ["charge"]],
     ["`else if` asks for the beginning of the name", ["if (x.action !== 'paid') {", "  ship(x);", "} else if (x.action.startsWith('pa')) {", "  charge(x);", "} else {", "  refund(x);", "}"], ["charge"]],
+    ["`else if` calls what every object has with the name", ["if (x.action !== 'paid') {", "  ship(x);", "} else if (x.action.hasOwnProperty('paid')) {", "  charge(x);", "}"], ["charge"]],
+    ["`else if` calls what every object has with another name", ["if (x.action !== 'paid') {", "  ship(x);", "} else if (x.action.toString('cancel')) {", "  charge(x);", "}"], ["charge"]],
     ["`else if` asks for something else", ["if (x.action !== 'paid') {", "  ship(x);", "} else if (x.held) {", "  charge(x);", "}"], ["charge"]],
     ["`else if` asks for the name again", ["if (x.action !== 'paid') {", "  ship(x);", "} else if (x.action === 'paid') {", "  charge(x);", "} else {", "  refund(x);", "}"], ["charge"]],
   ])("%s", async (_, lines, calls) => {

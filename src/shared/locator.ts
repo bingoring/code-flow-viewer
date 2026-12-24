@@ -350,8 +350,8 @@ const IMPORT_SCAN_LIMIT = 100;
 const STATIC_IMPORT = /^import(?:\s+(?!\()|(?=["'{*]))/;
 const MODULE_STRING = /\bfrom\s*["']/;
 const EXPORT_FROM_START = /^export\s*(?:type\s*)?[{*]/;
-/** What gives a module and nothing else: `require(`, `await import("a")`. A call of what an import gives is one. */
-const GIVES_MODULE = String.raw`=\s*(?:require\(|\(?\s*await\s+import\([^()]*\)\s*\)?\s*(?:\.default\s*)?;?\s*(?://.*)?$)`;
+/** What gives a module, or a member of it, and nothing else: `require("a")`, `(await import("a")).b`. A call of what it gives is one. */
+const GIVES_MODULE = String.raw`=\s*(?:\(\s*)?(?:require|await\s+import)\([^()]*\)(?:\s*\))?(?:\s*\.\w+)*(?:\s*;)?(?:\s*//.*)?\s*$`;
 const REQUIRE_LINE = new RegExp(String.raw`^(?:const|let|var)\s.*${GIVES_MODULE}`);
 const REQUIRE_LIST_START = /^(?:const|let|var)\s*\{[^}]*$/;
 const REQUIRE_LIST_END = new RegExp(String.raw`^\}.*${GIVES_MODULE}`);

@@ -120,6 +120,27 @@ describe("the name of a function where it is no call (R401)", () => {
     ["what a class extends", "  class Paid extends pay {}"],
     ["a kind that is asked for", "  if (order instanceof pay) return 1;"],
     ["whether it is a function", "  if (typeof pay === 'function') return 1;"],
+    ["an object that is taken apart into a variable", "  ({ total, pay } = order);"],
+    ["an object in an object that is taken apart into a variable", "  ({ total, paid: { pay } } = order);"],
+    ["a list that is taken apart into a variable", "  [pay, total] = order.items;"],
+    ["a method of a type that may be missing", "  interface Paid { pay?(id: string): void }"],
+    ["a constant of an enum", "  enum Paid { open, pay }"],
+    ["the first constant of an enum", "  enum Paid { pay, open }"],
+    ["a field of a class", "  class Paid { pay!: Handler; }"],
+    ["a field of a class without a type", "  class Paid { pay; }"],
+    ["a field behind an annotation", "  class Paid<T extends { a: Order } = Free> extends make({ a: 1 }) implements Kind { @Input() pay; }"],
+    ["a static field of a class", "  class Paid { total = 1; static pay; }"],
+    ["the label of a loop", "  for (;;) { break pay; }"],
+    ["a type in a list of types", "  return new Map<[Order, pay], number>();"],
+    ["a type in an object of types", "  return load<{ paid: pay }>(order);"],
+    ["the last of many types", `  return new Map<${Array.from({ length: 60 }, (_, i) => `A${i}`).join(" | ")}, pay>();`],
+    ["the last of very many types", `  return new Map<${Array.from({ length: 600 }, (_, i) => `A${i}`).join(" | ")}, pay>();`],
+    ["the parameter of a function that a member takes", "  return order.items.map((pay) => pay + 1);"],
+    ["the parameter without brackets of such a function", "  return order.items.map(pay => pay.id + 1);"],
+    ["the parameter of such a function with a body", "  return order.items.map(function (pay) { return pay.id; });"],
+    ["a part of the parameter of such a function", "  return order.items.map(({ id, pay }) => id + pay);"],
+    ["the parameter of such a function with a type and a value", "  return order.items.reduce((sum, pay: Paid = none) => sum + pay.total, 0);"],
+    ["the parameter of a function around another one", "  return order.items.map((pay) => pay.items.map((item) => item.id + pay.id));"],
   ])("%s", async (_, line) => {
     const link = await from([line]);
     expect.soft(await link(1)).toBe("string_missing");
@@ -132,6 +153,12 @@ describe("the name of a function where it is no call (R401)", () => {
     ["the type of a variable in Kotlin", "src/A.kt", "    val paid: pay = order.paid()"],
     ["a type behind as in Kotlin", "src/A.kt", "    val paid = order.paid() as pay"],
     ["a kind that is asked for in Kotlin", "src/A.kt", "    if (order is pay) return"],
+    ["the label behind a return in Kotlin", "src/A.kt", "    if (order.paid) return@pay"],
+    ["the parameter of a block in Kotlin", "src/A.kt", "    order.items.map { pay -> pay.id }"],
+    ["the parameter of a function that a member takes in Java", "src/A.java", "    order.items().map(pay -> pay.id());"],
+    ["the parameter with a type of such a function in Java", "src/A.java", "    order.items().map((Paid pay) -> pay.id());"],
+    ["a constant of an enum in Java", "src/A.java", "    enum Paid implements Kind { OPEN, pay }"],
+    ["a constant of an enum in Kotlin", "src/A.kt", "    enum class Paid(val a: Int) : Kind { OPEN(1), pay(2) }"],
   ])("%s", async (_, path, line) => {
     const head = path.endsWith(".kt") ? "  fun checkout(order: Order) {" : "  void checkout(Order order) {";
     const repo = codeRepo(s, { [path]: ["class A {", head, line, "  }", "}"], ...SHOP });
@@ -169,6 +196,20 @@ describe("the name of a function where it is no call (R401)", () => {
     ["a component with something in it", "  return <pay>{order.id}</pay>;", "src/a.tsx"],
     ["a component behind a condition", "  return order.open && <pay>{order.id}</pay>;", "src/a.tsx"],
     ["a component in another", "  return <div>Hello <pay>{order.id}</pay></div>;", "src/a.tsx"],
+    ["a function that a component takes", "  return <Button<Order> onPaid={pay} order={order} />;", "src/a.tsx"],
+    ["a function that a component behind a text takes", "  return <div>Hello <Button onPaid={pay}>Pay</Button></div>;", "src/a.tsx"],
+    ["a function in a list that is given to a variable", "  [order.run] = [pay];"],
+    ["a function that finds a place in a list", "  order.runs[pay] = 1;"],
+    ["a function in a list that is walked through", "  [pay, order.run].forEach((run) => run(order));"],
+    ["a function that gives another parameter", "  return order.items.map((item) => pay(item));"],
+    ["a function behind one with such a parameter", "  return order.items.map((pay) => 1).concat(pay(order));"],
+    ["a function for a key of such a parameter", "  return order.items.map(({ pay: paid }) => pay(paid));"],
+    ["a function for the default of such a parameter", "  return order.items.map((run = pay) => run(order));"],
+    ["a function in an object behind a class", "  class Paid {} const run = { pay, total };"],
+    ["a function in an object behind an enum", "  enum Paid {} return { pay, total };"],
+    ["a function in an object behind a class with types", "  class Paid<T = Order> extends Base<{ a: T }> {} run = { pay };"],
+    ["the value of a constant", "  enum Paid { open = pay(1) }"],
+    ["the value of a field", "  class Paid { run = pay; }"],
   ])("but %s is one", async (_, line, path = "src/a.ts") => {
     const link = await from([line], path);
     expect.soft(await link(1)).toBe(OK);
@@ -228,6 +269,15 @@ describe("a filter with four parameters, whichever line is its place (R402)", ()
     ["a function that gives one", ["const makeHandler = () => (err, req, res, next) => {};", "router.use(makeHandler());"], "makeHandler", 1],
     ["a function that gives one in a body", ["function makeHandler(options) {", "  return function (err, req, res, next) {};", "}", "router.use(makeHandler());"], "makeHandler", 1],
     ["a method that gives one", ["const makeHandler = function (options) {", "  const a = 1;", "  return async (err, req, res, next) => {};", "};", "router.use(makeHandler());"], "makeHandler", 5],
+    ["one in a call", ["const errorHandler = wrap((err, req, res, next) => {});", "router.use(errorHandler);"], "errorHandler", 2],
+    ["one behind another value in a call", ["const errorHandler = wrap(options, async function (err, req, res, next) {});", "router.use(errorHandler);"], "errorHandler", 1],
+    ["one in calls", ["export const errorHandler = lib.wrap(once((err, req, res, next) => {}));", "router.use(errorHandler);"], "errorHandler", 1],
+    ["one in brackets", ["const errorHandler = ((err, req, res, next) => {}) satisfies ErrorRequestHandler;", "router.use(errorHandler);"], "errorHandler", 2],
+    ["one behind a type", ["const errorHandler = <ErrorRequestHandler>((err, req, res, next) => {});", "router.use(errorHandler);"], "errorHandler", 2],
+    ["the type of it", ["const errorHandler: ErrorRequestHandler = handle;", "router.use(errorHandler);"], "errorHandler", 2],
+    ["the type of it from a module", ["const errorHandler: express.ErrorRequestHandler<Params> = handle;", "router.use(errorHandler);"], "errorHandler", 1],
+    ["the type behind it", ["const errorHandler = handle as ErrorRequestHandler;", "router.use(errorHandler);"], "errorHandler", 1],
+    ["the type that a function gives", ["function makeHandler(options: Options): ErrorRequestHandler {", "  return handlers[options.kind];", "}", "router.use(makeHandler(options));"], "makeHandler", 1],
   ])("%s", async (_, lines, name, line) => {
     const code = [...lines, ...AFTER];
     const repo = codeRepo(s, { "src/a.ts": code, ...SHOP });
@@ -242,6 +292,10 @@ describe("a filter with four parameters, whichever line is its place (R402)", ()
     ["a function of four that gives one of three", ["const audit = (a, b, c, d) => (req, res, next) => {};", "router.use(audit(1, 2, 3, 4));"], "audit"],
     ["one that gives a function of three", ["const audit = () => (req, res, next) => {};", "router.use(audit());"], "audit"],
     ["one of another file", ["router.use(audit);"], "audit"],
+    ["three parameters in a call", ["const audit = wrap((req, res, next) => {});", "router.use(audit);"], "audit"],
+    ["another type", ["const audit: RequestHandler = handle;", "const onError: ErrorRequestHandler = handle;", "router.use(audit);"], "audit"],
+    ["a function of four in its body", ["const audit = (req, res, next) => { run((a, b, c, d) => 1); next(); };", "router.use(audit);"], "audit"],
+    ["a function of four behind it", ["const audit = make(), onError = (err, req, res, next) => {};", "router.use(audit);"], "audit"],
   ])("but one with %s is a filter", async (_, lines, name) => {
     const code = [...lines, ...AFTER];
     const repo = codeRepo(s, { "src/a.ts": code, ...SHOP });

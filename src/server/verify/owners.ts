@@ -33,6 +33,11 @@ const PARTS = new Set(["methods", "computed", "watch", "filters", "actions", "ge
 /** Names in a symbol that say nothing of the code. */
 export const EMPTY_NAMES = new Set(["default", "exports", "module", "prototype"]);
 const THIS = new Set(["this", "self", "that", "_this", "vm", "me"]);
+/** Calls that put the members of their other arguments into the first one. */
+const PUTS_INTO = new Map([["assign", ["Object"]], ["extend", ["$", "_", "jQuery", "angular"]]]);
+/** The most tokens in front of a bracket, outside of others, that are read for its names: a list on one line may have thousands. */
+const MAX_FRONT = 1000;
+
 /** Signs in front of a function or a class that is a value. */
 const BEFORE_VALUE = ["=", ":", "(", ",", "?", "&&", "||", "??"];
 
@@ -126,7 +131,20 @@ export class OwnerReader {
     if (isMark(tokens[open], "(") && isWord(tokens[before]) && CONTROL.has(tokens[before]!.text) && !isDot(tokens[before - 1])) return [];
     const isCall = before >= start && isWord(tokens[before]) && parent[before] === parent[open] && !CONTROL.has(tokens[before]!.text);
     const called = isCall ? [tokens[before]!.text, ...this.path(before).names].filter((n) => n !== "" && says(n)) : [];
-    return [...called.map((name): Owner => ({ name, isSoft: true, isCalled: true })), ...this.assigned(start, open)];
+    const outer = this.assigned(start, open);
+    const target = isCall ? this.target(open, before) : [];
+    return [...called.map((name): Owner => ({ name, isSoft: true, isCalled: true })), ...target.map((name): Owner => ({ name, ...(outer.length > 0 && { isSoft: true }) })), ...outer];
+  }
+
+  /** The names of what the call at `open` puts the members of an object into: `Orders` for `Object.assign(Orders.prototype, {`. */
+  private target(open: number, callee: number): string[] {
+    const { tokens } = this.scan;
+    const { names } = this.path(callee);
+    if (names.length !== 1 || PUTS_INTO.get(tokens[callee]!.text)?.includes(names[0]!) !== true) return [];
+    let last = open + 1;
+    if (!isWord(tokens[last])) return [];
+    while (isDot(tokens[last + 1]) && isWord(tokens[last + 2])) last += 2;
+    return isMark(tokens[last + 1], ",") ? [tokens[last]!.text, ...this.path(last).names].filter(says) : [];
   }
 
   /** Whether the block at `open` stands right in an enum: `PAID(1) {` is one of its constants. */
@@ -141,7 +159,7 @@ export class OwnerReader {
   private statementStart(open: number): number {
     const { tokens, pair } = this.scan;
     let i = open;
-    while (i > 0) {
+    for (let n = 0; i > 0 && n < MAX_FRONT; n++) {
       const [before, next] = [tokens[i - 1]!, tokens[i]!];
       if (before.kind === "open" || isMark(before, ";")) break;
       if (before.kind !== "close") {

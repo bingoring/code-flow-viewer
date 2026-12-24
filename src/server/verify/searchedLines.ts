@@ -46,18 +46,33 @@ function moduleStatement({ tokens, pair, parent }: Scan, i: number): { start: nu
 /** Takes the statements that get a module out of `out`; what stands beside them stays where it is. */
 function maskModules(scan: Scan, out: string[]): void {
   const { tokens } = scan;
+  /** The columns that are taken out of each line. */
+  const taken = new Map<number, { from: number; to: number }[]>();
   for (let i = 0; i < tokens.length; i++) {
     if (!(isWord(tokens[i], "import") || isWord(tokens[i], "require")) || isMark(tokens[i - 1], ".")) continue;
     const found = moduleStatement(scan, i);
     if (found === null) continue;
-    const [from, last] = [tokens[found.start]!, tokens[found.end - 1]!];
-    const lastCol = last.col + last.text.length;
-    for (let line = from.line; line <= last.line; line++) {
-      const text = out[line - 1]!;
-      const [a, b] = [line === from.line ? from.col : 0, line === last.line ? lastCol : text.length];
-      const rest = text.slice(0, a) + " ".repeat(Math.max(0, Math.min(b, text.length) - a)) + text.slice(b);
-      out[line - 1] = /[^\s;)]/.test(rest) ? rest : "";
+    const [first, last] = [tokens[found.start]!, tokens[found.end - 1]!];
+    for (let line = first.line; line <= last.line; line++) {
+      const part = { from: line === first.line ? first.col : 0, to: line === last.line ? last.col + last.text.length : Infinity };
+      const parts = taken.get(line);
+      if (parts === undefined) taken.set(line, [part]);
+      else parts.push(part);
     }
+  }
+  for (const [line, parts] of taken) {
+    const text = out[line - 1]!;
+    let rest = "";
+    let done = 0;
+    for (const { from, to } of parts.sort((x, y) => x.from - y.from)) {
+      const end = Math.min(to, text.length);
+      if (end <= done) continue;
+      const start = Math.max(from, done);
+      rest += text.slice(done, start) + " ".repeat(end - start);
+      done = end;
+    }
+    rest += text.slice(done);
+    out[line - 1] = /[^\s;)]/.test(rest) ? rest : "";
   }
 }
 
