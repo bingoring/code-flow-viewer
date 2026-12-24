@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { copyFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
 import { installFakeClaude, readFakeClaudeVersionPid } from "../../helpers/fakeClaude";
@@ -44,6 +44,18 @@ describe("claudeBinary", () => {
     const print = (n: number) => captureClaude(process.execPath, ["-e", `process.stdout.write("x".repeat(${n}))`], {}, { timeoutMs: 10_000, maxChars: 1000 });
     expect(await print(200_000)).toEqual({ stdout: "x".repeat(1000), code: 0 });
     expect(await print(999)).toEqual({ stdout: "x".repeat(999), code: 0 });
+  });
+
+  it("R350: an answer counts once the command has ended, also when what it left behind holds its stdout", async () => {
+    t = makeTestHome();
+    const pidFile = join(t.home, "left");
+    const run = (code: number) => captureClaude("/bin/sh", ["-c", `echo 2.1.300; sleep 20 & echo $! > "${pidFile}"; exit ${code}`], { PATH: "/usr/bin:/bin" }, { timeoutMs: 10_000, maxChars: 1000 });
+    for (const code of [0, 3]) {
+      const at = Date.now();
+      expect(await run(code)).toEqual({ stdout: "2.1.300\n", code });
+      expect(Date.now() - at).toBeLessThan(5000);
+      process.kill(Number(readFileSync(pidFile, "utf8")), "SIGKILL");
+    }
   });
 
   it("finds claude on PATH first, then <HOME>/.local/bin (R24)", () => {

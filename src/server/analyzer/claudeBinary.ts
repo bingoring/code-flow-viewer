@@ -30,9 +30,13 @@ export function findClaude(
   return candidates.find(isExecutableFile) ?? null;
 }
 
+/** How long the rest of the output is waited for once the command has ended. */
+const EXIT_GRACE_MS = 500;
+
 /**
  * A short claude command that calls no model: its stdout up to a limit, and its exit code. An aborted signal or the time
- * limit ends the process group (SIGTERM, then SIGKILL after 3 seconds) and resolves null at once (R11, R82).
+ * limit ends the process group (SIGTERM, then SIGKILL after 3 seconds) and resolves null at once (R11, R82). What the
+ * command leaves behind can hold its stdout open (R350), so the end of the command counts, not that of the output.
  */
 export function captureClaude(
   path: string,
@@ -46,11 +50,14 @@ export function captureClaude(
     let done = false;
     let out = "";
     let timer: NodeJS.Timeout | undefined;
+    let grace: NodeJS.Timeout | undefined;
     const child = spawn(path, args, { env, detached: true, stdio: ["ignore", "pipe", "ignore"] });
     const finish = (v: { stdout: string; code: number | null } | null, kill: boolean): void => {
       if (done) return;
       done = true;
-      if (timer) clearTimeout(timer);
+      clearTimeout(timer);
+      clearTimeout(grace);
+      child.stdout.destroy();
       signal?.removeEventListener("abort", onAbort);
       if (kill && child.pid !== undefined) killProcessGroup(child.pid);
       resolve(v);
@@ -64,6 +71,9 @@ export function captureClaude(
     });
     child.on("error", () => finish(null, false));
     child.on("close", (code) => finish({ stdout: out, code }, false));
+    child.on("exit", (code) => {
+      if (!done) grace = setTimeout(() => finish({ stdout: out, code }, false), EXIT_GRACE_MS);
+    });
   });
 }
 
