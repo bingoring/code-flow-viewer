@@ -130,3 +130,4 @@ stage: 2-13-separate-flow-parts
 - 2026-12-24 화면 목업과 계획 작성 / 다음: 오너의 계획 검토
 - 2026-12-24 계획 승인(오너, 「추천대로 승인」). DECISIONS에 기록 / 다음: Build Spec
 - 2026-12-24 [Build Spec](2-13-separate-flow-parts/index.md) 작성(R401~R418). 규칙은 R-1 브랜치 `897be06`의 코드와 대조했다 / 다음: R-1(PR #37) 머지 뒤 rebase하고 A부터 구현
+- 2026-12-25 스펙을 대조한 뒤 R-1 브랜치가 바뀌었다(`897be06` → `cc3c5af`). R-1이 규칙 번호 R401~R414를 써서 이 스펙의 R401~R418과 겹치고, `layoutFlow`에 `LayoutParts` 매개변수가 생기는 등 `layout.ts`가 크게 바뀌었다 / 다음: R-1(PR #37)이 머지되면 rebase하고, 스펙의 번호를 새로 매기고 배치 규칙을 새 코드와 대조한 뒤 A부터 구현
