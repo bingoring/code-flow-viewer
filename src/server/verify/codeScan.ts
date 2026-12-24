@@ -33,7 +33,7 @@ export interface Scan {
 }
 
 const JS_FILE = /\.(?:[jt]sx?|[mc][jt]s)$/i;
-/** In a `.ts` file `<a>b` casts. */
+/** In a `.ts` file `<a>b` casts. A `.tsx` file has types, which may look like an element. */
 const JSX_FILE = /\.(?:[jt]sx|[mc]?js)$/i;
 const JAVA_FILE = /\.java$/i;
 const KOTLIN_FILE = /\.kts?$/i;
@@ -189,32 +189,73 @@ interface Element {
   at: number;
   /** How many brackets are open around it. */
   depth: number;
+  /** Whether it stands in the text or in a tag of another one, and not in code. */
+  inOther: boolean;
   /** Whether the tokens are those of its tags, or its text is read, which gives none. */
   state: "tag" | "text" | "closing";
 }
 
-/** The `<` of an element; `<T,>(a: T) => b` and `<T extends A>(…` have the names of types. */
-const TAG = /<\s*(?:([A-Za-z_$][\w$.:-]*)(?![\w$.:-]|\s*,|\s+extends\b)|(?=>))/y;
-const CLOSING_TAG = /<\s*\/\s*([\w$.:-]*)\s*>/y;
+/** The `<` of an element or of a fragment. */
+const TAG = /<\s*(?:([\p{L}_$][\p{L}\p{N}_$.:-]*)|(?=>))/uy;
+/** `<T,>(a: T) => b`, `<T = A>(`, `<const T extends A>(`: TypeScript tells them from an element by the same signs. */
+const TYPE_PARAMETERS = /<\s*(?:const\s+)?[\p{L}_$][\p{L}\p{N}_$]*(?:\s*[,=]|\s+extends\b(?!\s*[=>/]))/uy;
+/** `type F = <T>(a: T) => b` looks like an element up to the first sign that no text of an element may have. A `=>` or a `:` stands behind its bracket. */
+const LIKE_TYPES = /<\s*(?:const\s+)?[\p{L}_$][\p{L}\p{N}_$]*\s*>\s*\(/uy;
+const CLOSING_TAG = /<\s*\/\s*([\p{L}\p{N}_$.:-]*)\s*>/uy;
+const CLOSING_START = /<\s*\//y;
 const TEXT_END = /[<{}>]/g;
 /** What else a tag may hold: `a-b:c={d}`. */
 const IN_TAG = new Set(["-", ":", ".", "="]);
-const TYPES_OF_TAG = /<[^<>(){};]*>/y;
-/** How many times a `<` may turn out to begin no element before all are read as signs. */
+/** How many times a `<` may turn out to begin a type before the file is not read for sure. */
 const MAX_NO_ELEMENTS = 20;
+const testAt = (pattern: RegExp, text: string, i: number): boolean => {
+  pattern.lastIndex = i;
+  return pattern.test(text);
+};
 
-/** The tokens of a text; `firstLine` is the number of its first line. R364: with `jsx` the text of an element is no code. */
-export function scanText(text: string, language: Language, firstLine = 1, jsx = false): Scan {
+const RESULT = /\s*(?:=>|:)/y;
+
+/** Index after what closes the `<` of types (`<Field<{ a: b }>`) or the `(` of parameters at `i`, or -1. */
+function closeTypes(text: string, i: number): number {
+  const closer = text[i] === "<" ? ">" : ")";
+  let open = 0;
+  const last = Math.min(text.length, i + MAX_REGEX);
+  for (let j = i; j < last; j++) {
+    const c = text[j]!;
+    if (c === '"' || c === "'" || c === "`") {
+      j = closeQuote(text, j) - 1;
+      if (j < 0) return -1;
+    } else if ("<({[".includes(c)) open++;
+    else if (")}]".includes(c) || (c === ">" && text[j - 1] !== "=")) {
+      if (--open === 0) return c === closer ? j + 1 : -1;
+    }
+  }
+  return -1;
+}
+
+/** Whether the `<` at `i` begins the types of a function type: `<T>(a: T) => b`. */
+function isFunctionType(text: string, i: number): boolean {
+  if (!testAt(LIKE_TYPES, text, i)) return false;
+  const end = closeTypes(text, LIKE_TYPES.lastIndex - 1);
+  return end !== -1 && testAt(RESULT, text, end);
+}
+
+/** Whether a file has elements, and whether it has types that look like one. */
+type Jsx = "none" | "jsx" | "tsx";
+
+/** The tokens of a text; `firstLine` is the number of its first line. R364: the text of an element is no code. */
+export function scanText(text: string, language: Language, firstLine = 1, jsx: Jsx = "none"): Scan {
   const noElement = new Set<number>();
-  for (;;) {
-    const scan = readTokens(text, language, firstLine, jsx && noElement.size < MAX_NO_ELEMENTS ? noElement : null);
+  while (noElement.size <= MAX_NO_ELEMENTS) {
+    const scan = readTokens(text, language, firstLine, jsx, noElement);
     if (typeof scan !== "number") return scan;
     noElement.add(scan);
   }
+  return UNSURE;
 }
 
-/** The tokens, or the index of a `<` that begins no element after all. `noElement` are those that are known not to; null when none does. */
-function readTokens(text: string, language: Language, firstLine: number, noElement: Set<number> | null): Scan | number {
+/** The tokens, or the index of a `<` that begins a type after all. `noElement` are those that are known to. */
+function readTokens(text: string, language: Language, firstLine: number, jsx: Jsx, noElement: Set<number>): Scan | number {
   const tokens: Token[] = [];
   const pair: number[] = [];
   const parent: number[] = [];
@@ -242,9 +283,18 @@ function readTokens(text: string, language: Language, firstLine: number, noEleme
     for (; lineEnd < next; lineEnd = lineEndFrom(lineEnd + 1)) line++;
     return next;
   };
-  const unsure = (): Scan | number => elements.at(-1)?.at ?? UNSURE;
-  /** Reads what a tag holds at `i`: the index after it, `i` when it is read like code, -1 when it is none of a tag. */
-  const readTag = (at: number, c: string, element: Element): number => {
+  const begin = (at: number, name: string | undefined, inOther: boolean): number => {
+    push("mark", "<", at, at + 1);
+    elements.push({ name: name ?? "", at, depth: open.length, inOther, state: "tag" });
+    return at + 1;
+  };
+  /** An element holds what none may: the one that the code begins is a type, or it is not known what this is. */
+  const noText = (): Scan | number => {
+    const first = elements.findLast((e) => !e.inOther)!.at;
+    return jsx === "tsx" && isFunctionType(text, first) ? first : UNSURE;
+  };
+  /** Reads what a tag holds at `i`: the index after it, `i` when it is read like code, null when it is none of a tag, -1 when it is not read. */
+  const readTag = (at: number, c: string, element: Element): number | null => {
     if (c === ">" || (c === "/" && text[at + 1] === ">" && element.state === "tag")) {
       if (c === "/") push("mark", "/", at, at + 1);
       const next = c === "/" ? at + 2 : at + 1;
@@ -261,19 +311,21 @@ function readTokens(text: string, language: Language, firstLine: number, noEleme
       return skip(at, close + 1);
     }
     if (c === "<") {
-      TYPES_OF_TAG.lastIndex = at;
-      return TYPES_OF_TAG.test(text) ? skip(at, TYPES_OF_TAG.lastIndex) : -1;
+      TAG.lastIndex = at;
+      const value = isMark(tokens.at(-1), "=") ? TAG.exec(text) : null; // `a=<b />`
+      if (value !== null) return begin(at, value[1], true);
+      const next = closeTypes(text, at);
+      return next === -1 ? -1 : skip(at, next);
     }
     if (IN_TAG.has(c)) return push("mark", c, at, at + 1), at + 1;
-    WORD.lastIndex = at;
-    return c === "{" || WORD.test(text) ? at : -1;
+    return c === "{" || testAt(WORD, text, at) ? at : null;
   };
   let i = text.startsWith("#!") ? Math.max(text.indexOf("\n"), 0) : 0;
   while (i < text.length) {
     const c = text[i]!;
     const element = elements.at(-1)?.depth === open.length ? elements.at(-1) : undefined;
     if (element?.state === "text" && c !== "{") {
-      if (c === "}" || c === ">") return element.at;
+      if (c === "}" || c === ">") return noText();
       if (c !== "<") {
         TEXT_END.lastIndex = i;
         i = skip(i, TEXT_END.exec(text)?.index ?? text.length);
@@ -282,12 +334,16 @@ function readTokens(text: string, language: Language, firstLine: number, noEleme
       CLOSING_TAG.lastIndex = i;
       TAG.lastIndex = i;
       const closing = CLOSING_TAG.exec(text);
-      const child = closing === null ? TAG.exec(text) : null;
-      if (closing === null ? child === null : closing[1] !== element.name) return element.at;
-      push("mark", "<", i, i + 1);
-      if (child !== null) elements.push({ name: child[1] ?? "", at: i, depth: open.length, state: "tag" });
-      else element.state = "closing";
-      i++;
+      if (closing !== null) {
+        if (closing[1] !== element.name) return UNSURE;
+        push("mark", "<", i, i + 1);
+        element.state = "closing";
+        i++;
+        continue;
+      }
+      const child = testAt(TYPE_PARAMETERS, text, i) ? null : TAG.exec(text);
+      if (child === null) return testAt(CLOSING_START, text, i) ? UNSURE : noText();
+      i = begin(i, child[1], true);
       continue;
     }
     if (SPACE.test(c)) {
@@ -295,14 +351,15 @@ function readTokens(text: string, language: Language, firstLine: number, noEleme
       continue;
     }
     const afterComment = element?.state === "closing" ? i : closeComment(text, i, language);
-    if (afterComment === -1) return unsure();
+    if (afterComment === -1) return UNSURE;
     if (afterComment !== i) {
       i = skip(i, afterComment);
       continue;
     }
     if (element !== undefined && element.state !== "text") {
       const next = readTag(i, c, element);
-      if (next === -1) return element.at;
+      if (next === null) return noText();
+      if (next === -1) return UNSURE;
       if (next !== i) {
         i = next;
         continue;
@@ -322,7 +379,7 @@ function readTokens(text: string, language: Language, firstLine: number, noEleme
         next = closeQuote(text, i);
         value = text.slice(i + 1, next - 1);
       }
-      if (next === -1) return unsure();
+      if (next === -1) return UNSURE;
       push(c === "`" && language !== "js" ? "word" : "string", value, i, next, inside);
       i = skip(i, next);
       continue;
@@ -334,13 +391,11 @@ function readTokens(text: string, language: Language, firstLine: number, noEleme
       i = next;
       continue;
     }
-    if (c === "<" && noElement !== null && !noElement.has(i) && (mayStartValue(tokens, pair) || isWord(tokens.at(-1), "default"))) {
+    if (c === "<" && jsx !== "none" && !noElement.has(i) && (mayStartValue(tokens, pair) || isWord(tokens.at(-1), "default"))) {
       TAG.lastIndex = i;
-      const tag = TAG.exec(text);
+      const tag = testAt(TYPE_PARAMETERS, text, i) ? null : TAG.exec(text);
       if (tag !== null) {
-        push("mark", "<", i, i + 1);
-        elements.push({ name: tag[1] ?? "", at: i, depth: open.length, state: "tag" });
-        i++;
+        i = begin(i, tag[1], false);
         continue;
       }
     }
@@ -377,11 +432,19 @@ function readTokens(text: string, language: Language, firstLine: number, noEleme
     push("mark", text.slice(i, next), i, next);
     i = next;
   }
-  return elements.at(-1)?.at ?? { tokens, pair, parent, sure: true, balanced: balanced && open.length === 0 };
+  return elements.length > 0 ? UNSURE : { tokens, pair, parent, sure: true, balanced: balanced && open.length === 0 };
 }
 
-/** The tokens of a file with this text. */
-export const scanSource = (path: string, language: Language, text: string): Scan => scanText(text, language, 1, JSX_FILE.test(path));
+/** The tokens of a file with this text, or of its lines from `firstLine` on. */
+export const scanSource = (path: string, language: Language, text: string, firstLine = 1): Scan => scanText(text, language, firstLine, /\.tsx$/i.test(path) ? "tsx" : JSX_FILE.test(path) ? "jsx" : "none");
+
+/** The tokens of some lines of a file that is not read for sure. They may end within an element: its text is read as code then. */
+export function scanPart(path: string, language: Language, lines: string[], first: number, last: number): Scan | null {
+  const text = lines.slice(first - 1, last).join("\n");
+  const scan = scanSource(path, language, text, first);
+  const part = scan.sure ? scan : scanText(text, language, first);
+  return part.sure ? part : null;
+}
 
 /** The tokens of whole files by their array of lines, which a CodeReader makes once per file. */
 const files = new WeakMap<string[], Scan>();

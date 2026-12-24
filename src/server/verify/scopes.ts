@@ -21,6 +21,8 @@ export function isDeclared(tokens: Token[], i: number): boolean {
 const BEFORE_VALUE = new Set(["return", "default", "yield", "await", "typeof", "throw", "new", "void", "delete", "in", "of", "case", "instanceof"]);
 /** Words that go on with the expression of the line above. */
 const GOES_ON = new Set(["in", "instanceof", "as", "satisfies"]);
+/** Words that only a type stands behind. */
+const IN_TYPE_ONLY = new Set(["is", "keyof", "typeof", "readonly", "unique", "infer", "extends"]);
 /** The most tokens that are read back for the `?` of a `:`. */
 const MAX_BACK = 500;
 
@@ -74,10 +76,12 @@ class NameReader {
     return this.made;
   }
 
-  /** Whether the name at `i` is the type in `(a): B => {`, and not the parameter in `a ? (b) : c => {`. */
+  /** Whether the name at `i` ends the type in `(a): B => {`, `(a): b.C | D => {`, `(a): a is B => {`, and is not the parameter in `a ? (b) : c => {`. */
   private isReturnType(i: number): boolean {
     const { tokens } = this.scan;
-    return isMark(tokens[i - 1], ":") && isMark(tokens[i - 2], ")") && awaitsColon(this.scan, i - 1) === null;
+    const before = tokens[i - 1];
+    if (["|", "&", "."].some((m) => isMark(before, m)) || (isWord(before) && IN_TYPE_ONLY.has(before!.text))) return true;
+    return isMark(before, ":") && isMark(tokens[i - 2], ")") && awaitsColon(this.scan, i - 1) === null;
   }
 
   /** The names in the pattern at `start`: `a`, `...a`, `{ a, b: c = 1, [d]: e }`, `[a, b]`. */

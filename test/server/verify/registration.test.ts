@@ -25,8 +25,8 @@ interface Claim {
 
 const kindOf = (locator: string): NodeKind => (locator.startsWith("socket:") ? "socket_event" : locator.startsWith("action:") ? "queue_action" : locator.startsWith("cron:") ? "cron" : "endpoint");
 
-/** Files whose tokens are read for sure, and ones where a text of JSX or the parts around a script hide that. */
-const FILES: [string, string[]][] = [["src/a.ts", []], ["src/a.tsx", ["export const note = <p>Don't</p>;"]], ["src/a.vue", ["</script>", "<template><p>Don't</p></template>"]]];
+/** Files whose tokens are read for sure, and ones where a sign in a text of JSX or the parts around a script hide that. */
+const FILES: [string, string[]][] = [["src/a.ts", []], ["src/a.tsx", ["export const note = <p>Don't</p>;"]], ["src/b.tsx", ["export const note = <p>Don't -> it</p>;"]], ["src/a.vue", ["</script>", "<template><p>Don't</p></template>"]]];
 
 async function setUp(lines: string[], { start, from, to = from }: Claim, [path, tail]: [string, string[]] = FILES[0]!) {
   const repo = codeRepo(s, { [path]: [...lines, ...tail], ...FNS });
@@ -86,6 +86,14 @@ describe("the call of the start point among those of a statement", () => {
     for (const file of lines.join().includes(".all(") ? FILES.slice(0, 1) : FILES) expect.soft([file[0], await (await setUp([...HEAD, ...lines], claim, file)).handler("showOrder")]).toEqual([file[0], OK]);
   });
 
+  it("does not find a handler that only a text of JSX names", async () => {
+    const lines = ["router.get('/orders/:id', (req, res) => res.send(<p>showOrder(a) auth</p>));"];
+    for (const file of FILES.filter(([path]) => path.endsWith(".tsx"))) {
+      const { handler, filter } = await setUp([...HEAD, ...lines], { start: "GET /orders/:id", from: "router.get" }, file);
+      expect.soft([file[0], await handler("showOrder"), await filter("auth")]).toEqual([file[0], "not_in_registration", "string_missing"]);
+    }
+  });
+
   it.each<[string, string[], Claim]>([
     ["another method of the route", ["router.route('/orders/:id')", "  .get(showOrder)", "  .delete(auth, removeOrder);"], { start: "GET /orders/:id", from: "router.route", to: "removeOrder" }],
     ["another method on the line", ["router.route('/orders/:id').get(showOrder).delete(auth, removeOrder);"], { start: "GET /orders/:id", from: "router.route" }],
@@ -128,6 +136,8 @@ describe("the variable and the path of the call that registers", () => {
     ["a route in a callback", ["app.use(auth);", ...GAP, "app.listen(80, () => admin.route('/orders').get(showOrder));"], { start: "GET /orders", from: "app.listen" }],
     ["a route in a group", ["app.use(auth);", ...GAP, "app.group((admin) => admin.route('/orders').get(showOrder));"], { start: "GET /orders", from: "app.group" }],
     ["a path in a constant in a callback", ["app.use(auth);", ...GAP, "app.listen(80, () => admin.get(PATH, showOrder));"], { start: "GET /orders/:id", from: "app.listen" }],
+    ["one of two paths in constants in a callback", ["app.use(auth);", ...GAP, "app.listen(80, () => { admin.get(PATH, showOrder); admin.get(OTHER, listCarts); });"], { start: "GET /orders/:id", from: "app.listen" }],
+    ["one of two paths in constants in a callback of an event", ["app.use(auth);", ...GAP, "app.on('ready', () => { admin.get(PATH, showOrder); admin.get(OTHER, listCarts); });"], { start: "GET /orders/:id", from: "app.on" }],
     ["the path of another route of the chain", ["router.use('/admin', auth);", ...GAP, "router.get('/admin/stats', listCarts)", "  .get('/orders/:id', showOrder);"], { start: "GET /orders/:id", from: "router.get", to: "showOrder" }],
     ["the path of another route on the line", ["router.use('/admin', auth);", ...GAP, "router.get('/admin/stats', listCarts).get('/orders/:id', showOrder);"], { start: "GET /orders/:id", from: "router.get" }],
     ["an optional call below", ["router.use(auth);", ...GAP, "router.get('/:id', 1)", "admin.get?.('/:id', showOrder)"], { start: "GET /orders/:id", from: "router.get", to: "admin" }],

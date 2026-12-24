@@ -1,7 +1,7 @@
 import type { NodeKind } from "../../shared/analyzerSchema";
 import { containsNeedle, isParam, METHODS, parseLocator, registrationStrings, stringHolds, type Needle, type ParsedLocator } from "../../shared/locator";
 import { endsPath, pathsOf, routePieces } from "./allRoutes";
-import { argumentsOf, firstTokenAt, isMark, isWord, languageOf, lineUpTo, readAnnotation, scanFile, scanText, type Language, type Scan, type Token } from "./codeScan";
+import { argumentsOf, firstTokenAt, isMark, isWord, languageOf, lineUpTo, readAnnotation, scanFile, scanPart, type Language, type Scan, type Token } from "./codeScan";
 import { stripDot } from "./sanitize";
 import { namesOutside, textOf } from "./unnamedUses";
 import { callOpen, isDot, SAME_ROUTER } from "./useOrder";
@@ -90,8 +90,8 @@ function readStatement(path: string, lines: string[], first: number, last: numbe
     const from = firstTokenAt(file.tokens, first);
     return { scan: partOf(file.tokens, from, firstTokenAt(file.tokens, last + 1)), offset: from };
   }
-  const own = scanText(lines.slice(first - 1, last).join("\n"), language, first);
-  return own.sure ? { scan: partOf(own.tokens, 0, own.tokens.length), offset: null } : null;
+  const own = scanPart(path, language, lines, first, last);
+  return own === null ? null : { scan: partOf(own.tokens, 0, own.tokens.length), offset: null };
 }
 
 /** Words in front of a `(` that is no call. */

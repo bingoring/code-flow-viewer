@@ -89,6 +89,7 @@ describe("the end of a function (R358)", () => {
 
   it.each<[string, string, string[]]>([
     ["a text with a quote in JSX", "src/a.tsx", [...TWO, "export function Note() {", "  return <p>Don't close</p>;", "}"]],
+    ["a text that is not read for sure", "src/a.tsx", [...TWO, "export function Note() {", "  return <p>Don't -> close</p>;", "}"]],
     ["the script of a Vue file", "src/a.vue", ["<template><p>Don't</p></template><script setup>", ...TWO.slice(1), "</script>"]],
     ["Python", "src/a.py", ["NOTE = 1", "def openCart():", "    track()", "    # the end", "def closeCart():", "    charge()", ""]],
   ])("is found next to %s", async (_, path, lines) => {

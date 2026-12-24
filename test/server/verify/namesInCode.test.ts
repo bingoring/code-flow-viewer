@@ -226,7 +226,7 @@ describe("the class of a symbol (R361)", () => {
     ["a class without a name", { "src/orders.ts": ["export default class extends Base {", "  pay(id) {", "  }", "}"] }, "src/orders.ts#Orders.pay", "src/orders.ts:2-3"],
     ["a class in a value", { "src/a.ts": ["export const Orders = class {", "  pay(id) {", "  }", "};"] }, "src/a.ts#Orders.pay", "src/a.ts:2-3"],
     ["a private member", { "src/a.ts": ["class Orders {", "  #pay(id) {", "  }", "}"] }, "src/a.ts#Orders.pay", "src/a.ts:2-3"],
-    ["a file that is not read for sure", { "src/A.tsx": ["class Orders {", "  pay(id) {", "  }", "}", "const a = <p>Don't</p>;"] }, "src/A.tsx#Orders.pay", "src/A.tsx:2-3"],
+    ["a file that is not read for sure", { "src/A.tsx": ["class Orders {", "  pay(id) {", "  }", "}", "const a = <p>Don't -> b</p>;"] }, "src/A.tsx#Orders.pay", "src/A.tsx:2-3"],
   ])("takes the name of %s", async (_, files, locator, at) => {
     expect(await codeRepo(s, files).step("function", locator, at)).toBe(OK);
   });

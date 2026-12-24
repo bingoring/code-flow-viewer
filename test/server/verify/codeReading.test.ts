@@ -141,6 +141,7 @@ describe("a filter that is written in another way (R367)", () => {
 
   it.each([
     ["the path of another route", ["router.use(", "  '/admin',", "  requireUser,", ");"], MISPLACED],
+    ["the path of another route far below", ["router.use(", ...Array.from({ length: 6 }, () => "  // all"), "  '/admin',", "  requireUser,", ");"], MISPLACED],
     ["a path that is not read", ["router.use( // all", "  /admin/,", "  requireUser,", ");"], MISPLACED],
     ["a comment before it", ["router.use( // all", "  requireUser,", ");"], OK],
     ["its name in the function of another", ["router.use(", "  (req, res, next) => requireUser(req, next),", ");"], "string_missing"],
@@ -152,6 +153,20 @@ describe("a filter that is written in another way (R367)", () => {
     const first = lines.findLastIndex((l) => l.includes("'/:id'")) + 1;
     const from = await repo.node("endpoint", "GET /orders/:id", `src/a.ts:${first}-${first + 2}`);
     expect(await repo.link("register", from, await repo.node("filter", "src/auth.ts#requireUser", "src/auth.ts:1"), "src/a.ts:3")).toBe(verdict);
+  });
+
+  it.each([
+    ["the statement of a loop", ["log('x'); while (on)"], MISPLACED],
+    ["the statement of a loop behind a call of `do`", ["job.do(1); while (on)"], MISPLACED],
+    ["the statement of a loop in a loop", ["do { log('x'); while (on)"], MISPLACED],
+    ["below a loop", ["do log('x'); while (on)"], OK],
+    ["below a type", ["type Orders = Map<string, Order>"], OK],
+    ["below an exported type", ["export type Orders = api.List<Order>"], OK],
+    ["below a variable with a type", ["let orders: Map<string, Order>"], OK],
+    ["the end of a comparison", ["const isLow = left < 1 && 2 >"], MISPLACED],
+  ])("is %s", async (_, above, verdict) => {
+    const closing = above[0]!.startsWith("do {") ? ["} while (on);"] : [];
+    expect(await judge([...HEAD, ...above, USE, ...closing, ...GAP, ...ROUTE])).toBe(verdict);
   });
 
   it("a route below a loop without braces is one", async () => {
@@ -166,6 +181,7 @@ describe("a server of sockets (R347)", () => {
     ["by its library", ["const socketio = require('socket.io');", "const hub = socketio.listen(http);"]],
     ["by a name for the whole library", ["import SocketServer from 'socket.io';", "const hub = new SocketServer(http);"]],
     ["by a list of the library", ["import { Server as Hub } from 'socket.io';", "const hub = new Hub(http);"]],
+    ["by a type with the name of the whole library", ["import SocketServer from 'socket.io';", "export function f(hub: SocketServer) {"]],
     ["by a type in another", ["import type { Server as IOServer } from 'socket.io';", "export function f(hub: Readonly<IOServer>) {"]],
   ])("%s has no filter for the events that it gets", async (_, lines) => {
     expect(await event(...lines)).toBe(MISPLACED);

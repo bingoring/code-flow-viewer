@@ -1,5 +1,5 @@
 import { containsNeedle, METHODS, needleIndex, type Needle } from "../../shared/locator";
-import { argumentsOf, firstTokenAt, isMark, languageOf, readAnnotation, scanFile, scanSure, scanText, type Scan } from "./codeScan";
+import { argumentsOf, firstTokenAt, isMark, languageOf, readAnnotation, scanFile, scanPart, scanSure, type Scan } from "./codeScan";
 import { stripDot } from "./sanitize";
 
 // 2-10: sends whose path and method are not on one line. R290-R292 a call over several lines, R293 an annotation.
@@ -210,8 +210,7 @@ function scanLines(file: string, lines: string[], lineStart: number, lineEnd: nu
   if (language === null) return null;
   const above = lines.slice(0, lineStart - 1).join("\n");
   if (above.lastIndexOf("/*") > above.lastIndexOf("*/")) return null;
-  const scan = scanText(lines.slice(lineStart - 1, lineEnd).join("\n"), language, lineStart);
-  return scan.sure ? scan : null;
+  return scanPart(file, language, lines, lineStart, lineEnd);
 }
 
 /**
