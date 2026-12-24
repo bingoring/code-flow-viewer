@@ -32,9 +32,10 @@ type ProblemKind =
   | "missing-route" // a wire without a route, or with more than one
   | "loose-end" // a route that does not start and end on the edges of its own two cards
   | "overlap" // two boxes cover each other
-  | "through-card" // a forward line runs through a card's inside
+  | "through-card" // a line runs through a card's inside
   | "looks-connected" // two cards without a link are joined by one unbroken horizontal line and an arrow
   | "vertical-overlap" // the vertical part of an unconfirmed line lies on the vertical part of another line
+  | "back-overlap" // a line back lies on a stretch of another line, whichever way that one runs
   | "shared-stretch"; // two lines with other ends run the same way over one stretch: it reads as a link between the far ends
 interface Problem {
   kind: ProblemKind;
@@ -111,9 +112,9 @@ function overlapProblems(boxes: [number, Box][]): Problem[] {
   return problems;
 }
 
-function throughProblems(layout: FlowLayout, forward: Route[]): Problem[] {
+function throughProblems(layout: FlowLayout): Problem[] {
   const problems: Problem[] = [];
-  for (const r of forward) {
+  for (const r of layout.routes) {
     for (const [id, box] of layout.boxes) {
       if (segmentsOf(r).some((s) => crosses(s, box))) problems.push({ kind: "through-card", detail: `${idOf(r)} through ${id}` });
     }
@@ -162,6 +163,17 @@ function verticalOverlapProblems(forward: Route[]): Problem[] {
   return problems;
 }
 
+function backOverlapProblems(routes: Route[]): Problem[] {
+  const problems: Problem[] = [];
+  for (const [i, p] of routes.entries()) {
+    for (const q of routes.slice(i + 1)) {
+      if (p.kind !== "back" && q.kind !== "back") continue;
+      if (segmentsOf(p).some((s) => segmentsOf(q).some(([c, d]) => commonRun(s, [c, d]) > 0.5 || commonRun(s, [d, c]) > 0.5))) problems.push({ kind: "back-overlap", detail: `${idOf(p)} ${idOf(q)}` });
+    }
+  }
+  return problems;
+}
+
 /** Two lines with other starts and ends that run the same way over a stretch, where the first start has no link to the second end. */
 function sharedStretchProblems(forward: Route[], linked: Set<string>): Problem[] {
   const problems: Problem[] = [];
@@ -180,7 +192,8 @@ function problemsOf(layout: FlowLayout, cards: LayoutCard[], wires: LayoutWire[]
     ...numberProblems(layout, cards),
     ...routeProblems(layout, wires),
     ...overlapProblems([...layout.boxes]),
-    ...throughProblems(layout, forward),
+    ...throughProblems(layout),
+    ...backOverlapProblems(layout.routes),
     ...connectedLookProblems(layout),
     ...verticalOverlapProblems(forward),
     ...sharedStretchProblems(forward, new Set(layout.routes.map(idOf))),
@@ -301,6 +314,14 @@ const brokenCases: BrokenCase[] = [
     cards: cardsOf("1:a 2:b 3:c"),
     broken: draft({ 1: boxAt(0, 40), 2: boxAt(0, 140), 3: boxAt(0, 240) }, [lineOf(1, 3, [[36, 104], [36, 240]], true, "drop")]),
     mended: draft({ 1: boxAt(0, 40), 2: boxAt(0, 140), 3: boxAt(0, 240) }, [lineOf(1, 2, [[36, 104], [36, 140]], true, "drop"), lineOf(2, 3, [[36, 204], [36, 240]], true, "drop")]),
+  },
+  {
+    // A line back that runs against another one: neither the same way nor unconfirmed, but no end can be told from the other.
+    name: "a line back on the line of another link",
+    kind: "back-overlap",
+    cards: quadCards,
+    broken: draft(quad, [lineOf(1, 3, into3), lineOf(4, 2, [[300, 404], [300, 420], [208, 420], [208, 220], [100, 220], [100, 204]], true, "back")]),
+    mended: draft(quad, [lineOf(1, 3, into3), lineOf(4, 2, [[300, 404], [300, 420], [192, 420], [192, 220], [100, 220], [100, 204]], true, "back")]),
   },
   {
     name: "a wire without a route",
@@ -504,6 +525,103 @@ describe("R141~R147: layout of special flows", () => {
     const v = viewOf(buildFlowModel(flow, null), closed);
     expect(v.layout.routes.filter((r) => r.kind === "back").map(idOf)).toEqual(["3>1"]);
     expect(problemsOf(v.layout, v.cards, v.wires)).toEqual([]);
+  });
+
+  it("R389: a line back to a card with another card below it goes around that card", () => {
+    const cards = cardsOf("1:web 2:web 3:web 4:api");
+    const wires = wiresOf("1>2 1>3 2>4 4>2");
+    const layout = layoutFlow(["web", "api"], cards, wires);
+    expect(layout.routes.find((r) => idOf(r) === "4>2")!.kind).toBe("back");
+    expect([layout.boxes.get(3)!.col, layout.boxes.get(3)!.row]).toEqual([1, 1]); // card 3 is the one in the way
+    expect(problemsOf(layout, cards, wires)).toEqual([]);
+  });
+
+  it("R389: a line back in one row runs below all its cards, also an opened group between its ends", () => {
+    const cards = cardsOf("1:a 2:a 3:a 4:b").map((c) => (c.id === 2 ? { ...c, height: cardHeight(3, true) } : c));
+    const wires = wiresOf("1>2 2>3 3>1");
+    const layout = layoutFlow(["a", "b"], cards, wires);
+    expect(problemsOf(layout, cards, wires)).toEqual([]);
+    const lowest = Math.max(...layout.routes.at(-1)!.points.map(([, y]) => y));
+    expect(lowest).toBeGreaterThan(layout.boxes.get(2)!.y + cardHeight(3, true));
+    expect(lowest).toBeLessThan(layout.lanes[0]!.height);
+  });
+
+  it("R389: lines back have a height and ends of their own, and the shorter one runs higher", () => {
+    const cards = cardsOf("1:a 2:a 3:a 4:a");
+    const wires = wiresOf("1>2 2>3 3>4 4>1 3>2? 4>3");
+    const layout = layoutFlow(["a"], cards, wires);
+    expect(problemsOf(layout, cards, wires)).toEqual([]);
+    const height = (id: string): number => layout.routes.find((r) => idOf(r) === id)!.points[1]![1];
+    expect(height("4>1")).toBeGreaterThan(height("3>2"));
+    expect(height("4>1")).toBeLessThan(layout.lanes[0]!.height);
+  });
+
+  it("R389: the bounds take in a line back that runs right of the last card", () => {
+    const cards = cardsOf("1:a 2:b");
+    const layout = layoutFlow(["a", "b"], cards, wiresOf("1>2 2>1"));
+    expect(layout.boxes.get(2)!.col).toBe(0);
+    const right = Math.max(...layout.routes.flatMap((r) => r.points.map(([x]) => x)));
+    expect(right).toBeGreaterThan(CARD_W);
+    expect(layout.bounds).toMatchObject({ x: 0, width: right });
+  });
+
+  it("R389: no line of a random flow with links back runs through a card or on a line back, and the cards keep their places", () => {
+    const rand = seeded(20261224);
+    let backs = 0;
+    let turns = 0;
+    for (let n = 0; n < 1500; n++) {
+      const count = 3 + Math.floor(rand() * 10);
+      const lanes = ["a", "b", "c"].slice(0, 1 + Math.floor(rand() * 3));
+      const cards = Array.from({ length: count }, (_, i): LayoutCard => ({
+        id: i + 1,
+        lane: lanes[Math.floor(rand() * lanes.length)]!,
+        scope: i > 0 && rand() < 0.15 ? "other" : "main",
+        height: rand() < 0.2 ? cardHeight(1 + Math.floor(rand() * 4), true) : CARD_H,
+      }));
+      const wires: LayoutWire[] = [];
+      for (let i = 0; i < count * 1.6; i++) {
+        const [from, to] = [1 + Math.floor(rand() * count), 1 + Math.floor(rand() * count)];
+        if (from !== to && !wires.some((w) => w.from === from && w.to === to)) wires.push({ from, to, confirmed: rand() < 0.7 });
+      }
+      const layout = layoutFlow(lanes, cards, wires);
+      const problems = problemsOf(layout, cards, wires);
+      // Two links ahead that cross may share a stretch (business-rules §3 of 2-5); a line back never does.
+      const forward = new Set(layout.routes.filter((r) => r.kind !== "back").map(idOf));
+      const known = (p: Problem): boolean => ["shared-stretch", "looks-connected"].includes(p.kind) && p.detail.split(" ").every((id) => !id.includes(">") || forward.has(id));
+      expect(problems.filter((p) => !known(p)), `flow ${n}`).toEqual([]);
+      const back = layout.routes.filter((r) => r.kind === "back");
+      backs += back.length;
+      turns += back.filter((r) => r.points.length === 6).length;
+      const ahead = layoutFlow(lanes, cards, wires.filter((w) => !back.some((r) => r.from === w.from && r.to === w.to)));
+      if (cards.every((c) => c.scope === "main")) for (const c of cards) expect([layout.boxes.get(c.id)!.col, layout.boxes.get(c.id)!.row], `flow ${n}`).toEqual([ahead.boxes.get(c.id)!.col, ahead.boxes.get(c.id)!.row]);
+    }
+    expect(backs).toBeGreaterThan(2000);
+    expect(turns).toBeGreaterThan(1000);
+  });
+
+  it("R390: the marks of two unconfirmed lines do not cover each other", () => {
+    const layout = layoutFlow(["r0", "r2", "r1"], cardsOf("1:r0 2:r2 3:r1 4:r2"), wiresOf("1>2? 1>3? 2>4?"));
+    const marks = layout.routes.map((r) => markPoint(layout, r));
+    for (const [i, a] of marks.entries()) for (const b of marks.slice(i + 1)) expect(Math.abs(a[0] - b[0]) >= 24 || Math.abs(a[1] - b[1]) >= 24, `${a} ${b}`).toBe(true);
+    expect(layout.routes.map((r) => markPoint(layout, r))).toEqual(marks); // asked again, the same places
+  });
+
+  it("R169, R390: a hundred steps with all their links unconfirmed get their marks in a small part of a second", () => {
+    const cards = Array.from({ length: 100 }, (_, i): LayoutCard => ({ id: i + 1, lane: `r${i % 4}`, scope: "main", height: CARD_H }));
+    const rand = seeded(7);
+    const wires = cards.slice(1).flatMap((c): LayoutWire[] => {
+      const from = Math.max(1, Math.floor(c.id / 2));
+      const second = 1 + Math.floor(rand() * (c.id - 1));
+      return [from, ...(second === from ? [] : [second])].map((f) => ({ from: f, to: c.id, confirmed: false }));
+    });
+    expect(wires.length).toBeGreaterThan(180);
+    const times = Array.from({ length: 5 }, () => {
+      const layout = layoutFlow(["r0", "r1", "r2", "r3"], cards, wires);
+      const from = performance.now();
+      for (const r of layout.routes) markPoint(layout, r);
+      return performance.now() - from;
+    });
+    expect(Math.min(...times)).toBeLessThan(250); // about 45ms on its own, a second before R390
   });
 
   it("R141: a lane without a visible card is left out and the order of the others stays", () => {
