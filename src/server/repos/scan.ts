@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import type { ScanResult } from "../../shared/api";
 import { GIT_TIMEOUT_MS, runGit } from "../git/git";
 import { isInsideOrEqual, realPathOrSelf, saysGone } from "../paths";
-import { repoKeyAt } from "./repoKey";
+import { identifyRepoAt, repoKeyAt } from "./repoKey";
 
 export type RepoCopyInfo = { path: string; kind: "checkout" | "worktree"; branch: string | null };
 export type { ScanResult };
@@ -69,16 +69,26 @@ function repoOf(key: string, found: Iterable<RepoCopyInfo>, opts: { root: string
 
 const inOrder = (repos: ScanResult["repos"]): ScanResult["repos"] => [...repos].sort((a, b) => byText(a.displayName, b.displayName) || byText(a.key, b.key));
 
+/** The time keepUnread may take to ask git about the copies it keeps; what is not asked by then is kept. */
+const KEEP_BUDGET_MS = 20_000;
+
 /**
  * R378: a stored repo with a copy that could not be read this time (git failed on it, the scan did not come to it, or a
  * folder above it is closed) keeps the copies the scan did not find, and with them the owner's choice, as long as they may
- * still be copies: one failed call does not tell that a copy is gone.
+ * still be copies: one failed call does not tell that a copy is gone. One that git calls another repo is none.
  */
 export async function keepUnread(
   { result, failed = [] }: ScanOutcome,
   stored: ScanResult["repos"],
   root: string,
+  git: { env: NodeJS.ProcessEnv; signal?: AbortSignal },
 ): Promise<ScanResult> {
+  const until = Date.now() + KEEP_BUDGET_MS;
+  const isOther = async (path: string, key: string): Promise<boolean> => {
+    const id = await identifyRepoAt(path, git.env, { signal: git.signal, remainingMs: () => until - Date.now() });
+    return id.ok ? id.key !== key || id.topLevel !== path : id.reason === "no_commits";
+  };
+  const skipped = [...result.skipped];
   const isUnread = (path: string): boolean => failed.some((f) => isInsideOrEqual(path, f));
   const found = new Set(result.repos.flatMap((r) => r.copies.map((c) => c.path)));
   const repos = new Map(result.repos.map((r) => [r.key, r] as const));
@@ -89,14 +99,18 @@ export async function keepUnread(
       const there = found.has(c.path) ? false : await hasGit(c.path);
       if (there !== false) kept.push(c);
       // git calls a worktree in a folder it may not look into prunable, as it does one that is gone.
-      if (there === null) unread = true;
+      if (there !== null) continue;
+      unread = true;
+      if (!isUnread(c.path)) skipped.push({ path: c.path, reason: "unreadable" });
     }
     if (!unread) continue;
-    if (kept.length === 0) continue;
+    const copies = [...(repos.get(old.key)?.copies ?? [])];
+    for (const c of kept) if (!(await isOther(c.path, old.key))) copies.push(c);
+    if (copies.length === 0) continue;
     const ownerPath = old.defaultCopyBy === "owner" ? old.defaultCopyPath : undefined;
-    repos.set(old.key, repoOf(old.key, [...(repos.get(old.key)?.copies ?? []), ...kept], { root, ownerPath }));
+    repos.set(old.key, repoOf(old.key, copies, { root, ownerPath }));
   }
-  return { ...result, repos: inOrder([...repos.values()]) };
+  return { ...result, skipped, repos: inOrder([...repos.values()]) };
 }
 
 /** Whether the folder has the `.git` of a copy, a folder or a worktree's file; null when that cannot be told. */
@@ -261,18 +275,19 @@ export async function scanWorkspace(
       let wtReal: string;
       try {
         wtReal = await fs.realpath(wt);
-      } catch (err) {
-        if (!saysGone(err)) {
-          failed.push(wt);
-          skipped.push({ path: wt, reason: "unreadable" });
-        }
-        continue;
+      } catch {
+        continue; // keepUnread tells a stored copy that cannot be looked at from one that is gone
       }
       if (seen.has(wtReal) || (opts.appWorktrees !== undefined && isInsideOrEqual(wtReal, opts.appWorktrees))) continue;
-      // A repo made with --separate-git-dir lists its git dir as the main worktree; that folder has no top level, so it is not a copy.
+      // A repo made with --separate-git-dir lists its git dir as the main worktree; that folder is not a copy.
+      if (wtReal === own.common) continue;
       const wtTop = await git(wtReal, ["rev-parse", "--show-toplevel"]);
-      if (!wtTop.ok) failed.push(wtReal);
-      if (!wtTop.ok || (await realPathOrSelf(wtTop.stdout.replace(/\n$/, ""))) !== wtReal) continue;
+      if (!wtTop.ok) {
+        failed.push(wtReal);
+        skipped.push({ path: wt, reason: "git_failed" });
+        continue;
+      }
+      if ((await realPathOrSelf(wtTop.stdout.replace(/\n$/, ""))) !== wtReal) continue;
       const wtDirs = await gitDirsAt(wtReal, git);
       if (!wtDirs) {
         failed.push(wtReal);

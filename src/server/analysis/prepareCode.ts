@@ -66,11 +66,12 @@ async function findMismatches(mapped: Mapped[], copyOf: Map<string, string>): Pr
     try {
       // R369: not readFile, which waits forever on a FIFO, and with it the run, its cancel and the stop of the server.
       const blob = await readBlob(file);
-      // R376: `after` has LF line ends, whichever the file has.
+      // R376: `after` has LF line ends, whichever the file has. The bytes are compared: those that are no UTF-8 all read as
+      // U+FFFD, so a text with one says nothing about them. A file whose bytes are not kept is told by its hash.
       const sameHash = (text: string): boolean => blob.sha1 === blobSha1OfBytes(Buffer.from(text));
-      const text = blob.content?.toString("utf8");
-      // Bytes that are no UTF-8 all read as U+FFFD, so a text with one says nothing about them.
-      ok = after.text !== null && (text !== undefined && !text.includes("\uFFFD") ? toLf(text) === after.text : sameHash(after.text) || sameHash(after.text.replaceAll("\n", "\r\n")));
+      const isSame = (text: string): boolean =>
+        blob.content ? Buffer.from(toLf(blob.content.toString("latin1")), "latin1").equals(Buffer.from(text)) : sameHash(text) || sameHash(text.replaceAll("\n", "\r\n"));
+      ok = after.text !== null && isSame(after.text);
     } catch (e) {
       ok = after.text === null && (e as NodeJS.ErrnoException).code === "ENOENT";
     }

@@ -141,7 +141,7 @@ describe("SessionIndex", () => {
     }
   });
 
-  it.each(["a link", "a FIFO"])("R381: a session file that became %s after its folder was listed is skipped and its row stays", async (kind) => {
+  it.each([["a link", "before"], ["a FIFO", "before"], ["a link", "after"], ["a FIFO", "after"]])("R381: a session file that became %s after its folder was listed, %s it was read, is skipped and its row stays", async (kind, when) => {
     const t2 = makeTestHome();
     try {
       const db2 = s.db(openDatabase(join(s.dir("cfv-ix-"), "i.db")));
@@ -153,10 +153,11 @@ describe("SessionIndex", () => {
       expect((await index.refresh([join(file, "..")])).summaries).toHaveLength(1);
       const changed = new SessionIndex(db2, {
         summarize: async (...args) => {
+          const read = when === "after" ? await continueSummary(...args) : null;
           rmSync(file);
           if (kind === "a link") symlinkSync(join(t2.home, "x.jsonl"), file);
           else execFileSync("mkfifo", [file]);
-          return continueSummary(...args);
+          return read ?? continueSummary(...args);
         },
       });
       writeFileSync(join(t2.home, "x.jsonl"), readFileSync(file));

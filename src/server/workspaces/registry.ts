@@ -218,7 +218,7 @@ export class WorkspaceRegistry {
     if (this.stopped) throw new RegistryStoppedError();
     // R226: the first scan of a registration keeps what it found; a rescan keeps the stored repos instead.
     if (outcome.timedOut && !firstScan) throw new ScanTimeoutError();
-    const result = firstScan ? outcome.result : await keepUnread(outcome, listRepos(this.db, ws.id), ws.root);
+    const result = firstScan ? outcome.result : await keepUnread(outcome, listRepos(this.db, ws.id), ws.root, { env: this.env, signal: this.abort.signal });
     if (this.stopped) throw new RegistryStoppedError();
     // R211: deleted meanwhile, or a new workspace got the id.
     if (getWorkspace(this.db, ws.id)?.registeredAt !== ws.registeredAt) return null;

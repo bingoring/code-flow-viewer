@@ -204,12 +204,14 @@ describe("prepareCode", () => {
   it("R376: bytes that are no UTF-8 are not taken for the character they are read as", async () => {
     const x = await setup();
     const p = join(x.shop.api, "latin.txt");
-    const run = async (bytes: Buffer) => {
+    const run = async (bytes: Buffer, after = "a\uFFFD\n") => {
       writeFileSync(p, bytes);
-      return (await prepareCode({ runId: "r1", workspace: x.workspace, repos: x.repos, outsideCopies: [], session: session([x.shop.api], [edit(p, "a\uFFFD\n")], ["none"]), dataDir: x.dataDir, env: x.env })).codeState.missingEditFiles;
+      return (await prepareCode({ runId: "r1", workspace: x.workspace, repos: x.repos, outsideCopies: [], session: session([x.shop.api], [edit(p, after)], ["none"]), dataDir: x.dataDir, env: x.env })).codeState.missingEditFiles;
     };
     expect(await run(Buffer.from([0x61, 0xe9, 0x0a]))).toEqual([p]);
     expect(await run(Buffer.from("a\uFFFD\r\n"))).toEqual([]);
+    expect(await run(Buffer.from("a\r\nb\n\uFFFD\r\n"), "a\nb\n\uFFFD\n")).toEqual([]); // both line ends in one file
+    expect(await run(Buffer.from("a\r\nb\n\uFFFD\r\n"), "a\nb\n\n\uFFFD\n")).toEqual([p]);
   });
 
   it("R370: refuses to read a folder that holds the data folder: the workspace itself, or a copy outside of it", async () => {

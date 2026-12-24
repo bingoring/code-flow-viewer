@@ -231,7 +231,7 @@ describe("WorkspaceRegistry.scan when git fails (R-1)", () => {
     const mend = breakGit(pattern, where === "all" ? "" : where === "wt" ? wt : shop.api);
     const failed = (await reg.scan(id))!;
     mend();
-    expect(failed.skipped.length + (where === "wt" ? 1 : 0)).toBeGreaterThan(0);
+    expect(failed.skipped).toContainEqual({ path: where === "wt" ? wt : shop.api, reason: "git_failed" });
     expect(failed.repos).toEqual(before);
     expect(reg.repos(id)).toEqual(before);
     expect((await reg.scan(id))!.repos).toEqual(before);
@@ -255,6 +255,29 @@ describe("WorkspaceRegistry.scan when git fails (R-1)", () => {
     expect(repos.filter((r) => r.copies.some((c) => basename(c.path) === "moved"))).toHaveLength(1);
   });
 
+  it("R378: a copy outside the workspace whose folder is another repo's now is not kept beside one that could not be read", async () => {
+    const { reg, id, shop, wt, api } = await withOwnerChoice();
+    const second = join(wt, "..", "second");
+    git(shop.api, "worktree", "add", second, "-b", "second");
+    expect((await reg.scan(id))!.repos.find((r) => r.key === api()!.key)!.copies).toHaveLength(3);
+    rmSync(wt, { recursive: true });
+    makeGitRepo(wt, { "x.txt": "x" }, { env: t.env });
+    for (const [pattern, cwd] of [["*show-toplevel*", second], ["*worktree*list*", shop.api]] as const) {
+      const mend = breakGit(pattern, cwd);
+      await reg.scan(id);
+      mend();
+      expect(api()).toMatchObject({ defaultCopyPath: shop.api, defaultCopyBy: "auto", copies: [{ path: shop.api }, { path: second }] });
+    }
+    // Without a commit it has no key, and is another repo all the same.
+    rmSync(second, { recursive: true });
+    mkdirSync(second);
+    git(second, "init", "-q");
+    const mend = breakGit("*worktree*list*", shop.api);
+    await reg.scan(id);
+    mend();
+    expect(api()!.copies.map((c) => c.path)).toEqual([shop.api]);
+  });
+
   it.each(["a folder above it", "the worktree's folder"])("R378: a rescan that may not read %s keeps the repo, its copies and the owner's choice", async (which) => {
     const { reg, base } = setup();
     const root = dir(base, "ws");
@@ -270,7 +293,7 @@ describe("WorkspaceRegistry.scan when git fails (R-1)", () => {
     chmodSync(closed, 0o000);
     try {
       const scan = (await reg.scan(id))!;
-      expect(scan.skipped).toEqual(which === "a folder above it" ? [{ path: closed, reason: "unreadable" }] : []);
+      expect(scan.skipped).toEqual([{ path: which === "a folder above it" ? closed : wt, reason: "unreadable" }]);
       expect(reg.repos(id)).toEqual(before);
     } finally {
       chmodSync(closed, 0o700);

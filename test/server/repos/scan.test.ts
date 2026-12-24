@@ -156,6 +156,7 @@ describe("scanWorkspace", () => {
     const r = (await scanWorkspace(root, t.env)).result;
     const sep = r.repos.find((x) => x.copies.some((c) => c.path === join(root, "sep")))!;
     expect(sep.copies).toEqual([{ path: join(root, "sep"), kind: "checkout", branch: expect.any(String) }]);
+    expect(r.skipped).toEqual([]);
   });
 
   it("R55: a folder named like the remote repo wins over a shorter path", async () => {
