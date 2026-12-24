@@ -60,7 +60,7 @@ stage: 2-14-code-explanations
 - [x] 화면 목업
 - [x] 계획 작성
 - [x] 계획 검토
-- [ ] Build Spec
+- [x] Build Spec: [2-14-code-explanations/index.md](2-14-code-explanations/index.md)
 - [ ] A. 설명의 모양, 마이그레이션 9, 확인 규칙
 - [ ] B. 설명 호출: 지시문, 묶기, 이어서 하기, 예상 시간
 - [ ] C. API: 설명, 진행 상태, 다른 코드의 조각
@@ -179,3 +179,4 @@ stage: 2-14-code-explanations
 
 - 2026-12-24 화면 목업과 계획 작성 / 다음: 오너의 계획 검토
 - 2026-12-24 계획 승인(오너, 「추천대로 승인」). DECISIONS에 기록 / 다음: Build Spec
+- 2026-12-24 Build Spec 작성(R421~R461). 계획에 없던 것을 정한 곳은 인덱스 §7에 모음 / 다음: R-1(PR #37) 머지 뒤 rebase하고 A부터 구현
