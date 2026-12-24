@@ -9,8 +9,8 @@ import { openDatabase, migrate } from "../../src/server/store/db";
 import { makeTestHome } from "../helpers/testHome";
 import { materializeShop, makeGitRepo, exampleGit } from "../helpers/exampleRepos";
 import { insertWorkspace, listOutsideCopies, replaceRepos, upsertOutsideCopies } from "../../src/server/store/workspaceStore";
-import { insertAnalysisRun, updateAnalysisPhase, setAnalysisPgids, failAnalysisRun, getAnalysisRun } from "../../src/server/store/analysisStore";
-import { recoverOnStart } from "../../src/server/lifecycle/recovery";
+import { insertAnalysisRun, updateAnalysisPhase, setAnalysisPgids, failAnalysisRun, getAnalysisRun, type RecordedGroup } from "../../src/server/store/analysisStore";
+import { clearLeftovers, recoverOnStart } from "../../src/server/lifecycle/recovery";
 
 const s = scratch();
 afterEach(() => s.cleanup());
@@ -19,7 +19,7 @@ it("empties runs/ and ingests the inbox (R13)", async () => {
   const d = dataDirPaths(s.dir("cfv-rc-")); ensureDataDir(d);
   const db = s.db(openDatabase(d.db)); migrate(db);
   mkdirSync(join(d.runs, "old-run")); writeFileSync(join(d.runs, "old-run", "x"), "1"); writeFileSync(join(d.runs, "stray"), "1");
-  const r = await recoverOnStart(d, db, () => {});
+  const r = await recover(d, db, () => {});
   expect(r.clearedRuns).toBe(2);
   expect(readdirSync(d.runs)).toEqual([]);
   expect(r.inbox).toEqual({ inserted: 0, duplicates: 0, rejected: 0 });
@@ -34,7 +34,7 @@ it("does not fail because of one inbox file, nor because the inbox cannot be rea
   chmodSync(d.inboxRejected, 0o500);
   const lines: string[] = [];
   try {
-    expect((await recoverOnStart(d, db, (l) => lines.push(l))).inbox).toEqual({ inserted: 1, duplicates: 0, rejected: 0 });
+    expect((await recover(d, db, (l) => lines.push(l))).inbox).toEqual({ inserted: 1, duplicates: 0, rejected: 0 });
   } finally {
     chmodSync(d.inboxRejected, 0o700);
   }
@@ -42,9 +42,18 @@ it("does not fail because of one inbox file, nor because the inbox cannot be rea
 
   rmSync(d.inbox, { recursive: true, force: true });
   lines.length = 0;
-  expect((await recoverOnStart(d, db, (l) => lines.push(l))).inbox).toEqual({ inserted: 0, duplicates: 0, rejected: 0 });
+  expect((await recover(d, db, (l) => lines.push(l))).inbox).toEqual({ inserted: 0, duplicates: 0, rejected: 0 });
   expect(lines).toEqual(["recovery could not read the inbox: ENOENT"]);
 });
+
+/** The whole of it, as serve.ts runs it: the git part goes on beside the rest of the start (R387). */
+async function recover(...args: Parameters<typeof recoverOnStart>): ReturnType<typeof recoverOnStart> {
+  const r = await recoverOnStart(...args);
+  await clearLeftovers(r.leftovers, args[0], args[2], args[4]);
+  return r;
+}
+
+const startedNow = (pid: number): RecordedGroup => ({ pid, at: Date.now() });
 
 /** A detached stand-in for claude: a script named claude, so its command line contains "claude". */
 function spawnFakeClaude(): ReturnType<typeof spawn> {
@@ -84,7 +93,7 @@ it("R102: marks unfinished analysis_runs as failed(server_restart), kills record
     const base0 = (id: string) => ({ id, workspaceId: wsId, sessionId: "11111111-1111-4111-8111-111111111111", sessionFile: "/s.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: "2026-12-10T00:00:00Z" });
     insertAnalysisRun(db, base0("run1"));
     updateAnalysisPhase(db, "run1", "analyzing");
-    setAnalysisPgids(db, "run1", [child.pid!, 1, 0, process.pid]);
+    setAnalysisPgids(db, "run1", [child.pid!, 1, 0, process.pid].map(startedNow));
     insertAnalysisRun(db, base0("run2"));
     updateAnalysisPhase(db, "run2", "analyzing");
     insertAnalysisRun(db, base0("run3"));
@@ -92,7 +101,7 @@ it("R102: marks unfinished analysis_runs as failed(server_restart), kills record
 
     const lines: string[] = [];
     const exited = new Promise<string | null>((res) => child.on("exit", (_c, sig) => res(sig)));
-    const r = await recoverOnStart(d, db, (l) => lines.push(l), undefined, t.env);
+    const r = await recover(d, db, (l) => lines.push(l), undefined, t.env);
 
     expect(r.restartedRuns).toBe(2);
     expect(getAnalysisRun(db, "run1")).toMatchObject({ status: "failed", failureCode: "server_restart", pgids: [], durationMs: null });
@@ -122,7 +131,7 @@ it("R124: a run left in verifying becomes failed(server_restart)", async () => {
   updateAnalysisPhase(db, "run1", "verifying");
   const t = makeTestHome();
   try {
-    const r = await recoverOnStart(d, db, () => {}, undefined, t.env);
+    const r = await recover(d, db, () => {}, undefined, t.env);
     expect(r.restartedRuns).toBe(1);
     expect(getAnalysisRun(db, "run1")).toMatchObject({ status: "failed", failureCode: "server_restart", verified: false });
   } finally {
@@ -141,17 +150,45 @@ it("R371: kills nothing that a run from before the last restart of the computer 
     const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
     const db = s.db(openDatabase(d.db)); migrate(db);
     const wsId = insertWorkspace(db, { root: s.realDir("cfv-rcw-"), name: "w", registeredAt: "2026-12-10T00:00:00Z" });
-    const recover = async (id: string, bootedAt: string): Promise<void> => {
+    const restartAfter = async (id: string, bootedAt: string): Promise<void> => {
       insertAnalysisRun(db, { id, workspaceId: wsId, sessionId: "11111111-1111-4111-8111-111111111111", sessionFile: "/s.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: "2026-12-10T00:00:00Z" });
       updateAnalysisPhase(db, id, "analyzing");
-      setAnalysisPgids(db, id, [child.pid!]);
-      await recoverOnStart(d, db, () => {}, undefined, t.env, Date.parse(bootedAt));
+      setAnalysisPgids(db, id, [startedNow(child.pid!)]);
+      await recover(d, db, () => {}, undefined, t.env, Date.parse(bootedAt));
       expect(getAnalysisRun(db, id)).toMatchObject({ status: "failed", failureCode: "server_restart", pgids: [] });
     };
-    await recover("before", "2026-12-10T00:00:01Z");
+    await restartAfter("before", "2026-12-10T00:00:01Z");
     expect(await alive()).toBe(true);
-    await recover("since", "2026-12-09T00:00:00Z");
+    await restartAfter("since", "2026-12-09T00:00:00Z");
     expect(await alive()).toBe(false);
+  } finally {
+    try { process.kill(-child.pid!, "SIGKILL"); } catch { /* already gone */ }
+    t.cleanup();
+  }
+});
+
+it("R388: a claude that did not start when the recorded one did is another one, under a pid that was given out again", async () => {
+  const t = makeTestHome();
+  const child = spawnFakeClaude();
+  try {
+    const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
+    const db = s.db(openDatabase(d.db)); migrate(db);
+    const wsId = insertWorkspace(db, { root: s.realDir("cfv-rcw-"), name: "w", registeredAt: "2026-12-10T00:00:00Z" });
+    const restartWith = async (id: string, group: RecordedGroup): Promise<string[]> => {
+      insertAnalysisRun(db, { id, workspaceId: wsId, sessionId: "11111111-1111-4111-8111-111111111111", sessionFile: "/s.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: new Date().toISOString() });
+      updateAnalysisPhase(db, id, "analyzing");
+      setAnalysisPgids(db, id, [group]);
+      const lines: string[] = [];
+      await recover(d, db, (l) => lines.push(l), undefined, t.env, 0);
+      await new Promise((r) => setTimeout(r, 300));
+      return lines;
+    };
+    const now = Date.now();
+    expect(await restartWith("earlier", { pid: child.pid!, at: now - 60_000 })).toEqual(["recovery skipped a recorded process that is not claude"]);
+    expect(await restartWith("later", { pid: child.pid!, at: now + 60_000 })).toEqual(["recovery skipped a recorded process that is not claude"]);
+    expect([child.exitCode, child.signalCode]).toEqual([null, null]);
+    expect(await restartWith("ours", { pid: child.pid!, at: now })).toEqual([]);
+    expect(child.signalCode).toBe("SIGTERM");
   } finally {
     try { process.kill(-child.pid!, "SIGKILL"); } catch { /* already gone */ }
     t.cleanup();
@@ -167,9 +204,9 @@ it("R102: does not kill a recorded pid whose live process is not claude (pid reu
     const wsId = insertWorkspace(db, { root: s.realDir("cfv-rcw-"), name: "w", registeredAt: "2026-12-10T00:00:00Z" });
     insertAnalysisRun(db, { id: "run1", workspaceId: wsId, sessionId: "11111111-1111-4111-8111-111111111111", sessionFile: "/s.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: "2026-12-10T00:00:00Z" });
     updateAnalysisPhase(db, "run1", "analyzing");
-    setAnalysisPgids(db, "run1", [other.pid!]);
+    setAnalysisPgids(db, "run1", [startedNow(other.pid!)]);
     const lines: string[] = [];
-    await recoverOnStart(d, db, (l) => lines.push(l), undefined, t.env);
+    await recover(d, db, (l) => lines.push(l), undefined, t.env);
     expect(getAnalysisRun(db, "run1")).toMatchObject({ status: "failed", failureCode: "server_restart", pgids: [] });
     await new Promise((r) => setTimeout(r, 300));
     expect(() => process.kill(other.pid!, 0)).not.toThrow(); // still alive
@@ -215,7 +252,7 @@ it("R377: forgets the temporary worktrees that older versions stored as copies o
   registerCopies(db, base, [join(base, "sub")]);
   const at = "2026-12-10T00:00:00Z";
   upsertOutsideCopies(db, 1, ["/elsewhere/wt", join(d.worktrees, "run1-0"), `${d.worktrees}-mine`].map((path) => ({ path, repoKey: "k" })), at);
-  await recoverOnStart(d, db, () => {});
+  await recover(d, db, () => {});
   expect(listOutsideCopies(db).map((c) => c.path).sort()).toEqual(["/elsewhere/wt", `${d.worktrees}-mine`].sort());
 });
 
@@ -231,7 +268,7 @@ it("R224: removes a locked temp worktree made from a registered submodule checko
     expect(gitOut(sub, t.env, "worktree", "list", "--porcelain")).toContain("run1-0");
 
     const lines: string[] = [];
-    await recoverOnStart(d, db, (l) => lines.push(l), undefined, t.env);
+    await recover(d, db, (l) => lines.push(l), undefined, t.env);
     expect(existsSync(wt)).toBe(false);
     expect(gitOut(sub, t.env, "worktree", "list", "--porcelain")).not.toContain("run1-0");
     expect(lines).toEqual([]);
@@ -252,7 +289,7 @@ it("R224: a worktree made from a registered non-default copy of the repo is clea
     registerCopies(db, base, [other, sub]);
     const wt = lockedWorktree(d, sub, "run1-0", t.env);
 
-    await recoverOnStart(d, db, () => {}, undefined, t.env);
+    await recover(d, db, () => {}, undefined, t.env);
     expect(existsSync(wt)).toBe(false);
     expect(gitOut(sub, t.env, "worktree", "list", "--porcelain")).not.toContain("run1-0");
   } finally {
@@ -274,7 +311,7 @@ it("R224: a submodule worktree of an unregistered repo loses its folder only; th
     const beforeRegistered = gitOut(registered, t.env, "worktree", "list", "--porcelain");
 
     const lines: string[] = [];
-    await recoverOnStart(d, db, (l) => lines.push(l), undefined, t.env);
+    await recover(d, db, (l) => lines.push(l), undefined, t.env);
     expect(existsSync(wt)).toBe(false);
     // No git write ran against either repo: the stranger still lists its (now stale, locked) worktree.
     expect(gitOut(stranger, t.env, "worktree", "list", "--porcelain")).toBe(before);
@@ -302,7 +339,7 @@ it("R224: a .git file pointing at an unregistered submodule-shaped path does not
     writeFileSync(join(forged, ".git"), `gitdir: ${join(strangerGitDir, "worktrees", "keep-0")}\n`);
 
     const lines: string[] = [];
-    await recoverOnStart(d, db, (l) => lines.push(l), undefined, t.env);
+    await recover(d, db, (l) => lines.push(l), undefined, t.env);
     expect(existsSync(forged)).toBe(false);
     expect(existsSync(kept)).toBe(false); // folders under worktrees/ are always removed
     expect(gitOut(stranger, t.env, "worktree", "list", "--porcelain")).toBe(before);
@@ -327,7 +364,7 @@ it("R326: a .git file that names the .git folder of an unregistered repo does no
     const before = gitOut(stranger, t.env, "worktree", "list", "--porcelain");
 
     const lines: string[] = [];
-    await recoverOnStart(d, db, (l) => lines.push(l), undefined, t.env);
+    await recover(d, db, (l) => lines.push(l), undefined, t.env);
     expect([existsSync(mine), existsSync(theirs)]).toEqual([false, false]); // folders under worktrees/ are always removed
     expect(gitOut(registered, t.env, "worktree", "list", "--porcelain")).not.toContain("run1-0");
     expect(gitOut(stranger, t.env, "worktree", "list", "--porcelain")).toBe(before);
@@ -350,10 +387,31 @@ it("R326: a worktree is cleaned through a registered copy that is itself a workt
     const wt = lockedWorktree(d, main, "run1-0", t.env);
 
     const lines: string[] = [];
-    await recoverOnStart(d, db, (l) => lines.push(l), undefined, t.env);
+    await recover(d, db, (l) => lines.push(l), undefined, t.env);
     expect(existsSync(wt)).toBe(false);
     const listed = gitOut(main, t.env, "worktree", "list", "--porcelain");
     expect([listed.includes("run1-0"), listed.includes(copy), lines]).toEqual([false, true, []]);
+  } finally {
+    t.cleanup();
+  }
+});
+
+it("R387: an abort ends the git part and leaves the rest of it to the next start", async () => {
+  const t = makeTestHome();
+  try {
+    const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
+    const db = s.db(openDatabase(d.db)); migrate(db);
+    const base = s.realDir("cfv-rcs-");
+    const repo = join(base, "plain"); makeGitRepo(repo, { "p.txt": "p" }, { env: t.env });
+    registerCopies(db, base, [repo]);
+    const wt = lockedWorktree(d, repo, "run1-0", t.env);
+    const { leftovers } = await recoverOnStart(d, db, () => {}, undefined, t.env);
+    expect(leftovers.worktrees).toEqual(["run1-0"]);
+    const lines: string[] = [];
+    await clearLeftovers(leftovers, d, (l) => lines.push(l), t.env, AbortSignal.abort());
+    expect([existsSync(wt), lines]).toEqual([true, []]);
+    await clearLeftovers(leftovers, d, (l) => lines.push(l), t.env);
+    expect([existsSync(wt), lines]).toEqual([false, []]);
   } finally {
     t.cleanup();
   }

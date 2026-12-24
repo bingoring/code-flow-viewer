@@ -301,7 +301,7 @@ describe("AnalysisRunner", () => {
     expect(ok.run).toMatchObject({ model: "sonnet", status: "queued" });
     // The call log line is written after the fake records its argv; wait for this run's flow call by its pid.
     expect(await waitFor(() => x.runner.get(ok.run.id)!.pgids.length > 0, 15_000, 20)).toBe(true);
-    const flowPid = x.runner.get(ok.run.id)!.pgids[0];
+    const flowPid = x.runner.get(ok.run.id)!.pgids[0]?.pid;
     expect(await waitFor(() => readFakeAnalyzerCalls(x.t).some((e) => e.pid === flowPid && e.event === "start"), 15_000, 20)).toBe(true);
     const argv = readFakeClaudeLast(x.t)!.argv;
     expect(argv[argv.indexOf("--model") + 1]).toBe("sonnet");
@@ -416,6 +416,25 @@ describe("AnalysisRunner", () => {
     expect(x.runner.get(r.run.id)).toMatchObject({ status: "failed", failureCode: "start_check_failed", failureDetail: "작업 폴더가 없습니다. 지웠거나 옮겼는지 확인하세요." });
   });
 
+  it("R387: a run prepares its code only after the leftovers of earlier runs are cleared, and a cancel does not wait for that", async () => {
+    let done!: () => void;
+    const x = await setup({ name: "analyzer" }, { cleared: new Promise<void>((r) => (done = r)) });
+    const sessionId = writeSession(x, 1);
+    const start = async (): Promise<string> => {
+      const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+      if (!r.ok) throw new Error(r.error);
+      expect(await waitFor(() => x.runner.get(r.run.id)!.status === "preparing_code", 15_000, 20)).toBe(true);
+      return r.run.id;
+    };
+    const first = await start();
+    expect(await waitFor(() => x.runner.get(first)!.status !== "preparing_code", 2000, 20)).toBe(false);
+    expect(await x.runner.cancel(first)).toMatchObject({ ok: true, run: { status: "cancelled" } });
+    const second = await start();
+    done();
+    await settle(x.runner);
+    expect(x.runner.get(second)!.status).toBe("completed");
+  });
+
   it("R91/R92/R103: cleans up runs/ and temp worktrees, and cancel()/shutdown() await full cleanup and cancelled DB state", async () => {
     const x = await setup({ name: "analyzer" });
     // The session wrote src/app.ts on branch "feature"; the main checkout lacks it, so a temp worktree is made.
@@ -445,7 +464,7 @@ describe("AnalysisRunner", () => {
     const c = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
     if (!c.ok) throw new Error(c.error);
     expect(await waitFor(() => x.runner.get(c.run.id)!.pgids.length > 0, 15_000, 20)).toBe(true);
-    const flowPid = x.runner.get(c.run.id)!.pgids[0]!;
+    const flowPid = x.runner.get(c.run.id)!.pgids[0]!.pid;
     expect(readdirSync(x.dataDir.worktrees)).toHaveLength(1);
     expect(x.runner.get(c.run.id)!.status).toBe("analyzing");
     // The session's edit path sits under the base copy, not the temp worktree: file-edits.json still names the repo.

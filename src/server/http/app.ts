@@ -188,7 +188,9 @@ export function buildApp(deps: AppDeps): App {
     url: `http://127.0.0.1:${deps.port()}/open?token=${deps.tokens.issue()}`,
   }));
 
-  app.post("/cli/stop", async (): Promise<StopResponse> => {
+  app.post("/cli/stop", async (request, reply): Promise<StopResponse> => {
+    // R384: an analysis may have started since the command looked at /cli/health.
+    if ((request.query as { unless?: unknown }).unless === "busy" && deps.health().busy) return reject(reply, 409, "busy");
     setImmediate(deps.onStopRequested);
     return { stopping: true };
   });

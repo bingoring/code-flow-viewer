@@ -44,6 +44,21 @@ describe("buildApp", () => {
     expect(deps.onStopRequested).toHaveBeenCalledTimes(1);
   });
 
+  it("R384: a stop asked for an idle server is refused while it is busy", async () => {
+    let busy = true;
+    const health = deps.health;
+    const app = buildApp({ ...deps, health: () => ({ ...health(), busy }) });
+    const stop = async (url: string): Promise<unknown[]> => {
+      const res = await app.inject({ method: "POST", url, headers: { ...HOST, "x-cfv-key": KEY } });
+      await new Promise((r) => setImmediate(r));
+      return [res.statusCode, res.json(), vi.mocked(deps.onStopRequested).mock.calls.length];
+    };
+    expect(await stop("/cli/stop?unless=busy")).toEqual([409, { error: "busy" }, 0]);
+    expect(await stop("/cli/stop")).toEqual([200, { stopping: true }, 1]); // forced, and what an older command sends
+    busy = false;
+    expect(await stop("/cli/stop?unless=busy")).toEqual([200, { stopping: true }, 2]);
+  });
+
   it("R16 R18 exchanges a token for a cookie once", async () => {
     const app = buildApp(deps);
     const { res, token } = await login(app);

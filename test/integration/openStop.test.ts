@@ -100,6 +100,16 @@ describe("open and stop", () => {
     expect(isAlive(old.pid)).toBe(false);
   });
 
+  it("R383: keeps an idle server of a later version", async () => {
+    await run(b2, "open");
+    const later = readServerInfo(d.serverJson)!;
+    const r = await run(b1, "open");
+    expect([r.code, r.stdout]).toEqual([0, expect.stringContaining(`더 새 버전의 서버(${later.version})가 켜져 있어 그대로 씁니다.`)]);
+    expect(r.stdout).toMatch(URL_LINE);
+    expect(readServerInfo(d.serverJson)!.instanceId).toBe(later.instanceId);
+    expect((await run(b1, "stop")).stdout).toContain("서버를 멈췄습니다.");
+  });
+
   it("keeps a busy server of another version and stop needs --force (R7, R11, R38)", async () => {
     installFakeClaude(t, { name: "hang" });
     const screen = await openAndLogin(b1);

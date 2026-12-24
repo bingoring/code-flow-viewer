@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
+import type { DatabaseSync } from "node:sqlite";
 import { allowlistedEnv } from "./env";
 import { dataDirPaths, ensureDataDir } from "./dataDir";
 import { ANALYZER_VERSION } from "./analysis/prompts";
@@ -11,7 +12,8 @@ import { createEventHub } from "./http/events";
 import { OpenTokens, WebSessions } from "./http/openTokens";
 import { loadWebAssets } from "./http/webAssets";
 import { ingestInbox } from "./inbox";
-import { recoverOnStart } from "./lifecycle/recovery";
+import { holdInstance } from "./lifecycle/instanceLock";
+import { clearLeftovers, recoverOnStart } from "./lifecycle/recovery";
 import { removeServerInfoIfOwned, writeServerInfo, type ServerInfo } from "./lifecycle/serverInfo";
 import { currentSchemaVersion, migrate, openDatabase } from "./store/db";
 import { deletePartialsOfOtherVersions } from "./store/partialStore";
@@ -51,13 +53,25 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
   const log = opts.log ?? stdoutLog;
   const d = dataDirPaths(opts.home);
   ensureDataDir(d);
-  const db = openDatabase(d.db);
+  // R382: before anything is read or recovered: what looks left behind may be the work of a server that runs.
+  const release = holdInstance(d.instanceLock);
+  if (!release) throw new Error("another server already runs with this data folder");
+  let db: DatabaseSync;
+  try {
+    db = openDatabase(d.db);
+  } catch (err) {
+    release();
+    throw err;
+  }
   let app: App | null = null;
   let timer: NodeJS.Timeout | null = null;
+  const clearing = new AbortController();
+  let cleared: Promise<void> = Promise.resolve();
   try {
     migrate(db);
     const reported = new Set<string>(); // R42: unprocessable inbox files are logged once per name
-    await recoverOnStart(d, db, log, reported, opts.env);
+    const { leftovers } = await recoverOnStart(d, db, log, reported, opts.env);
+    cleared = clearLeftovers(leftovers, d, log, opts.env, clearing.signal); // R387: runs beside the rest of the start
     deletePartialsOfOtherVersions(db, ANALYZER_VERSION); // R306
     const assets = loadWebAssets(opts.webDir);
 
@@ -83,6 +97,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
       dataDir: d,
       registry,
       env: opts.env,
+      cleared,
       log,
       settings: { model: () => getModelSetting(db) },
       notify: events.publish,
@@ -105,6 +120,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
             log(`stop step ${name} failed: ${(err as Error).message}`);
           }
         };
+        clearing.abort(); // R387
         // R182: probe -> workspaces (refuse and abort now) -> analysis -> workspaces (wait) -> events -> http -> db.
         await step("probe", () => probe.shutdown()); // cancel the running probe and refuse later ones
         await step("login", () => login.shutdown());
@@ -119,6 +135,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
         }
         await step("analysis", () => analysisRunner.shutdown()); // R103: cleanup must finish before db.close()
         await step("workspaces", () => workspacesDone);
+        await step("leftovers", () => cleared);
         // R182: ends every open stream and refuses new ones; an open stream would keep a request in flight for all of R11's 3 s.
         await step("events", () => events.close());
         await step("http", async () => {
@@ -136,6 +153,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
         await step("timer", () => timer && clearInterval(timer));
         await step("db", () => db.close());
         await step("server.json", () => removeServerInfoIfOwned(d.serverJson, instanceId));
+        await step("server.lock", release);
         finish();
       })();
       return stopping;
@@ -197,7 +215,10 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     return { info, stop, done };
   } catch (err) {
     try { await app?.close(); } catch { /* best effort */ }
+    clearing.abort();
+    await cleared;
     try { db.close(); } catch { /* best effort */ }
+    release();
     throw err;
   }
 }

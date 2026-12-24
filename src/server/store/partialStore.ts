@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ActivityBatchOutput, FlowCallOutput, TruncatedField } from "../../shared/analyzerSchema";
 import type { RepoCodeState } from "../../shared/api";
+import { isLaterVersion } from "../../shared/version";
 import type { FileText } from "../verify/fileTexts";
 
 // R303-R306, R311: the results of the calls that ended well, kept until the session's analysis is complete.
@@ -124,9 +125,11 @@ export function deletePartial(db: DatabaseSync, runId: string): void {
   db.prepare("DELETE FROM analysis_partials WHERE run_id = ?").run(runId);
 }
 
-/** R306: drops what another analyzer version left; it can never be resumed (R307). */
+/** R306: drops what another analyzer version left; it can never be resumed (R307). What a later one left stays for it (R383). */
 export function deletePartialsOfOtherVersions(db: DatabaseSync, analyzerVersion: string): number {
-  return Number(
-    db.prepare("DELETE FROM analysis_partials WHERE run_id IN (SELECT id FROM analysis_runs WHERE analyzer_version <> ?)").run(analyzerVersion).changes,
-  );
+  const versions = db
+    .prepare("SELECT DISTINCT r.analyzer_version AS v FROM analysis_partials p JOIN analysis_runs r ON r.id = p.run_id WHERE r.analyzer_version <> ?")
+    .all(analyzerVersion) as { v: string }[];
+  const del = db.prepare("DELETE FROM analysis_partials WHERE run_id IN (SELECT id FROM analysis_runs WHERE analyzer_version = ?)");
+  return versions.reduce((n, { v }) => n + (isLaterVersion(v, analyzerVersion) ? 0 : Number(del.run(v).changes)), 0);
 }

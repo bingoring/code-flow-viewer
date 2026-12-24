@@ -11,6 +11,8 @@ import { statusCommand } from "./status";
 import { stopCommand } from "./stop";
 
 async function serve(): Promise<number> {
+  // R386: a log line that cannot be written (the disk is full) is lost; it must not end the server and its analysis.
+  for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
   const server = await startServer({
     home: homedir(), // R1: the only place that reads the real home
     version: appVersion(),

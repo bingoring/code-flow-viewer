@@ -1,6 +1,5 @@
 import type { DataDir } from "../dataDir";
-import { readServerInfo } from "../lifecycle/serverInfo";
-import { health, requestStop, waitUntilDown } from "./client";
+import { findServer, requestStop, silentError, waitUntilDown } from "./client";
 import { describeError } from "./errors";
 
 /** W3 and R38. Returns the exit code. */
@@ -10,20 +9,25 @@ export async function stopCommand(opts: {
   launcherPath: string;
   out: (line: string) => void;
   timeoutMs?: number;
+  /** R382: how long a server that holds the data folder is asked again. */
+  slowMs?: number;
 }): Promise<number> {
   const { d, out } = opts;
-  const info = readServerInfo(d.serverJson);
-  const h = info ? await health(info) : null;
-  if (!info || !h) {
+  const found = await findServer(d, opts.slowMs ?? 5000);
+  if (found.kind === "none") {
     out("서버가 꺼져 있습니다.");
     return 0;
   }
-  if (h.busy && !opts.force) {
-    out(`분석이 진행 중입니다. 그래도 멈추려면 다음 명령을 실행하세요: "${opts.launcherPath}" stop --force`);
-    return 3;
+  if (found.kind === "silent") {
+    out(`code-flow-viewer 오류: ${silentError(d).message}`);
+    return 1;
   }
+  const { info } = found;
   try {
-    await requestStop(info);
+    if ((found.health.busy && !opts.force) || (await requestStop(info, { force: opts.force })) === "busy") {
+      out(`분석이 진행 중입니다. 그래도 멈추려면 다음 명령을 실행하세요: "${opts.launcherPath}" stop --force`);
+      return 3;
+    }
   } catch (err) {
     out(`code-flow-viewer 오류: ${describeError(err)}`);
     return 1;

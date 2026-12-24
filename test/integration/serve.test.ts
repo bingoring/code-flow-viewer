@@ -21,7 +21,7 @@ import { SessionBuilder } from "../helpers/sessionBuilder";
 import { ANALYZER_VERSION } from "../../src/server/analysis/prompts";
 import { insertAnalysisRun } from "../../src/server/store/analysisStore";
 import { savePartialFlow } from "../../src/server/store/partialStore";
-import { insertWorkspace } from "../../src/server/store/workspaceStore";
+import { insertWorkspace, replaceRepos } from "../../src/server/store/workspaceStore";
 import { AnalysisRunner } from "../../src/server/analysis/runner";
 import { LoginReader } from "../../src/server/analyzer/authStatus";
 import { ProbeRunner } from "../../src/server/analyzer/probe";
@@ -109,6 +109,70 @@ describe("serve", () => {
     const res = await fetch(`http://127.0.0.1:${info.port}/cli/health`, { headers: { "x-cfv-key": info.key } });
     expect(await res.json()).toMatchObject({ instanceId: info.instanceId, busy: false });
     expect(stdout).not.toContain(info.key);
+  });
+
+  it("R382: a second server of the same data folder does not start, and leaves the work of the first alone", async () => {
+    const info = await start();
+    const dd = dataDirPaths(t.home);
+    const db = openDatabase(dd.db);
+    try {
+      const ws = insertWorkspace(db, { root: "/w", name: "w", registeredAt: "t" });
+      insertAnalysisRun(db, { id: "now", workspaceId: ws, sessionId: "s", sessionFile: "/f", analyzerVersion: ANALYZER_VERSION, model: null, batchSize: 1, concurrency: 1, startedAt: new Date().toISOString() });
+      mkdirSync(join(dd.runs, "now"));
+      const second = spawn(process.execPath, [bundle, "serve"], { env: t.env, cwd: t.home, stdio: ["ignore", "pipe", "ignore"] });
+      let log = "";
+      second.stdout!.on("data", (b) => (log += b));
+      const [code] = (await once(second, "exit")) as [number | null];
+      expect(code).not.toBe(0);
+      expect(log).toContain("another server already runs with this data folder");
+      expect(db.prepare("SELECT status FROM analysis_runs").all()).toEqual([{ status: "queued" }]);
+      expect(readdirSync(dd.runs)).toEqual(["now"]);
+      expect(readServerInfo(dd.serverJson)!.instanceId).toBe(info.instanceId);
+    } finally { db.close(); }
+  });
+
+  it("R386: a server whose output cannot be written goes on", async () => {
+    t = mk(); installFakeClaude(t); d = dataDirPaths(t.home);
+    child = spawn(process.execPath, [bundle, "serve"], { env: t.env, cwd: t.home, stdio: ["ignore", "pipe", "pipe"] });
+    child.stdout!.destroy();
+    child.stderr!.destroy();
+    expect(await waitFor(() => readServerInfo(d.serverJson) !== null, 10_000)).toBe(true);
+    const info = readServerInfo(d.serverJson)!;
+    const ok = async (): Promise<boolean> => (await fetch(`http://127.0.0.1:${info.port}/cli/health`, { headers: { "x-cfv-key": info.key } }).catch(() => null))?.ok === true;
+    for (let i = 0; i < 5; i++) {
+      expect(await ok()).toBe(true); // each request writes a log line
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(child.exitCode).toBeNull();
+  });
+
+  it("R387: git that hangs on what an earlier server left does not hold up the start, nor the stop", async () => {
+    t = mk();
+    const dd = dataDirPaths(t.home);
+    ensureDataDir(dd);
+    const repo = join(t.home, "ws", "api");
+    mkdirSync(repo, { recursive: true });
+    const seed = openDatabase(dd.db);
+    try {
+      migrate(seed);
+      const ws = insertWorkspace(seed, { root: join(t.home, "ws"), name: "ws", registeredAt: "t" });
+      replaceRepos(seed, ws, { repos: [{ key: "api", displayName: "api", defaultCopyPath: repo, defaultCopyBy: "auto", copies: [{ path: repo, kind: "checkout", branch: "main" }] }], skipped: [], truncated: false }, "t");
+    } finally { seed.close(); }
+    const bin = join(t.home, "hung-git");
+    const called = join(t.home, "git-called");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "git"), `#!/bin/sh\ncase "$*" in *"worktree list"*) echo x >> "${called}"; exec sleep 60 ;; esac\nexit 1\n`);
+    chmodSync(join(bin, "git"), 0o755);
+    const from = performance.now();
+    const s = await startServer({ home: t.home, version: "test", env: { ...t.env, PATH: `${bin}:${t.env.PATH}` }, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    try {
+      expect(performance.now() - from).toBeLessThan(5000);
+      expect(await waitFor(() => existsSync(called), 5000, 20)).toBe(true);
+    } finally {
+      const stopFrom = performance.now();
+      await s.stop("test");
+      expect(performance.now() - stopFrom).toBeLessThan(3000);
+    }
   });
 
   it("falls back to a free port when the preferred port is taken (R8)", async () => {

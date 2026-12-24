@@ -27,6 +27,7 @@ import {
   listAnalysisRuns,
   listAnalysisRunSummaries,
   setAnalysisPgids,
+  type RecordedGroup,
   updateAnalysisPhase,
   updateAnalysisProgress,
   type AnalysisRunRow,
@@ -85,6 +86,8 @@ export interface AnalysisRunnerDeps {
   dataDir: DataDir;
   registry: WorkspaceRegistry;
   env: NodeJS.ProcessEnv;
+  /** R387: what earlier runs left in worktrees/ and in the repos is cleared; no run touches either before that. Never rejects. */
+  cleared?: Promise<void>;
   timeouts?: { flowMs?: number; batchMs?: number };
   batchSize?: number;
   concurrency?: number;
@@ -192,6 +195,18 @@ const errCode = (e: unknown): string => {
   const c = (e as { code?: unknown } | null)?.code;
   return typeof c === "string" && /^[A-Z0-9_]+$/.test(c) ? c : ((e as Error | null)?.name ?? "unknown");
 };
+
+/** Settles with `work`, or as soon as the signal aborts. */
+const untilAborted = (work: Promise<void>, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const done = (): void => {
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    signal.addEventListener("abort", done);
+    work.then(done, done);
+  });
 
 export class AnalysisRunner {
   private readonly batchSize: number;
@@ -512,7 +527,7 @@ export class AnalysisRunner {
   private async execute(ctx: RunContext, controller: AbortController): Promise<void> {
     const { db, dataDir, env } = this.deps;
     const runDir = join(dataDir.runs, ctx.runId);
-    const pgids = new Set<number>();
+    const pgids = new Map<number, RecordedGroup>();
     const state: { prepared: PreparedCode | null } = { prepared: null };
     let outcome: Outcome;
     try {
@@ -523,7 +538,7 @@ export class AnalysisRunner {
     }
 
     // R91, R92: cleanup first, so a terminal row means nothing is left behind.
-    for (const pid of pgids) killProcessGroup(pid);
+    for (const pid of pgids.keys()) killProcessGroup(pid);
     for (const w of state.prepared?.tempWorktrees ?? []) {
       try {
         if (!(await removeTempWorktree(w.baseCopy, w.wtDir, env))) this.log("temp worktree cleanup failed");
@@ -604,7 +619,7 @@ export class AnalysisRunner {
     ctx: RunContext,
     controller: AbortController,
     runDir: string,
-    pgids: Set<number>,
+    pgids: Map<number, RecordedGroup>,
     state: { prepared: PreparedCode | null },
   ): Promise<Outcome> {
     const { db, env, registry, dataDir } = this.deps;
@@ -634,6 +649,8 @@ export class AnalysisRunner {
     // W2 step 3 / W3.
     updateAnalysisPhase(db, ctx.runId, "preparing_code");
     this.emitRun(ctx);
+    if (this.deps.cleared) await untilAborted(this.deps.cleared, signal);
+    if (signal.aborted) return CANCELLED;
     const repos = registry.repos(ctx.workspaceId) ?? [];
     const ws = getWorkspace(db, ctx.workspaceId);
     if (!ws) return failed("start_check_failed", "작업 폴더를 찾지 못했습니다.");
@@ -712,8 +729,8 @@ export class AnalysisRunner {
             maxOutputTokens: this.maxOutputTokens,
             onSpawn: (pid) => {
               spawned = pid;
-              pgids.add(pid);
-              setAnalysisPgids(db, ctx.runId, [...pgids]);
+              pgids.set(pid, { pid, at: Date.now() });
+              setAnalysisPgids(db, ctx.runId, [...pgids.values()]);
             },
             onProgress: ({ toolCalls }) => {
               inFlight.set(id, toolCalls);
@@ -727,7 +744,7 @@ export class AnalysisRunner {
         inFlight.delete(id);
         if (spawned !== null) {
           pgids.delete(spawned);
-          setAnalysisPgids(db, ctx.runId, [...pgids]);
+          setAnalysisPgids(db, ctx.runId, [...pgids.values()]);
         }
         writeProgress();
       }
