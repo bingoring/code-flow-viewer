@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { sessionsReadyLines, startSessionsDemo, type SessionsDemo } from "../../scripts/demo/sessions";
 import type { FakeAnalyzerCall } from "../helpers/fakeClaude";
 import { scratch } from "../helpers/scratch";
+import { screenHeadersOf } from "../helpers/appSession";
 import type {
   AnalysisEstimateResponse,
   AnalysisListResponse,
@@ -124,7 +125,7 @@ describe("demo sessions", () => {
     const url = new URL(await demo().openUrl());
     expect(url.hash).toBe("#/");
     const opened = await fetch(url, { redirect: "manual" });
-    expect([opened.status, opened.headers.get("location")]).toEqual([303, expect.stringMatching(/^\/\?k=[A-Za-z0-9_-]{43}$/)]);
+    expect(await screenHeadersOf(opened)).toEqual({ cookie: expect.stringMatching(/^cfv_session=/), "x-cfv-page": expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) });
   });
 
   it("R171: stop ends the running analysis's model call and leaves no server and no folder", async () => {

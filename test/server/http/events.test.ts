@@ -268,7 +268,7 @@ describe("GET /api/events (R178, R179, R180)", () => {
   async function start(): Promise<AppDeps> {
     hub = createEventHub();
     const deps: AppDeps = {
-      key: KEY, port: () => port, tokens: new OpenTokens(), sessions: new WebSessions(),
+      key: KEY, port: () => port, tokens: new OpenTokens(), sessions: new WebSessions(), stopping: () => false,
       health: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", pid: 1, port, startedAt: "s", busy: false }),
       status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 1, sessionStartEvents: 0, probeRunning: false, lastProbe: null, activeRun: null }),
       assets: new Map(), probe: { run: vi.fn() }, onStopRequested: vi.fn(), log: () => {},

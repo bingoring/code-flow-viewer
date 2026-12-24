@@ -26,7 +26,7 @@ import { AnalysisRunner } from "../../src/server/analysis/runner";
 import { LoginReader } from "../../src/server/analyzer/authStatus";
 import { ProbeRunner } from "../../src/server/analyzer/probe";
 import { WorkspaceRegistry } from "../../src/server/workspaces/registry";
-import { screenHeadersOf } from "../helpers/appSession";
+import { screenHeadersOf, type ScreenHeaders } from "../helpers/appSession";
 import { openEventStream } from "../helpers/eventStream";
 
 // R182: the stop steps that have no class to spy on (the hub, the app, the database) record their calls here while `on`.
@@ -164,7 +164,7 @@ describe("serve", () => {
     writeFileSync(join(bin, "git"), `#!/bin/sh\ncase "$*" in *"worktree list"*) echo x >> "${called}"; exec sleep 60 ;; esac\nexit 1\n`);
     chmodSync(join(bin, "git"), 0o755);
     const from = performance.now();
-    const s = await startServer({ home: t.home, version: "test", env: { ...t.env, PATH: `${bin}:${t.env.PATH}` }, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    const s = await startServer({ home: t.home, version: "test", env: { ...t.env, PATH: `${bin}:${t.env.PATH}` }, webDir: join(t.home, "no-web"), log: () => {} });
     try {
       expect(performance.now() - from).toBeLessThan(5000);
       expect(await waitFor(() => existsSync(called), 5000, 20)).toBe(true);
@@ -175,15 +175,73 @@ describe("serve", () => {
     }
   });
 
-  it("falls back to a free port when the preferred port is taken (R8)", async () => {
+  it("takes another port when one is taken (R8), and one that cannot be known beforehand (R395)", async () => {
     t = mk();
     const blocker = createServer().listen(0, "127.0.0.1"); await once(blocker, "listening");
     const taken = (blocker.address() as AddressInfo).port;
-    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: taken, log: () => {} });
+    const ports = [taken, taken, 0];
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), pickPort: () => ports.shift()!, log: () => {} });
     try {
       expect(s.info.port).not.toBe(taken);
       expect(readServerInfo(dataDirPaths(t.home).serverJson)!.port).toBe(s.info.port);
     } finally { await s.stop("test"); blocker.close(); }
+    const used: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      const one = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });
+      used.push(one.info.port);
+      await one.stop("test");
+    }
+    expect(used.every((p) => p >= 49152 && p <= 65535)).toBe(true);
+    // The system's own choice is a few ports further each time.
+    expect(Math.max(...used) - Math.min(...used)).toBeGreaterThan(100);
+  });
+
+  it("R396: writes server.json again when it is gone or names a server that ended, and leaves that of a running one", async () => {
+    t = mk();
+    const file = dataDirPaths(t.home).serverJson;
+    const lines: string[] = [];
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), serverInfoIntervalMs: 20, log: (l) => lines.push(l) });
+    const ours = (): boolean => readServerInfo(file)?.instanceId === s.info.instanceId;
+    const ended = spawn(process.execPath, ["-e", ""]); await once(ended, "exit");
+    try {
+      rmSync(file);
+      expect(await waitFor(ours, 2000, 10)).toBe(true);
+      writeServerInfo(file, { ...s.info, instanceId: "other", pid: ended.pid! });
+      expect(await waitFor(ours, 2000, 10)).toBe(true);
+      writeServerInfo(file, { ...s.info, instanceId: "other" });
+      await new Promise((r) => setTimeout(r, 200));
+      expect(ours()).toBe(false);
+      rmSync(file); mkdirSync(join(file, "in-the-way"), { recursive: true });
+      expect(await waitFor(() => lines.some((l) => l.includes("server.json")), 2000, 10)).toBe(true);
+      await new Promise((r) => setTimeout(r, 200));
+      expect(lines.filter((l) => l.includes("server.json"))).toHaveLength(1);
+      rmSync(file, { recursive: true });
+      expect(await waitFor(ours, 2000, 10)).toBe(true);
+    } finally { await s.stop("test"); }
+    await new Promise((r) => setTimeout(r, 100));
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it("R387, R397: a stop does not wait for the leftovers of an earlier server to be gone, and gives no link meanwhile", async () => {
+    t = mk();
+    const dd = dataDirPaths(t.home);
+    ensureDataDir(dd);
+    for (let i = 0; i < 30; i++) {
+      mkdirSync(join(dd.worktrees, "old-0", `d${i}`), { recursive: true });
+      for (let k = 0; k < 1000; k++) writeFileSync(join(dd.worktrees, "old-0", `d${i}`, `f${k}`), "");
+    }
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });
+    const left = (): number => readdirSync(join(dd.worktrees, "old-0")).length;
+    const token = (): Promise<number> => fetch(`http://127.0.0.1:${s.info.port}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": s.info.key } }).then((r) => r.status, () => 0);
+    expect(await token()).toBe(200);
+    const stopping = s.stop("test");
+    expect([0, 503]).toContain(await token());
+    await stopping;
+    expect(left()).toBeGreaterThan(0);
+    const again = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });
+    try {
+      expect(await waitFor(() => !existsSync(join(dd.worktrees, "old-0")), 20_000, 50)).toBe(true);
+    } finally { await again.stop("test"); }
   });
 
   it("R47: server start rewrites the workspaces file from the table", async () => {
@@ -195,7 +253,7 @@ describe("serve", () => {
     insertWorkspace(db, { root: "/w/example", name: "example", registeredAt: "2026-12-10T00:00:00Z" });
     db.close();
     writeFileSync(dd.workspaces, "garbage\n");
-    const srv = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    const srv = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });
     try {
       expect(readFileSync(dd.workspaces, "utf8")).toBe("/w/example\n");
     } finally { await srv.stop("test"); }
@@ -271,7 +329,7 @@ describe("serve", () => {
     setFakeScenario(t, { name: "success", versionDelayMs: 30_000 });
     const base = `http://127.0.0.1:${info.port}`;
     const tok = (await (await fetch(`${base}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": info.key } })).json()) as { url: string };
-    const screen = screenHeadersOf(await fetch(tok.url, { redirect: "manual" }));
+    const screen = await screenHeadersOf(await fetch(tok.url, { redirect: "manual" }));
     const pending = fetch(`${base}/api/analyzer/probe`, { method: "POST", headers: { ...screen, origin: base } });
     expect(await waitFor(() => (readFakeClaudeVersionPid(t) ?? 0) > 0, 5000, 20)).toBe(true);
     const exited = new Promise<number | null>((r) => child!.on("exit", r));
@@ -303,7 +361,7 @@ describe("startServer (in process)", () => {
 
   it("2-1 R11: stop closes the database (no -wal file left)", async () => {
     t = mk();
-    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });
     const dd = dataDirPaths(t.home);
     try {
       expect(existsSync(dd.db + "-wal")).toBe(true); // open: the database is in WAL mode
@@ -314,7 +372,7 @@ describe("startServer (in process)", () => {
 
   it("stops promptly while an idle keep-alive connection is open (R11)", async () => {
     t = mk();
-    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });
     const agent = new Agent({ keepAlive: true });
     try {
       expect(await keepAliveGet(s.info.port, s.info.key, agent)).toBe(200);
@@ -327,7 +385,7 @@ describe("startServer (in process)", () => {
 
   it("stops promptly even with a half-sent request holding a connection (R11)", async () => {
     t = mk();
-    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });
     const sock = createConnection({ host: "127.0.0.1", port: s.info.port });
     try {
       sock.on("error", () => {});
@@ -343,7 +401,7 @@ describe("startServer (in process)", () => {
   it("runs the stop sequence once for concurrent and repeated calls (R11)", async () => {
     t = mk();
     const lines: string[] = [];
-    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: (l) => lines.push(l) });
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: (l) => lines.push(l) });
     const a = s.stop("first"); const b = s.stop("second");
     expect(b).toBe(a);
     await a; await s.stop("third"); await s.done;
@@ -355,7 +413,7 @@ describe("startServer (in process)", () => {
   it("logs one line and keeps serving when the periodic inbox read throws (R35)", async () => {
     t = mk(); d = dataDirPaths(t.home);
     const lines: string[] = [];
-    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, inboxIntervalMs: 30, log: (l) => lines.push(l) });
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), inboxIntervalMs: 30, log: (l) => lines.push(l) });
     try {
       rmSync(d.inbox, { recursive: true, force: true });
       expect(await waitFor(() => lines.some((l) => l.startsWith("inbox read failed:")), 3000)).toBe(true);
@@ -374,12 +432,12 @@ describe("startServer (in process)", () => {
     sb.toolUse("Read", { file_path: join(shop.api, "src/app.ts") });
     sb.assistant("done");
     const sessionId = sb.write().sessionId;
-    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });
     const url = `http://127.0.0.1:${s.info.port}`;
     let stopped = false;
     try {
       const tok = (await (await fetch(`${url}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": s.info.key } })).json()) as { url: string };
-      const screen = screenHeadersOf(await fetch(tok.url, { redirect: "manual" }));
+      const screen = await screenHeadersOf(await fetch(tok.url, { redirect: "manual" }));
       const api = (path: string, body: unknown) => fetch(`${url}${path}`, { method: "POST", headers: { ...screen, origin: url, "content-type": "application/json" }, body: JSON.stringify(body) });
       const busy = async () => ((await (await fetch(`${url}/cli/health`, { headers: { "x-cfv-key": s.info.key } })).json()) as { busy: boolean }).busy;
       expect(await busy()).toBe(false);
@@ -403,7 +461,7 @@ describe("startServer (in process)", () => {
       } finally { db.close(); }
     } finally { if (!stopped) await s.stop("cleanup"); }
 
-    const again = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    const again = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });
     try {
       const db = openDatabase(dd.db);
       try {
@@ -412,14 +470,14 @@ describe("startServer (in process)", () => {
     } finally { await again.stop("test"); }
   });
 
-  const screenFor = async (port: number, key: string): Promise<ReturnType<typeof screenHeadersOf>> => {
+  const screenFor = async (port: number, key: string): Promise<ScreenHeaders> => {
     const tok = (await (await fetch(`http://127.0.0.1:${port}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": key } })).json()) as { url: string };
-    return screenHeadersOf(await fetch(tok.url, { redirect: "manual" }));
+    return await screenHeadersOf(await fetch(tok.url, { redirect: "manual" }));
   };
 
   it("R182: with two event streams open, stop() ends within 1 s and both clients get a clean end of the stream", async () => {
     t = mk();
-    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });
     const streams: Awaited<ReturnType<typeof openEventStream>>[] = [];
     try {
       const screen = await screenFor(s.info.port, s.info.key);
@@ -463,7 +521,7 @@ describe("startServer (in process)", () => {
     } finally { seed.close(); }
     expect(kept()).toEqual(["now", "old"]);
 
-    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });
     expect(kept()).toEqual(["now"]);
     const screen = await screenFor(s.info.port, s.info.key);
     const estimate = fetch(`http://127.0.0.1:${s.info.port}/api/workspaces/${wsId}/sessions/${sessionId}/estimate`, { headers: { ...screen } }).then((r) => r.status, () => null);
@@ -478,7 +536,7 @@ describe("startServer (in process)", () => {
 
   it("R182, R225: stop runs the probe and login steps, the registry's refusal and abort, analysis, the wait for the registry, events, http, db", async () => {
     t = mk();
-    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });
     let open!: () => void;
     const gate = new Promise<void>((r) => (open = r));
     const probeShutdown = ProbeRunner.prototype.shutdown;
@@ -541,7 +599,7 @@ describe("startServer (in process)", () => {
       rejections.push(reason);
     };
     process.on("unhandledRejection", onRejection);
-    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: (l) => lines.push(l) });
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: (l) => lines.push(l) });
     const url = `http://127.0.0.1:${s.info.port}`;
     let stopped = false;
     try {
@@ -594,7 +652,7 @@ describe("startServer (in process)", () => {
       sb.toolUse("Read", { file_path: join(shop.api, "src/app.ts") });
       sb.assistant("done");
       const sessionId = sb.write().sessionId;
-      s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+      s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });
       const url = `http://127.0.0.1:${s.info.port}`;
       const screen = await screenFor(s.info.port, s.info.key);
       const api = (path: string, body?: unknown) =>
@@ -638,12 +696,12 @@ describe("startServer (in process)", () => {
     async function probeWhileStopping(scenario: FakeScenario, ready: (busy: () => Promise<boolean>) => boolean | Promise<boolean>) {
       t = mk(); installFakeClaude(t, scenario);
       process.env.HOME = t.home; process.env.PATH = t.env.PATH;
-      const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+      const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });
       const base = `http://127.0.0.1:${s.info.port}`;
       try {
         const tok = (await (await fetch(`${base}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": s.info.key } })).json()) as { url: string };
         const opened = await fetch(tok.url, { redirect: "manual" });
-        const screen = screenHeadersOf(opened);
+        const screen = await screenHeadersOf(opened);
         const pending = fetch(`${base}/api/analyzer/probe`, { method: "POST", headers: { ...screen, origin: base } });
         const busy = async () => ((await (await fetch(`${base}/cli/health`, { headers: { "x-cfv-key": s.info.key } })).json()) as { busy: boolean }).busy;
         expect(await waitFor(() => ready(busy), 5000, 20)).toBe(true);

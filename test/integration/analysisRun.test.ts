@@ -47,10 +47,10 @@ describe("analysis run end to end", () => {
     b.assistant("done");
     const { sessionId } = b.write();
 
-    server = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    server = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });
     const origin = `http://127.0.0.1:${server.info.port}`;
     const tok = (await (await fetch(`${origin}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": server.info.key } })).json()) as { url: string };
-    const screen = screenHeadersOf(await fetch(tok.url, { redirect: "manual" }));
+    const screen = await screenHeadersOf(await fetch(tok.url, { redirect: "manual" }));
     const call = (method: string, path: string, body?: unknown) =>
       fetch(`${origin}${path}`, {
         method,
@@ -122,10 +122,10 @@ describe("analysis run end to end", () => {
     b.toolUse("Read", { file_path: join(shop.api, "src/app.ts") });
     b.assistant("done");
     const { sessionId } = b.write();
-    server = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+    server = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });
     const origin = `http://127.0.0.1:${server.info.port}`;
     const tok = (await (await fetch(`${origin}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": server.info.key } })).json()) as { url: string };
-    const screen = screenHeadersOf(await fetch(tok.url, { redirect: "manual" }));
+    const screen = await screenHeadersOf(await fetch(tok.url, { redirect: "manual" }));
     const call = (method: string, path: string, body?: unknown) =>
       fetch(`${origin}${path}`, {
         method,

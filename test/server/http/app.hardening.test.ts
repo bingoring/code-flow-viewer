@@ -15,10 +15,10 @@ let app: ReturnType<typeof buildApp>;
 
 function makeDeps(): AppDeps {
   return {
-    key: KEY, port: () => port, tokens: new OpenTokens(), sessions: new WebSessions(),
+    key: KEY, port: () => port, tokens: new OpenTokens(), sessions: new WebSessions(), stopping: () => false,
     health: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", pid: 1, port, startedAt: "s", busy: false }),
     status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 1, sessionStartEvents: 0, probeRunning: false, lastProbe: null, activeRun: null }),
-    assets: new Map([["/index.html", { body: Buffer.from("<p>x</p>"), contentType: "text/html; charset=utf-8" }]]),
+    assets: new Map([["/index.html", { body: Buffer.from("<title>x</title>"), contentType: "text/html; charset=utf-8" }]]),
     probe: { run: vi.fn(async () => { throw new ProbeBusyError(); }) }, onStopRequested: vi.fn(), log: (l) => logs.push(l),
   };
 }
@@ -59,7 +59,7 @@ const SEC = { "content-security-policy": "default-src 'self'; frame-ancestors 'n
 async function cookie() {
   const t = new URL((await app.inject({ method: "POST", url: "/cli/open-token", headers: { host: `127.0.0.1:${port}`, "x-cfv-key": KEY } })).json().url).search;
   const res = await app.inject({ url: `/open${t}`, headers: { host: `127.0.0.1:${port}` } });
-  const screen = screenHeaders(res.headers["set-cookie"], res.headers.location);
+  const screen = screenHeaders(res.headers["set-cookie"], res.body);
   return { res, screen, cookie: screen.cookie };
 }
 
@@ -191,7 +191,7 @@ describe("fixed bodies and headers (R21, R34)", () => {
     expect(res.body).not.toContain("zzz-marker");
   });
 
-  it("adds security headers to 403, 409, 503 and 303 responses; OPTIONS with foreign Origin is 403", async () => {
+  it("adds security headers to 403, 409 and 503 responses and to the page of the link; OPTIONS with foreign Origin is 403", async () => {
     deps.assets = new Map();
     await start(deps); const { res: opened, screen } = await cookie();
     const h = { host: `127.0.0.1:${port}`, ...screen };
@@ -199,7 +199,7 @@ describe("fixed bodies and headers (R21, R34)", () => {
       [403, await app.inject({ url: "/api/status", headers: { host: `evil.test:${port}` } })],
       [409, await app.inject({ method: "POST", url: "/api/analyzer/probe", headers: { ...h, origin: `http://127.0.0.1:${port}` } })],
       [503, await app.inject({ url: "/", headers: h })],
-      [303, opened],
+      [503, opened],
       [403, await app.inject({ method: "OPTIONS", url: "/api/status", headers: { ...h, origin: "http://evil.test" } })],
     ] as const;
     for (const [status, r] of responses) { expect(r.statusCode).toBe(status); expect(r.headers).toMatchObject(SEC); }

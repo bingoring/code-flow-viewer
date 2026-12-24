@@ -1,7 +1,7 @@
 import { STATUS_CODES } from "node:http";
 import type { Socket } from "node:net";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
-import { PAGE_KEY_HANDOVER, PAGE_KEY_HEADER, PAGE_KEY_QUERY } from "../../shared/pageKey";
+import { PAGE_KEY_HEADER, PAGE_KEY_META, PAGE_KEY_QUERY } from "../../shared/pageKey";
 import type { HealthResponse, OpenTokenResponse, ProbeResult, StatusResponse, StopResponse } from "../../shared/api";
 import { ProbeBusyError } from "../analyzer/probe";
 import { registerAnalysisRoutes, type AnalysisRouteDeps } from "./analysisRoutes";
@@ -23,6 +23,8 @@ export interface AppDeps {
   assets: Map<string, WebAsset>;
   probe: { run(): Promise<ProbeResult> };
   onStopRequested: () => void;
+  /** R397: true from the moment the server began to stop. */
+  stopping: () => boolean;
   log: (line: string) => void;
   workspaces?: WorkspaceRouteDeps; // 2-2: absent in tests that do not need the workspace API
   analyses?: AnalysisRouteDeps; // 2-3: absent in tests that do not need the analysis API
@@ -39,6 +41,8 @@ const page = (message: string): string =>
 
 const OPEN_EXPIRED = page("열기 링크가 만료되었거나 이미 쓰였습니다. 열기 명령(/code-flow-viewer:open)을 다시 실행하세요.");
 const NO_SESSION = page("화면을 열려면 열기 명령(/code-flow-viewer:open)을 실행하세요.");
+/** R373: `html` with the page key in front of its title. */
+const withPageKey = (html: string, key: string): string => html.replace("<title>", `<meta name="${PAGE_KEY_META}" content="${key}"><title>`);
 const NO_ASSETS = page("화면 파일이 없습니다. 레포에서 pnpm build를 실행하세요.");
 
 function pathOf(url: string): string {
@@ -144,6 +148,8 @@ export function buildApp(deps: AppDeps): App {
       if (origin !== undefined) return reject(reply, 403, "origin_not_allowed");
       const given = request.headers["x-cfv-key"];
       if (typeof given !== "string" || !keysEqual(given, deps.key)) return reject(reply, 401, "bad_key");
+      // R397: a link of a server that ends leads nowhere. A command takes this for no answer, and waits.
+      if (deps.stopping()) return reject(reply, 503, "stopping");
       return;
     }
 
@@ -195,18 +201,19 @@ export function buildApp(deps: AppDeps): App {
     return { stopping: true };
   });
 
-  // R16, R17, R18: GET only, so a HEAD that previews the link cannot use up the token (HEAD is 404).
+  // R16, R17, R18, R373: the answer is the screen itself, with the page key in it. GET only, so a HEAD that previews the link cannot use up the token (HEAD is 404).
   app.get("/open", { exposeHeadRoute: false }, async (request, reply) => {
     const token = (request.query as { token?: unknown }).token;
     if (typeof token !== "string" || !deps.tokens.consume(token)) {
       return reply.code(401).header("content-type", HTML).send(OPEN_EXPIRED);
     }
     const id = deps.sessions.create();
+    const index = deps.assets.get("/index.html");
     return reply
-      .code(303)
+      .code(index ? 200 : 503)
       .header("set-cookie", `${COOKIE_NAME}=${id}; HttpOnly; SameSite=Strict; Path=/`)
-      .header("location", `/?${PAGE_KEY_HANDOVER}=${deps.sessions.pageKey}`)
-      .send();
+      .header("content-type", HTML)
+      .send(withPageKey(index?.body.toString("utf8") ?? NO_ASSETS, deps.sessions.pageKey));
   });
 
   app.get("/api/status", async () => deps.status());

@@ -1,5 +1,6 @@
 // test/server/http/app.test.ts
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { buildApp, type AppDeps } from "../../../src/server/http/app";
 import { OpenTokens, WebSessions } from "../../../src/server/http/openTokens";
 import { ProbeBusyError } from "../../../src/server/analyzer/probe";
@@ -11,7 +12,7 @@ let deps: AppDeps; let logs: string[];
 beforeEach(() => {
   logs = [];
   deps = {
-    key: KEY, port: () => PORT, tokens: new OpenTokens(), sessions: new WebSessions(),
+    key: KEY, port: () => PORT, tokens: new OpenTokens(), sessions: new WebSessions(), stopping: () => false,
     health: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", pid: 1, port: PORT, startedAt: "s", busy: false }),
     status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 1, sessionStartEvents: 0, probeRunning: false, lastProbe: null, activeRun: null }),
     assets: new Map([["/index.html", { body: Buffer.from("<!doctype html><title>x</title>"), contentType: "text/html; charset=utf-8" }], ["/assets/app.js", { body: Buffer.from("1"), contentType: "text/javascript; charset=utf-8" }]]),
@@ -59,11 +60,28 @@ describe("buildApp", () => {
     expect(await stop("/cli/stop?unless=busy")).toEqual([200, { stopping: true }, 2]);
   });
 
+  it("R397: the CLI routes give nothing once the server stops; the key is still asked for first", async () => {
+    let stopping = false;
+    const app = buildApp({ ...deps, stopping: () => stopping });
+    const ask = async (key: string): Promise<unknown[]> =>
+      Promise.all((["GET /cli/health", "POST /cli/open-token", "POST /cli/stop"] as const).map(async (r) => {
+        const [method, url] = r.split(" ") as ["GET" | "POST", string];
+        return (await app.inject({ method, url, headers: { ...HOST, "x-cfv-key": key } })).statusCode;
+      }));
+    expect(await ask(KEY)).toEqual([200, 200, 200]);
+    stopping = true;
+    expect(await ask(KEY)).toEqual([503, 503, 503]);
+    expect(await ask("x".repeat(43))).toEqual([401, 401, 401]);
+  });
+
   it("R16 R18 exchanges a token for a cookie once", async () => {
     const app = buildApp(deps);
-    const { res, token } = await login(app);
-    expect(res.statusCode).toBe(303);
-    expect(res.headers.location).toMatch(/^\/\?k=[A-Za-z0-9_-]{43}$/);
+    deps.assets.set("/index.html", { body: readFileSync(new URL("../../../src/web/index.html", import.meta.url)), contentType: "text/html" });
+    const { res, token, screen } = await login(app);
+    // R373: the screen itself, with the page key in it and in no address.
+    expect([res.statusCode, res.headers.location, res.headers["content-type"]]).toEqual([200, undefined, "text/html; charset=utf-8"]);
+    expect(res.body.match(/<head>[\s\S]*<meta name="cfv-page-key" content="[A-Za-z0-9_-]{43}"><title>code-flow-viewer<\/title>/)).not.toBeNull();
+    expect((await app.inject({ url: "/", headers: { ...HOST, ...screen } })).body).not.toContain("cfv-page-key");
     expect(res.headers["cache-control"]).toBe("no-store");
     expect(String(res.headers["set-cookie"])).toMatch(/^cfv_session=[A-Za-z0-9_-]{43}; HttpOnly; SameSite=Strict; Path=\/$/);
     const again = await app.inject({ url: `/open?token=${token}`, headers: HOST });
@@ -79,7 +97,7 @@ describe("buildApp", () => {
     expect(head.headers["set-cookie"]).toBeUndefined();
     expect(head.headers["content-security-policy"]).toBe("default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
     const get = await app.inject({ url: `/open?token=${token}`, headers: HOST });
-    expect(get.statusCode).toBe(303);
+    expect(get.statusCode).toBe(200);
     expect((await app.inject({ method: "HEAD", url: "/", headers: { ...HOST, cookie: String(get.headers["set-cookie"]).split(";")[0]! } })).statusCode).toBe(200);
   });
 

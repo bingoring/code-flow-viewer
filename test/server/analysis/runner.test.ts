@@ -405,6 +405,17 @@ describe("AnalysisRunner", () => {
     expect(await x.runner.cancel(r.run.id)).toEqual({ ok: false, error: "analysis_not_running" });
   });
 
+  it("R384: is busy from the first moment of a start until the end of its run", async () => {
+    const x = await setup({ name: "analyzer" });
+    const starting = x.runner.start({ workspaceId: x.workspaceId, sessionId: writeSession(x, 1) });
+    expect([x.runner.busy, x.runner.running]).toEqual([true, false]);
+    const r = await starting;
+    if (!r.ok) throw new Error(r.error);
+    expect([x.runner.busy, x.runner.running]).toEqual([true, true]);
+    expect(await waitFor(() => !x.runner.running, 20_000, 20)).toBe(true);
+    expect(x.runner.busy).toBe(false);
+  });
+
   it("R353: a cancel that cannot be written is no success, and one that is written at the second try is no failed run", async () => {
     const x = await setup({ name: "analyzer", steps: { flow: ["hang", "hang"] } });
     const sessionId = writeSession(x, 1);

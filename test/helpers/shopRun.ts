@@ -91,7 +91,7 @@ export interface SignedInServer {
 
 /** Starts the server in t.home (no log) and signs a web session in. A failure after the start stops the server again. */
 export async function serveSignedIn(t: TestHome, opts: { webDir?: string } = {}): Promise<SignedInServer> {
-  const server = await startServer({ home: t.home, version: "test", env: t.env, webDir: opts.webDir ?? join(t.home, "no-web"), preferredPort: 0, log: () => {} });
+  const server = await startServer({ home: t.home, version: "test", env: t.env, webDir: opts.webDir ?? join(t.home, "no-web"), log: () => {} });
   try {
     const { key, port } = server.info;
     const origin = `http://127.0.0.1:${port}`;
@@ -100,7 +100,7 @@ export async function serveSignedIn(t: TestHome, opts: { webDir?: string } = {})
       return ((await r.json()) as OpenTokenResponse).url;
     };
     const opened = await fetch(await signInUrl(), { redirect: "manual" });
-    const screen = screenHeadersOf(opened);
+    const screen = await screenHeadersOf(opened);
     const call = (method: string, path: string, body?: unknown): Promise<Response> =>
       fetch(`${origin}${path}`, {
         method,

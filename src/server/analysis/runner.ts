@@ -241,6 +241,11 @@ export class AnalysisRunner {
     return this.active !== null;
   }
 
+  /** R384: true also while a start is prepared: it would be lost as well. */
+  get busy(): boolean {
+    return this.starting || this.active !== null;
+  }
+
   get activeRunId(): string | null {
     return this.active?.runId ?? null;
   }

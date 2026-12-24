@@ -36,7 +36,7 @@ updated: 2026-12-10
 | R12 | 버전은 `<package.json의 version>+<빌드 id>`다. 빌드 id는 빌드한 UTC 시각 `YYYYMMDDHHmmss`이고, 빌드할 때 esbuild의 `define`으로 `__CFV_BUILD_ID__`에 넣는다. 빌드하지 않고 돌 때(Vitest)는 `dev`다 | `appVersion` | 해당 없음 | 스테이지 문서 「계획 중에 확인한 것」 3 |
 | R13 | 시작할 때의 복구(2-1 범위): `runs/` 안을 비우고, inbox를 읽어 넣는다(R35). 분석 실행 표, 남은 분석기 프로세스 그룹, `worktrees/` 정리는 2-3에서 더한다 | `recoverOnStart` | 지우지 못한 항목은 로그에 남기고 계속한다 | architecture §3.2 |
 
-> R-1 계약 확장: 데이터 폴더 하나에는 서버가 하나만 돌고, 서버가 `server.lock`을 쥐고 있으면 응답하지 않아도 켜져 있는 것으로 본다(R5~R7, R10). 열기 명령은 자기보다 새 버전의 서버를 바꾸지 않는다(R7). 강제가 아닌 멈춤은 서버가 다시 판단해 거절할 수 있다(R7). 출력에 쓰지 못해도 서버는 끝나지 않는다(R11). 남은 임시 worktree의 정리는 요청을 받는 것을 막지 않는다(R13). [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R382~R384, R386, R387
+> R-1 계약 확장: 데이터 폴더 하나에는 서버가 하나만 돌고, 서버가 `server.lock`을 쥐고 있으면 응답하지 않아도 켜져 있는 것으로 본다(R5~R7, R10). 열기 명령은 자기보다 새 버전의 서버를 바꾸지 않는다(R7). 강제가 아닌 멈춤은 서버가 다시 판단해 거절할 수 있다(R7). 출력에 쓰지 못해도 서버는 끝나지 않는다(R11). 남은 임시 worktree의 정리는 요청을 받는 것을 막지 않는다(R13). 포트는 켤 때마다 무작위로 고르고 47310을 먼저 쓰지 않는다(R8). 서버는 `server.json`이 없어지면 다시 쓰고(R9), 멈추는 동안 `/cli/*`에 503으로 답한다(R6). [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R382~R384, R386, R387, R395~R397
 
 ### 1.3 HTTP 보안
 
@@ -53,7 +53,7 @@ updated: 2026-12-10
 | R22 | CORS 헤더를 내지 않고, OPTIONS 요청을 처리하는 라우트를 두지 않는다 | 앱 | OPTIONS는 다른 요청과 같은 검사(R14, R19, R20)를 거쳐 거절되고, 검사를 모두 통과하면 404다. 어느 경우에도 CORS 헤더는 없다 | architecture §8 |
 | R23 | 로그에는 접근 키, 열기 토큰, 쿠키 값을 남기지 않는다. 요청 로그는 한 줄에 메서드, 쿼리를 뺀 경로, 상태 코드, 걸린 ms만 쓴다. Fastify의 기본 로거는 끈다 | 서버 로그 | 해당 없음(테스트로 지킨다) | architecture §8의 취지 |
 
-> R-1 계약 확장: 같은 이름의 쿠키가 여러 개면 하나라도 맞으면 된다(R16, R19). `/open`은 페이지 열쇠를 함께 넘기고 `/api/*`는 그 열쇠도 확인한다(R18, R19). CSP에 세 지시를 더하고 `X-Frame-Options: DENY`를 붙인다(R21). [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R372, R373
+> R-1 계약 확장: 같은 이름의 쿠키가 여러 개면 하나라도 맞으면 된다(R16, R19). `/open`은 `303`으로 보내지 않고 페이지 열쇠를 실은 화면을 바로 돌려주며 `/api/*`는 그 열쇠도 확인한다(R18, R19). CSP에 세 지시를 더하고 `X-Frame-Options: DENY`를 붙인다(R21). [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R372, R373
 
 ### 1.4 분석기
 

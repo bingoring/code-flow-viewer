@@ -16,7 +16,7 @@ import { ENV_ALLOWLIST } from "../../src/server/env";
 import { readServerInfo, writeServerInfo } from "../../src/server/lifecycle/serverInfo";
 import { health } from "../../src/server/cli/client";
 import { openCommand } from "../../src/server/cli/open";
-import { screenHeadersOf } from "../helpers/appSession";
+import { screenHeadersOf, type ScreenHeaders } from "../helpers/appSession";
 import { stopCommand } from "../../src/server/cli/stop";
 
 // macOS adds this key to every process on its own; it is not passed by us.
@@ -53,7 +53,7 @@ afterEach(async () => {
 
 const run = (bundle: string, ...args: string[]) => runProcess(process.execPath, [bundle, ...args], { env: t.env });
 
-async function openAndLogin(bundle: string, extraEnv: NodeJS.ProcessEnv = {}): Promise<ReturnType<typeof screenHeadersOf>> {
+async function openAndLogin(bundle: string, extraEnv: NodeJS.ProcessEnv = {}): Promise<ScreenHeaders> {
   const r = await runProcess(process.execPath, [bundle, "open"], { env: { ...t.env, ...extraEnv } });
   const url = r.stdout.match(URL_LINE)![1]!;
   lastIssuedToken = new URL(url).searchParams.get("token")!;
@@ -61,7 +61,7 @@ async function openAndLogin(bundle: string, extraEnv: NodeJS.ProcessEnv = {}): P
   return screenHeadersOf(res);
 }
 
-async function postProbe(screen: ReturnType<typeof screenHeadersOf>): Promise<Response> {
+async function postProbe(screen: ScreenHeaders): Promise<Response> {
   const info = readServerInfo(d.serverJson)!;
   const origin = `http://127.0.0.1:${info.port}`;
   return fetch(`${origin}/api/analyzer/probe`, { method: "POST", headers: { ...screen, origin } });
@@ -74,8 +74,8 @@ describe("open and stop", () => {
     const url = r.stdout.split("\n")[0]!.match(URL_LINE)![1]!;
     const firstInstanceId = readServerInfo(d.serverJson)!.instanceId;
     const res = await fetch(url, { redirect: "manual" });
-    expect(res.status).toBe(303);
-    const screen = screenHeadersOf(res);
+    expect(res.status).toBe(200);
+    const screen = await screenHeadersOf(res);
     expect(await (await fetch(new URL("/", url), { headers: { ...screen } })).text()).toContain("<title>fixture</title>");
     const again = await run(b1, "open");
     expect(readServerInfo(d.serverJson)!.instanceId).toBe(firstInstanceId);

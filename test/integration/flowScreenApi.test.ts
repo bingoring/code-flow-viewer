@@ -2,6 +2,7 @@ import { describe, it, expect, afterAll, afterEach, beforeAll, vi } from "vitest
 import { existsSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { main, startDemo, stopDemo, USAGE, type DemoName } from "../../scripts/demo/main";
+import { screenHeaders } from "../helpers/appSession";
 import { scratch } from "../helpers/scratch";
 import { runShop, type AnalysisRun, type ShopRun } from "../helpers/shopRun";
 import { computeStepVerdicts } from "../../src/shared/flowVerdicts";
@@ -89,9 +90,9 @@ describe("the run helpers", () => {
       const url = new URL(await run.openUrl(run.flowId));
       expect(url.hash).toBe(`#/flows/${run.flowId}`);
       const opened = await fetch(url, { redirect: "manual" });
-      expect([opened.status, opened.headers.get("location")]).toEqual([303, expect.stringMatching(/^\/\?k=[A-Za-z0-9_-]{43}$/)]);
-      const page = await fetch(new URL("/", url), { headers: { cookie: opened.headers.get("set-cookie")!.split(";")[0]! } });
-      expect(await page.text()).toContain("the screen");
+      const page = await opened.text();
+      expect(page).toContain("the screen");
+      expect(screenHeaders(opened.headers.get("set-cookie"), page)["x-cfv-page"]).toMatch(/^[A-Za-z0-9_-]{43}$/);
     } finally {
       await run.stop();
     }

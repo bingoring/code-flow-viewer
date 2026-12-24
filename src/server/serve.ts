@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomInt, randomUUID } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import type { DatabaseSync } from "node:sqlite";
 import { allowlistedEnv } from "./env";
@@ -14,7 +14,8 @@ import { loadWebAssets } from "./http/webAssets";
 import { ingestInbox } from "./inbox";
 import { holdInstance } from "./lifecycle/instanceLock";
 import { clearLeftovers, recoverOnStart } from "./lifecycle/recovery";
-import { removeServerInfoIfOwned, writeServerInfo, type ServerInfo } from "./lifecycle/serverInfo";
+import { isAlive } from "./lifecycle/processAlive";
+import { readServerInfo, removeServerInfoIfOwned, writeServerInfo, type ServerInfo } from "./lifecycle/serverInfo";
 import { currentSchemaVersion, migrate, openDatabase } from "./store/db";
 import { deletePartialsOfOtherVersions } from "./store/partialStore";
 import { countSessionStartEvents } from "./store/sessionStartEvents";
@@ -29,8 +30,9 @@ export interface ServeOptions {
   version: string;
   env: NodeJS.ProcessEnv; // R43: passed in by the entry point
   webDir: string;
-  preferredPort?: number;
+  pickPort?: () => number;
   inboxIntervalMs?: number;
+  serverInfoIntervalMs?: number;
   log?: (line: string) => void;
 }
 
@@ -40,8 +42,14 @@ export interface RunningServer {
   done: Promise<void>;
 }
 
-const DEFAULT_PORT = 47310;
+/**
+ * R395: a port that nobody knows beforehand. A browser keeps what a page stored (a service worker, cached files) for whoever
+ * serves that port next, and the system gives free ports out in order.
+ */
+const randomPort = (): number => randomInt(49152, 65536);
+const PORT_TRIES = 50;
 const DEFAULT_INBOX_INTERVAL_MS = 5000;
+const DEFAULT_SERVER_INFO_INTERVAL_MS = 2000;
 const STOP_WAIT_MS = 3000;
 
 const stdoutLog = (line: string): void => {
@@ -64,7 +72,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     throw err;
   }
   let app: App | null = null;
-  let timer: NodeJS.Timeout | null = null;
+  const timers: NodeJS.Timeout[] = [];
   const clearing = new AbortController();
   let cleared: Promise<void> = Promise.resolve();
   try {
@@ -150,7 +158,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
           app.server.closeAllConnections();
           await closing;
         });
-        await step("timer", () => timer && clearInterval(timer));
+        await step("timer", () => timers.forEach((t) => clearInterval(t)));
         await step("db", () => db.close());
         await step("server.json", () => removeServerInfoIfOwned(d.serverJson, instanceId));
         await step("server.lock", release);
@@ -162,7 +170,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     app = buildApp({
       key,
       port: () => port,
-      health: () => ({ app: "code-flow-viewer", version: opts.version, instanceId, pid: process.pid, port, startedAt, busy: probe.running || analysisRunner.running }),
+      health: () => ({ app: "code-flow-viewer", version: opts.version, instanceId, pid: process.pid, port, startedAt, busy: probe.running || analysisRunner.busy }),
       status: () => ({
         app: "code-flow-viewer",
         version: opts.version,
@@ -180,6 +188,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
       assets,
       probe,
       onStopRequested: () => void stop("stop request"),
+      stopping: () => stopping !== null,
       log,
       workspaces: { registry, log, runner: analysisRunner, sessions: sessionsLister({ home: opts.home, db, registry, index: sessionIndex }) },
       analyses: { runner: analysisRunner, registry, log, settings: { model: () => getModelSetting(db) }, login: () => login.read() },
@@ -188,28 +197,42 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
       events,
     });
 
-    // R8: preferred port first, then any free port.
-    const listen = (p: number): Promise<string> => app!.listen({ host: "127.0.0.1", port: p });
-    try {
-      await listen(opts.preferredPort ?? DEFAULT_PORT);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE") throw err;
-      await listen(0);
+    // R8: a port in use is passed over for another one.
+    for (let tries = 1; port === 0; tries++) {
+      try {
+        await app.listen({ host: "127.0.0.1", port: (opts.pickPort ?? randomPort)() });
+        break;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EADDRINUSE" || tries === PORT_TRIES) throw err;
+      }
     }
     port = (app.server.address() as AddressInfo).port;
 
     const info: ServerInfo = { app: "code-flow-viewer", version: opts.version, instanceId, pid: process.pid, port, key, startedAt };
     writeServerInfo(d.serverJson, info);
 
+    const every = (ms: number, fn: () => void): void => void timers.push(setInterval(fn, ms).unref());
     // R35: periodic inbox read; a failure must never crash the server.
-    timer = setInterval(() => {
+    every(opts.inboxIntervalMs ?? DEFAULT_INBOX_INTERVAL_MS, () => {
       try {
         ingestInbox(d, db, { log, reported });
       } catch (err) {
         log(`inbox read failed: ${(err as Error).message}`);
       }
-    }, opts.inboxIntervalMs ?? DEFAULT_INBOX_INTERVAL_MS);
-    timer.unref();
+    });
+    // R396: no command finds a server that server.json does not name, and none can start another beside it (R382).
+    let infoFailed = false;
+    every(opts.serverInfoIntervalMs ?? DEFAULT_SERVER_INFO_INTERVAL_MS, () => {
+      const named = readServerInfo(d.serverJson);
+      if (named !== null && (named.instanceId === instanceId || isAlive(named.pid))) return;
+      try {
+        writeServerInfo(d.serverJson, info);
+        infoFailed = false;
+      } catch (err) {
+        if (!infoFailed) log(`server.json rewrite failed ${errorCode(err)}`);
+        infoFailed = true;
+      }
+    });
 
     log(`listening on 127.0.0.1:${port} version ${opts.version}`);
     return { info, stop, done };
