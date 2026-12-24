@@ -1,7 +1,7 @@
 // R195-R198, R318-R320: the confirm of a new analysis or of a resume, inside a session row and in the progress screen. The machine and every
 // decision it takes (where the focus goes, what an answer does) are in startConfirmState.ts; this file draws it and does
 // its requests.
-import { useCallback, useEffect, useId, useLayoutEffect, useReducer, useRef, type FocusEvent, type KeyboardEvent, type Ref } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useReducer, useRef, type FocusEvent, type KeyboardEvent, type Ref } from "react";
 import type { AnalysisEstimateResponse, AnalyzerLogin, ResumePreview, ResumePreviewResponse, StartAnalysisResponse } from "../../shared/api";
 import { loginText } from "../../shared/labels";
 import { requestJson } from "../api";
@@ -13,7 +13,6 @@ import { parseRoute, routeKey } from "../route";
 import { useServerEvent } from "../serverEvents";
 import type { Blocker } from "./model";
 import {
-  afterAnswer,
   awaitsEstimate,
   BLOCKED_LEAD,
   blockedText,
@@ -31,6 +30,7 @@ import {
   KEPT_TEXT,
   newActivitiesText,
   NOT_FOUND_TEXT,
+  openingState,
   overThresholdText,
   previewActionOf,
   readPathOf,
@@ -48,6 +48,7 @@ import {
   startButtonText,
   startConfirmReducer,
   STARTING_TEXT,
+  StartOnItsWay,
   timeText,
   unavailableText,
   type ConfirmView,
@@ -81,6 +82,23 @@ export interface StartConfirmProps {
   onRunning(): void;
 }
 
+/** R391: what the confirms of a screen send. The screen gives its own; without one (a confirm drawn alone) this one does. */
+export const StartOfScreen = createContext(new StartOnItsWay());
+
+/** R391: the start of a screen, for StartOfScreen. */
+export function useStartOfScreen(): StartOnItsWay {
+  const start = useRef<StartOnItsWay | null>(null);
+  start.current ??= new StartOnItsWay();
+  const own = start.current;
+  useEffect(() => {
+    own.left = false;
+    return () => {
+      own.left = true;
+    };
+  }, [own]);
+  return own;
+}
+
 /** R173: the screen the address shows now (its route key: another run is another screen). */
 const screenNow = (): string => routeKey(parseRoute(location.hash));
 
@@ -93,11 +111,10 @@ export const StartConfirm = (props: StartConfirmProps) => <OpenedConfirm key={pr
 /** Opens blocked or reading the estimate; the focus goes to its title. */
 function OpenedConfirm(props: StartConfirmProps) {
   const { workspaceId, session, resume, previousFlows, blockedBy, judgeKey, takeFocus, onOpened, onBusy, onClose, onRestart, onRunning } = props;
-  const [state, dispatch] = useReducer(startConfirmReducer, blockedBy, (blocker) => startConfirmReducer(CLOSED, { type: "open", blocker }));
+  const start = useContext(StartOfScreen);
+  const [state, dispatch] = useReducer(startConfirmReducer, blockedBy, (blocker) => openingState(blocker, start));
   const titleId = useId();
   const title = useRef<HTMLHeadingElement>(null);
-  const sending = useRef(false);
-  const mounted = useRef(false);
   const shown = useRef(state);
   // R228: the element of the confirm that has the focus, or had it when a step took it away (confirmFocusLost). One the
   // user left for another place while it is still drawn is forgotten (keptAfterBlur).
@@ -113,12 +130,7 @@ function OpenedConfirm(props: StartConfirmProps) {
     });
   }, []);
 
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  useEffect(() => start.show(dispatch), [start]);
 
   // R195, R228: opened by its button, the focus goes to the title (it is there in every state).
   useLayoutEffect(() => {
@@ -171,25 +183,23 @@ function OpenedConfirm(props: StartConfirmProps) {
 
   // Decision 1, R198: only a shown estimate starts, and a second press while sending sends nothing.
   const onStart = useCallback(() => {
-    if (sending.current || (state.kind !== "ready" && state.kind !== "send_failed")) return;
-    sending.current = true;
+    if (start.view !== null || (state.kind !== "ready" && state.kind !== "send_failed")) return;
+    start.view = state.view;
     onBusy(true);
     dispatch({ type: "start" });
     // The screen it is sent from: an answer that comes after the user left it moves nothing (R198).
     const from = screenNow();
     const { path, body } = sendRequestOf(workspaceId, session.id, state.view);
     void requestJson<StartAnalysisResponse>(path, { method: "POST", body }).then((res) => {
-      sending.current = false;
       const action = sentActionOf(res);
-      // R198: what the answer does does not wait for this confirm to be there (its row may be filtered away meanwhile).
-      const then = afterAnswer(action, mounted.current, screenNow() !== from);
+      // R198, R391: what the answer does does not wait for this confirm to be there (its row may be filtered away, or drawn anew).
+      const then = start.end(action, screenNow() !== from);
       onBusy(false);
       if (action.type === "sent" && action.outcome.kind === "running") onRunning();
       if (then.navigate !== null) location.hash = then.navigate;
       if (then.close) onClose({ returnFocus: false, reloadList: false });
-      else dispatch(action);
     });
-  }, [state, workspaceId, session.id, onBusy, onRunning, onClose]);
+  }, [start, state, workspaceId, session.id, onBusy, onRunning, onClose]);
 
   return (
     <StartConfirmView

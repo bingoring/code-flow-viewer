@@ -1,6 +1,7 @@
 // R174, R183: the header of the session list, the progress screen and the settings: the name, the two screens and the
 // state of the live connection. The words of the state are no live region: read at every change they would be noise.
-import { useCallback, useEffect, useRef, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type FocusEvent, type ReactNode, type Ref } from "react";
+import { useFocusKeeper } from "./focusKeeper";
 import { NO_SESSION_TEXT } from "./format";
 import type { Route } from "./route";
 import { useLiveState, useRetryNow, type LiveState } from "./serverEvents";
@@ -65,7 +66,7 @@ export interface FocusRoot {
  */
 export const RETRY_FOCUS_ORDER = ['main h1[tabindex="-1"]', '.app-nav a[aria-current="page"]', ".app-name"] as const;
 
-export function retryFocusTarget(root: FocusRoot): Focusable | null {
+export function retryFocusTarget<T extends Focusable>(root: { querySelector(selector: string): T | null }): T | null {
   for (const selector of RETRY_FOCUS_ORDER) {
     const found = root.querySelector(selector);
     if (found) return found;
@@ -79,7 +80,14 @@ export function retryKeepingFocus(root: FocusRoot, retry: () => void): void {
   retry();
 }
 
-const DOCUMENT_ROOT: FocusRoot = { querySelector: (selector) => document.querySelector<HTMLElement>(selector) };
+const DOCUMENT_ROOT = { querySelector: (selector: string) => document.querySelector<HTMLElement>(selector) };
+
+/** R228: the band also goes on its own, when the connection opens again. The focus on its button then goes to the same place. */
+const WHERE_FOCUS_GOES = {
+  get current(): HTMLElement | null {
+    return retryFocusTarget(DOCUMENT_ROOT);
+  },
+};
 
 /**
  * R174, WCAG 2.4.11: the custom property the page's scroll padding reads (app.css). The header is sticky and its band
@@ -123,19 +131,31 @@ export function AppHeader({ route }: { route: Route }) {
   const retry = useRetryNow();
   const onRetry = useCallback(() => retryKeepingFocus(DOCUMENT_ROOT, retry), [retry]);
   const header = useRef<HTMLElement>(null);
+  const keeper = useFocusKeeper(WHERE_FOCUS_GOES, []);
+  useLayoutEffect(() => keeper.check());
   useEffect(() => {
     const el = header.current;
     if (el === null || typeof ResizeObserver === "undefined") return;
     return watchHeaderSize(el, document.documentElement.style, resizeObserverOf);
   }, []);
-  return <AppHeaderView route={route} live={live} onRetry={onRetry} headerRef={header} />;
+  return <AppHeaderView route={route} live={live} onRetry={onRetry} headerRef={header} onFocus={keeper.onFocus} onBlur={keeper.onBlur} />;
 }
 
-export function AppHeaderView({ route, live, onRetry, headerRef }: { route: Route; live: LiveState; onRetry: () => void; headerRef?: Ref<HTMLElement> }) {
+export interface AppHeaderViewProps {
+  route: Route;
+  live: LiveState;
+  onRetry: () => void;
+  headerRef?: Ref<HTMLElement>;
+  /** R228: where the focus is in the header (useFocusKeeper). */
+  onFocus?(e: FocusEvent<HTMLElement>): void;
+  onBlur?(e: FocusEvent<HTMLElement>): void;
+}
+
+export function AppHeaderView({ route, live, onRetry, headerRef, onFocus, onBlur }: AppHeaderViewProps) {
   const message = liveMessageOf(live);
   const band = message !== null && IN_BAND.has(message);
   return (
-    <header className="app-header" ref={headerRef}>
+    <header className="app-header" ref={headerRef} onFocus={onFocus} onBlur={onBlur}>
       <div className="app-bar">
         <a className="app-name" href="#/">code-flow-viewer</a>
         <nav className="app-nav" aria-label="화면">

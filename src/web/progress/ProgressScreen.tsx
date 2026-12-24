@@ -16,7 +16,7 @@ import { mergeProgressScopes, ReloadQueue, reloadPlanOf, serverEventOf, type Pro
 import { documentTitleOf } from "../route";
 import { useReread, useServerEvent } from "../serverEvents";
 import { blockerOf, confirmedStepsText, latestVerifiedFlows, markKindOf, resumeOfferedFor, runStateOf } from "../sessions/model";
-import { StartConfirm } from "../sessions/StartConfirm";
+import { StartConfirm, StartOfScreen, useStartOfScreen } from "../sessions/StartConfirm";
 import { confirmKeyOf, confirmSlotReducer, NO_CONFIRM, openConfirmOf, RESUME_BUTTON, type ConfirmSlot, type OpenConfirm } from "../sessions/startConfirmState";
 import { CANCEL_CLOSED, cancelAnswerOf, cancelOpen, cancelReducer, type CancelAction, type CancelState } from "./cancel";
 import { CancelConfirm } from "./CancelConfirm";
@@ -52,6 +52,7 @@ export function ProgressScreen({ runId }: { runId: string }) {
   const [state, setState] = useState<ProgressState>(INITIAL_PROGRESS);
   const [cancel, dispatchCancel] = useReducer(cancelReducer, CANCEL_CLOSED);
   const [again, dispatchAgain] = useReducer(confirmSlotReducer, NO_CONFIRM);
+  const start = useStartOfScreen();
   const [now, setNow] = useState(() => Date.now());
   const heading = useRef<HTMLHeadingElement>(null);
   const status = useRef<HTMLParagraphElement>(null);
@@ -179,19 +180,21 @@ export function ProgressScreen({ runId }: { runId: string }) {
   };
 
   return (
-    <ProgressScreenView
-      state={state}
-      cancel={cancel}
-      again={again}
-      now={now}
-      on={on}
-      headingRef={heading}
-      statusRef={status}
-      cancelTitleRef={cancelTitle}
-      cancelTriggerRef={cancelTrigger}
-      againTriggerRef={againTrigger}
-      resumeTriggerRef={resumeTrigger}
-    />
+    <StartOfScreen value={start}>
+      <ProgressScreenView
+        state={state}
+        cancel={cancel}
+        again={again}
+        now={now}
+        on={on}
+        headingRef={heading}
+        statusRef={status}
+        cancelTitleRef={cancelTitle}
+        cancelTriggerRef={cancelTrigger}
+        againTriggerRef={againTrigger}
+        resumeTriggerRef={resumeTrigger}
+      />
+    </StartOfScreen>
   );
 }
 
@@ -393,7 +396,7 @@ function RunAside(props: ProgressScreenViewProps & { run: AnalysisRunDetail; ses
   const runs = runsOf(state);
   const actions = [
     running && cancel.kind !== "answered" && (
-      <button key="cancel" className="secondary" type="button" aria-expanded={confirmOpen} ref={cancelTriggerRef} onClick={() => on.cancel({ type: confirmOpen ? "close" : "open" })}>
+      <button key="cancel" className="secondary" type="button" aria-expanded={confirmOpen} aria-disabled={cancel.kind === "sending" ? "true" : undefined} ref={cancelTriggerRef} onClick={() => on.cancel({ type: confirmOpen ? "close" : "open" })}>
         분석 취소
       </button>
     ),

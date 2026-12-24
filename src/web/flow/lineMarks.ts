@@ -42,6 +42,12 @@ export function pressLeadsTo(marks: CodeMark[]): number | null {
   return only && others.length === 0 && only.verdict.confirmed ? only.card.id : null;
 }
 
+/** Characters that change the order in which the rest of a line is drawn, and are not drawn themselves. */
+const TURNS = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/** R394: the code of a line with those characters written out, so that it is read in the order of the file. */
+export const inFileOrder = (text: string): string => text.replace(TURNS, (char) => `⟨U+${char.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}⟩`);
+
 const MAX_INDENT = 12;
 const TAB = 8;
 

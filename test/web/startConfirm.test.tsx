@@ -4,7 +4,7 @@ import type { AnalysisEstimate, AnalyzerLogin, ResumePreview } from "../../src/s
 import type { Blocker } from "../../src/web/sessions/model";
 import { keptAfterBlur } from "../../src/web/focusKeeper";
 import { isComposingKey } from "../../src/web/keys";
-import { StartConfirm, StartConfirmView, type StartConfirmProps } from "../../src/web/sessions/StartConfirm";
+import { StartConfirm, StartConfirmView, StartOfScreen, type StartConfirmProps } from "../../src/web/sessions/StartConfirm";
 import {
   afterAnswer,
   awaitsEstimate,
@@ -18,6 +18,7 @@ import {
   focusAfter,
   NO_CONFIRM,
   openConfirmOf,
+  openingState,
   previewActionOf,
   readPathOf,
   resumeRequestOf,
@@ -25,6 +26,7 @@ import {
   sendRequestOf,
   sentActionOf,
   startConfirmReducer,
+  StartOnItsWay,
   startRequestOf,
   type StartConfirmAction,
   timeText,
@@ -393,6 +395,64 @@ describe("R195-R198: drawing the start confirm", () => {
       );
     expect(at(BLOCKER)).toContain("지금은 분석을 시작할 수 없습니다.");
     expect(at(null)).toContain("예상을 계산하는 중입니다.");
+  });
+});
+
+describe("R391: a start whose confirm goes and comes back while it is on its way", () => {
+  const started = sentActionOf({ ok: true, status: 202, value: { analysis: { id: RUN } } as never });
+  const failed = sentActionOf({ ok: false, status: 500, body: null });
+  /** A confirm that sent VIEW from this screen and was drawn; `drawAgain` draws it anew, as its row does on coming back. */
+  function sent() {
+    const start = new StartOnItsWay();
+    start.view = VIEW;
+    const drawAgain = () => {
+      const drawn = { state: openingState(BLOCKER, start), gone: () => {} };
+      drawn.gone = start.show((answer) => void (drawn.state = startConfirmReducer(drawn.state, answer)));
+      return drawn;
+    };
+    return { start, drawAgain };
+  }
+
+  it("R391: drawn anew it says that it is sending, whatever blocks a start now, and offers nothing to press", () => {
+    const { start } = sent();
+    expect(openingState(null, start)).toEqual({ kind: "sending", view: VIEW });
+    const html = renderToStaticMarkup(
+      <StartOfScreen value={start}>
+        <StartConfirm workspaceId={1} session={{ id: SESSION, title: "t" }} resume={null} previousFlows={null} blockedBy={BLOCKER} judgeKey={0} takeFocus={false} onOpened={() => {}} onBusy={() => {}} onClose={() => {}} onRestart={null} onRunning={() => {}} />
+      </StartOfScreen>,
+    );
+    expect(textOf(html)).toContain("시작하는 중입니다");
+    expect(html).not.toMatch(/<button(?![^>]*aria-disabled="true")/);
+  });
+
+  it("R391: how it ended is said in the confirm that is drawn then", () => {
+    const { start, drawAgain } = sent();
+    const [first, second] = [drawAgain(), drawAgain()];
+    first.gone(); // the one before it goes after the new one came
+    expect(start.end(failed, false)).toEqual({ navigate: null, close: false });
+    expect(first.state.kind).toBe("sending");
+    expect(second.state).toEqual({ kind: "send_failed", view: VIEW, error: "other" });
+    // It is over: another one can be sent, and opens as any other.
+    expect(start.view).toBeNull();
+    expect([openingState(null, start).kind, openingState(BLOCKER, start).kind]).toEqual(["loading", "blocked"]);
+  });
+
+  it("R198, R391: with none drawn its place closes, unless the run started", () => {
+    const answered = (answer: StartConfirmAction) => {
+      const { start, drawAgain } = sent();
+      drawAgain().gone();
+      return start.end(answer, false);
+    };
+    expect(answered(failed)).toEqual({ navigate: null, close: true });
+    expect(answered(started)).toEqual({ navigate: `#/analyses/${RUN}`, close: false });
+  });
+
+  it("R198, R391: a user who left the screen is not taken anywhere, also when back at the same address", () => {
+    for (const [left, address] of [[true, false], [false, true]] as const) {
+      const { start } = sent();
+      start.left = left;
+      expect(start.end(started, address)).toEqual({ navigate: null, close: true });
+    }
   });
 });
 

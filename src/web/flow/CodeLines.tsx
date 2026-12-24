@@ -1,6 +1,6 @@
 // The lines of a code block and of a diff (2-5 R160, R161; 2-8 R249~R251). Code comes from repos and sessions: it is only ever text.
 import type { CSSProperties, MouseEvent, ReactNode, Ref } from "react";
-import { indentOf, pressLeadsTo, toneOf, type CodeMark } from "./lineMarks";
+import { indentOf, inFileOrder, pressLeadsTo, toneOf, type CodeMark } from "./lineMarks";
 import { LineNotes, type OnNext } from "./LineNotes";
 import { pressLine } from "./linePress";
 
@@ -53,7 +53,7 @@ export function CodeLine({ className, numbers, sign, signWord, text, marks = [],
       <span className={["code-line", className, press && "can-press"].filter(Boolean).join(" ")} onClick={press}>
         {numbers.map((n, i) => <span key={i} className="line-number">{n}</span>)}
         {sign !== undefined && <span className="line-sign">{signWord ? <><span aria-hidden="true">{sign}</span><span className="visually-hidden">{signWord}</span></> : sign}</span>}
-        <span className="line-text">{text}</span>
+        <span className="line-text">{inFileOrder(text)}</span>
       </span>
       {marks.length > 0 && <LineNotes marks={marks} onNext={onNext} />}
     </span>

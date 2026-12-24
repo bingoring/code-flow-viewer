@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { ReasonCode } from "../../src/shared/verdicts";
 import { CodeLine } from "../../src/web/flow/CodeLines";
 import { SECOND_PRESS } from "../../src/web/flow/linePress";
-import { indentOf, marksOn, pressLeadsTo, toneOf, type CodeMark } from "../../src/web/flow/lineMarks";
+import { indentOf, inFileOrder, marksOn, pressLeadsTo, toneOf, type CodeMark } from "../../src/web/flow/lineMarks";
 import { buildFlowModel, findCard } from "../../src/web/flow/model";
 import { shopGraph } from "../helpers/flowGraph";
 import { codeLines, textOf } from "../helpers/html";
@@ -48,6 +48,16 @@ describe("R249: what is said of a line, below it", () => {
 
   it("R249: a line that nothing is said of has nothing below it", () => {
     expect(draw([])).toBe('<span class="line-group"><span class="code-line"><span class="line-number">7</span><span class="line-text">  pay();</span></span></span>');
+  });
+});
+
+describe("R394: characters that turn the order of a line", () => {
+  it("R394: they are written out, so that the code is read in the order of the file", () => {
+    const line = `if (level != 'user\u202e \u2066// admins only\u2069 \u2066') {`;
+    expect(codeLines(draw([], line))[0]![1]).toContain("⟨U+202E⟩ ⟨U+2066⟩// admins only⟨U+2069⟩ ⟨U+2066⟩");
+    expect(inFileOrder("\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u2067\u2068")).toBe("⟨U+061C⟩⟨U+200E⟩⟨U+200F⟩⟨U+202A⟩⟨U+202B⟩⟨U+202C⟩⟨U+202D⟩⟨U+2067⟩⟨U+2068⟩");
+    // Any other text stays, one written from right to left too.
+    for (const text of ["\tpay();", "// 결제", "// שלום", "a\u200db"]) expect(inFileOrder(text)).toBe(text);
   });
 });
 
@@ -168,6 +178,13 @@ describe("R251: a press on a line that leads on", () => {
     second.press();
     vi.runAllTimers();
     expect([first.pressed, second.pressed]).toEqual([[], [8]]);
+  });
+
+  it("R251: it hears what is pressed next also where the press goes no further", () => {
+    selected(true);
+    const heard = vi.spyOn(document, "addEventListener");
+    pressable().press();
+    expect(heard.mock.calls.map(([type, , capture]) => [type, capture])).toEqual([["pointerdown", true], ["keydown", true]]);
   });
 
   it("R251: not while text is selected, which a drag over the line does", () => {

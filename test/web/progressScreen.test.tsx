@@ -274,6 +274,7 @@ describe("R209: what can be done", () => {
 
   it("R209, R228: sending, both buttons keep their place and the focus, unpressable; a failure asks to press again", () => {
     const sending = asideOf(draw(shown(runDetail("analyzing")), { cancel: { kind: "sending" } }));
+    expect(sending).toContain('<button class="secondary" type="button" aria-expanded="true" aria-disabled="true">분석 취소</button>');
     expect(sending).toContain('<button class="danger" type="button" aria-disabled="true">분석 취소</button><button class="secondary" type="button" aria-disabled="true">계속 분석</button>');
     const failed = asideOf(draw(shown(runDetail("analyzing")), { cancel: { kind: "failed" } }));
     expect(failed).toContain('<p role="alert">분석을 취소하지 못했습니다. 다시 누르세요.</p>');

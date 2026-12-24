@@ -44,7 +44,9 @@ import {
   modelInputError,
   modelSavedText,
   modelSaveErrorText,
+  modelLocalAfterCustom,
   modelLocalAfterRead,
+  modelLocalAfterSave,
   modelViewOf,
   presetOf,
   probeAnswerOf,
@@ -377,6 +379,28 @@ describe("R219: the analysis model", () => {
     expect(modelLocalAfterRead(saved, retried, read)).toEqual({ draft: null, pending: null, sending: false });
     const sending = { ...saved, sending: true };
     expect(modelLocalAfterRead(sending, retried, read)).toBe(sending);
+  });
+
+  it("R393: 「직접 입력」 opens its input also while a preset is saved or waits to be read back, and what is typed there stays", () => {
+    const local = { draft: null, pending: { model: "opus" }, sending: false, error: "e", saved: null };
+    const view = (l: Parameters<typeof modelViewOf>[1]) => modelViewOf("sonnet", l);
+    for (const sending of [true, false]) {
+      const chosen = modelLocalAfterCustom({ ...local, sending }, "sonnet");
+      expect(view(chosen)).toEqual({ select: CUSTOM_MODEL, custom: "" });
+      expect([chosen.sending, chosen.error]).toEqual([sending, null]);
+    }
+    // The answer of the preset's save leaves the input, and says what was saved.
+    const typing = { ...modelLocalAfterCustom({ ...local, sending: true }, "sonnet"), draft: "claude-x" };
+    const done = modelLocalAfterSave(typing, "opus", false);
+    expect(view(done)).toEqual({ select: CUSTOM_MODEL, custom: "claude-x" });
+    expect([done.sending, done.saved]).toEqual([false, modelSavedText("opus")]);
+    // Without one, and after the save of a typed name, what was saved is shown until it is read back.
+    expect(view(modelLocalAfterSave({ ...local, sending: true }, "opus", false))).toEqual({ select: "opus", custom: null });
+    expect(view(modelLocalAfterSave({ ...local, draft: "claude-x", sending: true }, "claude-x", true))).toEqual({ select: CUSTOM_MODEL, custom: "claude-x" });
+    // A stored name, and one that is being saved, fill the input.
+    expect(modelLocalAfterCustom({ ...local, pending: null }, "claude-y").draft).toBe("claude-y");
+    const typed = { ...local, pending: { model: "claude-x", typed: true } };
+    expect(modelLocalAfterCustom(typed, "sonnet")).toMatchObject({ draft: "claude-x", pending: typed.pending });
   });
 
   it("R219: what a save says, and what a typed name must be", () => {

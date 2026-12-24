@@ -187,6 +187,38 @@ export function afterAnswer(action: StartConfirmAction, mounted: boolean, left =
   return { navigate, close: !mounted && navigate === null };
 }
 
+/**
+ * R391: the start a screen has on its way. The screen keeps it, not the confirm that sent it: the row of the confirm may go
+ * meanwhile (filtered away) and come back, and the confirm drawn then says that it sends and how that ended.
+ */
+export class StartOnItsWay {
+  /** What the confirm showed that was sent; null while nothing is on its way. */
+  view: ConfirmView | null = null;
+  /** The screen went: what the user sees now, even the same list drawn again, is not where it was sent from (R198). */
+  left = false;
+  private drawn: ((answer: StartConfirmAction) => void) | null = null;
+
+  /** The confirm drawn now takes the answer. What this returns ends that. */
+  show(take: (answer: StartConfirmAction) => void): () => void {
+    this.drawn = take;
+    return () => {
+      if (this.drawn === take) this.drawn = null;
+    };
+  }
+
+  /** The answer came: the confirm drawn now gets it. Returns what else it does. `left`: the address is another by now. */
+  end(answer: StartConfirmAction, left: boolean): { navigate: string | null; close: boolean } {
+    this.view = null;
+    const then = afterAnswer(answer, this.drawn !== null, left || this.left);
+    if (!then.close) this.drawn?.(answer);
+    return then;
+  }
+}
+
+/** R196, R391: how a confirm opens: blocked, reading what it shows, or sending when it was drawn anew meanwhile. */
+export const openingState = (blocker: Blocker | null, start: StartOnItsWay): StartConfirmState =>
+  start.view === null ? startConfirmReducer(CLOSED, { type: "open", blocker }) : { kind: "sending", view: start.view };
+
 /** R319: a resume leaves something out (later activities) or rests on code that changed: starting over is offered too. */
 export const restartOffered = (view: ConfirmView): boolean => view.kind === "resume" && (view.resume.changedFiles.length > 0 || view.resume.newActivities > 0);
 

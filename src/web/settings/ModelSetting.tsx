@@ -15,8 +15,9 @@ import {
   MODEL_LOADING_TEXT,
   MODEL_RETRY_TEXT,
   modelInputError,
+  modelLocalAfterCustom,
   modelLocalAfterRead,
-  modelSavedText,
+  modelLocalAfterSave,
   modelSaveErrorText,
   modelViewOf,
   presetOf,
@@ -76,7 +77,7 @@ export function ModelSetting({ model, on }: ModelSettingProps) {
       if (!res.ok && res.status === 401) return on.noSession();
       on.request(MODEL_ONLY);
       if (!mounted.current || mine !== seq.current) return;
-      if (res.ok) setLocal({ draft: null, pending: { model: next, typed }, sending: false, error: null, saved: modelSavedText(next) });
+      if (res.ok) setLocal((l) => modelLocalAfterSave(l, next, typed));
       else {
         // R219: the select goes back to the saved model; a typed name stays in its input, which takes the focus.
         focusInput.current = typed;
@@ -88,9 +89,7 @@ export function ModelSetting({ model, on }: ModelSettingProps) {
   const onSelect = (value: string) => {
     const preset = presetOf(value);
     if (preset === null) {
-      // 「직접 입력」: an input to type the name in, empty unless a name is stored.
-      const view = modelViewOf(model.value?.model ?? null, local);
-      setLocal((l) => ({ ...l, draft: view.custom ?? "", error: null }));
+      setLocal((l) => modelLocalAfterCustom(l, model.value?.model ?? null));
       return;
     }
     setLocal((l) => ({ ...l, draft: null }));
@@ -194,7 +193,7 @@ export function ModelSettingView({ model, local, customRef, onSelect, onDraft, o
                 </p>
               )}
             </div>
-            <button className="secondary" type="button" onClick={onSave}>
+            <button className="secondary" type="button" aria-disabled={local.sending ? "true" : undefined} onClick={onSave}>
               {SAVE_MODEL_BUTTON}
             </button>
           </div>

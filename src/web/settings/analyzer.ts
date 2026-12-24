@@ -62,6 +62,23 @@ export function modelLocalAfterRead<L extends ModelLocal & { sending: boolean }>
   return after.value === before.value || local.sending || local.pending === null ? local : { ...local, pending: null };
 }
 
+/**
+ * R393: 「직접 입력」 chosen: its input opens, empty unless a name is stored. A preset that is being saved, or was saved and is
+ * not read back yet, does not keep it closed.
+ */
+export function modelLocalAfterCustom<L extends ModelLocal & { error: string | null }>(local: L, saved: string | null): L {
+  return { ...local, draft: modelViewOf(saved, local).custom ?? "", pending: local.pending?.typed === true ? local.pending : null, error: null };
+}
+
+/**
+ * R219, R393: after a save that was done. A name the user began to type meanwhile (「직접 입력」 chosen while a preset was being
+ * saved) stays in its input; what was saved is said beside it.
+ */
+export function modelLocalAfterSave<L extends ModelLocal & { sending: boolean; error: string | null; saved: string | null }>(local: L, model: string | null, typed: boolean): L {
+  const typing = !typed && local.draft !== null;
+  return { ...local, draft: typing ? local.draft : null, pending: typing ? null : { model, typed }, sending: false, error: null, saved: modelSavedText(model) };
+}
+
 /** R219: the model a choice of the select saves at once; null for 「직접 입력」, which waits for its name. */
 export const presetOf = (value: string): { model: string | null } | null => (value === CUSTOM_MODEL ? null : { model: value === "" ? null : value });
 

@@ -254,6 +254,14 @@ describe("R218: deleting a workspace", () => {
   });
 });
 
+describe("R228: the button of the confirm that is open", () => {
+  it("R228: while the workspace is being deleted, 「작업 폴더 지우기」 of its card says that it cannot be pressed", () => {
+    const trigger = (confirm: CardLocal["confirm"]) => /<button class="secondary small danger-trigger"[^>]*>/.exec(card({}, { confirm }))![0];
+    expect(trigger({ kind: "open", typed: "", nameError: false, changed: null, failure: null })).not.toContain("aria-disabled");
+    expect(trigger({ kind: "sending", typed: "", changed: null })).toContain('aria-expanded="true" aria-disabled="true"');
+  });
+});
+
 // ---- R219: the analysis model ----
 
 const model = (saved: string | null | undefined, local: Partial<ModelSettingLocal> = {}) =>
@@ -285,7 +293,9 @@ describe("R219: the analysis model", () => {
     expect(html).toContain('<option value="custom" selected="">직접 입력</option>');
     expect(html).toContain('<label for="model-custom">모델 이름</label>');
     expect(html).toMatch(/<input id="model-custom"[^>]*value="claude-opus-4-1"/);
-    expect(html).toContain(">모델 저장</button>");
+    expect(html).toContain('<button class="secondary" type="button">모델 저장</button>');
+    // R228: while it is saved a press does nothing.
+    expect(model("claude-opus-4-1", { sending: true })).toContain('<button class="secondary" type="button" aria-disabled="true">모델 저장</button>');
   });
 
   it("R219: a name that is not one is said under its input, which names it", () => {
