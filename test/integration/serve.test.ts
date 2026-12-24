@@ -3,7 +3,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { Agent, createServer as createHttpServer, request as httpRequest } from "node:http";
 import { createConnection, createServer, type AddressInfo } from "node:net";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../helpers/testHome";
@@ -13,6 +13,7 @@ import { isAlive, killAll } from "../helpers/proc";
 import { installFakeClaude, readFakeClaudeAuthRuns, readFakeClaudeLast, readFakeClaudeVersionPid, setFakeScenario, type FakeScenario } from "../helpers/fakeClaude";
 import { dataDirPaths, type DataDir } from "../../src/server/dataDir";
 import { readServerInfo, writeServerInfo } from "../../src/server/lifecycle/serverInfo";
+import { KEPT_LOG_BYTES, MAX_LOG_BYTES } from "../../src/server/lifecycle/serverLog";
 import { startServer } from "../../src/server/serve";
 import { ensureDataDir } from "../../src/server/dataDir";
 import { migrate, openDatabase } from "../../src/server/store/db";
@@ -146,6 +147,25 @@ describe("serve", () => {
     expect(child.exitCode).toBeNull();
   });
 
+  it("R412: requests of someone who has not opened the screen cannot fill the disk", async () => {
+    t = mk(); installFakeClaude(t); d = dataDirPaths(t.home);
+    ensureDataDir(d);
+    const old = "an older line\n";
+    writeFileSync(d.serverLog, old.repeat(Math.ceil(MAX_LOG_BYTES / old.length)));
+    const fd = openSync(d.serverLog, "a");
+    child = spawn(process.execPath, [bundle, "serve"], { env: t.env, cwd: t.home, stdio: ["ignore", fd, fd] });
+    closeSync(fd);
+    expect(await waitFor(() => readServerInfo(d.serverJson) !== null, 10_000)).toBe(true);
+    const res = await fetch(`http://127.0.0.1:${readServerInfo(d.serverJson)!.port}/${"a".repeat(15_000)}`);
+    expect(res.status).toBe(401);
+    expect(await waitFor(() => readFileSync(d.serverLog, "utf8").includes("GET /aaa"), 5000)).toBe(true);
+    const lines = readFileSync(d.serverLog, "utf8").split("\n");
+    expect(lines.join("\n").length).toBeLessThan(KEPT_LOG_BYTES + 2000);
+    expect(lines[0]).toBe(old.trimEnd());
+    expect(lines.filter((l) => l.includes("listening on"))).toHaveLength(1);
+    expect(lines.find((l) => l.includes("GET /aaa"))!.length).toBeLessThan(300);
+  });
+
   it("R387: git that hangs on what an earlier server left does not hold up the start, nor the stop", async () => {
     t = mk();
     const dd = dataDirPaths(t.home);
@@ -248,7 +268,27 @@ describe("serve", () => {
     }
   });
 
-  it("R387, R397: a stop does not wait for the leftovers of an earlier server to be gone, and gives no link meanwhile", async () => {
+  it("R397: a server that ends gives no link, and is no server to a command", async () => {
+    t = mk();
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });
+    const ask = (path: string, method: string): Promise<number> => fetch(`http://127.0.0.1:${s.info.port}${path}`, { method, headers: { "x-cfv-key": s.info.key } }).then((r) => r.status);
+    const both = async (): Promise<number[]> => [await ask("/cli/health", "GET"), await ask("/cli/open-token", "POST")];
+    expect(await both()).toEqual([200, 200]);
+    let end!: () => void;
+    const spy = vi.spyOn(AnalysisRunner.prototype, "shutdown").mockReturnValue(new Promise<void>((r) => (end = r)));
+    try {
+      const stopping = s.stop("test");
+      expect(await both()).toEqual([503, 503]);
+      end();
+      await stopping;
+    } finally {
+      end();
+      spy.mockRestore();
+      await s.stop("cleanup");
+    }
+  });
+
+  it("R387: a stop does not wait for the leftovers of an earlier server to be gone", async () => {
     t = mk();
     const dd = dataDirPaths(t.home);
     ensureDataDir(dd);
@@ -258,11 +298,7 @@ describe("serve", () => {
     }
     const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });
     const left = (): number => readdirSync(join(dd.worktrees, "old-0")).length;
-    const token = (): Promise<number> => fetch(`http://127.0.0.1:${s.info.port}/cli/open-token`, { method: "POST", headers: { "x-cfv-key": s.info.key } }).then((r) => r.status, () => 0);
-    expect(await token()).toBe(200);
-    const stopping = s.stop("test");
-    expect([0, 503]).toContain(await token());
-    await stopping;
+    await s.stop("test");
     expect(left()).toBeGreaterThan(0);
     const again = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });
     try {
@@ -298,6 +334,13 @@ describe("serve", () => {
     await start(t);
     expect(readdirSync(d.runs)).toEqual([]);
     expect(readdirSync(d.inbox).filter((n) => n.endsWith(".json"))).toEqual([]);
+  });
+
+  it("gives its stop away before a command can find it, so that no signal comes too early (R11)", async () => {
+    let found: boolean | null = null;
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {}, onReady: () => (found = existsSync(d.serverJson)) });
+    expect([found, existsSync(d.serverJson)]).toEqual([false, true]);
+    await s.stop("test");
   });
 
   it("stops on SIGTERM and removes only its own server.json (R11)", async () => {
@@ -641,6 +684,9 @@ describe("startServer (in process)", () => {
       chmodSync(join(t.fakeBin, "git"), 0o755);
       const starting = api(`/api/workspaces/${workspaceId}/analyses`, { sessionId });
       expect(await waitFor(() => existsSync(marker), 5000, 10)).toBe(true);
+      // R384: a start that is prepared is work too.
+      const health = await fetch(`${url}/cli/health`, { headers: { "x-cfv-key": s.info.key } });
+      expect(await health.json()).toMatchObject({ busy: true });
 
       const t0 = Date.now();
       await s.stop("test"); stopped = true;

@@ -82,6 +82,18 @@ describe("open and stop", () => {
     expect(again.stdout).toMatch(URL_LINE);
   });
 
+  it("the commands reach the server also when the environment sends requests through a proxy (R6)", async () => {
+    const env = { ...t.env, NODE_USE_ENV_PROXY: "1", HTTP_PROXY: "http://127.0.0.1:9", HTTPS_PROXY: "http://127.0.0.1:9", http_proxy: "http://127.0.0.1:9" };
+    const lines: string[] = [];
+    for (const command of ["open", "status", "stop"]) {
+      const r = await runProcess(process.execPath, [b1, command], { env });
+      expect([command, r.code]).toEqual([command, 0]);
+      lines.push(r.stdout);
+    }
+    expect(lines[0]).toMatch(URL_LINE);
+    expect(lines[2]).toContain("멈췄습니다");
+  });
+
   it("two concurrent opens start exactly one server (R5)", async () => {
     const [a, b] = await Promise.all([run(b1, "open"), run(b1, "open")]);
     expect([a.code, b.code]).toEqual([0, 0]);

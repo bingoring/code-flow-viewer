@@ -15,6 +15,7 @@ import { ingestInbox } from "./inbox";
 import { fileId, holdInstance } from "./lifecycle/instanceLock";
 import { clearLeftovers, recoverOnStart } from "./lifecycle/recovery";
 import { health } from "./lifecycle/serverHealth";
+import { trimLog } from "./lifecycle/serverLog";
 import { readServerInfo, removeServerInfoIfOwned, writeServerInfo, type ServerInfo } from "./lifecycle/serverInfo";
 import { currentSchemaVersion, migrate, openDatabase } from "./store/db";
 import { deletePartialsOfOtherVersions } from "./store/partialStore";
@@ -34,6 +35,8 @@ export interface ServeOptions {
   inboxIntervalMs?: number;
   serverInfoIntervalMs?: number;
   log?: (line: string) => void;
+  /** Gets the stop of the server just before a command can find it. */
+  onReady?: (stop: RunningServer["stop"]) => void;
 }
 
 export interface RunningServer {
@@ -52,14 +55,19 @@ const DEFAULT_INBOX_INTERVAL_MS = 5000;
 const DEFAULT_SERVER_INFO_INTERVAL_MS = 2000;
 const STOP_WAIT_MS = 3000;
 
-const stdoutLog = (line: string): void => {
+const stdoutLog = (file: string) => (line: string): void => {
   process.stdout.write(`${new Date().toISOString()} ${line}\n`);
+  try {
+    trimLog(process.stdout.fd, file);
+  } catch {
+    // R386: what goes wrong with the log must not end the server
+  }
 };
 
 /** W2: assembles and starts the server. Never calls process.exit. */
 export async function startServer(opts: ServeOptions): Promise<RunningServer> {
-  const log = opts.log ?? stdoutLog;
   const d = dataDirPaths(opts.home);
+  const log = opts.log ?? stdoutLog(d.serverLog);
   ensureDataDir(d);
   // R382: before anything is read or recovered: what looks left behind may be the work of a server that runs.
   const release = holdInstance(d.instanceLock);
@@ -210,6 +218,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     port = (app.server.address() as AddressInfo).port;
 
     const info: ServerInfo = { app: "code-flow-viewer", version: opts.version, instanceId, pid: process.pid, port, key, startedAt };
+    opts.onReady?.(stop);
     writeServerInfo(d.serverJson, info);
 
     const every = (ms: number, fn: () => void): void => void timers.push(setInterval(fn, ms).unref());

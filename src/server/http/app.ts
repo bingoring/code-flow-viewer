@@ -50,10 +50,14 @@ function pathOf(url: string): string {
   return q < 0 ? url : url.slice(0, q);
 }
 
-// Log-safe path: no query, and never an absolute-form target.
+/** No path of ours is that long. One that is not known can have 16 KB. */
+const MAX_LOGGED_PATH = 200;
+
+// Log-safe path: no query, and never an absolute-form target. R412: nor more of it than tells what was asked for.
 function logPath(url: string): string {
   const p = pathOf(url);
-  return p.startsWith("/") ? p : "/-";
+  if (!p.startsWith("/")) return "/-";
+  return p.length > MAX_LOGGED_PATH ? `${p.slice(0, MAX_LOGGED_PATH)}…` : p;
 }
 
 function reject(reply: FastifyReply, status: number, error: string): FastifyReply {

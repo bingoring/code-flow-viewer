@@ -18,8 +18,10 @@ async function serve(): Promise<number> {
     version: appVersion(),
     env: process.env,
     webDir: join(dirname(fileURLToPath(import.meta.url)), "web"), // R33
+    onReady: (stop) => {
+      for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => void stop(sig));
+    },
   });
-  for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => void server.stop(sig));
   await server.done;
   // R11: ending on its own, Node closes its signal watchers a few milliseconds before the process is gone, and a
   // SIGTERM in that gap would end it by signal instead of with code 0. beforeExit comes once nothing is left to do
