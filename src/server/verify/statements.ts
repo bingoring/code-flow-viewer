@@ -1,0 +1,95 @@
+import { isMark, isWord, type Language, type Scan, type Token } from "./codeScan";
+import { isDot } from "./useOrder";
+
+// R296, R398, R399 (R-1): what the tokens say of where a statement ends, and for which name the code behind a condition runs.
+
+/** What may follow a closing bracket and belong to the same statement: a return type, a body, a chained call. */
+const GOES_ON = new Set([".", "?.", "{", "(", "[", "<", ">", "|", "&", "?", ":", "=", "=>", "->", "+", "-", "*", "/", "%", "&&", "||", "??", "==", "===", "!=", "!=="]);
+/** The same for words. `else`, `catch` and `finally` go on with a body that is an expression (Kotlin). */
+const WORD_GOES_ON = new Set(["throws", "where", "as", "satisfies", "extends", "implements", "else", "catch", "finally", "in", "instanceof", "is"]);
+/** Those that are plain names in JS: `throws(() => {`, `is(a, b)`. */
+const NAMES_IN_JS = new Set(["throws", "where", "is"]);
+
+/** Whether a statement goes on with this token. */
+export function goesOn(t: Token, language: Language): boolean {
+  if (t.kind === "word") return WORD_GOES_ON.has(t.text) && !(language === "js" && NAMES_IN_JS.has(t.text));
+  return t.kind !== "string" && t.behindRegex !== true && GOES_ON.has(t.text);
+}
+
+/** Whether the token at `i` ends a value from behind: `a!`, `a++`. */
+function closesValue(tokens: Token[], i: number): boolean {
+  const [before, sign] = [tokens[i - 1], tokens[i]!];
+  if (!sign.tight) return false;
+  if (isMark(sign, "!")) return before?.kind === "word" || before?.kind === "close";
+  return ["+", "-"].some((m) => isMark(sign, m) && isMark(before, m)) && tokens[i - 2]?.kind !== "mark" && before!.tight;
+}
+
+/** Whether a statement without a `;` is over in front of the token at `i`: a line ends where nothing asks for more. */
+export function endsBefore(tokens: Token[], i: number, language: Language): boolean {
+  const [before, next] = [tokens[i - 1]!, tokens[i]!];
+  if (next.line === before.line || goesOn(next, language)) return false;
+  if (next.behindRegex === true) return true;
+  return before.kind === "word" ? !WORD_GOES_ON.has(before.text) : before.kind === "string" || isMark(before, ">") || isMark(before, "]") || closesValue(tokens, i - 1);
+}
+
+/** The index behind the block or the one statement at `start`, which a condition leads to. */
+export function afterStatement({ tokens, pair }: Scan, start: number, language: Language): number {
+  if (isMark(tokens[start], "{")) return pair[start]! + 1;
+  let i = start;
+  for (; i < tokens.length; i++) {
+    if (isMark(tokens[i], ";")) return i + 1;
+    if (tokens[i]!.kind === "close" || (i > start && (isWord(tokens[i], "else") || endsBefore(tokens, i, language)))) return i;
+    if (tokens[i]!.kind === "open") i = pair[i]!;
+  }
+  return i;
+}
+
+/** Words in front of a bracket that is no call. */
+const NO_CALL = new Set(["if", "while", "return", "typeof", "await", "in", "of", "case", "when"]);
+
+/** The first and the last token of the value that the token at `at` is a part of: `!["paid"].includes(a)` without its `!`. */
+function valueAround({ tokens, pair }: Scan, at: number): { first: number; last: number } {
+  let first = at;
+  for (;;) {
+    const before = tokens[first - 1];
+    const isCall = tokens[first]!.kind === "open" && !isMark(tokens[first], "{") && tokens[first]!.tight && (before?.kind === "close" || (isWord(before) && !NO_CALL.has(before!.text)));
+    if (!isCall && !isDot(before)) break;
+    const next = isCall ? first - 1 : first - 2;
+    first = tokens[next]?.kind === "close" ? pair[next]! : next;
+    if (first < 0) return { first: 0, last: at };
+  }
+  let last = tokens[at]!.kind === "open" ? pair[at]! : at;
+  for (;;) {
+    const next = tokens[last + 1];
+    if (isDot(next) && tokens[last + 2] !== undefined) last += 2;
+    else if (next?.kind === "open" && !isMark(next, "{") && next.tight) last = pair[last + 1]!;
+    else return { first, last };
+  }
+}
+
+/** Checks that hold for every other name. */
+const CHECKS_NOT = /^(?:not|isNot|not_?equals?|neq?|none|noneMatch|without|excludes?)$/i;
+
+/** Whether what a value is compared with says that it does not hold: `=== false`, `=== -1`, `< 0`. */
+function isDenied(tokens: Token[], first: number, last: number): boolean {
+  const isEqual = (t: Token | undefined): boolean => ["==", "===", "!=", "!=="].some((m) => isMark(t, m));
+  if (isEqual(tokens[last + 1])) return isWord(tokens[last + 2], "false") || (isMark(tokens[last + 2], "-") && isWord(tokens[last + 3], "1"));
+  if (isMark(tokens[last + 1], "<")) return isWord(tokens[last + 2], "0");
+  return isEqual(tokens[first - 1]) && isWord(tokens[first - 2], "false");
+}
+
+/** R399: whether a condition holds for the name at `i`, and not for every other one: `a === "paid"`, not `a !== "paid"`. `root` is the bracket around the condition, -1 for none. */
+export function holdsFor(scan: Scan, i: number, root: number): boolean {
+  const { tokens, parent } = scan;
+  let holds = true;
+  for (let at = i; at !== root && at !== -1; at = parent[at]!) {
+    const { first, last } = valueAround(scan, at);
+    if ([tokens[first - 1], tokens[last + 1]].some((t) => isMark(t, "!=") || isMark(t, "!=="))) holds = !holds;
+    if (isDenied(tokens, first, last)) holds = !holds;
+    if (tokens[at]!.kind === "open" && isWord(tokens[at - 1]) && CHECKS_NOT.test(tokens[at - 1]!.text)) holds = !holds;
+    // Kotlin: `a !in listOf("paid")`
+    let sign = isWord(tokens[first - 1], "in") ? first - 2 : first - 1;
+    for (; isMark(tokens[sign], "!"); sign--) holds = !holds;
+  }
+  return holds;
+}

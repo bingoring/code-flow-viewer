@@ -1,9 +1,10 @@
 import type { LinkKey, LinkKind, NodeKind } from "../../shared/analyzerSchema";
 import { HANDLER_KINDS, usesNoEvidence } from "../../shared/evidence";
-import { containsNeedle, isParam, isUnnamedFilter, lastName, needleIndex, normalizeLocator, parseLocator, registrationStrings, type Needle } from "../../shared/locator";
+import { containsNeedle, isParam, isUnnamedFilter, lastName, needleIndex, normalizeLocator, parseLocator, registrationStrings, stringHolds, type Needle } from "../../shared/locator";
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
-import { stepEnd } from "./bodyEnd";
+import { conditionLines, stepEnd } from "./bodyEnd";
 import type { CodeReader } from "./codeReader";
+import type { Token } from "./codeScan";
 import { GAP, isOpaquePath, leadingLiteral, receiverOf, skipGap, USE_CALL } from "./codeText";
 import { definesFunction, handlesErrors } from "./functions";
 import { coversEndpoint, mountedFilters, type MountGoal } from "./mounts";
@@ -155,19 +156,27 @@ function beginsAtCode(from: VerifiedNode, firstLine: string): boolean {
   return locatorStrings(from, "receive").some((n) => n.kind !== "path" && containsNeedle(firstLine, n)) || (from.kind === "endpoint" && /\.all\b/.test(firstLine));
 }
 
+/** What tells the tokens that are a name of the start point: its method, its path, its action. */
+function namesOf(from: VerifiedNode): ((t: Token) => boolean)[] {
+  return locatorStrings(from, "receive").map((n) => (t) => (t.kind === "string" ? stringHolds(t.text, n) : t.kind === "word" && t.text === n.text));
+}
+
 /**
  * The from range: the node's range without its registration statement. It is empty (end before start) when that
  * statement closes itself, because the lines after it are not the start point's body. R297: nor are the lines below the
  * end of the function or registration that begins on the first line, or (R358) below the calls of a chain that register the
- * start point. R338: of an unnamed filter it is the body of the function.
+ * start point. R399: behind a condition it is what runs for the name. R338: of an unnamed filter it is the body of the function.
  */
 function fromRange(from: VerifiedNode, originalLines: string[]): { start: number; end: number } {
   const { lineStart, registrationEnd } = from;
   const body = bodyOfUnnamed(from, originalLines);
   if (body !== null) return { start: body.start, end: Math.min(from.lineEnd, body.end) };
-  const end = beginsAtCode(from, originalLines[lineStart - 1] ?? "") ? stepEnd(from.path, originalLines, lineStart, registrationEnd !== null) : null;
+  const isAtCode = beginsAtCode(from, originalLines[lineStart - 1] ?? "");
+  const branch = isAtCode && registrationEnd !== null ? conditionLines(from.path, originalLines, lineStart, namesOf(from)) : null;
+  const end = branch === null ? (isAtCode ? stepEnd(from.path, originalLines, lineStart, registrationEnd !== null) : null) : branch.end;
   if (registrationEnd === null) return { start: lineStart, end: Math.min(from.lineEnd, end ?? from.lineEnd) };
   if (closesStatement(originalLines, lineStart, registrationEnd)) return { start: registrationEnd + 1, end: registrationEnd };
+  if (branch !== null) return { start: Math.max(registrationEnd + 1, branch.start), end: Math.min(from.lineEnd, branch.end) };
   return { start: registrationEnd + 1, end: Math.min(from.lineEnd, end ?? from.lineEnd, lastRegisteringLine(from, originalLines) ?? from.lineEnd) };
 }
 

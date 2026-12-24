@@ -131,23 +131,34 @@ describe("bodyEnd (R296)", () => {
     expect(end(["function a() {", "  b();", "}"], [])).toBe(3);
   });
 
-  it("does not know the end of what has no body", () => {
-    expect(end(["function a(x: string): void;", "function a(x: number): void;", "function a(x) {", "}"])).toBeNull();
-    expect(end(["function a(x: string);", "function a(x) {", "}"])).toBeNull();
-    expect(end(["@POST(\"/a\")", "suspend fun a(", "  @Body b: B", "): C", "", "fun next() {", "}"], [], "src/A.kt")).toBeNull();
-    expect(end(["interface A {", "  fun a(): B", "  fun b() {", "  }", "}"].slice(1), [], "src/A.kt")).toBeNull();
-    expect(end(["function a(x: string): { ok: true }", "function a(x) {", "}"])).toBeNull();
-    expect(end(["function a(x: string): Promise<{ ok: true }>;", "function a(x) {", "}"])).toBeNull();
-    expect(end(["function a(x: string): B | { ok: true }", "function a(x) {", "}"])).toBeNull();
-    expect(end(["export", "function a() {", "}"])).toBeNull();
+  it("the names of a function in front of its body are a part of it (R398)", () => {
+    expect(end(["function a(x: string): void;", "function a(x: number): void;", "function a(x) {", "}"])).toBe(4);
+    expect(end(["function a(x: string);", "function a(x) {", "}"])).toBe(3);
+    expect(end(["function a(x: string): { ok: true }", "function a(x) {", "}"])).toBe(3);
+    expect(end(["function a(x: string): Promise<{ ok: true }>;", "function a(x) {", "}"])).toBe(3);
+    expect(end(["function a(x: string): B | { ok: true }", "function a(x) {", "}"])).toBe(3);
+    expect(end(["export", "function a() {", "}"])).toBe(3);
+  });
+
+  it("a declaration without a body ends itself (R398)", () => {
+    expect(end(["@POST(\"/a\")", "suspend fun a(", "  @Body b: B", "): C", "", "fun next() {", "}"], [], "src/A.kt")).toBe(4);
+    expect(end(["interface A {", "  fun a(): B", "  fun b() {", "  }", "}"].slice(1), [], "src/A.kt")).toBeNull(); // the brackets do not pair
+    expect(bodyEnd("src/A.kt", ["interface A {", "  fun a(): B", "  fun b() {", "  }", "}"], 2)).toBe(2);
+    expect(bodyEnd("src/a.ts", ["abstract class A {", "  abstract a(): void", "  b() {", "  }", "}"], 2)).toBe(2);
+  });
+
+  it("does not know the end of what is no function", () => {
     expect(end(["name: 'A',", "data() {", "},"])).toBeNull();
     expect(end(["router.post('/a', check, save);"])).toBeNull();
     expect(end(["a,"])).toBeNull();
   });
 
-  it("does not know the end when the brackets and the lines disagree", () => {
-    expect(end(["a() {", "}", "  b();"])).toBeNull();
-    expect(end(["function a() {", "  b();", "}"], ["  c();"])).toBeNull();
+  it("goes by the brackets where the lines say something else (R398)", () => {
+    expect(end(["a() {", "}", "  b();"])).toBe(2);
+    expect(end(["function a() {", "  b();", "}"], ["  c();"])).toBe(3);
+  });
+
+  it("does not know the end in a file that is not read for sure", () => {
     expect(end(["const a = () => {", "}"], ["} // of another block"])).toBeNull();
     expect(end(["function a() {", "  return <p>Don't -> b</p>;", "}"], undefined, "src/a.tsx")).toBeNull();
     expect(end(["function a() {", "}"], ["b(;"])).toBeNull();

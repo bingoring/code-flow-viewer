@@ -111,6 +111,99 @@ describe("the end of a function (R358)", () => {
   });
 });
 
+describe("what stands right below a body (R398)", () => {
+  const RUN = ["async () => {", "  await refund(id)", "})()"];
+  const CLASS = (...lines: string[]): string[] => ["class A {", ...lines, "}"];
+
+  it.each<[string, string, string[]]>([
+    ["a call of a function", "src/a.js", ["function main() {", "  charge(1)", "}", "", `(${RUN[0]}`, ...RUN.slice(1)]],
+    ["a call of a function on the next line", "src/a.js", ["function main() {", "  charge(1)", "}", `(${RUN[0]}`, ...RUN.slice(1)]],
+    ["a call of an old function", "src/a.js", ["async function main() {", "  charge(1)", "}", "(function () {", "  refund(id)", "})()"]],
+    ["a list", "src/a.ts", ["export function main() {", "  charge(1)", "}", "[1, 2].forEach(async (id) => {", "  await refund(id)", "})"]],
+    ["a list behind an arrow", "src/a.ts", ["const main = () => {", "  charge(1)", "}", "[1, 2].forEach(async (id) => {", "  await refund(id)", "})"]],
+    ["a call behind an arrow", "src/a.ts", ["export const main = async (a: A): Promise<void> => {", "  charge(1)", "}", `(${RUN[0]}`, ...RUN.slice(1)]],
+    ["a block", "src/a.js", ["function main() {", "  charge(1)", "}", "{", "  const id = 1", "  refund(id)", "}"]],
+    ["a sign", "src/a.js", ["function main() {", "  charge(1)", "}", "+function () {", "  refund(id)", "}()"]],
+    ["a pattern", "src/a.js", ["function main() {", "  charge(1)", "}", "/a/.test(b) && [1].map(() => {", "  refund(id)", "})"]],
+    ["a generator", "src/a.ts", CLASS("  main() {", "    charge(1)", "  }", "  *items() {", "    refund(id)", "  }")],
+    ["a computed method", "src/a.ts", CLASS("  main() {", "    charge(1)", "  }", "  [Symbol.iterator]() {", "    return refund(id)", "  }")],
+    ["a computed method behind an arrow", "src/a.ts", CLASS("  main = () => {", "    charge(1)", "  }", "  [Symbol.iterator]() {", "    return refund(id)", "  }")],
+    ["methods named like branches", "src/a.ts", CLASS("  main() {", "    charge(1)", "  }", "  catch(f) {", "    refund(id)", "  }", "  else() {", "    track()", "  }")],
+    ["a method with types", "src/A.java", CLASS("  public void main() {", "    charge(1);", "  }", "  <T> T save(Class<T> c) {", "    return refund(id);", "  }")],
+    ["a block of a class", "src/A.java", CLASS("  public void main() {", "    charge(1);", "  }", "  {", "    refund(id);", "  }")],
+    ["a call in Kotlin", "src/a.kt", ["fun main() {", "    charge(1)", "}", "(1..2).forEach { id ->", "    refund(id)", "}"]],
+    ["the next function on its last line", "src/a.js", ["function main() {", "  charge(1)", "} function other() {", "  refund(id)", "}"]],
+  ])("is none of it: %s", async (_, path, lines) => {
+    const repo = codeRepo(s, { [path]: lines, ...SHOP });
+    const at = (text: string): number => lines.findIndex((l) => l.includes(text)) + 1;
+    const main = await repo.node("function", `${path}#main`, `${path}:${at("main")}-${lines.length}`);
+    expect.soft(main.verdict).toEqual({ confirmed: true });
+    expect.soft(await repo.link("call", main, await repo.node("function", "src/shop.ts#refund", "src/shop.ts:1"), `${path}:${at("refund(id)")}`)).not.toBe(OK);
+    expect.soft(await repo.link("call", main, await repo.node("function", "src/shop.ts#charge", "src/shop.ts:2"), `${path}:${at("charge(1)")}`)).toBe(OK);
+  });
+
+  it("a block below a registration is none of its handler", async () => {
+    const lines = ["fastify.get('/orders', (req, reply) => {", "  charge(1)", "})", "{", "  const id = 1", "  const res = refund(id)", "}"];
+    const repo = codeRepo(s, { "src/a.ts": lines, ...SHOP });
+    const start = await repo.node("endpoint", "GET /orders", "src/a.ts:1-7");
+    expect.soft(await repo.link("call", start, await repo.node("function", "src/shop.ts#refund", "src/shop.ts:1"), "src/a.ts:6")).toBe(OUTSIDE);
+    expect.soft(await repo.link("call", start, await repo.node("function", "src/shop.ts#charge", "src/shop.ts:2"), "src/a.ts:2")).toBe(OK);
+  });
+
+  it.each<[string, string, string[]]>([
+    ["a function that is called at once", "src/a.js", ["const main = function () {", "  charge(1)", "}", "(refund(id))"]],
+    ["a body below its head", "src/A.java", ["class A {", "  public void main()", "  {", "    refund(id);", "  }", "}"]],
+    ["a body below the head of a function", "src/a.js", ["function main()", "{", "  refund(id)", "}"]],
+    ["another branch", "src/a.kt", ["fun main() = if (a) {", "    charge(1)", "} else {", "    refund(id)", "}"]],
+    ["the names of a function in front of its body", "src/a.ts", ["function main(a: string): void;", "function main(a: number): void;", "function main(a: unknown) {", "  refund(id)", "}"]],
+  ])("is still its own: %s", async (_, path, lines) => {
+    const repo = codeRepo(s, { [path]: lines, ...SHOP });
+    const at = (text: string): number => lines.findIndex((l) => l.includes(text)) + 1;
+    const main = await repo.node("function", `${path}#main`, `${path}:${at("main")}-${lines.length}`);
+    expect(await repo.link("call", main, await repo.node("function", "src/shop.ts#refund", "src/shop.ts:1"), `${path}:${at("refund(id)")}`)).toBe(OK);
+  });
+
+  it("the function behind a declaration without a body is another one", async () => {
+    const lines = ["abstract class A {", "  abstract main(): void", "  other() {", "    refund(id)", "  }", "}"];
+    const repo = codeRepo(s, { "src/a.ts": lines, ...SHOP });
+    const main = await repo.node("function", "src/a.ts#A.main", "src/a.ts:2-5");
+    expect(await repo.link("call", main, await repo.node("function", "src/shop.ts#refund", "src/shop.ts:1"), "src/a.ts:4")).not.toBe(OK);
+  });
+});
+
+describe("the calls behind a condition (R399)", () => {
+  type Shape = [string, string, string[], boolean];
+  /** `charge(1)` is what the action leads to, `refund(id)` what another one does. The last value says whether the first is known. */
+  const SHAPES: Shape[] = [
+    ["another thing that is not", "src/a.ts", ["if (action === 'paid' && !msg.isTest) {", "  log(msg)", "  charge(1)", "} else if (action === 'refunded') {", "  refund(id)", "}"], true],
+    ["another thing that is not equal", "src/a.ts", ["if (msg.kind !== 'test' && action === 'paid') {", "  log(msg)", "  charge(1)", "} else {", "  refund(id)", "}"], true],
+    ["the name that is not", "src/a.ts", ["if (action !== 'paid') {", "  log(msg)", "  await refund(id)", "  return", "}", "charge(1)"], true],
+    ["the name first", "src/a.ts", ["if ('paid' !== action) {", "  log(msg)", "  await refund(id)", "  return", "}", "charge(1)"], true],
+    ["a condition that is not", "src/a.ts", ["if (!(action === 'paid')) {", "  log(msg)", "  await refund(id)", "  return", "}", "charge(1)"], true],
+    ["a list that has it not", "src/a.ts", ["if (!['paid', 'late'].includes(action)) {", "  log(msg)", "  await refund(id)", "  return", "}", "charge(1)"], true],
+    ["a call that is not", "src/a.ts", ["if (!isAction(msg, 'paid')) {", "  log(msg)", "  await refund(id)", "  return", "}", "charge(1)"], true],
+    ["a value that is false", "src/a.ts", ["if (isAction(msg, 'paid') === false) {", "  log(msg)", "  await refund(id)", "  return", "}", "charge(1)"], true],
+    ["the name that is not, and its else", "src/a.ts", ["if (action !== 'paid') {", "  log(msg)", "  await refund(id)", "} else {", "  charge(1)", "}"], true],
+    ["the name that is not, and what is around it", "src/a.ts", ["if (action !== 'paid') {", "  log(msg)", "  refund(1)", "}", "charge(1)", "})", "worker.on('late', () => {", "  refund(id)"], true],
+    ["Java", "src/A.java", ["if (!\"paid\".equals(action)) {", "  log(m);", "  refund(id);", "  return;", "}", "charge(1);"], true],
+    ["Kotlin", "src/a.kt", ["if (action !in listOf(\"paid\")) {", "  log(m)", "  refund(id)", "  return", "}", "charge(1)"], true],
+    ["a file that is not read", "src/a.vue", ["if (action !== 'paid') {", "  log(msg)", "  await refund(id)", "  return", "}", "charge(1)"], false],
+    ["Python", "src/a.py", ["if action != 'paid':", "  log(msg)", "  log(msg)", "  log(msg)", "  log(msg)", "  refund(id)", "  return", "charge(1)"], false],
+    ["Python with a word", "src/a.py", ["if not action == 'paid':", "  log(msg)", "  log(msg)", "  log(msg)", "  log(msg)", "  refund(id)", "  return", "charge(1)"], false],
+  ];
+
+  it.each(SHAPES)("are those of the name: %s", async (_, path, lines, isKnown) => {
+    const isBrace = !path.endsWith(".py");
+    const code = isBrace ? ["on((msg) => {", ...lines, ...(lines.at(-1)!.startsWith("  ") ? ["})"] : ["})"])] : ["def on(msg):", ...lines];
+    const repo = codeRepo(s, { [path]: code, ...SHOP });
+    const at = (text: string): string => `${path}:${code.findIndex((l) => l.includes(text)) + 1}`;
+    const paid = await repo.node("queue_action", "action:paid", `${path}:2-${lines.length + 1}`);
+    expect.soft(paid.verdict).toEqual({ confirmed: true });
+    expect.soft(await repo.link("call", paid, await repo.node("function", "src/shop.ts#refund", "src/shop.ts:1"), at("refund(id)"))).not.toBe(OK);
+    if (isKnown) expect.soft(await repo.link("call", paid, await repo.node("function", "src/shop.ts#charge", "src/shop.ts:2"), at("charge(1)"))).toBe(OK);
+  });
+});
+
 describe("the line that defines a function (R359)", () => {
   it("is no call of it", async () => {
     const repo = codeRepo(s, {
