@@ -47,7 +47,7 @@ stage: 2-13-separate-flow-parts
 - [x] 화면 목업
 - [x] 계획 작성
 - [x] 계획 검토
-- [ ] Build Spec
+- [x] [Build Spec](2-13-separate-flow-parts/index.md)
 - [ ] A. 묶음 찾기와 묶음별 배치
 - [ ] B. 제목, 가장자리 버튼, 처음 보이는 자리
 - [ ] C. 접근성, 테마와 좁은 화면, 저장된 흐름 확인
@@ -129,3 +129,4 @@ stage: 2-13-separate-flow-parts
 
 - 2026-12-24 화면 목업과 계획 작성 / 다음: 오너의 계획 검토
 - 2026-12-24 계획 승인(오너, 「추천대로 승인」). DECISIONS에 기록 / 다음: Build Spec
+- 2026-12-24 [Build Spec](2-13-separate-flow-parts/index.md) 작성(R401~R418). 규칙은 R-1 브랜치 `897be06`의 코드와 대조했다 / 다음: R-1(PR #37) 머지 뒤 rebase하고 A부터 구현
