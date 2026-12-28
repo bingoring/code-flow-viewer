@@ -265,7 +265,7 @@ export function StartConfirmView({ state, titleId, titleRef, title, previousFlow
       )}
       {state.kind === "blocked" && (
         <>
-          <p>
+          <p role={state.refused !== undefined ? "alert" : undefined}>
             <strong>{BLOCKED_LEAD}</strong> {blockedText(state.blocker.title)}
           </p>
           <div className="actions">

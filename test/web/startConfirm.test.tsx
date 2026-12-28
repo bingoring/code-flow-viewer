@@ -396,6 +396,13 @@ describe("R195-R198: drawing the start confirm", () => {
     expect(draw(STATES.send_failed!)).toContain('<p role="alert">분석을 시작하지 못했습니다. 잠시 뒤 다시 누르세요.</p>');
   });
 
+  it("R391: a start that another analysis blocked is told to a screen reader; a block that was there on opening is only shown", () => {
+    const blocked = run(STATES.sending!, sentActionOf({ ok: false, status: 409, body: { error: "analysis_running", activeRunId: RUN } }), { type: "judge", blocker: BLOCKER });
+    const text = '<strong>지금은 분석을 시작할 수 없습니다.</strong> 다른 세션을 분석하고 있습니다: 「주문 API에 쿠폰 할인 추가」.';
+    expect(draw(blocked)).toContain(`<p role="alert">${text}`);
+    expect(draw(open(BLOCKER))).toContain(`<p>${text}`);
+  });
+
   it("R190, R194: no state of the confirm shows 「·」", () => {
     for (const state of Object.values(STATES)) expect(textOf(draw(state, 2))).not.toContain("·");
   });
@@ -511,6 +518,13 @@ describe("R391: a start whose confirm goes and comes back while it is on its way
     }
     // A block that was there when the confirm opened refused nothing.
     expect(run(open(BLOCKER), { type: "judge", blocker: null }, { type: "estimate_loaded", view: VIEW })).toEqual({ kind: "ready", view: VIEW, refreshing: false });
+  });
+
+  it("R391: the reason is kept when the estimate after it could not be read and is computed again", () => {
+    const running = run(STATES.sending!, sentActionOf({ ok: false, status: 409, body: { error: "analysis_running", activeRunId: RUN } }));
+    const failedOnce = run(running, { type: "judge", blocker: null }, { type: "estimate_failed", error: "other" });
+    expect(failedOnce.kind).toBe("estimate_failed");
+    expect(run(failedOnce, { type: "retry_estimate" }, { type: "estimate_loaded", view: VIEW })).toEqual({ kind: "ready", view: VIEW, refreshing: false, refused: "running" });
   });
 
   it("R198, R391: a user who left the screen is not taken anywhere, also when back at the same address", () => {

@@ -48,7 +48,7 @@ export type StartConfirmState =
   | { kind: "loading"; refused?: "running" }
   /** `refreshing`: a settings event reads the estimate again; what is shown stays meanwhile (R185). */
   | { kind: "ready"; view: ConfirmView; refreshing: boolean; refused?: Refusal }
-  | { kind: "estimate_failed" }
+  | { kind: "estimate_failed"; refused?: "running" }
   | { kind: "not_found"; error: NotFound }
   /** R320: the run cannot be resumed (any more). */
   | { kind: "unavailable" }
@@ -101,14 +101,14 @@ export function startConfirmReducer(state: StartConfirmState, action: StartConfi
     case "estimate_failed":
       if (action.error === "no_session") return state.kind === "loading" || (state.kind === "ready" && state.refreshing) ? { kind: "no_session" } : state;
       if (action.error === "unavailable") return awaitsEstimate(state) ? { kind: "unavailable" } : state;
-      if (state.kind === "loading") return action.error === "other" ? { kind: "estimate_failed" } : { kind: "not_found", error: action.error };
+      if (state.kind === "loading") return action.error === "other" ? { kind: "estimate_failed", ...refusalOf(state) } : { kind: "not_found", error: action.error };
       // A failed refresh keeps the estimate that is shown; a missing session or workspace is said.
       if (state.kind === "ready" && state.refreshing) return action.error === "other" ? { ...state, refreshing: false } : { kind: "not_found", error: action.error };
       return state;
     case "refresh":
       return state.kind === "ready" && !state.refreshing ? { ...state, refreshing: true } : state;
     case "retry_estimate":
-      return state.kind === "estimate_failed" ? { kind: "loading" } : state;
+      return state.kind === "estimate_failed" ? { kind: "loading", ...refusalOf(state) } : state;
     case "start":
       return state.kind === "ready" || state.kind === "send_failed" ? { kind: "sending", view: state.view } : state;
     case "sent":
