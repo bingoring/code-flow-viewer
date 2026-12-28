@@ -17,7 +17,7 @@ import {
   type Route,
 } from "../../src/web/flow/layout";
 import { buildFlowModel, layoutOf, triggerWire, visibleFlow, type FlowModel } from "../../src/web/flow/model";
-import type { FlowGraph } from "../../src/shared/api";
+import type { FlowGraph, Trigger } from "../../src/shared/api";
 import { child, entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -537,9 +537,55 @@ function cyclicModel(rand: () => number): FlowModel {
   return buildFlowModel(flowGraph({ steps, links, entries: [entry(1, "main"), entry(80, "other"), entry(81, "other"), entry(82, "other")] }), null);
 }
 
+/**
+ * A flow of 2..4 parts, the first from the main entry and each later one from another entry or from nothing. Most have a
+ * group that makes their cards go round, and most lead to an earlier part, so that a toggle can move a part by a column.
+ */
+function partsModel(rand: () => number): FlowModel {
+  const upTo = (n: number): number => Math.floor(rand() * n);
+  const repo = (): string => (rand() < 0.7 ? "api" : "worker");
+  const trigger = (): Trigger | null => (rand() < 0.4 ? { kind: "schedule", name: "nightly", line: null } : null);
+  const steps: ReturnType<typeof step>[] = [];
+  const links: ReturnType<typeof link>[] = [];
+  const entries: ReturnType<typeof entry>[] = [];
+  const connect = (from: number, to: number): void => {
+    if (from !== to && !links.some((l) => l.fromStepId === from && l.toStepId === to)) links.push(link(from, to));
+  };
+  const before: number[] = [];
+  const count = 2 + upTo(3);
+  for (let part = 1; part <= count; part++) {
+    const chain = Array.from({ length: 1 + upTo(5) }, (_, i) => part * 100 + i);
+    steps.push(...chain.map((id) => step(id, repo())));
+    for (const id of chain.slice(1)) connect(id - 1, id);
+    if (rand() < 0.7) {
+      const owner = upTo(chain.length);
+      const [groupId, first, second] = [part * 100 + 20, part * 100 + 21, part * 100 + 22];
+      steps.push(group(groupId, chain[owner]!), child(first, groupId, 0, repo()), child(second, groupId, 1, repo()));
+      if (rand() < 0.6) connect(chain[owner]!, second);
+      for (const id of Array.from({ length: 1 + upTo(6) }, (_, i) => part * 100 + 30 + i)) {
+        steps.push(step(id, repo()));
+        connect(first, id);
+        connect(id, chain[upTo(owner + 1)]!);
+        if (rand() < 0.5) connect(chain[0]!, id);
+      }
+    }
+    if (part > 1 && rand() < 0.7) connect(chain[upTo(chain.length)]!, before[upTo(before.length)]!);
+    before.push(...chain);
+    if (part === 1 || rand() < 0.5) entries.push(entry(chain[0]!, part === 1 ? "main" : "other", trigger()));
+  }
+  if (rand() < 0.5) entries.reverse();
+  if (rand() < 0.5) steps.reverse();
+  return buildFlowModel(flowGraph({ steps, links, entries }), null);
+}
+
 /** The x and row of every main path card: the place it has to keep whatever the view shows. */
 const mainPlaces = (model: FlowModel, layout: FlowLayout): Map<number, [x: number, row: number]> =>
   new Map(model.cards.filter((c) => c.scope === "main").map((c) => [c.id, [layout.boxes.get(c.id)!.x, layout.boxes.get(c.id)!.row]]));
+
+/** mainPlaces for every setting of the two toggles. */
+const placesOfToggles = (model: FlowModel): Map<number, [x: number, row: number]>[] =>
+  [[false, false], [true, false], [false, true], [true, true]].map(([showOther, showDetached]) =>
+    mainPlaces(model, layoutOf(model, { openGroups: new Set(), showOther: showOther!, showDetached: showDetached! })));
 
 /** The bounds that the boxes and lanes of a layout give. */
 function boundsOf(layout: FlowLayout): FlowLayout["bounds"] {
@@ -731,6 +777,52 @@ describe("R141~R147: layout of special flows", () => {
       if ([...base.boxes.values()].some((b) => b.x !== b.col * COL_W)) wider++;
     }
     expect(wider).toBeGreaterThan(20);
+  });
+
+  it("R144, R389: what a toggle adds before the main path does not change which of its lines is the one back", () => {
+    const api = (id: number) => step(id, "api");
+    const trigger: Trigger = { kind: "schedule", name: "nightly", line: null };
+    // The cards 1 > 7 > 11 > 1 go round. The other entry comes first, with its trigger, and leads into the middle of them.
+    const other = flowGraph({
+      steps: [step(1, "web"), step(3, "web"), step(5, "worker"), api(7), group(11, 7), child(14, 11, 0, "api")],
+      links: [link(5, 7), link(14, 1), link(3, 1), link(1, 7)],
+      entries: [entry(5, "other", trigger), entry(3, "main")],
+    });
+    // The detached step 4 leads to 9, one of the cards 7 > 12 > 9 > 11 > 16 > 7 that go round.
+    const detached = flowGraph({
+      steps: [api(1), api(2), api(4), api(7), api(9), api(11), group(12, 7), child(13, 12, 0, "api"), group(16, 11), child(17, 16, 0, "api"), child(18, 16, 1, "api")],
+      links: [link(1, 2), link(4, 9), link(2, 17), link(13, 9), link(18, 7), link(9, 11)],
+      entries: [entry(1, "main")],
+    });
+    for (const flow of [other, detached]) {
+      const places = placesOfToggles(buildFlowModel(flow, null));
+      for (const p of places) expect(p).toEqual(places[0]);
+    }
+  });
+
+  it.each([3, 7])("R144, R389: %i lines back whose gap changes with a toggle do not move the main path", (count) => {
+    // The cards 21 > 22 > 30.. > 21 of the other entry go round, and the detached step 90 before them moves them by a column.
+    const around = Array.from({ length: count }, (_, i) => 30 + i);
+    const chain = [1, 2, 3, 4, 5, 6];
+    const model = buildFlowModel(flowGraph({
+      steps: [...[...chain, 20, 21, 90].map((id) => step(id, "api")), group(22, 21), child(23, 22, 0, "api"), child(24, 22, 1, "api"), ...around.map((id) => step(id, "worker"))],
+      links: [...chain.slice(1).map((id) => link(id - 1, id)), link(20, 21), link(21, 24), link(90, 20), ...around.flatMap((id) => [link(23, id), link(id, 21), link(20, id)])],
+      entries: [entry(1, "main"), entry(20, "other")],
+    }), null);
+    const places = placesOfToggles(model);
+    for (const p of places) expect(p).toEqual(places[0]);
+  });
+
+  it("R144, R389: neither does any toggle in random flows of several parts that go round", () => {
+    const rand = seeded(20261228);
+    let backs = 0;
+    for (let n = 0; n < 1000; n++) {
+      const model = partsModel(rand);
+      const places = placesOfToggles(model);
+      for (const p of places) expect(p, `flow ${n}`).toEqual(places[0]);
+      backs += layoutOf(model, { openGroups: new Set(), showOther: true, showDetached: true }).routes.filter((r) => r.kind === "back").length;
+    }
+    expect(backs).toBeGreaterThan(3000);
   });
 
   it("R389: a gap left of the first column is widened to the left", () => {

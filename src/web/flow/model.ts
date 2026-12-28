@@ -301,7 +301,8 @@ export function layoutOf(model: FlowModel, { openGroups, ...show }: { openGroups
     wires: [...triggers.map(triggerWire), ...wires],
   });
   const { cards, wires } = partsOf(visibleFlow(model, show));
-  return layoutFlow([OUTSIDE_LANE, ...model.lanes], cards, wires, partsOf(model));
+  const views = [false, true].flatMap((showOther) => [false, true].map((showDetached) => partsOf(visibleFlow(model, { showOther, showDetached }))));
+  return layoutFlow([OUTSIDE_LANE, ...model.lanes], cards, wires, views);
 }
 
 /**

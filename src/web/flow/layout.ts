@@ -108,11 +108,15 @@ export interface LayoutParts {
 
 /**
  * R141. `laneOrder` decides the lane order; a lane without cards is left out. Cards keep their input order on ties.
- * `whole` is the flow with all that can be shown: its gaps are as wide as they get, so what a toggle adds moves no card (R144).
+ * `views` is the flow at every setting of the toggles: a gap is as wide as the widest of them needs, so that no toggle
+ * moves a card of the main path (R144). The whole flow alone would not do: a toggle can move other cards, and with them
+ * their lines back, to another gap.
  */
-export function layoutFlow(laneOrder: string[], cards: LayoutCard[], wires: LayoutWire[], whole?: LayoutParts): FlowLayout {
+export function layoutFlow(laneOrder: string[], cards: LayoutCard[], wires: LayoutWire[], views: LayoutParts[] = []): FlowLayout {
   if (cards.length === 0) return { boxes: new Map(), lanes: [], routes: [], bounds: { x: 0, y: 0, width: 0, height: 0 } };
-  return draw(arrange(laneOrder, cards, wires), whole ? widerGaps(arrange(laneOrder, whole.cards, whole.wires)) : new Map());
+  const atLeast = new Map<number, number>();
+  for (const v of views) for (const [gap, by] of widerGaps(arrange(laneOrder, v.cards, v.wires))) atLeast.set(gap, Math.max(by, atLeast.get(gap) ?? 0));
+  return draw(arrange(laneOrder, cards, wires), atLeast);
 }
 
 interface Arranged {
@@ -128,13 +132,15 @@ function arrange(laneOrder: string[], cards: LayoutCard[], wires: LayoutWire[]):
   const byId = new Map(cards.map((c) => [c.id, c]));
   const known = wires.filter((w) => w.from !== w.to && byId.has(w.from) && byId.has(w.to));
   const laneKeys = laneOrder.filter((k) => cards.some((c) => c.lane === k));
-  const back = closingWires(cards, known);
+  const main = reachFromMain(cards, known);
+  // The main path first: nothing leads out of it, so what a toggle adds does not change which of its lines go back (R144).
+  const back = closingWires([...cards.filter((c) => main.has(c.id)), ...cards.filter((c) => !main.has(c.id))], known);
   const ctx: Ctx = {
     cards,
     byId,
     laneKeys,
     laneNo: new Map(laneKeys.map((k, i) => [k, i])),
-    main: reachFromMain(cards, known),
+    main,
     forward: known.filter((w) => !back.has(wireIdOf(w))),
   };
   // R143: a wire to the neighbour lane drops straight down (or up) inside one column. One whose column is occupied in
@@ -163,7 +169,7 @@ function reachFromMain(cards: LayoutCard[], wires: LayoutWire[]): Set<number> {
   return main;
 }
 
-/** The wires that close a cycle in a depth-first walk over the cards in input order. */
+/** The wires that close a cycle in a depth-first walk over the cards in the order given. */
 function closingWires(cards: LayoutCard[], wires: LayoutWire[]): Set<string> {
   const outgoing = Map.groupBy(wires, (w) => w.from);
   const state = new Map<number, "open" | "done">();
