@@ -15,7 +15,7 @@ export function PartTitle({ title }: { title: LayoutPart["title"] }) {
       <span className="part-note">{TITLE_START}</span>
       <span className={title.kind ? "part-name is-code" : "part-name"}>{title.name}</span>
       {title.kind && <span className="part-note">{NODE_KIND_LABELS[title.kind]}</span>}
-      {title.more > 0 && <span className="part-note is-more">{moreEntries(title.more)}</span>}
+      {title.more > 0 && <span className="part-note">{moreEntries(title.more)}</span>}
     </>
   );
 }

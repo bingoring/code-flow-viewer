@@ -516,9 +516,12 @@
   font-weight: 600;
 }
 
-/* The name is what tells the parts apart, so on a narrow canvas it gets the room of the words around it. */
+/*
+ * The name is what tells the parts apart, so on a narrow canvas it gets the room of the words around it. Of all of them:
+ * what is seen has to be in the accessible name in one piece (WCAG 2.5.3).
+ */
 @container canvas (width < 640px) {
-  .part-jump .part-note:not(.is-more) {
+  .part-jump .part-note {
     display: none;
   }
 }

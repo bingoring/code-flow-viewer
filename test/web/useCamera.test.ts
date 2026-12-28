@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import { revealViewport, startViewport } from "../../src/web/flow/camera";
 import { cardHeight, childBox, layoutFlow, MARK_SIZE, markPoint } from "../../src/web/flow/layout";
 import { buildFlowModel, layoutOf, visibleFlow, type FlowModel } from "../../src/web/flow/model";
-import { PART_HEAD } from "../../src/web/flow/parts";
+import { edgeParts, PART_HEAD } from "../../src/web/flow/parts";
 import { firstView, focusTarget, selectionBox, viewAfterResize, viewShowing, type Look } from "../../src/web/flow/useCamera";
 import { child, entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
 
@@ -104,6 +104,27 @@ describe("R441: the first view of a flow of several parts", () => {
     }
   });
 
+  it("R441, R443: the room for the button at the lower edge does not push the title away", () => {
+    // The first card is that of the second entry, under a lane with its trigger. The first entry is a part below.
+    const nightly = { kind: "schedule" as const, name: "매일 새벽 예약 실행", line: null };
+    const model = buildFlowModel(flowGraph({ steps: [step(1, "a"), step(2, "a")], links: [], entries: [entry(1, "other", nightly), entry(2, "other")] }), null);
+    const openGroups = new Set<number>();
+    const scene = { model, openGroups, layout: layoutOf(model, { openGroups, showOther: false, showDetached: false }) };
+    const card = scene.layout.boxes.get(1)!;
+    const edges: unknown[] = [];
+    const tops = [300, 260, 240, 220, 200].map((height) => {
+      const view = firstView(scene, { width: 960, height });
+      const top = topOf(scene, 0, view);
+      edges.push(edgeParts(scene.layout.parts, view, { width: 960, height }).below);
+      // Never higher than the card needs for the margin, and at its place whenever both fit.
+      const needed = height - 24 - (card.y + card.height - scene.layout.parts[0]!.y) * view.zoom;
+      expect(top, `${height}px`).toBeCloseTo(Math.min(8, needed), 9);
+      return top;
+    });
+    expect(edges).toEqual([null, 1, 1, 1, 1]);
+    expect(tops.map((top) => top > 7.9)).toEqual([true, true, true, false, false]);
+  });
+
   it("R441: without room for both the step wins", () => {
     const scene = sceneWith(8);
     const tiny = { width: 960, height: 120 };
@@ -133,26 +154,26 @@ describe("R163: showing a box while the view may be sliding", () => {
 
   it("R163: a box outside comes in, as revealViewport says", () => {
     const now = { x: -72, y: 100, zoom: 1 };
-    expect(viewShowing([box], now, size)).toEqual(revealViewport(box, now, size));
-    expect(viewShowing([box], now, size)).toEqual({ x: 24, y: 100, zoom: 1 });
+    expect(viewShowing([box], now, size, [])).toEqual(revealViewport(box, now, size));
+    expect(viewShowing([box], now, size, [])).toEqual({ x: 24, y: 100, zoom: 1 });
   });
 
   it("R163: for a box that is inside right now the view is told to stay, so that a running slide does not carry it out", () => {
     const now = { x: 60, y: 100, zoom: 1 };
-    expect(viewShowing([box], now, size)).toEqual(now);
+    expect(viewShowing([box], now, size, [])).toEqual(now);
   });
 
   it("R163: two boxes both come in where they have room, and without it the last one does", () => {
     const now = { x: 60, y: 100, zoom: 1 };
     const below = (y: number) => ({ ...box, y });
-    expect(viewShowing([below(680), box], now, size)).toEqual({ x: 60, y: 32, zoom: 1 });
-    expect(viewShowing([below(900), box], now, size)).toEqual({ x: 60, y: 24, zoom: 1 });
-    expect(viewShowing([box, below(900)], now, size)).toEqual({ x: 60, y: -188, zoom: 1 });
+    expect(viewShowing([below(680), box], now, size, [])).toEqual({ x: 60, y: 32, zoom: 1 });
+    expect(viewShowing([below(900), box], now, size, [])).toEqual({ x: 60, y: 24, zoom: 1 });
+    expect(viewShowing([box, below(900)], now, size, [])).toEqual({ x: 60, y: -188, zoom: 1 });
   });
 
   it("R163: a canvas without a size is left alone", () => {
-    expect(viewShowing([box], { x: -72, y: 100, zoom: 1 }, { width: 0, height: 800 })).toBeNull();
-    expect(viewShowing([box], { x: -72, y: 100, zoom: 1 }, { width: 1440, height: 0 })).toBeNull();
+    expect(viewShowing([box], { x: -72, y: 100, zoom: 1 }, { width: 0, height: 800 }, [])).toBeNull();
+    expect(viewShowing([box], { x: -72, y: 100, zoom: 1 }, { width: 1440, height: 0 }, [])).toBeNull();
   });
 });
 
@@ -160,7 +181,7 @@ describe("R163: the view after the canvas got another size", () => {
   const wide = firstView(closed, size);
   const small = { width: 700, height: 440 };
   const look = (o: Partial<Look> = {}): Look => ({ scene: closed, selection: null, focusKey: null, acted: true, now: wide, ...o });
-  const showing = (stepId: number) => viewShowing([selectionBox({ kind: "step", stepId }, closed)!], wide, small);
+  const showing = (stepId: number) => viewShowing([selectionBox({ kind: "step", stepId }, closed)!], wide, small, []);
 
   it("R163: the first view is taken at the first size that is not zero", () => {
     const none = look({ acted: false, now: null });

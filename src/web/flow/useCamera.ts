@@ -50,29 +50,33 @@ function mainStep(scene: Scene): { card: Box; step: Rect; part: number } {
 }
 
 /**
- * The view after each of the boxes has come inside the margins, one after the other: without room for all the last one
- * is. That one also keeps clear of the buttons that go to other parts (2-13 R443).
+ * The view after each of the boxes has come inside the margins, one after the other, and before the last one the title of
+ * the part `head` (-1 for none): without room for all the last box is. That one also keeps clear of the buttons that go
+ * to other parts (2-13 R443).
  */
-const showing = (boxes: Rect[], now: Viewport, size: Size, parts: LayoutPart[]): Viewport =>
-  boxes.reduce((view, box, i) => (i === boxes.length - 1 ? showClear(parts, box, view, size) : (revealViewport(box, view, size) ?? view)), now);
+function showing(boxes: Rect[], now: Viewport, size: Size, parts: LayoutPart[], head: number): Viewport {
+  const last = boxes.at(-1)!;
+  const before = [...boxes.slice(0, -1), ...(head < 0 ? [] : [headRect(parts, head, last, now.zoom, size)])];
+  return showClear(parts, last, before.reduce((view, box) => revealViewport(box, view, size) ?? view, now), size, head);
+}
 
 /** R163, R441: where a flow opens: its main step inside the margins, with the title of its part if there is one and room for it. */
 export function firstView(scene: Scene, size: Size): Viewport {
   const { card, step, part } = mainStep(scene);
   const { bounds, parts } = scene.layout;
   const start = startViewport(bounds, card, size, parts.length > 0);
-  return showing([...(part < 0 ? [] : [headRect(parts, part, step, start.zoom, size)]), step], start, size, parts);
+  return showing([step], start, size, parts, part);
 }
 
 const isEmpty = (size: Size): boolean => size.width === 0 || size.height === 0;
 
 /**
- * R163: the view that shows the boxes; without room for all of them it is the last one that is inside. When they are inside
+ * R163: the view that shows the boxes, with the title of the part `head`; without room for all of them it is the last box that is inside. When they are inside
  * right now this is `now` and not "no move": a slide to somewhere else may be running, and it has to stop here before it
  * carries them out. Null for a canvas without a size.
  */
-export function viewShowing(boxes: Rect[], now: Viewport, size: Size, parts: LayoutPart[] = []): Viewport | null {
-  return isEmpty(size) ? null : showing(boxes, now, size, parts);
+export function viewShowing(boxes: Rect[], now: Viewport, size: Size, parts: LayoutPart[], head = -1): Viewport | null {
+  return isEmpty(size) ? null : showing(boxes, now, size, parts, head);
 }
 
 /** What decides about the view when the canvas gets another size. */
@@ -131,10 +135,10 @@ export function useCamera(canvas: RefObject<HTMLDivElement | null>, scene: Scene
     const still = instantly || matchMedia("(prefers-reduced-motion: reduce)").matches;
     void flow.setViewport(to, still ? undefined : { duration: MOVE_MS, interpolate: "linear" });
   };
-  const reveal = (targets: (Rect | null)[], instantly: boolean): void => {
+  const reveal = (targets: (Rect | null)[], instantly: boolean, head?: number): void => {
     const boxes = targets.filter((t) => t !== null);
     const now = flow.getViewport();
-    const to = boxes.length === 0 ? null : viewShowing(boxes, now, sizeOf(canvas.current!), layout.parts);
+    const to = boxes.length === 0 ? null : viewShowing(boxes, now, sizeOf(canvas.current!), layout.parts, head);
     if (to) move(to, instantly || to === now);
   };
 
@@ -147,11 +151,7 @@ export function useCamera(canvas: RefObject<HTMLDivElement | null>, scene: Scene
     const byKeyboard = isByKeyboard();
     if (selection !== before.selection) reveal([box], byKeyboard);
     // The new cards move others: what is selected stays inside too if there is room.
-    else if (shown) {
-      const card = layout.boxes.get(shown.cardId)!;
-      const title = shown.part < 0 ? null : headRect(layout.parts, shown.part, card, flow.getViewport().zoom, sizeOf(canvas.current!)); // R445
-      reveal([box, title, card], byKeyboard);
-    }
+    else if (shown) reveal([box, layout.boxes.get(shown.cardId)!], byKeyboard, shown.part); // R445
     else if (!isSameBox(box, before.box)) reveal([box], byKeyboard);
   }, [selection, layout]);
 

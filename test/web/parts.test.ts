@@ -38,6 +38,9 @@ describe("R431, R433: what makes up a part", () => {
     expect(modelOf(flow()).cards.map((c) => c.id)).toEqual([5, 4, 1, 2]);
     expect(summary(laidOut(flow()))).toEqual([[[2, 5, 1], "f3", "card:2"], [[4], "f4", "card:4"]]);
     expect(summary(laidOut(flow(nightly)))).toEqual([[[2, 5, 1], "매일 새벽 예약 실행", "trigger:3"], [[4], "f4", "card:4"]]);
+    // Two of its children are entries, and only the second one has a trigger: that is drawn first.
+    const both = laidOut({ steps: [step(1), group(2, 1), child(3, 2, 0), child(4, 2, 1), step(9)], entries: [entry(3, "other"), entry(4, "other", nightly), entry(9, "other")] });
+    expect(summary(both)).toEqual([[[2, 1], "f3 +1", "trigger:4"], [[9], "f9", "card:9"]]);
   });
 
   it("R431, R432: a path that shares a step with another is in the same part, and its entry counts in the title", () => {
@@ -236,6 +239,18 @@ describe("R443: what is shown keeps clear of the buttons at the edges", () => {
     expect(topOf(900, 0)).toBe(size.height - MARGIN - 24);
     expect([topOf(320, 0, []), topOf(320, -330, [])]).toEqual([size.height - MARGIN - 24, MARGIN]);
   });
+
+  it("R442, R443: with the title of its part it makes room only until that title is at its place", () => {
+    const headAt = (y: number, now: number) => {
+      const to = showClear(parts, mark(y), { x: 0, y: now, zoom: 1 }, size, 1);
+      return [200 + to.y, y + 24 + to.y];
+    };
+    // The title at 200 and the lower end of the "?": all of the room, a part of it, none of it, and a title that is over its place already.
+    expect(headAt(320, -90)).toEqual([size.height - UNDER_BUTTON - 144, size.height - UNDER_BUTTON]);
+    expect(headAt(430, -178)).toEqual([8, 262]);
+    expect(headAt(444, -192)).toEqual([8, 276]);
+    expect(headAt(460, -208)).toEqual([-8, 276]);
+  });
 });
 
 describe("R439, R446: the words of a title", () => {
@@ -303,6 +318,15 @@ describe("R442, R443: the parts out of sight", () => {
       expect((parts[2]!.y + PART_HEAD) * zoom + to.y - titleHeight(zoom)).toBeCloseTo(headRoom(2, width), 9);
       expect([to.zoom, to.x]).toEqual([zoom, revealViewport(box, { ...now, y: to.y }, size)?.x ?? 24]);
       expect(edgeParts(parts, to, size)).toEqual({ above: 1, below: null });
+    });
+
+    it(`R442, R443: going to a part at ${width}px and ${zoom * 100}% keeps its title at its place however low the canvas is, as long as the card fits below it`, () => {
+      const box = { x: 0, y: 588, width: 184, height: 64 };
+      const [head, bottom] = [(parts[1]!.y + PART_HEAD) * zoom - titleHeight(zoom), (box.y - 300 + box.height) * zoom];
+      for (let height = 160; height <= 420; height += 20) {
+        const to = partView(parts, 1, { ...box, y: box.y - 300 }, { x: 24, y: 24, zoom }, { width, height });
+        expect(head + to.y, `${height}px`).toBeCloseTo(Math.min(headRoom(1, width), height - MARGIN - (bottom - head)), 9);
+      }
     });
 
     it(`R443: at ${width}px and ${zoom * 100}% a canvas too low for the title and the first card shows the card`, () => {

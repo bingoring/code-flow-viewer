@@ -92,14 +92,15 @@ edgeParts(parts, viewport, size): { above: number | null; below: number | null }
 
 - `startViewport(bounds, focusBox, size, fill)`: `fill`이 참이고 세로로 다 들어오지 않을 때만 세로 자리를 `min(8 - bounds.y*zoom, max(size.height - MARGIN - (bounds.y + bounds.height)*zoom, 가운데로 놓는 값))`으로 막는다. `fill`은 `layout.parts.length > 0`이다.
 - `headRect(part, index, near, size, zoom): Rect`: 제목을 보이게 할 때 `revealViewport`에 넘길 상자다. 가로는 `near`(함께 볼 카드)의 것을 써서 옆으로 움직이지 않게 한다. 세로는 `part.y + (MARGIN - headRoom)/zoom`부터 제목 자리의 끝까지다. 이 상자가 위쪽 여백(`MARGIN`)에 닿으면 제목 자리가 `headRoom`에 놓인다.
-- `firstView`: `startViewport` 뒤에 `viewShowing([headRect, 주로 볼 단계], …)`을 쓴다. 묶음이 하나이면 지금처럼 단계만 본다.
-- `partView(part, index, firstBox, now, size)`: 세로는 `headRoom - part.y*zoom`, 배율은 그대로다. 그다음 첫 카드가 여백 안에 들어오게 옮긴다(`showClear`). 낮은 화면에서 첫 카드가 제목보다 한참 아래에 있으면 제목이 밀려난다.
-- `showClear(parts, box, now, size)`: 상자를 여백 안으로 옮긴 뒤, 그 자리에서 버튼이 있는 가장자리(`edgeParts`)만 여백을 52px로 늘려 다시 옮긴다. 고른 것, 포커스한 것, 새 카드, 처음 화면의 주로 볼 단계에 쓴다. 제목에는 쓰지 않는다. 제목의 자리는 R442가 정한다.
+- `viewShowing(상자들, now, size, parts, head)`: 상자를 차례로 여백 안에 넣는다. `head`(묶음 번호)를 주면 마지막 상자 앞에 그 묶음의 `headRect`를 넣는다. 마지막 상자는 `showClear`로 옮긴다.
+- `firstView`: `startViewport` 뒤에 주로 볼 단계와 그 묶음의 번호로 같은 식을 쓴다. 묶음이 하나이면 지금처럼 단계만 본다.
+- `partView(part, index, firstBox, now, size)`: 세로는 `headRoom - part.y*zoom`, 배율은 그대로다. 그다음 첫 카드가 여백 24px 안에 들어오게 옮긴다. 낮은 화면에서 첫 카드가 제목보다 한참 아래에 있으면 제목이 밀려난다. 버튼의 자리는 비우지 않는다. 제목이 이미 자기 자리에 있어서, 비우면 제목이 잘리기 때문이다.
+- `showClear(parts, box, now, size, head)`: 상자를 여백 안으로 옮긴 뒤, 그 자리에서 버튼이 있는 가장자리(`edgeParts`)만 여백을 52px로 늘려 다시 옮긴다. 고른 것, 포커스한 것, 새 카드, 처음 화면의 주로 볼 단계에 쓴다. `head`가 있으면 두 번째 이동은 그 제목이 R442의 자리에 닿는 데서 멈춘다. 제목이 이미 그보다 위에 있으면 하지 않는다.
 - `useCamera`가 `showPart(index)`를 함께 돌려준다:
   1. `acted`를 켠다.
   2. `move(partView(…), 키보드로 눌렀는지)`로 옮긴다. 움직임 줄이기는 `move`가 본다.
   3. 첫 카드에 `focus({ preventScroll: true })`를 한다. 이동안 `onFocus`는 `acted`만 켜고 화면을 옮기지 않는다.
-- 펼쳐서 새 카드가 보일 때: `broughtIn(model, 지금 배치, 앞 배치)`가 보일 카드와 묶음을 고른다. 새 묶음이면 `reveal([box, headRect, 그 첫 카드])`, 아니면 지금처럼 `reveal([box, 새로 보인 첫 카드])`다.
+- 펼쳐서 새 카드가 보일 때: `broughtIn(model, 지금 배치, 앞 배치)`가 보일 카드와 묶음을 고른다. `reveal([box, 그 카드], …, 묶음 번호)`를 부른다. 새 묶음이 없으면 번호가 -1이고 제목은 보지 않는다.
 - 버튼을 그릴지는 `jumpsOf(edgeParts의 결과, 포커스가 있는 버튼, 묶음의 수)`가 정한다(R444).
 
 ## §6. 테스트

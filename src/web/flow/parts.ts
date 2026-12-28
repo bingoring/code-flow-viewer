@@ -64,13 +64,13 @@ function partAt(y: number, { cards }: LayoutInput, entries: FlowEntry[]): Layout
   const steps = cards.filter((c) => c.lane !== OUTSIDE_LANE).map((c) => c.id);
   const [first, ...others] = entries;
   if (!first) return { y, cards: steps, title: null, first: `card:${steps[0]}` };
-  // The card of a trigger has the id of its step with a minus (2-9 R281).
-  const hasTrigger = cards.some((c) => c.id === -first.stepId);
+  // The triggers of a card are drawn in front of it in their order here. The one of an entry has the id of its step with a minus (2-9 R281).
+  const trigger = cards.find((c) => entries.some((e) => e.cardId === first.cardId && c.id === -e.stepId));
   return {
     y,
     cards: [first.cardId, ...steps.filter((id) => id !== first.cardId)],
     title: { ...first.title, more: others.length },
-    first: hasTrigger ? `trigger:${first.stepId}` : `card:${first.cardId}`,
+    first: trigger ? `trigger:${-trigger.id}` : `card:${first.cardId}`,
   };
 }
 
@@ -130,14 +130,20 @@ export function edgeParts(parts: LayoutPart[], { y, zoom }: Viewport, { width, h
   return { above: above < 0 ? null : above, below: below < 0 ? null : below };
 }
 
+/** The y of the view that has the title of a part at its place at the top (R442). */
+const yOfHead = (parts: LayoutPart[], index: number, zoom: number, { width }: Size): number => headRoom(index, width) - titleTop(parts[index]!, zoom);
+
 /**
  * R443: the view that has `box` inside the margins and, where a button lies at an edge then, clear of that too (WCAG
- * 2.4.11). `top` is the room below the upper button.
+ * 2.4.11). With the title of part `head` in view (-1 for none) it makes room for a button only as far as that title
+ * stays below its place.
  */
-export function showClear(parts: LayoutPart[], box: Rect, now: Viewport, size: Size, top = UNDER_BUTTON): Viewport {
+export function showClear(parts: LayoutPart[], box: Rect, now: Viewport, size: Size, head = -1): Viewport {
   const shown = revealViewport(box, now, size) ?? now;
   const { above, below } = edgeParts(parts, shown, size);
-  return revealViewport(box, shown, size, { top: above === null ? MARGIN : top, bottom: below === null ? MARGIN : UNDER_BUTTON }) ?? shown;
+  const clear = revealViewport(box, shown, size, { top: above === null ? MARGIN : UNDER_BUTTON, bottom: below === null ? MARGIN : UNDER_BUTTON }) ?? shown;
+  if (head < 0) return clear;
+  return { ...clear, y: Math.min(shown.y, Math.max(clear.y, yOfHead(parts, head, shown.zoom, size))) };
 }
 
 /**
@@ -152,9 +158,8 @@ export function headRect(parts: LayoutPart[], index: number, beside: Rect, zoom:
 
 /** R443: the view that has the title of a part at the top, moved from there only as far as its first card needs. Without room for both the card wins. */
 export function partView(parts: LayoutPart[], index: number, first: Rect, now: Viewport, size: Size): Viewport {
-  const at = { ...now, y: headRoom(index, size.width) - titleTop(parts[index]!, now.zoom) };
-  // The title has its place below the upper button already (R442), and the card lies under it.
-  return showClear(parts, first, at, size, MARGIN);
+  const at = { ...now, y: yOfHead(parts, index, now.zoom, size) };
+  return revealViewport(first, at, size) ?? at;
 }
 
 /**
