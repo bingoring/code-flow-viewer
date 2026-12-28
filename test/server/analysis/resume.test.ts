@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { appendFileSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { API_FILE, makeBench, resetFake, settle, writeSession, type Bench } from "../../helpers/analysisBench";
@@ -388,6 +388,28 @@ describe("resuming an analysis", () => {
     const output = third.output as { activities: { seq: number; targets: { path: string }[] }[] };
     expect(output.activities.find((a) => a.seq === 2)!.targets).toEqual([{ repo: apiKey(x), path: join(x.shop.api, API_FILE) }]);
     expect(third.sessionSnapshot!.fileEdits.map((e) => e.path)).toEqual([join(x.shop.api, API_FILE)]);
+  });
+
+  it("R355: a cancel does not wait for the git that lists the files of a branch, and says nothing of it", async () => {
+    const lines: string[] = [];
+    const x = await setup({ name: "analyzer" }, { log: (l) => lines.push(l) });
+    const { text } = onFeature(x);
+    resetFake(x, { name: "analyzer", flows: flowsOf(x), steps: { "batch-0": ["exit"] } });
+    const first = await run(x, writeSession(x, 1, { branch: "feature", write: text }));
+    expect(first.codeState!.basis).toBe("temp_worktree");
+    const { codeVersion } = await preview(x.runner, first.id);
+    const asked = join(x.t.home, "asked");
+    const git = execFileSync("/bin/sh", ["-c", "command -v git"], { env: x.t.env, encoding: "utf8" }).trim();
+    // The start asks the same of the branch; the run asks it of the commit it prepared.
+    writeFileSync(join(x.t.fakeBin, "git"), `#!/bin/sh\ncase "$*" in *ls-tree*refs/heads/*) ;; *ls-tree*) echo x > '${asked}'; exec sleep 20;; esac\nexec '${git}' "$@"\n`, { mode: 0o755 });
+    lines.length = 0;
+    const r = await x.runner.resume(first.id, codeVersion);
+    if (!r.ok) throw new Error(r.error);
+    expect(await waitFor(() => existsSync(asked), 15_000, 20)).toBe(true);
+    const at = Date.now();
+    await x.runner.cancel(r.run.id);
+    expect(Date.now() - at).toBeLessThan(5000);
+    expect([x.runner.get(r.run.id)!.status, lines]).toEqual(["cancelled", []]);
   });
 
   it("R309: a new commit on the session's branch shows as a changed file", async () => {

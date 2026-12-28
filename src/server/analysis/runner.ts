@@ -685,8 +685,11 @@ export class AnalysisRunner {
       // R312: the flows on this code; a file that is neither as it was read nor as the user saw it stops the run.
       const { head, seen, newActivities } = ctx.from;
       setPartialCopies(db, ctx.runId, copies);
-      const now = await hashFiles(head.files, sources, env);
-      if (signal.aborted) return CANCELLED;
+      const now = await hashFiles(head.files, sources, env, signal).catch((e: unknown) => {
+        if (signal.aborted) return null;
+        throw e;
+      });
+      if (now === null || signal.aborted) return CANCELLED;
       const changed = changedSince(head.files, now);
       const unseen = changedSince(seen, changed);
       if (unseen.length > 0) return failed("code_changed", `바뀐 파일: ${unseen.map((f) => f.path).join(", ")}`);
@@ -796,7 +799,7 @@ export class AnalysisRunner {
       const named = flowFiles(flow.flows).filter((f) => sources.has(f.repoKey));
       texts = await readFileTexts(named, new Map(copies.map((c) => [c.repoKey, c.copyPath])), askedAt);
       storing = await this.attempt("flow result", async () => {
-        const files = await hashFiles(named, sources, env);
+        const files = await hashFiles(named, sources, env); // not ended by a cancel: the answer it belongs to is there, and is kept
         const sessionGz = await encodeSession(inputs);
         savePartialFlow(
           db,

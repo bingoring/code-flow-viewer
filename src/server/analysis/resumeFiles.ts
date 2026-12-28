@@ -53,13 +53,13 @@ export async function sourceNow(c: RepoCodeState | undefined, defaultCopyPath: s
   return { kind: "disk", root };
 }
 
-async function blobsOf(source: { repoPath: string; rev: string }, paths: string[], env: NodeJS.ProcessEnv): Promise<Map<string, string>> {
+async function blobsOf(source: { repoPath: string; rev: string }, paths: string[], env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   for (let i = 0; i < paths.length; i += PATHS_PER_CALL) {
     const r = await runGit(
       source.repoPath,
       ["--literal-pathspecs", "ls-tree", "-z", "--full-tree", source.rev, "--", ...paths.slice(i, i + PATHS_PER_CALL)],
-      { env },
+      { env, signal },
     );
     // Not the same as a file that is gone: nobody may be told that the code changed.
     if (!r.ok) throw Object.assign(new Error(`git ls-tree failed: ${r.reason}`), { code: "GIT_LS_TREE" });
@@ -71,11 +71,11 @@ async function blobsOf(source: { repoPath: string; rev: string }, paths: string[
   return out;
 }
 
-/** What the files hold in their sources; a file that is not there, or cannot be read, has the hash null. Rejects when git fails. */
-export async function hashFiles(files: { repoKey: string; path: string }[], sourceOf: Map<string, FileSource>, env: NodeJS.ProcessEnv): Promise<StoredFile[]> {
+/** What the files hold in their sources; a file that is not there, or cannot be read, has the hash null. Rejects when git fails or is ended by an abort. */
+export async function hashFiles(files: { repoKey: string; path: string }[], sourceOf: Map<string, FileSource>, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<StoredFile[]> {
   const blobs = new Map<string, Map<string, string>>();
   for (const [repoKey, source] of sourceOf) {
-    if (source?.kind === "commit") blobs.set(repoKey, await blobsOf(source, files.filter((f) => f.repoKey === repoKey).map((f) => posix.normalize(f.path)), env));
+    if (source?.kind === "commit") blobs.set(repoKey, await blobsOf(source, files.filter((f) => f.repoKey === repoKey).map((f) => posix.normalize(f.path)), env, signal));
   }
   const out: StoredFile[] = [];
   for (const { repoKey, path } of files) {
