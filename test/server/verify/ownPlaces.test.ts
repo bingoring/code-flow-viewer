@@ -549,7 +549,7 @@ describe("what runs for a name below other entries of its object (R512)", () => 
     ["what a job runs, by a function beside it", "action:paid", ["export function start() {", "  const onPaid = (p) => log(p);", "  job({", "    id: 'paid',", ...META, "    run: onPaid,", "  });", "}"], 4],
     ["what a job runs, by a function around it", "action:paid", ["export function start(log) {", "  function onPaid(p) { log(p); }", "  return [1].map(() => {", "    job({", "      id: 'paid',", ...META, "      run: onPaid,", "    });", "  });", "}"], 5],
     ["what a route loads, by a member", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  component: React.lazy(() => import('./orders')),", "}];"], 2],
-    ["what a route loads, with its type", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  component: lazy<View>(() => import('./orders')),", "}];"], 2],
+    ["what a route loads, with its type", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  component: lazy<any>(() => import('./orders')),", "}];"], 2],
     ["the screen of a route", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  screen: OrdersScreen,", "}];"], 2],
     ["what a job runs, by a method", "action:paid", ["class Jobs {", "  start() {", "    job({", "      id: 'paid',", ...META, "      run: this.onPaid,", "    });", "  }", "  onPaid(p) {}", "}"], 4],
     ["the name of what is run is the key", "action:paid", ["const run = (p) => onPaid(p);", "job({", "  id: 'paid',", ...META, "  run,", "});"], 3],
