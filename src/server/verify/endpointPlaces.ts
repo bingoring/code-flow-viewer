@@ -44,29 +44,37 @@ export const RANK = {
 export const MAX_PLACES = 200;
 
 const UNKNOWN = "${}";
-const isStatic = (piece: string): boolean => /^[\p{L}\p{N}_.~%@&=,'!-]+$/u.test(piece);
 const piecesOf = (path: string): string[] => path.split("/").filter((p) => p.length > 0);
 
-/** Compares a route with the path of an endpoint piece by piece. */
+/** Pieces that may be left out (Express 5): `/orders{/:id}`. */
+const OPTIONAL = /\{(\/[^{}]*)\}/;
+/** The most of them that are read in a route. */
+const MAX_OPTIONAL = 3;
+
+/** Compares a route with the path of an endpoint piece by piece, with the pieces that may be left out and without them. */
 export function fits(route: string, path: string): number {
   if (route === path) return RANK.same;
-  const claimed = piecesOf(path);
+  let forms = [route];
+  for (let n = 0; n < MAX_OPTIONAL; n++) forms = forms.flatMap((r) => (OPTIONAL.test(r) ? [r.replace(OPTIONAL, "$1"), r.replace(OPTIONAL, "")] : [r]));
+  return Math.min(...forms.map((r) => rankOfRoute(r, piecesOf(path))));
+}
+
+function rankOfRoute(route: string, claimed: string[]): number {
   const pieces = piecesOf(route.replace(/\$$/, ""));
   // `${BASE}/orders`
   const isBehindBase = !route.startsWith("/") && pieces[0]?.includes(UNKNOWN) === true;
   if (isBehindBase) pieces.shift();
   if (pieces.length === 0) return claimed.some(isParam) ? RANK.other : RANK.maybe;
   if (pieces.length > claimed.length) return RANK.other;
-  let isSure = !isBehindBase;
+  // R417: `/${name}` may be any path, so it says nothing of a longer one.
+  if (pieces.includes(UNKNOWN) && pieces.every(isParam) && pieces.length < claimed.length) return RANK.other;
   for (const [i, piece] of pieces.entries()) {
     const other = claimed[claimed.length - pieces.length + i]!;
     if (piece === other) continue;
-    if (isParam(piece) || isStatic(piece)) {
-      if (!isParam(piece) || !isParam(other)) return RANK.other;
-    } else if (piece.includes("*") || piece.includes(UNKNOWN)) return RANK.other; // `/orders*`, `/orders${SUFFIX}`
-    else isSure = false;
+    // R417: neither does a piece that is not read: `/orders*`, `/(login|signin)`, `/orders:cancel`.
+    if (!isParam(piece) || !isParam(other)) return RANK.other;
   }
-  if (!isSure) return RANK.maybe;
+  if (isBehindBase) return RANK.maybe;
   return pieces.length === claimed.length ? RANK.same : RANK.end;
 }
 
