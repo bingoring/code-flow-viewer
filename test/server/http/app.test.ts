@@ -176,6 +176,8 @@ describe("buildApp", () => {
   it("R23 never logs secrets", async () => {
     const app = buildApp(deps); const { token, screen } = await login(app);
     await app.inject({ url: "/api/status", headers: { ...HOST, ...screen } });
+    // A question mark that something on the way wrote as %3F makes the token a part of the path.
+    for (const mark of ["?", "%3F", "%3f"]) await app.inject({ url: `/open${mark}token=${token}`, headers: HOST });
     const all = logs.join("\n");
     for (const secret of [KEY, token, screen.cookie.split("=")[1]!, screen["x-cfv-page"]]) expect(all).not.toContain(secret);
     for (const l of logs) expect(l).toMatch(/^(GET|POST|OPTIONS) \/\S* \d{3} \d+ms$/);
