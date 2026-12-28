@@ -207,6 +207,18 @@ describe("WorkspaceRegistry.scan when git fails (R-1)", () => {
     chmodSync(file, 0o755);
     return () => rmSync(file);
   }
+  /** The same for one such call only, the first one or the one that is given. Calls that match `always` fail each time. */
+  function breakGitOnce(pattern: string, cwd: string, { nth = 1, always = "-" } = {}): () => void {
+    const mend = breakGit(always, cwd);
+    const file = join(t.fakeBin, "git");
+    const calls = join(t.home, "calls");
+    rmSync(calls, { force: true });
+    writeFileSync(file, readFileSync(file, "utf8").replace("exec ", `case "$*" in *"-C ${cwd} "${pattern}) echo x >> "${calls}"; [ "$(wc -l < "${calls}")" -ne ${nth} ] || exit 128;; esac\nexec `));
+    return () => {
+      expect(readFileSync(calls, "utf8").length / 2).toBeGreaterThanOrEqual(nth);
+      mend();
+    };
+  }
   /** The owner chose a worktree of the api: outside the workspace unless a name in it is given, and on the history of `feature` or on its own. */
   async function withOwnerChoice(opts: { inside?: string; ownHistory?: "a commit" | "no commit" } = {}) {
     const { reg, base } = setup();
@@ -278,6 +290,54 @@ describe("WorkspaceRegistry.scan when git fails (R-1)", () => {
       expect((await reg.scan(id))!.repos.length).toBe(before.length);
       expect(api()).toMatchObject({ key, copies: [{ path: shop.api }, { path: wt }] });
     }
+  });
+
+  // R513: a folder that is another repo now is not told to be a worktree of the old one by itself.
+  it.each([
+    ["the worktree list", (folder: string) => breakGit("*worktree*list*", folder)],
+    ["the top level, once", (folder: string) => breakGitOnce("*show-toplevel*", folder)],
+    ["the git folder, once", (folder: string) => breakGitOnce("*git-common-dir*", folder)],
+    ["the worktree list, and then the first commit", (folder: string) => breakGitOnce("*rev-list*", folder, { nth: 2, always: "*worktree*list*" })],
+  ])("R378, R513: a repo without a remote whose folder is another one now has the new key, also when git cannot tell %s", async (_, fail) => {
+    const { reg, id, shop, before } = await withOwnerChoice();
+    const web = before.find((r) => r.defaultCopyPath === shop.web)!;
+    expect(web.key).toMatch(/^root:/);
+    rmSync(shop.web, { recursive: true });
+    makeGitRepo(shop.web, { "other.txt": "x" }, { env: t.env });
+    const mend = fail(shop.web);
+    const { repos } = (await reg.scan(id))!;
+    mend();
+    // It is left out where git told nothing of it on the way to it.
+    expect(repos.find((r) => r.key === web.key)).toBeUndefined();
+    const now = (await reg.scan(id))!.repos;
+    expect(now.filter((r) => r.copies.some((c) => c.path === shop.web))).toHaveLength(1);
+    expect(now.filter((r) => repos.some((o) => o.key === r.key))).toEqual(repos);
+  });
+
+  it("R378, R513: a repo without a remote whose folder is a worktree of another one now is that one's copy", async () => {
+    const { reg, id, shop, before } = await withOwnerChoice();
+    const worker = before.find((r) => r.defaultCopyPath === shop.worker)!;
+    rmSync(shop.web, { recursive: true });
+    git(shop.worker, "worktree", "add", shop.web, "-b", "web");
+    const mend = breakGitOnce("*show-toplevel*", shop.web);
+    const { repos } = (await reg.scan(id))!;
+    mend();
+    expect(repos.filter((r) => r.copies.some((c) => c.path === shop.web)).map((r) => r.key)).toEqual([worker.key]);
+  });
+
+  it("R378, R513: a repo without a remote whose first commit is another one now has the new key, while git cannot list its worktrees", async () => {
+    const { reg, id, shop, before } = await withOwnerChoice();
+    const web = before.find((r) => r.defaultCopyPath === shop.web)!;
+    git(shop.web, "worktree", "add", join(shop.web, "..", "hotfix"), "-b", "hotfix");
+    await reg.scan(id);
+    // As `git worktree add` leaves it when it is ended: from then on `git worktree list` fails each time.
+    rmSync(join(shop.web, "..", "hotfix"), { recursive: true });
+    writeFileSync(join(shop.web, ".git", "worktrees", "hotfix", "commondir"), "");
+    git(shop.web, "checkout", "-q", "--orphan", "again");
+    git(shop.web, "-c", "user.name=n", "-c", "user.email=n@example.com", "commit", "-q", "--allow-empty", "-m", "again");
+    const now = (await reg.scan(id))!.repos.filter((r) => r.copies.some((c) => c.path === shop.web));
+    expect(now).toHaveLength(1);
+    expect(now[0]!.key).not.toBe(web.key);
   });
 
   it("R378: a copy whose folder is a link to another copy now is not kept", async () => {

@@ -352,6 +352,33 @@ describe("R349, R410 (R-1): what earlier versions registered in the repos of the
     expect(readFileSync(join(x.kept, "hotfix", "commondir"), "utf8")).toBe("");
   });
 
+  // R514: what is told by the look of its name only may be another tool's, with what the user has staged in it.
+  it("R514: one that names no worktree and only looks like ours stays when it is whole, and goes when it was only begun", async () => {
+    const x = registered();
+    const name = "0f8fad5b-d9cb-469f-a165-70867728950e-1";
+    const theirs = join(x.base, "agent-runs", name);
+    mkdirSync(join(theirs, ".."));
+    git(x.repo, x.env, "worktree", "add", "-q", "--detach", theirs, "main");
+    writeFileSync(join(theirs, "staged.txt"), "x");
+    git(theirs, x.env, "add", "staged.txt");
+    writeFileSync(join(x.kept, name, "gitdir"), "");
+    expect(await dropGoneWorktrees(x.common, x.ours)).toBe(true);
+    expect(git(theirs, x.env, "status", "--porcelain")).toBe("A  staged.txt\n");
+    // The index is the last file that git writes.
+    rmSync(join(x.kept, name, "index"));
+    expect(await dropGoneWorktrees(x.common, x.ours)).toBe(true);
+    expect(x.ids()).not.toContain(name);
+  });
+
+  it("R514: one that was in our folder goes all the same", async () => {
+    const x = registered();
+    rmSync(x.wt, { recursive: true });
+    writeFileSync(join(x.kept, "run-0", "gitdir"), "");
+    expect(existsSync(join(x.kept, "run-0", "index"))).toBe(true);
+    expect(await dropGoneWorktrees(x.common, x.ours, ["run-0"])).toBe(true);
+    expect(x.ids()).toEqual(["hotfix", "run-1"]);
+  });
+
   it("one in a folder beside ours whose name goes on from it stays", async () => {
     const x = registered();
     const beside = `${x.ours}-mine`;
