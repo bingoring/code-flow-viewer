@@ -274,6 +274,10 @@ describe("a method that is changed or cast before it is asked for (R503)", () =>
     expect(await calledByMethod([`switch (${value}) {`, "  case 'POST':", "    create(request);", "    break;", "  case 'GET':", "    list(request);", "}", "audit(request);"])).toEqual({ GET: ["audit"], POST: ["audit"] });
   });
 
+  it.each(["input.method", "request.body.method", "payment.method"])("is what a `switch` over the methods of requests asks for: `%s`", async (head) => {
+    expect(await calledByMethod([`switch (${head}) {`, "  case 'POST':", "    return create(request);", "  case 'GET':", "    return list(request);", "}"])).toEqual({ GET: ["list"], POST: ["create"] });
+  });
+
   it("is not what a body holds in a variable", async () => {
     const by = (value: string): Promise<{ GET: string[]; POST: string[] }> => calledByMethod([`const verb = ${value};`, "switch (verb) {", "  case 'get':", "    return list(request);", "  case 'delete':", "    return purge(request);", "}"]);
     expect(await by("request.body.method")).toEqual({ GET: ["list", "purge"], POST: ["list", "purge"] });

@@ -208,7 +208,8 @@ class OtherRuns {
     const head = textBetween(tokens, open + 1, body - 2);
     if (this.known.isValue?.(head, open) === true) return true;
     const mayBe = this.known.mayBe?.(head, open) === true;
-    const isAnother = isOfAnother(head) || isOtherMember(head);
+    /** Whether a label may be a method: a text of one, or a word where the head may be the method. */
+    const mayName = (t: Token): boolean => (t.kind === "string" ? METHODS.has(t.text) && !isOtherMember(head) : mayBe && t.kind === "word" && (namesMethod(t.text) || !isOfAnother(head)));
     const close = pair[body]!;
     let isUnread = this.known.says?.(open + 1, body - 1) === true;
     for (let j = body + 1; j < close; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) {
@@ -217,7 +218,7 @@ class OtherRuns {
       j = this.labelEnd(j, close);
       const label = tokens.slice(from + 1, j);
       if (mayBe && label.some((t) => METHODS.has(t.kind === "string" ? t.text.toUpperCase() : t.text))) return true;
-      isUnread ||= this.known.says?.(from + 1, j) === true || (!isAnother && label.some((t) => (t.kind === "string" ? METHODS.has(t.text) : mayBe && t.kind === "word"))) || (mayBe && label.some((t) => t.kind === "word" && namesMethod(t.text)));
+      isUnread ||= this.known.says?.(from + 1, j) === true || label.some(mayName);
     }
     return isUnread ? "unread" : false;
   }

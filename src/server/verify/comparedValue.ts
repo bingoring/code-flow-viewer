@@ -188,7 +188,7 @@ export const isOtherMember = (text: string): boolean => /^[\w$]+(?: \. [\w$]+)+$
 export function knownMethod(scan: Scan, language: Language, method: string): Known {
   const { tokens, pair } = scan;
   const isRequest = (text: string): boolean => IS_OF_REQUEST.test(text) || IS_BARE.test(text);
-  const heldIn = (plain: string): "same" | "maybe" | null => (IS_CHOICE.test(plain) || isOfAnother(plain) ? null : isRequest(plain) ? "same" : IS_METHOD.test(plain) ? "maybe" : null);
+  const heldIn = (plain: string): "same" | "maybe" | null => (IS_CHOICE.test(plain) ? null : isRequest(plain) ? "same" : IS_METHOD.test(plain) ? "maybe" : null);
   /** `"POST"`, `Method.POST`, `METHOD_POST` */
   const isMethodName = (t: Token): boolean => (t.kind === "string" ? METHODS.has(t.text.toUpperCase()) : t.kind === "word" && /^[A-Z]/.test(t.text) && namesMethod(t.text));
   /** What is compared with `"POST"` may be the method, wherever it comes from: `const verb = (req.method || "GET").toUpperCase()`. */
@@ -196,7 +196,7 @@ export function knownMethod(scan: Scan, language: Language, method: string): Kno
     const subject = tokens[i]!.kind === "string" && METHODS.has(tokens[i]!.text) ? subjectOf(scan, i, true) : null;
     return subject !== null && !isOtherMember(subject);
   };
-  const names = namesFrom(scan, givenIn(scan, language, { key: "method", plain: plainValue, heldIn, isNamed: isMethodName, isCompared }));
+  const names = namesFrom(scan, givenIn(scan, language, { key: "method", plain: plainValue, heldIn: (plain) => (isOfAnother(plain) ? null : heldIn(plain)), isNamed: isMethodName, isCompared }));
   /** What a text at a token is: the method, or that of something which may be the request. */
   const heldAt = (text: string, at: number): Held | null => {
     const plain = plainValue(text);
