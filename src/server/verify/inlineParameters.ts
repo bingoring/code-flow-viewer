@@ -27,7 +27,7 @@ function parametersOfBlock({ tokens, pair }: Scan, open: number): Range | null {
 }
 
 /** Whether one of the parameters has the name: also in one that is taken apart, but not as a type or a default. */
-function takes({ tokens, pair, parent }: Scan, { start, end }: Range, name: string): boolean {
+export function takes({ tokens, pair, parent }: Scan, { start, end }: Range, name: string): boolean {
   for (let i = start; i < end; i++) {
     if (!isWord(tokens[i], name)) continue;
     const isPart = parent[i] !== parent[start];
