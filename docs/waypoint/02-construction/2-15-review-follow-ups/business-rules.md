@@ -7,7 +7,7 @@ updated: 2026-12-28
 
 # Business Rules: 2-15 Review Follow-ups
 
-> 앞 스테이지의 규칙과 다르면 이 문서가 우선한다. 「인정하지 않는다」는 「확인 안 됨」으로 둔다는 뜻이다. 「방향」은 구현하며 바뀔 수 있고, 규칙과 판정 표는 바꾸면 결과 검토에서 알린다. 예시는 모두 지어낸 코드다.
+> 앞 스테이지의 규칙과 다르면 이 문서가 우선한다. 「인정하지 않는다」는 「확인 안 됨」으로 둔다는 뜻이다. 구현하며 규칙을 좁히거나 보탠 것은 규칙마다 「구현하며 정한 것」에 적었다. 「방향」은 구현하며 바뀔 수 있고, 규칙과 판정 표는 바꾸면 결과 검토에서 알린다. 예시는 모두 지어낸 코드다.
 
 **판정 표를 읽는 법:** ❌는 틀린 「확인됨」, ✅는 맞는 「확인됨」, ➖는 「확인 안 됨」이다. 「지금」은 `30702b9`에서 돌린 결과이고, 「뒤」는 고친 뒤에 나와야 하는 결과다.
 
@@ -33,6 +33,9 @@ updated: 2026-12-28
 | `app.get("/orders", list, errorHandler(logger))` | `list` | ✅ | ➖ (잃음. Q2) |
 | `app.get("/orders", requireUser, list, errorHandler(logger))` | `requireUser`(필터로) | ✅ | ✅ |
 
+- **구현하며 정한 것:**
+  - `catch`로 시작해도 `Handler`나 `Middleware`로 끝나는 이름(`catchErrorHandler(logger)`)은 감싸개로 보지 않고 「모름」으로 둔다.
+  - 감싸는 호출 안에 오류용 이름의 호출이 있는 것(`asyncHandler(list, handleErrors(x))`, `compose(list, handleErrors(x))`)도 4번에 따라 정하지 않는다. `list`를 잃는다.
 - **고치지 않는 이웃:** `app.post("/errors", guard, reportError)`와 `app.get("/orders", guard, { list })`의 `guard`는 지금처럼 핸들러로 통과한다. 이번 범위에 없고 §5.7에 적는다.
 
 ### R502. 받은 값을 가리키는 이름은 보내는 이름으로 세지 않는다
@@ -54,6 +57,7 @@ updated: 2026-12-28
 | 가져온 이름이나 파일 맨 위 상수의 `bus.emit(paid, o);` | ✅ | ✅ |
 | `dispatch(paid(o))`, `queues.paid.add(o)`, `bus.emit(Events.paid, o)` | ✅ | ✅ |
 
+- **구현하며 정한 것:** 반복문의 변수, `catch`가 받은 값, 만든 뒤에 대입한 값도 받은 값으로 본다.
 - **남는 위험:** 받은 값의 멤버(`queue.send(msg.paid)`)는 `Events.paid`와 모양이 같아 지금처럼 통과한다. §5.7에 적는다.
 
 ### R503. 메서드를 읽을 때는 변환과 캐스트를 뗀 값을 본다
@@ -70,6 +74,10 @@ updated: 2026-12-28
 | `switch (req.method?.toUpperCase())` | ➖ → ➖ | ➖ → ✅ |
 | `if (req.method.toUpperCase() === "POST") return create(req);` | ➖ → ➖ | ➖ → ✅ |
 | `switch (payment.method)`의 `case "card":` | 가르지 않음 | 가르지 않음 |
+
+- **구현하며 정한 것:**
+  - 견준 결과를 담은 변수(`const isPost = request.raw.method === "POST"`)와 상수로 견준 것(`request.raw.method === METHOD_POST`)은 읽지 못한 조건으로 둔다.
+  - 액션 이름을 가르는 쪽의 값 읽기는 바꾸지 않았다.
 
 ### R504. JS가 아닌 언어의 라벨은 `->`에서도 끝난다
 
@@ -93,6 +101,12 @@ updated: 2026-12-28
 | R508 | `pages/api` 파일의 함수 밖에 있는 `.post(…)`와 `allow(['POST'], …)`는, 파일이 내보내는 값에 들어 있거나 그 사슬의 첫 이름이 내보내는 값에 쓰일 때만 메서드의 처리로 센다(F-2). 이름은 `const`로 이어진 것(`router` → `wrapped` → `export default wrapped`)까지 따라가고, 내보내는 함수의 본문과 매개변수에 있는 이름은 세지 않는다 | `fileMethods.ts` `takesMethod` | `seen.delete('x')`, `global.cache?.delete('orders')`, `const warm = api.post('/warmup')`, `function warm(client = api.post('/warm'))`, `const warm = request('POST', UP)` | `export default nc().get(list).post(create)`, `handler.post(create); export default handler`, `export default withSession(router)`, `module.exports = nc().post(create)`, `const app = new Hono(); app.post('/', create); export default handle(app)` | R419 |
 | R509 | 메서드를 묻는 `switch`에 메서드를 알아볼 수 없는 라벨(`case CREATE_METHOD:`)이 있고 찾는 메서드의 라벨이 없으면, `default`도 그 메서드의 것으로 인정하지 않는다(F-3). 캐스트는 R503이 뗀다 | `otherMethods.ts` `readSwitch`, `switchAsks` | `case 'GET':`, `case CREATE_METHOD:`, `default: audit(req)`에서 `POST`의 `audit`. `switch (req.method)`와 `switch (req.method as HttpMethod)` 모두 | 라벨이 모두 글일 때의 `default`, `case Http.Post:`가 있을 때 `GET`의 `default` | R416 |
 
+**구현하며 정한 것:**
+
+- **R505의 ②:** 이름만으로 뺀 인자 가운데 상수 이름(`LIMIT`), 숫자, 그 파일이 값이나 함수로 정의한 이름은 「이름만 보고 뺀 것」으로 세지 않는다. 코드에서 함수가 아닌 것을 알 수 있기 때문이다.
+- **R508:** 「내보내는 값」은 기본으로 내보내는 값(`export default`, `export { a as default }`, `export =`, `module.exports`, `exports.default`)만 센다. `pages/api`의 핸들러가 기본 내보내기이기 때문이다. 그래서 `export const POST = handle(app)`만 있는 파일과, 내보내는 함수의 본문에서만 라우터를 쓰는 파일(`export default (req, res) => router.run(req, res)`)은 「확인 안 됨」이 된다.
+- **R509:** 메서드를 알아볼 수 없는 라벨의 가지가 돌아가며 끝나면, `switch` 아래의 코드도 인정하지 않는다. 핸들러가 메서드 하나에만 쓰여도 같다. `case Http.Post:`는 `POST`에서 그 가지도 `default`도 인정하지 않는다.
+
 ## §3. 잃은 맞는 「확인됨」
 
 ### R510. 읽지 못한 메서드 조건 (V3-6, V2-1)
@@ -104,6 +118,10 @@ updated: 2026-12-28
      - 함수가 그 자리에 바로 적혀 있다. 이름으로 넘긴 함수의 본문은 지금도 시작점의 것으로 읽지 않는다.
      - 이름이 있는 함수(`export function GET`, 데코레이터가 붙은 메서드)는 그 이름이 파일의 다른 곳에 나오지 않는다. `export { GET as POST }`나 `this.handle(req)`가 있으면 하나로 보지 않는다.
 - **방향:** `tokensOfOthers`는 지금 메서드의 이름만 받는다. 시작점의 줄에서 첫 함수의 본문이 시작하기 전까지를 읽어, 위의 조건을 그 안에서 정한다. 알 수 없으면 하나로 보지 않는다.
+- **구현하며 정한 것:**
+  - 목록을 다른 함수에 넘기는 것(`res.setHeader('Allow', ALLOWED)`)은 고치는 것으로 보지 않는다. 읽기만 하는 멤버(`join`, `map` 등) 밖의 멤버를 부르거나 색인에 대입하면 고치는 것으로 본다.
+  - `ALLOWED.includes(req.method ?? "")`처럼 묻는 값에 다른 식이 붙은 것과 `indexOf`로 묻는 것은 읽지 않는다. `(ALLOWED as readonly string[]).includes(…)`는 읽는다.
+  - 감싼 내보내기(`export const GET = withAuth(async …)`)도 `export function GET`과 같게 본다. 객체의 키 아래에 적은 함수(`{ GET: (req) => … }`)와 `throws`가 있는 Java 메서드는 하나로 보지 않는다.
 - **대가:** 메서드 하나에만 쓰이는 핸들러에 그 메서드로는 실행되지 않는 코드가 있으면 「확인됨」이 될 수 있다. 예를 들어 `app.get(…)` 안의 `if (isRead(req.method)) return list(req);` 아래에 `create(req)`가 있는 경우다. 어차피 실행될 수 없는 코드라서 일부러 쓰는 일은 드물다고 본다(추론). §5.7에 적는다.
 - **바꾸는 규칙:** R416
 
@@ -127,6 +145,11 @@ updated: 2026-12-28
 | R511 | 요청의 것인지 알 수 없는 `….method`를 가르는 `switch`에서, 낱말로 적은 라벨은 메서드의 이름이 조각으로 들어 있을 때만(`METHOD_GET`, `HttpGet`) 메서드일 수 있는 것으로 본다(F-4). 그런 라벨이 없으면 메서드를 가르지 않는 `switch`다 | `otherMethods.ts` `switchAsks` | `switch (payment.method) { case PaymentMethod.CARD: … }`의 모든 호출. Java의 `case CARD ->`도 같다 | `switch (request.raw.method) { case METHOD_GET: … case METHOD_POST: … }`의 다른 메서드 가지 | R416 |
 | R512 | 이름과 핸들러 키가 한 객체에 있는지는 그 이름을 감싸는 `{ … }`의 끝까지 본다. 사이에 여러 줄의 객체가 있어도 된다(V1-6). 핸들러 키는 그 객체의 바로 안에 있는 것만 센다 | `registeredNames.ts` `isEntry`, `isSettings` | `{ path: "/orders", meta: {` 여러 줄 `}, component: Orders }`, `{ id: "paid", retry: {` 여러 줄 `}, run: … }` | 핸들러 키가 안쪽 객체에만 있는 것, 이웃한 다른 항목에 있는 것 | R418 |
 
+**구현하며 정한 것:**
+
+- **R511:** 머리가 요청의 값이면(`request.raw.method`처럼 `req`, `request`, `ctx`, `context`에서 시작하고 `body`, `query`, `params`, `data`, `input`, `payload`를 거치지 않는 것) 낱말 라벨은 이름과 관계없이 메서드일 수 있는 것으로 둔다. 되찾는 것은 `switch`뿐이다. `if (method === PaymentMethod.CARD)`처럼 `if`로 견준 것은 지금처럼 「확인 안 됨」이다.
+- **R512:** 그 이름의 문장 안에서 핸들러 키를 찾지 못했을 때만 파일 전체에서 찾는다. 이때 다른 것을 설명하는 객체 안의 이름은 세지 않는다. 엔드포인트의 객체(`{ method, path, schema: {` 여러 줄 `}, handler }`)는 범위에 없어 그대로 두었다.
+
 ## §4. 서버
 
 | R번호 | 규칙 | 구현 위치 | 지금 | 뒤 | 바꾸는 규칙 |
@@ -134,6 +157,7 @@ updated: 2026-12-28
 | R513 | 다시 찾기에서 git이 실패한 사본을 옛 레포의 것으로 되돌리는 근거는, git이 옛 레포의 키로 답한 사본만 쓴다. 이번에 찾은 사본이 어느 레포의 것인지는 스스로의 근거가 되지 않는다(A-1) | `scan.ts` `keepUnread` | 원격이 없는 폴더가 다른 레포로 바뀐 뒤 `git worktree list`가 실패하면 옛 레포의 키로 돌아간다. 첫 커밋을 고쳐 쓴 레포에 빈 등록이 남아 있으면 다시 찾아도 풀리지 않는다 | 새 레포의 키. git이 잠깐 실패했을 때 사본과 오너의 선택을 지키는 것은 그대로다 | R378 |
 | R514 | `gitdir`가 비었고 이름의 모양(`<UUID>-<번호>`)만으로 알아본 등록은 `index`가 없을 때만 지운다. 이 앱의 폴더에 있던 이름(`names`)으로 알아본 것은 지금처럼 지운다(A-2) | `worktree.ts` `dropGoneWorktrees` | 다른 도구가 만든 worktree의 등록을, 스테이징한 내용과 함께 지운다 | 남긴다. 만들다 만 등록에는 `index`가 없으므로 지금처럼 지운다 | R349, R410 |
 
+- **R513에서 구현하며 정한 것:** git이 키를 답하지 못한 사본도, 옛 레포의 다른 사본과 함께 찾아졌으면 근거로 쓴다. git이 잠깐 실패했을 때 오너의 선택을 지키는 데 필요하다. 혼자 찾아졌거나 다른 레포의 사본하고만 함께 찾아진 것은 쓰지 않는다.
 - **테스트:** R513은 `worktree list`의 실패, 첫 커밋을 고쳐 쓴 것, 한 번만 실패하는 `--show-toplevel` 세 경우를 진짜 git으로 만든다. 지금 있는 「when git fails」 테스트는 그대로 통과해야 한다.
 - **남는 위험:** R514에서 `git worktree add --no-checkout`으로 만든 worktree에는 `index`가 없다. 이름과 빈 `gitdir`까지 겹치면 그 등록은 지워지지만, 스테이징한 내용은 없다. 반대로 앞 버전이 다 만든 등록의 `gitdir`만 비면 지우지 않고 남긴다. git이 `git gc`에서 정리한다.
 
@@ -146,14 +170,22 @@ R515: 다음 네 모양을 읽는 시간이 크기에 비례한다(R366을 지�
 | V1-7 | 같은 이름이 수천 줄 되풀이되는 객체 | 이름마다 객체의 항목 전체를 다시 나눈다 | 객체마다 한 번만 나눈다 |
 | V3-4 | `return null;`이나 상수 인자가 수천 개인 핸들러 | 이름마다 파일 전체를 훑는다 | 이름의 자리는 색인에서 찾고, 답은 파일마다 남겨 둔다 |
 | V3-5 | JSX 요소가 수천 개 이어진 파일 | `=`마다 값의 끝을 끝까지 찾은 뒤에 길이를 본다 | 값의 끝을 찾을 때 읽는 토막 수에 한도를 둔다. 넘으면 지금처럼 읽지 않는다 |
-| F-5 | `.put(…)`이 수천 겹으로 겹친 파일 | 바깥 괄호를 끝까지 두 번 걷는다 | 깊이에 한도를 둔다. 넘으면 라우터의 호출로 보지 않는다 |
+| F-5 | `.put(…)`이 수천 겹으로 겹친 파일 | 바깥 괄호를 끝까지 두 번 걷는다 | 깊이에 한도를 둔다. 넘으면 그 안의 호출은 인정하지 않는다 |
 
 ## §6. 고치지 않는 이웃
 
 계획하며 지어낸 코드를 돌리다가 찾았고, 범위에 없어 고치지 않는다. §5.7에 적는다.
 
 - **다른 이름을 견주는 조건의 안쪽:** `queue.process("paid", async (job) => {` 안에서 다른 이름의 목록(`!HANDLED.includes(job.name)`)으로 먼저 거르면, 그 아래의 `if (job.name === "refunded") return refund(job);`에 있는 `refund`가 `paid`의 것으로 「확인됨」이 된다. R-1 전부터 그랬다. R510의 1이 이 모양에도 닿는지는 구현하며 확인하고, 닿지 않으면 후속으로 남긴다.
+  - **확인한 결과:** 닿지 않는다. 호출로 등록한 이름(`queue.process("paid", …)`)의 조건은 R416이 읽지 않기 때문이다. 후속으로 남긴다.
 - R501과 R502에 적은 이웃 세 모양.
+
+구현하며 재현 코드를 돌리다가 더 찾은 것이다. 모두 `30702b9`에서도 같다.
+
+- **이름 있는 요청의 `….method`를 넘기는 조건:** `if (isWrite(request.raw.method)) return create(request);`의 `create`가 `GET`에서 「확인됨」이 된다.
+- **함수 안이나 세미콜론 없는 줄 아래에 한 줄로 쓴 라우터:** `function build() { return withSession(nc().get(list).post(create)); }`에서 `create`가 `GET`의 것으로 「확인됨」이 된다.
+- **둘째 줄부터 적은 보내기의 콜백:** `socket.emit({` 다음 줄의 `name: 'paid',`에서 시작하면, 같은 객체의 콜백 때문에 받는 쪽으로 「확인됨」이 된다.
+- **액션을 가르는 Java의 `switch`:** 시작점을 `case` 줄부터 적으면 그 가지의 호출이 「확인 안 됨」이 된다. `:`로 쓴 것도 같다.
 
 ## §7. 불변식
 
