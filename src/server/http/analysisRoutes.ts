@@ -133,7 +133,7 @@ export function registerAnalysisRoutes(app: FastifyInstance, deps: AnalysisRoute
       case "session_not_found":
         return reply.code(404).send({ error: r.error });
       case "analysis_running":
-        return reply.code(409).send({ error: r.error, activeRunId: r.activeRunId });
+        return reply.code(409).send({ error: r.error, activeRunId: r.activeRunId, activeKind: r.activeKind });
       case "confirmation_required":
         return reply.code(409).send({ error: r.error, estimate: r.estimate });
       case "server_stopping":
@@ -193,7 +193,7 @@ export function registerAnalysisRoutes(app: FastifyInstance, deps: AnalysisRoute
     }
     switch (r.error) {
       case "analysis_running":
-        return reply.code(409).send({ error: r.error, activeRunId: r.activeRunId });
+        return reply.code(409).send({ error: r.error, activeRunId: r.activeRunId, activeKind: r.activeKind });
       case "resume_changed":
         return reply.code(409).send({ error: r.error, resume: r.preview });
       default:

@@ -148,7 +148,7 @@ describe("R185: the screen after a read", () => {
 
   it("R196: every status read judges an open start confirm again; one that failed changes nothing", () => {
     const before = known(failedRun);
-    const activeRun = { runId: uuid(8, "a0a0"), workspaceId: 1, sessionId: uuid(2) };
+    const activeRun = { runId: uuid(8, "a0a0"), workspaceId: 1, sessionId: uuid(2), kind: "analysis" as const };
     expect(applyProgressRead(before, { ...runOnly(before.load as ProgressRead["load"]), activeRun }).status).toEqual({ activeRun, judgeKey: 2 });
     expect(applyProgressRead(before, runOnly(before.load as ProgressRead["load"])).status).toEqual(before.status);
   });

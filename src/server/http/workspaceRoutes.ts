@@ -1,15 +1,15 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { DeleteWorkspaceResponse, RegisterWorkspaceResponse, SessionListResponse, SessionSummary, Workspace, WorkspaceListResponse, WorkspaceReposResponse, WorkspaceScanResponse } from "../../shared/api";
-import type { AnalysisRunner } from "../analysis/runner";
+import type { JobSlot } from "../analysis/jobSlot";
 import { RegistryStoppedError, ScanTimeoutError, type WorkspaceRegistry } from "../workspaces/registry";
 import { bodyErrors, guardedBy, workspaceIdOf as idOf } from "./routeHelpers";
 
 export interface WorkspaceRouteDeps {
   registry: WorkspaceRegistry;
   log: (line: string) => void;
-  /** R201, R210: what the runner is busy with, and the run id for the analysis_running answer. */
-  runner: Pick<AnalysisRunner, "busyWith" | "activeRun">;
+  /** R201, R210: what the server works on, and the run for the analysis_running answer. */
+  slot: Pick<JobSlot, "busyWith" | "activeRun">;
   sessions: (workspace: Workspace) => Promise<{ sessions: SessionSummary[]; skippedFiles: number }>;
 }
 
@@ -23,7 +23,7 @@ const registryError = (err: unknown): { status: number; error: string } | null =
 
 /** R77, R78. */
 export function registerWorkspaceRoutes(app: FastifyInstance, deps: WorkspaceRouteDeps): void {
-  const { registry, log, sessions, runner } = deps;
+  const { registry, log, sessions, slot } = deps;
 
   const guarded = guardedBy(log, registryError);
   const notFound = (reply: FastifyReply) => reply.code(404).send({ error: "workspace_not_found" });
@@ -76,14 +76,14 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: WorkspaceRou
     if (id === null) return reply;
     const body = DeleteBody.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: "invalid_body" });
-    const r = registry.remove(id, body.data.expectedAnalyses, (wid) => runner.busyWith(wid));
+    const r = registry.remove(id, body.data.expectedAnalyses, (wid) => slot.busyWith(wid));
     if (r.ok) {
       const res: DeleteWorkspaceResponse = { deleted: r.deleted };
       return res;
     }
     if (r.error === "analyses_changed") return reply.code(409).send({ error: r.error, analyses: r.analyses, flows: r.flows });
     // The registry cannot know the run id (R210).
-    if (r.error === "analysis_running") return reply.code(409).send({ error: r.error, activeRunId: runner.activeRun()?.runId ?? null });
+    if (r.error === "analysis_running") return reply.code(409).send({ error: r.error, activeRunId: slot.activeRun()?.runId ?? null, activeKind: slot.activeRun()?.kind ?? null });
     return reply.code(r.status).send({ error: r.error });
   }));
 
@@ -93,7 +93,7 @@ export function registerWorkspaceRoutes(app: FastifyInstance, deps: WorkspaceRou
     if (id === null) return reply;
     const body = DefaultCopyBody.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: "invalid_body" });
-    const r = registry.setDefaultCopy(id, body.data.repoKey, body.data.path, (wid) => runner.busyWith(wid));
+    const r = registry.setDefaultCopy(id, body.data.repoKey, body.data.path, (wid) => slot.busyWith(wid));
     if (!r.ok) return reply.code(r.status).send({ error: r.error });
     const res: WorkspaceReposResponse = { repos: r.repos };
     return res;

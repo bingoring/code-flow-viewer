@@ -58,6 +58,9 @@ export interface StopResponse {
   stopping: true;
 }
 
+/** What the server works on, one at a time: an analysis, or the explaining of its steps (2-14). */
+export type JobKind = "analysis" | "explain";
+
 // Response of GET /api/status.
 export interface StatusResponse {
   app: string;
@@ -69,8 +72,8 @@ export interface StatusResponse {
   sessionStartEvents: number;
   probeRunning: boolean;
   lastProbe: ProbeResult | null;
-  /** R227: the run in progress, or null. */
-  activeRun: { runId: string; workspaceId: number; sessionId: string } | null;
+  /** R227, R466: the run that is analyzed or explained now, or null. */
+  activeRun: { runId: string; workspaceId: number; sessionId: string; kind: JobKind } | null;
 }
 
 // Workspaces and repos (2-2).

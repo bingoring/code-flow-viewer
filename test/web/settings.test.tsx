@@ -210,7 +210,7 @@ describe("R218: deleting a workspace", () => {
   });
 
   it("R218: a card blocks its confirm when the status's run is of its workspace, and only then", () => {
-    const run = { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 1, sessionId: "s" };
+    const run = { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 1, sessionId: "s", kind: "analysis" as const };
     expect(card({ activeRun: run }, { confirm: OPEN })).toContain("진행 보기");
     expect(card({ activeRun: { ...run, workspaceId: 2 } }, { confirm: OPEN })).not.toContain("진행 보기");
   });
@@ -254,8 +254,8 @@ describe("R218: deleting a workspace", () => {
     expect(confirm({ state: deleteConfirmReducer(running, { type: "send" }) })).not.toContain(DELETE_RUNNING_TEXT);
     // Through the card: the status's activeRun is null (the run is starting) or not of this workspace, then names it.
     expect(card({ activeRun: null }, { confirm: running })).toContain(alert);
-    expect(card({ activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 2, sessionId: "s" } }, { confirm: running })).toContain(alert);
-    const named = card({ activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 1, sessionId: "s" } }, { confirm: read });
+    expect(card({ activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 2, sessionId: "s", kind: "analysis" as const } }, { confirm: running })).toContain(alert);
+    const named = card({ activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 1, sessionId: "s", kind: "analysis" as const } }, { confirm: read });
     expect(named).not.toContain(DELETE_RUNNING_TEXT);
     expect(textOf(named)).toContain("이 작업 폴더의 세션을 분석하고 있어 지금은 지울 수 없습니다.");
   });
@@ -412,7 +412,7 @@ describe("R221: the server", () => {
     expect(html).toContain(
       '<dl class="server"><dt>버전</dt><dd>0.6.0</dd><dt>시작 시각</dt><dd>12월 18일 08:55</dd><dt>데이터 폴더</dt><dd class="mono">/home/dev/.code-flow-viewer</dd><dt>데이터 형식 버전</dt><dd>6</dd><dt>훅이 남긴 세션 시작 기록</dt><dd>31개</dd><dt>지금 분석</dt><dd>없음</dd></dl>',
     );
-    const running = renderToStaticMarkup(<ServerSection status={{ value: { ...STATUS, activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 1, sessionId: "s" } }, failedAt: null }} timeZone={TZ} onRetry={noop} />);
+    const running = renderToStaticMarkup(<ServerSection status={{ value: { ...STATUS, activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 1, sessionId: "s", kind: "analysis" as const } }, failedAt: null }} timeZone={TZ} onRetry={noop} />);
     expect(running).toContain('<dt>지금 분석</dt><dd><a href="#/analyses/a0a00000-0000-4000-8000-000000000007">진행 보기</a></dd>');
   });
 

@@ -6,6 +6,7 @@ import { scratch } from "../../helpers/scratch";
 import { materializeShop } from "../../helpers/exampleRepos";
 import { HOST, KEY, login, ORIGIN, PORT } from "../../helpers/appSession";
 import { buildApp, type AppDeps } from "../../../src/server/http/app";
+import type { WorkspaceRouteDeps } from "../../../src/server/http/workspaceRoutes";
 import { OpenTokens, WebSessions } from "../../../src/server/http/openTokens";
 import { dataDirPaths, ensureDataDir } from "../../../src/server/dataDir";
 import { insertAnalysisRun } from "../../../src/server/store/analysisStore";
@@ -26,9 +27,9 @@ let t: TestHome;
 const homes: TestHome[] = [];
 afterEach(() => { for (const h of homes.splice(0)) h.cleanup(); s.cleanup(); });
 
-const IDLE = { busyWith: (_id: number) => false, activeRun: (): { runId: string; workspaceId: number; sessionId: string } | null => null };
+const IDLE: WorkspaceRouteDeps["slot"] = { busyWith: () => false, activeRun: () => null };
 
-async function setup(registryOverride?: (real: WorkspaceRegistry) => unknown, runner: typeof IDLE = IDLE) {
+async function setup(registryOverride?: (real: WorkspaceRegistry) => unknown, slot: typeof IDLE = IDLE) {
   t = makeTestHome();
   homes.push(t); // a test may call setup more than once
   const d = dataDirPaths(t.home);
@@ -45,7 +46,7 @@ async function setup(registryOverride?: (real: WorkspaceRegistry) => unknown, ru
     workspaces: {
       registry: (registryOverride ? registryOverride(registry) : registry) as WorkspaceRegistry,
       log: (l) => logs.push(l),
-      runner,
+      slot,
       sessions: sessionsLister({ home: t.home, db, registry, index: new SessionIndex(db) }),
     },
   };
@@ -236,18 +237,18 @@ describe("workspace routes", () => {
   });
 
   it("R210: DELETE is 409 analysis_running with the active run id from the runner, and deletes nothing", async () => {
-    const x = await setup(undefined, { busyWith: (id) => id === 1, activeRun: () => ({ runId: "run-1", workspaceId: 1, sessionId: "s" }) });
+    const x = await setup(undefined, { busyWith: (id) => id === 1, activeRun: () => ({ runId: "run-1", workspaceId: 1, sessionId: "s", kind: "explain" }) });
     const root = join(x.base, "ws");
     materializeShop(root, t.env);
     await x.post("/api/workspaces", { path: root });
     const r = await x.del("/api/workspaces/1", { expectedAnalyses: 0 });
-    expect([r.statusCode, r.json()]).toEqual([409, { error: "analysis_running", activeRunId: "run-1" }]);
+    expect([r.statusCode, r.json()]).toEqual([409, { error: "analysis_running", activeRunId: "run-1", activeKind: "explain" }]);
     expect((await x.get("/api/workspaces")).json().workspaces).toHaveLength(1);
     // Starting (no active run yet): the id is null.
     const y = await setup(undefined, { busyWith: () => true, activeRun: () => null });
     await y.post("/api/workspaces", { path: root });
     const starting = await y.del("/api/workspaces/1", { expectedAnalyses: 0 });
-    expect([starting.statusCode, starting.json()]).toEqual([409, { error: "analysis_running", activeRunId: null }]);
+    expect([starting.statusCode, starting.json()]).toEqual([409, { error: "analysis_running", activeRunId: null, activeKind: null }]);
   });
 
   it("R210: DELETE is 409 analyses_changed with the counts when the expected count differs", async () => {

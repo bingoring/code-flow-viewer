@@ -526,10 +526,10 @@ describe("resuming an analysis", () => {
       x.runner.start({ workspaceId: x.workspaceId, sessionId }),
     ]);
     if (!a.ok) throw new Error(a.error);
-    expect(b).toEqual({ ok: false, error: "analysis_running", activeRunId: null });
-    expect(c).toEqual({ ok: false, error: "analysis_running", activeRunId: null });
-    expect(x.runner.busyWith(x.workspaceId)).toBe(true);
-    expect(await x.runner.resume(first.id, codeVersion)).toEqual({ ok: false, error: "analysis_running", activeRunId: a.run.id });
+    expect(b).toEqual({ ok: false, error: "analysis_running", activeRunId: null, activeKind: null });
+    expect(c).toEqual({ ok: false, error: "analysis_running", activeRunId: null, activeKind: null });
+    expect(x.runner.slot.busyWith(x.workspaceId)).toBe(true);
+    expect(await x.runner.resume(first.id, codeVersion)).toEqual({ ok: false, error: "analysis_running", activeRunId: a.run.id, activeKind: "analysis" });
     await x.runner.shutdown();
     expect(x.runner.get(a.run.id)).toMatchObject({ status: "cancelled", resume: { doneCalls: 2, remainingCalls: 2 } });
     expect(await x.runner.previewResume(a.run.id)).toEqual({ ok: false, error: "server_stopping" });

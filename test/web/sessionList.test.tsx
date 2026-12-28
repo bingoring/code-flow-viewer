@@ -358,7 +358,7 @@ describe("R193, R195: what a row opens", () => {
     expect(byList).toContain(`<a class="button secondary" href="#/analyses/${uuid(7, "a0a0")}">진행 보기</a>`);
     const quiet = ok([{ sessions: [session(3, { title: "분석 전" }), session(9, { title: "다른 세션" })] }]);
     expect(draw(quiet, { openConfirm: `1:${uuid(3)}` })).not.toContain("지금은 분석을 시작할 수 없습니다.");
-    const byStatus = draw(quiet, { openConfirm: `1:${uuid(3)}`, activeRun: { runId: uuid(9, "a0a0"), workspaceId: 1, sessionId: uuid(9) } });
+    const byStatus = draw(quiet, { openConfirm: `1:${uuid(3)}`, activeRun: { runId: uuid(9, "a0a0"), workspaceId: 1, sessionId: uuid(9), kind: "analysis" as const } });
     expect(textOf(byStatus)).toContain("다른 세션을 분석하고 있습니다: 「다른 세션」.");
   });
 

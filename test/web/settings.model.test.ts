@@ -526,7 +526,7 @@ describe("R221: the server", () => {
       { term: "훅이 남긴 세션 시작 기록", value: "31개" },
       { term: "지금 분석", value: "없음" },
     ]);
-    const running = serverRowsOf({ ...STATUS, activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 1, sessionId: "s" } }, "Asia/Seoul");
+    const running = serverRowsOf({ ...STATUS, activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 1, sessionId: "s", kind: "analysis" as const } }, "Asia/Seoul");
     expect(running[5]).toEqual({ term: "지금 분석", value: "진행 보기", href: "#/analyses/a0a00000-0000-4000-8000-000000000007" });
     noDot(rows);
   });

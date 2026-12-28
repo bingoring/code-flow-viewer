@@ -146,7 +146,7 @@ describe("AnalysisRunner", () => {
     const started = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
     if (!started.ok) throw new Error(`start failed: ${started.error}`);
     expect(started.run).toMatchObject({ status: "queued", sessionId, batchSize: 2, concurrency: 2, analyzerVersion: ANALYZER_VERSION, model: null });
-    expect(x.runner.activeRunId).toBe(started.run.id);
+    expect(x.runner.slot.active?.runId).toBe(started.run.id);
     await settle(x.runner);
 
     const row = x.runner.get(started.run.id)!;
@@ -274,13 +274,13 @@ describe("AnalysisRunner", () => {
     const p1 = x.runner.start({ workspaceId: x.workspaceId, sessionId: small });
     const p2 = x.runner.start({ workspaceId: x.workspaceId, sessionId: small });
     const [r1, r2] = await Promise.all([p1, p2]);
-    expect(r2).toEqual({ ok: false, error: "analysis_running", activeRunId: null });
+    expect(r2).toEqual({ ok: false, error: "analysis_running", activeRunId: null, activeKind: null });
     if (!r1.ok) throw new Error(r1.error);
     expect(x.runner.running).toBe(true);
-    expect(await x.runner.start({ workspaceId: x.workspaceId, sessionId: small })).toEqual({ ok: false, error: "analysis_running", activeRunId: r1.run.id });
+    expect(await x.runner.start({ workspaceId: x.workspaceId, sessionId: small })).toEqual({ ok: false, error: "analysis_running", activeRunId: r1.run.id, activeKind: "analysis" });
     await x.runner.cancel(r1.run.id);
     expect(x.runner.running).toBe(false);
-    expect(x.runner.activeRunId).toBeNull();
+    expect(x.runner.slot.active).toBeNull();
 
     // Unknown workspace / session.
     expect(await x.runner.start({ workspaceId: 999, sessionId: small })).toEqual({ ok: false, error: "workspace_not_found" });
@@ -408,12 +408,12 @@ describe("AnalysisRunner", () => {
   it("R384: is busy from the first moment of a start until the end of its run", async () => {
     const x = await setup({ name: "analyzer" });
     const starting = x.runner.start({ workspaceId: x.workspaceId, sessionId: writeSession(x, 1) });
-    expect([x.runner.busy, x.runner.running]).toEqual([true, false]);
+    expect([x.runner.slot.busy, x.runner.running]).toEqual([true, false]);
     const r = await starting;
     if (!r.ok) throw new Error(r.error);
-    expect([x.runner.busy, x.runner.running]).toEqual([true, true]);
+    expect([x.runner.slot.busy, x.runner.running]).toEqual([true, true]);
     expect(await waitFor(() => !x.runner.running, 20_000, 20)).toBe(true);
-    expect(x.runner.busy).toBe(false);
+    expect(x.runner.slot.busy).toBe(false);
   });
 
   it("R353: a cancel that cannot be written is no success, and one that is written at the second try is no failed run", async () => {
@@ -583,7 +583,7 @@ describe("AnalysisRunner verifying stage", () => {
       {
         saveVerifiedRun: saveSpy,
         beforeVerify: async () => {
-          const id = runner!.activeRunId!;
+          const id = runner!.slot.active?.runId!;
           seen.push({ status: runner!.get(id)!.status, worktrees: readdirSync(x.dataDir.worktrees) });
         },
       },
@@ -631,7 +631,7 @@ describe("AnalysisRunner verifying stage", () => {
       { name: "analyzer" },
       {
         beforeVerify: async () => {
-          void runner!.cancel(runner!.activeRunId!); // aborts at once; awaiting it here would wait for this very hook
+          void runner!.cancel(runner!.slot.active?.runId!); // aborts at once; awaiting it here would wait for this very hook
         },
       },
     );
@@ -661,7 +661,7 @@ describe("AnalysisRunner verifying stage", () => {
     });
     const real = await vi.importActual<typeof import("../../../src/server/analysis/worktree")>("../../../src/server/analysis/worktree");
     vi.mocked(removeTempCopy).mockImplementationOnce(async (...a) => {
-      void runner!.cancel(runner!.activeRunId!); // verification is done; the cancel comes while the worktree is removed
+      void runner!.cancel(runner!.slot.active?.runId!); // verification is done; the cancel comes while the worktree is removed
       return real.removeTempCopy(...a);
     });
     const started = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
@@ -756,32 +756,32 @@ describe("AnalysisRunner busy, estimate, settings and notifications", () => {
       return scan(...a);
     });
     try {
-      expect(x.runner.busyWith(x.workspaceId)).toBe(false);
+      expect(x.runner.slot.busyWith(x.workspaceId)).toBe(false);
       const p = x.runner.start({ workspaceId: x.workspaceId, sessionId });
-      expect(x.runner.busyWith(x.workspaceId)).toBe(true); // taken before the first await
+      expect(x.runner.slot.busyWith(x.workspaceId)).toBe(true); // taken before the first await
       await h.reached;
-      expect(x.runner.busyWith(x.workspaceId)).toBe(true);
-      expect(x.runner.busyWith(other.workspace.id)).toBe(false);
-      expect(x.runner.activeRun()).toBeNull();
+      expect(x.runner.slot.busyWith(x.workspaceId)).toBe(true);
+      expect(x.runner.slot.busyWith(other.workspace.id)).toBe(false);
+      expect(x.runner.slot.activeRun()).toBeNull();
       // A refused start for another workspace does not mark it.
-      expect(await x.runner.start({ workspaceId: other.workspace.id, sessionId })).toEqual({ ok: false, error: "analysis_running", activeRunId: null });
-      expect(x.runner.busyWith(other.workspace.id)).toBe(false);
+      expect(await x.runner.start({ workspaceId: other.workspace.id, sessionId })).toEqual({ ok: false, error: "analysis_running", activeRunId: null, activeKind: null });
+      expect(x.runner.slot.busyWith(other.workspace.id)).toBe(false);
       h.release();
       const r = await p;
       if (!r.ok) throw new Error(r.error);
-      expect(x.runner.busyWith(x.workspaceId)).toBe(true);
-      expect(x.runner.busyWith(other.workspace.id)).toBe(false);
-      expect(x.runner.activeRun()).toEqual({ runId: r.run.id, workspaceId: x.workspaceId, sessionId });
+      expect(x.runner.slot.busyWith(x.workspaceId)).toBe(true);
+      expect(x.runner.slot.busyWith(other.workspace.id)).toBe(false);
+      expect(x.runner.slot.activeRun()).toEqual({ runId: r.run.id, workspaceId: x.workspaceId, sessionId, kind: "analysis" });
       await settle(x.runner);
       expect(x.runner.get(r.run.id)!.status).toBe("completed");
-      expect(x.runner.busyWith(x.workspaceId)).toBe(false);
-      expect(x.runner.activeRun()).toBeNull();
+      expect(x.runner.slot.busyWith(x.workspaceId)).toBe(false);
+      expect(x.runner.slot.activeRun()).toBeNull();
     } finally {
       h.release();
     }
     // A start that ends without a run leaves nothing busy.
     expect(await x.runner.start({ workspaceId: x.workspaceId, sessionId: NO_SUCH })).toEqual({ ok: false, error: "session_not_found" });
-    expect(x.runner.busyWith(x.workspaceId)).toBe(false);
+    expect(x.runner.slot.busyWith(x.workspaceId)).toBe(false);
   });
 
   it("R199: estimate gives the start's estimate with no run row, no notification and no lock, also while a run goes; unknown ids", async () => {
@@ -796,7 +796,7 @@ describe("AnalysisRunner busy, estimate, settings and notifications", () => {
       estimate: { sessionId: large, activityCount: 3, batchSize: 1, estimatedBatches: 3, estimatedCalls: 4, confirmThreshold: 3, requiresConfirmation: true, estimatedMs: null },
     });
     if (!e.ok) throw new Error(e.error);
-    expect(x.runner.busyWith(x.workspaceId)).toBe(false);
+    expect(x.runner.slot.busyWith(x.workspaceId)).toBe(false);
     expect(await x.runner.start({ workspaceId: x.workspaceId, sessionId: large })).toEqual({ ok: false, error: "confirmation_required", estimate: e.estimate });
     expect(await x.runner.estimate(x.workspaceId, small)).toEqual({
       ok: true,
@@ -811,7 +811,7 @@ describe("AnalysisRunner busy, estimate, settings and notifications", () => {
     const run = await x.runner.start({ workspaceId: x.workspaceId, sessionId: small });
     if (!run.ok) throw new Error(run.error);
     expect(await x.runner.estimate(x.workspaceId, large)).toEqual(e);
-    expect(x.runner.activeRun()?.runId).toBe(run.run.id);
+    expect(x.runner.slot.activeRun()?.runId).toBe(run.run.id);
     await x.runner.cancel(run.run.id);
     expect(listAnalysisRuns(x.db, x.workspaceId).map((r) => r.id)).toEqual([run.run.id]);
   });
@@ -906,7 +906,7 @@ describe("AnalysisRunner busy, estimate, settings and notifications", () => {
     expect(await x.runner.estimate(x.workspaceId, sessionId)).toEqual({ ok: false, error: "server_stopping" });
     expect(spy).toHaveBeenCalledTimes(2);
     spy.mockRestore();
-    expect(x.runner.busyWith(x.workspaceId)).toBe(false);
+    expect(x.runner.slot.busyWith(x.workspaceId)).toBe(false);
     await x.runner.shutdown();
     // A stopped runner refuses estimates too.
     expect(await x.runner.estimate(x.workspaceId, sessionId)).toEqual({ ok: false, error: "server_stopping" });
@@ -939,7 +939,7 @@ describe("AnalysisRunner busy, estimate, settings and notifications", () => {
       const out = await p;
       await stopping;
       expect(events).toEqual([]);
-      expect(r.busyWith(x.workspaceId)).toBe(false);
+      expect(r.slot.busyWith(x.workspaceId)).toBe(false);
       await r.shutdown();
       return out;
     };
@@ -987,7 +987,7 @@ describe("AnalysisRunner busy, estimate, settings and notifications", () => {
         notify: (e, opts) => {
           const terminal = opts?.terminal === true;
           storeTrace.lines.push(`event ${e.kind}${terminal ? " terminal" : ""}`);
-          const entry: Seen = { e, terminal, activeRun: runner!.activeRun() };
+          const entry: Seen = { e, terminal, activeRun: runner!.slot.activeRun() };
           if (e.kind === "analysis") {
             entry.status = runner!.get(e.data.runId)!.status;
             if (terminal) {
@@ -1025,7 +1025,7 @@ describe("AnalysisRunner busy, estimate, settings and notifications", () => {
       }
       expect(seen.filter((ev) => ev.terminal)).toHaveLength(1);
       const startStatus = seen[1]!;
-      expect(startStatus.activeRun).toEqual({ runId, workspaceId: x.workspaceId, sessionId });
+      expect(startStatus.activeRun).toEqual({ runId, workspaceId: x.workspaceId, sessionId, kind: "analysis" });
       const last = seen.at(-2)!;
       // The row is terminal, the temp worktree and the run folder are gone, and no run is active.
       expect(last).toMatchObject({ terminal: true, status: final, worktrees: [], runDirGone: true, activeRun: null });
@@ -1133,7 +1133,7 @@ describe("AnalysisRunner busy, estimate, settings and notifications", () => {
       { name: "analyzer", version: "0.0.1" },
       {
         beforeVerify: async () => {
-          if (cancelInVerify) void runner!.cancel(runner!.activeRunId!);
+          if (cancelInVerify) void runner!.cancel(runner!.slot.active?.runId!);
         },
       },
     );
@@ -1152,7 +1152,7 @@ describe("AnalysisRunner busy, estimate, settings and notifications", () => {
     resetFake(x, { name: "analyzer" });
     const edits = (await vi.importActual<typeof import("../../../src/server/sessions/fileEdits")>("../../../src/server/sessions/fileEdits")).buildFileEdits;
     vi.mocked(buildFileEdits).mockImplementationOnce(async (...a) => {
-      void runner!.cancel(runner!.activeRunId!);
+      void runner!.cancel(runner!.slot.active?.runId!);
       return edits(...a);
     });
     expect(await run()).toMatchObject({ status: "cancelled", stoppedPhase: "reading_session" });

@@ -395,7 +395,7 @@ describe("R192: the words of each state", () => {
 });
 
 describe("R196: what the screen knows of the status", () => {
-  const ACTIVE = { runId: uuid(1, "a0a0"), workspaceId: 1, sessionId: uuid(1) };
+  const ACTIVE = { runId: uuid(1, "a0a0"), workspaceId: 1, sessionId: uuid(1), kind: "analysis" as const };
 
   it("R196: a status that was read gives the active run and judges the confirm again; a failed read changes nothing", () => {
     const known = { activeRun: ACTIVE, judgeKey: 3 };
@@ -419,9 +419,9 @@ describe("R194, R196: the run in progress", () => {
     expect(blockerOf(items, null)).toEqual({ runId: running.id, title: "쿠폰 할인 추가" });
     const quiet = [item(1, [], { title: "README 오타" }), item(2, [])];
     expect(blockerOf(quiet, null)).toBeNull();
-    expect(blockerOf(quiet, { runId: uuid(9, "a0a0"), workspaceId: 1, sessionId: uuid(1) })).toEqual({ runId: uuid(9, "a0a0"), title: "README 오타" });
+    expect(blockerOf(quiet, { runId: uuid(9, "a0a0"), workspaceId: 1, sessionId: uuid(1), kind: "analysis" })).toEqual({ runId: uuid(9, "a0a0"), title: "README 오타" });
     // A session the list does not have yet: the run is known, its title is not.
-    expect(blockerOf(quiet, { runId: uuid(9, "a0a0"), workspaceId: 1, sessionId: uuid(7) })).toEqual({ runId: uuid(9, "a0a0"), title: null });
+    expect(blockerOf(quiet, { runId: uuid(9, "a0a0"), workspaceId: 1, sessionId: uuid(7), kind: "analysis" })).toEqual({ runId: uuid(9, "a0a0"), title: null });
   });
 });
 

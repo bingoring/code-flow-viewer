@@ -54,6 +54,7 @@ import { verifyRun } from "../verify/verifier";
 import type { VerifiedRun } from "../verify/types";
 import { RegistryStoppedError, type WorkspaceRegistry } from "../workspaces/registry";
 import { runBatches, type BatchAttempt } from "./batchPool";
+import { JobSlot, type ActiveJob, type SlotRefusal } from "./jobSlot";
 import { deriveEvidenceHints, writeBatchInput, writeFlowsSummary, writeRunInputs } from "./inputs";
 import { MergeError, mergeAnalysisResults, type MergedAnalysisOutput, validateBatchOutput, validateFlowOutput, type ValidateResult } from "./merge";
 import { prepareCode, PrepareCodeError, type PreparedCode } from "./prepareCode";
@@ -100,6 +101,10 @@ export interface AnalysisRunnerDeps {
   beforeVerify?: () => Promise<void>;
   /** Replaces the verified save, to make it fail in tests (R122). */
   saveVerifiedRun?: typeof saveVerifiedRun;
+  /** R466: shared with the explainer. */
+  slot?: JobSlot;
+  /** R465: told when an analysis was saved, in the moment it has left the slot. Synchronous. */
+  explainAfter?: (runId: string) => void;
   /** R200: the stored model setting, read when a run starts without a model. */
   settings: { model(): string | null };
   /** R181: told after the run row, each phase and progress write, and (terminal) after the end row and cleanup. Fire-and-forget. */
@@ -118,7 +123,7 @@ export interface StartAnalysisInput {
 export type StartAnalysisResult =
   | { ok: true; run: AnalysisRunRow }
   | { ok: false; error: "workspace_not_found" | "session_not_found" | "server_stopping" }
-  | { ok: false; error: "analysis_running"; activeRunId: string | null }
+  | SlotRefusal
   | { ok: false; error: "confirmation_required"; estimate: AnalysisEstimate };
 
 export type CancelAnalysisResult = { ok: true; run: AnalysisRunRow } | { ok: false; error: "analysis_not_found" | "analysis_not_running" };
@@ -137,23 +142,12 @@ export type PreviewResumeResult =
 export type ResumeAnalysisResult =
   | { ok: true; run: AnalysisRunRow }
   | { ok: false; error: "analysis_not_found" | "resume_unavailable" | "server_stopping" }
-  | { ok: false; error: "analysis_running"; activeRunId: string | null }
+  | SlotRefusal
   | { ok: false; error: "resume_changed"; preview: ResumePreview };
 
 type FoundSession =
   | { ok: true; ws: WorkspaceRow; summary: SessionSummary; scan: ScanResult; activities: Activity[]; estimate: AnalysisEstimate }
   | { ok: false; error: "workspace_not_found" | "session_not_found" | "server_stopping" };
-
-interface ActiveRun {
-  runId: string;
-  /** R201, R227. */
-  workspaceId: number;
-  sessionId: string;
-  /** User cancel and server stop (R103). */
-  controller: AbortController;
-  /** Resolves after cleanup and the terminal row are written; never rejects. */
-  promise: Promise<void>;
-}
 
 interface RunContext {
   runId: string;
@@ -217,14 +211,10 @@ export class AnalysisRunner {
   private readonly flowMs: number;
   private readonly batchMs: number;
   private readonly log: (line: string) => void;
-  private starting = false;
-  /** R201: the workspace of the start holding the lock. */
-  private startingWorkspaceId: number | null = null;
-  private startWork: Promise<unknown> | null = null;
+  /** R466: the runner starts nothing while something else has it. */
+  readonly slot: JobSlot;
   /** R199: estimates run one after another; this settles when the last queued one ends (never rejects). */
   private estimateTail: Promise<void> = Promise.resolve();
-  private active: ActiveRun | null = null;
-  private stopped = false;
 
   constructor(private readonly deps: AnalysisRunnerDeps) {
     this.batchSize = deps.batchSize ?? DEFAULTS.batchSize;
@@ -234,31 +224,12 @@ export class AnalysisRunner {
     this.flowMs = deps.timeouts?.flowMs ?? DEFAULTS.flowMs;
     this.batchMs = deps.timeouts?.batchMs ?? DEFAULTS.batchMs;
     this.log = deps.log ?? (() => {});
+    this.slot = deps.slot ?? new JobSlot();
   }
 
   /** R103: true while a run (including its cleanup) is in progress. */
   get running(): boolean {
-    return this.active !== null;
-  }
-
-  /** R384: true also while a start is prepared: it would be lost as well. */
-  get busy(): boolean {
-    return this.starting || this.active !== null;
-  }
-
-  get activeRunId(): string | null {
-    return this.active?.runId ?? null;
-  }
-
-  /** R227: the run in progress (including its cleanup), or null. */
-  activeRun(): { runId: string; workspaceId: number; sessionId: string } | null {
-    const a = this.active;
-    return a === null ? null : { runId: a.runId, workspaceId: a.workspaceId, sessionId: a.sessionId };
-  }
-
-  /** R201: a start for this workspace holds the lock, or its run is in progress (including cleanup). */
-  busyWith(workspaceId: number): boolean {
-    return (this.starting && this.startingWorkspaceId === workspaceId) || this.active?.workspaceId === workspaceId;
+    return this.slot.active?.kind === "analysis";
   }
 
   get(runId: string): AnalysisRunRow | null {
@@ -276,32 +247,12 @@ export class AnalysisRunner {
 
   /** W1. The lock is taken before the first await (R99). */
   start(input: StartAnalysisInput): Promise<StartAnalysisResult> {
-    return this.locked(input.workspaceId, () => this.doStart(input));
+    return this.slot.locked(input.workspaceId, () => this.doStart(input));
   }
 
   /** R310: like a start, from the results an ended run kept. codeVersion is the one of the preview the user saw. */
   resume(runId: string, codeVersion: string): Promise<ResumeAnalysisResult> {
-    return this.locked(getAnalysisRun(this.deps.db, runId)?.workspaceId ?? null, () => this.doResume(runId, codeVersion));
-  }
-
-  /** R99, R201: one start at a time, and none while a run is in progress. */
-  private locked<T>(
-    workspaceId: number | null,
-    fn: () => Promise<T>,
-  ): Promise<T | { ok: false; error: "server_stopping" } | { ok: false; error: "analysis_running"; activeRunId: string | null }> {
-    if (this.stopped) return Promise.resolve({ ok: false, error: "server_stopping" });
-    if (this.starting || this.active !== null) {
-      return Promise.resolve({ ok: false, error: "analysis_running", activeRunId: this.active?.runId ?? null });
-    }
-    this.starting = true;
-    this.startingWorkspaceId = workspaceId;
-    const work = fn().finally(() => {
-      this.starting = false;
-      this.startingWorkspaceId = null;
-      this.startWork = null;
-    });
-    this.startWork = work;
-    return work;
+    return this.slot.locked(getAnalysisRun(this.deps.db, runId)?.workspaceId ?? null, () => this.doResume(runId, codeVersion));
   }
 
   /** R199: W1 steps 3~4 without the lock and without writing a run; one estimate at a time. */
@@ -312,7 +263,7 @@ export class AnalysisRunner {
   /** R308: what a resume would do, without the lock and without writing anything; in turn with the estimates. */
   previewResume(runId: string): Promise<PreviewResumeResult> {
     return this.inTurn(async () => {
-      if (this.stopped) return { ok: false, error: "server_stopping" };
+      if (this.slot.stopped) return { ok: false, error: "server_stopping" };
       const r = await this.readResume(runId);
       return r.ok ? { ok: true, preview: r.basis.preview } : r;
     });
@@ -328,7 +279,7 @@ export class AnalysisRunner {
   }
 
   private async doEstimate(workspaceId: number, sessionId: string): Promise<EstimateAnalysisResult> {
-    if (this.stopped) return { ok: false, error: "server_stopping" };
+    if (this.slot.stopped) return { ok: false, error: "server_stopping" };
     const found = await this.findSessionAndScan(workspaceId, sessionId, this.deps.settings.model());
     return found.ok ? { ok: true, estimate: found.estimate } : found;
   }
@@ -379,7 +330,7 @@ export class AnalysisRunner {
     // R99, R198: above the threshold only with confirm; never when the session grew past what the confirm showed.
     const grew = input.expectedCalls !== undefined && estimate.estimatedCalls > input.expectedCalls;
     if ((estimate.requiresConfirmation && input.confirm !== true) || grew) return { ok: false, error: "confirmation_required", estimate };
-    if (this.stopped) return { ok: false, error: "server_stopping" };
+    if (this.slot.stopped) return { ok: false, error: "server_stopping" };
 
     // W1 step 5: no await from here until the run is registered.
     return this.launch({
@@ -415,7 +366,7 @@ export class AnalysisRunner {
       deletePartial(db, runId);
       return { ok: false, error: "resume_unavailable" };
     }
-    if (this.stopped) return { ok: false, error: "server_stopping" };
+    if (this.slot.stopped) return { ok: false, error: "server_stopping" };
 
     // W1 step 5: no await from here until the run is registered.
     return this.launch({
@@ -470,25 +421,21 @@ export class AnalysisRunner {
       startedMs: startedAt.getTime(),
       from: r.from,
     };
-    const active: ActiveRun = { runId, workspaceId: ws.id, sessionId: session.id, controller, promise: Promise.resolve() };
-    this.active = active;
+    const job: ActiveJob = { kind: "analysis", runId, workspaceId: ws.id, sessionId: session.id, controller, promise: Promise.resolve() };
+    if (!this.slot.take(job)) throw new Error("the slot is taken inside its own lock");
     // R181: the new row, and the active run changed.
     this.emitRun(ctx);
     this.emit({ kind: "status", data: {} });
-    active.promise = this.execute(ctx, controller);
+    job.promise = this.execute(ctx, job);
     return { ok: true, run: getAnalysisRun(db, runId)! };
   }
 
   /** R103: aborts the run and waits until cleanup and the cancelled row are written. */
   async cancel(runId: string): Promise<CancelAnalysisResult> {
-    const active = this.active?.runId === runId ? this.active : null;
-    if (active !== null) {
-      active.controller.abort();
-      await active.promise;
-    }
+    const wasActive = await this.slot.stop("analysis", runId);
     const run = getAnalysisRun(this.deps.db, runId);
     if (run === null) return { ok: false, error: "analysis_not_found" };
-    if (run.finishedAt !== null) return active !== null ? { ok: true, run } : { ok: false, error: "analysis_not_running" };
+    if (run.finishedAt !== null) return wasActive ? { ok: true, run } : { ok: false, error: "analysis_not_running" };
     // Its end could not be written (R100), and nothing works on it any more: this write ends it, or throws.
     const finishedAt = new Date();
     cancelAnalysisRun(this.deps.db, runId, { finishedAt: finishedAt.toISOString(), durationMs: finishedAt.getTime() - Date.parse(run.startedAt) });
@@ -497,17 +444,11 @@ export class AnalysisRunner {
   }
 
   /**
-   * R103: server stop. Refuses later starts and estimates, cancels the run and waits for its cleanup and for the
-   * estimates in progress, which still read the database (call before db.close()).
+   * R103: server stop. Refuses later starts and estimates, cancels the job in the slot and waits for its cleanup and for
+   * the estimates in progress, which still read the database (call before db.close()).
    */
   async shutdown(): Promise<void> {
-    this.stopped = true;
-    await this.startWork?.catch(() => undefined);
-    const active = this.active;
-    if (active !== null) {
-      active.controller.abort();
-      await active.promise;
-    }
+    await this.slot.shutdown();
     await this.estimateTail; // R199: never rejects; estimates queued after the stop answer server_stopping at once
   }
 
@@ -529,7 +470,8 @@ export class AnalysisRunner {
   }
 
   /** W2 + finally. Never rejects. */
-  private async execute(ctx: RunContext, controller: AbortController): Promise<void> {
+  private async execute(ctx: RunContext, job: ActiveJob): Promise<void> {
+    const { controller } = job;
     const { db, dataDir, env } = this.deps;
     const runDir = join(dataDir.runs, ctx.runId);
     const pgids = new Map<number, RecordedGroup>();
@@ -556,6 +498,7 @@ export class AnalysisRunner {
     // One terminal write; a user cancel or server stop wins over any other outcome (R100, R103).
     const finishedAt = new Date();
     const timing = { finishedAt: finishedAt.toISOString(), durationMs: finishedAt.getTime() - ctx.startedMs };
+    let isCompleted = false;
     try {
       if (controller.signal.aborted || outcome.kind === "cancelled") {
         cancelAnalysisRun(db, ctx.runId, timing);
@@ -568,6 +511,7 @@ export class AnalysisRunner {
           verified: outcome.verified,
           complete: { sessionSnapshot: outcome.sessionSnapshot, output: outcome.output, ...timing },
         });
+        isCompleted = true;
       } else {
         failAnalysisRun(db, ctx.runId, { failureCode: outcome.code, failureDetail: clip(outcome.detail), ...timing });
       }
@@ -581,8 +525,16 @@ export class AnalysisRunner {
         this.log(`analysis run final write failed again ${errCode(e2)}`);
       }
     }
-    // R181: after the terminal row and cleanup, so a reader of this notification sees the end row and no active run.
-    this.active = null;
+    // R181: after the terminal row and cleanup, so a reader of this notification sees the end row and no active analysis.
+    this.slot.release(job);
+    // R465: without an await in between, so no other start can take the slot first.
+    if (isCompleted) {
+      try {
+        this.deps.explainAfter?.(ctx.runId);
+      } catch (e) {
+        this.log(`explaining was not started ${errCode(e)}`);
+      }
+    }
     this.emitRun(ctx, { terminal: true });
     this.emit({ kind: "status", data: {} });
   }

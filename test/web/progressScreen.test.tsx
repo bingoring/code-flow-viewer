@@ -300,7 +300,7 @@ describe("R209: what can be done", () => {
     const state: ProgressState = {
       ...shown(failed),
       items: [item(1, [failed], { title: TITLE }), item(2, [other], { title: "다른 세션" })],
-      status: { activeRun: { runId: other.id, workspaceId: 1, sessionId: uuid(2) }, judgeKey: 2 },
+      status: { activeRun: { runId: other.id, workspaceId: 1, sessionId: uuid(2), kind: "analysis" as const }, judgeKey: 2 },
     };
     const aside = asideOf(draw(state, { again: { key: "again", sending: false, unseen: false, takeFocus: false, held: null } }));
     expect(aside).toContain("지금은 분석을 시작할 수 없습니다.");
@@ -454,7 +454,7 @@ describe("R202, R209: the run's workspace could not be read", () => {
   });
 
   it("R196: its runs unknown, the start confirm judges its block by the status alone", () => {
-    const activeRun = { runId: uuid(8, "a0a0"), workspaceId: 1, sessionId: uuid(2) };
+    const activeRun = { runId: uuid(8, "a0a0"), workspaceId: 1, sessionId: uuid(2), kind: "analysis" as const };
     const state: ProgressState = { ...shown(failedRun), items: null, contextFailedAt: FAILED_AT, status: { activeRun, judgeKey: 2 } };
     const aside = asideOf(draw(state, { again: { key: "again", sending: false, unseen: false, takeFocus: false, held: null } }));
     expect(aside).toContain("지금은 분석을 시작할 수 없습니다.");

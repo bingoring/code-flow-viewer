@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { allowlistedEnv } from "./env";
 import { dataDirPaths, ensureDataDir } from "./dataDir";
 import { ANALYZER_VERSION } from "./analysis/prompts";
+import { JobSlot } from "./analysis/jobSlot";
 import { AnalysisRunner } from "./analysis/runner";
 import { LoginReader } from "./analyzer/authStatus";
 import { ProbeRunner } from "./analyzer/probe";
@@ -111,6 +112,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     const instanceId = randomUUID();
     const startedAt = new Date().toISOString();
     const sessionIndex = new SessionIndex(db); // one shared index: the lister and the runner must not nest SQLite transactions
+    const slot = new JobSlot(); // R466
     // R200: a start without a model uses the stored setting. R181: run, phase, progress and end events.
     const analysisRunner = new AnalysisRunner({
       home: opts.home,
@@ -121,6 +123,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
       env: opts.env,
       cleared,
       log,
+      slot,
       settings: { model: () => getModelSetting(db) },
       notify: events.publish,
     });
@@ -184,7 +187,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     app = buildApp({
       key,
       port: () => port,
-      health: () => ({ app: "code-flow-viewer", version: opts.version, instanceId, pid: process.pid, port, startedAt, busy: probe.running || analysisRunner.busy }),
+      health: () => ({ app: "code-flow-viewer", version: opts.version, instanceId, pid: process.pid, port, startedAt, busy: probe.running || slot.busy }),
       status: () => ({
         app: "code-flow-viewer",
         version: opts.version,
@@ -195,7 +198,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
         sessionStartEvents: countSessionStartEvents(db),
         probeRunning: probe.running,
         lastProbe: probe.last,
-        activeRun: analysisRunner.activeRun(),
+        activeRun: slot.activeRun(),
       }),
       tokens: new OpenTokens(),
       sessions: new WebSessions(),
@@ -204,7 +207,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
       onStopRequested: () => void stop("stop request"),
       stopping: () => stopping !== null,
       log,
-      workspaces: { registry, log, runner: analysisRunner, sessions: sessionsLister({ home: opts.home, db, registry, index: sessionIndex }) },
+      workspaces: { registry, log, slot, sessions: sessionsLister({ home: opts.home, db, registry, index: sessionIndex }) },
       analyses: { runner: analysisRunner, registry, log, settings: { model: () => getModelSetting(db) }, login: () => login.read() },
       settings: { db, log, notify: events.publish },
       flows: { db, log, env: opts.env },
