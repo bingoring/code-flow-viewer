@@ -87,6 +87,8 @@ const NEVER_FUNCTION = /^(?:\d.*|true|false|null|undefined|[A-Z][A-Z0-9_]+)$/;
 const HANDLES_SETTINGS = /^(?:get|fetch|load|read|show|list|find|save|store|create|add|update|set|reset|change|edit|patch|put|remove|delete|clear|handle)(?:[A-Z]\w*)?(?:Opts|Options|Config|Settings)$/;
 /** Names of a function that is called for errors: `onError`, `errorHandler`, `handleErrors`. */
 const FOR_ERRORS = /^(?:on|handle|catch|send|report)?(?:err|errors?)(?:Handler|Middleware)?$/i;
+/** Those that are one only without a function of their own: `globalErrorHandler`, but not `asyncErrorHandler(list)`. */
+const ALSO_FOR_ERRORS = /^(?:(?:global|default|common|custom|central(?:ized)?|api|app|express|http|base|main|generic|shared|root|async)Err(?:or)?s?(?:Handler|Middleware)|(?:log|render|track|capture)Err(?:or)?s?(?:Handler|Middleware)?)$/i;
 /** Of those the ones of a call around the handler: `catchErrors(list)`. */
 const CATCHES = /^catch(?:err|errors?)$/i;
 /** Names of what such a call is given to tell the errors to, and of the errors themselves: `catchErrors(logger)`, `(err) => report(err)`. */
@@ -296,20 +298,30 @@ export class HandedOver {
     const { tokens, pair } = this.scan;
     const fn = functionAt(this.scan, start);
     if (fn !== null) return parameterCount(this.scan, fn.open) === 4;
-    let name = start;
-    while (isWord(tokens[name]) && isDot(tokens[name + 1]) && name + 2 < end) name += 2;
-    const isCall = isMark(tokens[name + 1], "(");
-    if (!isWord(tokens[name]) || !(name + 1 === end || isCall)) return false;
-    const { text } = tokens[name]!;
-    if (name === start && isErrorHandlerIn(this.file, text)) return true;
-    if (!FOR_ERRORS.test(text)) return false;
+    // `(handleErrors(list))`, `new ErrorHandler(list)`
+    if (isMark(tokens[start], "(") && pair[start] === end - 1) return this.isForErrors({ start: start + 1, end: end - 1 });
+    const first = isWord(tokens[start], "new") ? start + 1 : start;
+    if (!isWord(tokens[first])) return false;
+    let { text } = tokens[first]!;
+    let at = first + 1;
+    // `utils.handleErrors(list)`, `utils["handleErrors"](list)`, `handleErrors?.(list)`
+    while (at + 1 < end && ((isDot(tokens[at]) && isWord(tokens[at + 1])) || (isMark(tokens[at], "[") && tokens[at + 1]!.kind === "string"))) {
+      text = tokens[at + 1]!.text;
+      at = isMark(tokens[at], "[") ? pair[at]! + 1 : at + 2;
+    }
+    if (isMark(tokens[at], "?.")) at++;
+    const isCall = at < end && isMark(tokens[at], "(");
+    if (at !== end && !isCall) return false;
+    if (at === start + 1 && isErrorHandlerIn(this.file, text)) return true;
+    const mayHold = FOR_ERRORS.test(text);
+    if (!mayHold && !ALSO_FOR_ERRORS.test(text)) return false;
     if (!isCall) return true;
-    let open = name + 1;
+    let open = at;
     // `catchErrors({ log })(list)`
     while (pair[open]! + 1 < end && isMark(tokens[pair[open]! + 1], "(")) open = pair[open]! + 1;
     const taken = argumentsOf(this.scan, open).filter((a) => this.mayHandle(a, false));
     if (taken.length === 0) return true;
-    return CATCHES.test(text) && !taken.some((a) => this.tellsErrors(a)) ? false : null;
+    return !mayHold || (CATCHES.test(text) && !taken.some((a) => this.tellsErrors(a))) ? false : null;
   }
 
   /** Whether an argument is what errors are told to: a name that says so, or a function that takes one. */

@@ -1,5 +1,5 @@
 import { METHODS } from "../../shared/locator";
-import { isMark, isWord, readAnnotation, type Scan } from "./codeScan";
+import { argumentsOf, isMark, isWord, readAnnotation, wholeOf, type Scan } from "./codeScan";
 import { valueRanges } from "./exportedValues";
 import { isBody } from "./fileMethods";
 import { functionAt, methodEnd } from "./functionAt";
@@ -21,6 +21,9 @@ const FOR_MORE = /^(?:all|any|use|on|match|methods|add|map)$/;
 /** Annotations that name a method, and those that hold some, or are for all of them without. */
 const OF_METHOD = /^(get|post|put|patch|delete|head|options)(?:mapping)?$/i;
 const OF_METHODS = /^(?:all|any|requestmapping|\w*route|\w*methods?|\w*endpoint)$/i;
+
+/** Those with another name: `@HttpPost("/orders")`. */
+const LIKE_METHOD = /[a-z_](Get|Post|Put|Patch|Delete|Head|Options)(?:Mapping)?$/;
 
 /** The methods that the tokens name. */
 const namedIn = ({ tokens }: Scan, start: number, end: number): string[] => tokens.slice(start, end).filter((t) => t.kind !== "mark" && METHODS.has(t.text.toUpperCase())).map((t) => t.text.toUpperCase());
@@ -49,7 +52,7 @@ function annotatedWith(scan: Scan, i: number, open: number): string[] {
   for (let j = start; j < i; j++) {
     const annotation = readAnnotation(scan, j);
     if (annotation === null) continue;
-    const own = OF_METHOD.exec(annotation.name)?.[1];
+    const own = (OF_METHOD.exec(annotation.name) ?? LIKE_METHOD.exec(annotation.name))?.[1];
     if (own !== undefined) out.push(own.toUpperCase());
     else if (OF_METHODS.test(annotation.name)) {
       const named = annotation.open === -1 ? [] : namedIn(scan, annotation.open + 1, annotation.end - 1);
@@ -81,6 +84,19 @@ function isExportedFor(scan: Scan, i: number, method: string): boolean {
   return isWord(tokens[first], "export") && functionAt(scan, name - 1)?.body === i;
 }
 
+/** Whether what holds the function at `i`, in the bracket around it, gives it a name, too: `app.get("/orders", h = (req) => …)`. */
+function isAlsoNamed({ tokens, pair, parent }: Scan, i: number): boolean {
+  for (let j = i - 1, n = 0; j > parent[i]! && !isMark(tokens[j], ","); j = (tokens[j]!.kind === "close" ? pair[j]! : j) - 1) if (isMark(tokens[j], "=") || ++n > MAX_HEAD) return true;
+  return false;
+}
+
+/** Whether a call with the name of a method, whose arguments are in the bracket at `open`, may register the function that `at` stands in: `get("/orders", run)`, `get(run)`, not `cache.get("orders", run)`. */
+function isRoute(scan: Scan, open: number, at: number): boolean {
+  const first = argumentsOf(scan, open)[0]!;
+  const token = scan.tokens[first.start]!;
+  return at < first.end || (token.kind === "string" && /^(?:\/|\*|\$\{)/.test(wholeOf(token)));
+}
+
 /** Whether the code at `i` stands in a function that is written where it is registered for this method only. `start` is the first token of the start point. */
 export function isForOne(scan: Scan, i: number, start: number, method: string): boolean {
   const { tokens, parent } = scan;
@@ -96,13 +112,13 @@ export function isForOne(scan: Scan, i: number, start: number, method: string): 
   let at = body;
   for (; parent[at] !== -1; at = parent[at]!) {
     const open = parent[at]!;
-    if (++n > MAX_AROUND) return false;
+    if (++n > MAX_AROUND || isAlsoNamed(scan, at)) return false;
     if (isMark(tokens[open], "(")) {
       const callee = calleeOf(scan, open);
       if (callee === null || !isDot(tokens[callee - 1])) continue;
       const name = tokens[callee]!.text;
       if (FOR_MORE.test(name)) return false;
-      if (METHODS.has(name.toUpperCase())) methods.push(name.toUpperCase());
+      if (METHODS.has(name.toUpperCase())) methods.push(isRoute(scan, open, at) ? name.toUpperCase() : "");
     } else if (isMark(tokens[open], "{")) {
       if (isBody(scan, open) || !isObject(scan, open)) break;
       methods.push(...methodsOf(scan, open));

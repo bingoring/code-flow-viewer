@@ -42,7 +42,7 @@ const TELLS = /^(?:(?:emit|publish|send|dispatch|trigger|notify|fire|enqueue|pro
 const NAME_KEYS = /^(?:name|type|kind|id|events?|eventName|eventType|event_type|actions?|topics?|topicPattern|queues?|queueNames?|queue_name|patterns?|cmd|command|jobs?|jobName|job_name|tasks?|channels?|subject|subscriptions?|destinations?|routingKey|key|value|cron|cronTime|crontab|schedule|expression|rule|when|on|triggers?)$/;
 const ROUTE_KEYS = /^(?:paths?|routes?|pattern|url|uri|value|name|alias)$/;
 /** Keys of an object that says something of another start point: `meta: { path: "/orders" }`. */
-const OF_ANOTHER = /^(?:meta|links?|next|prev(?:ious)?|parents?|back|breadcrumbs?|redirect\w*|dead\w*|emits?|publish\w*|produces?|sends?|to|from|target|onSuccess|onError|onFailure|responses?|examples?|docs?|payload|data|body|menu|nav\w*)$/i;
+const OF_ANOTHER = /^(?:meta|links?|next|prev(?:ious)?|parents?|back|breadcrumbs?|redirect\w*|dead\w*|dl[qt]\w*|retr(?:y|ies)\w*|redrive\w*|fallback\w*|replyTo|outputs?|errors?|errorQueue|failures?|forward\w*|exclude\w*|emits?|publish\w*|produces?|sends?|to|from|target|onSuccess|onError|onFailure|responses?|examples?|docs?|payload|data|body|menu|nav\w*)$/i;
 
 /** Keys of what runs for a name, and those of what a route shows. */
 const SHOWS = new Set(["component", "Component", "components", "element", "render", "view", "page", "screen", "lazy", "getComponent", "loadComponent"]);

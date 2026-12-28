@@ -274,6 +274,13 @@ describe("a method that is changed or cast before it is asked for (R503)", () =>
     expect(await calledByMethod([`switch (${value}) {`, "  case 'POST':", "    create(request);", "    break;", "  case 'GET':", "    list(request);", "}", "audit(request);"])).toEqual({ GET: ["audit"], POST: ["audit"] });
   });
 
+  it("is not what a body holds in a variable", async () => {
+    const by = (value: string): Promise<{ GET: string[]; POST: string[] }> => calledByMethod([`const verb = ${value};`, "switch (verb) {", "  case 'get':", "    return list(request);", "  case 'delete':", "    return purge(request);", "}"]);
+    expect(await by("request.body.method")).toEqual({ GET: ["list", "purge"], POST: ["list", "purge"] });
+    expect(await by("request.body._method")).toEqual({ GET: ["list"], POST: [] });
+    expect((await by("request.method.toLowerCase()")).POST).toEqual([]);
+  });
+
   it.each(["if (request.query.kind === 'DELETE') purge(request);", "request.body.op === 'PATCH' && purge(request);", "switch (request.query.kind) { case 'DELETE': purge(request); }"])("is not what a member says that is something else: %s", async (line) => {
     expect(await calledByMethod([line, "list(request);"])).toEqual({ GET: ["list", "purge"], POST: ["list", "purge"] });
   });
@@ -450,6 +457,10 @@ describe("a list of methods that the file holds (R510)", () => {
     expect(await calledByMethod(["const verb = request.method;", "const WRITES = ['POST'];", "if (WRITES.includes(verb)) {", "  create(request);", "} else {", "  list(request);", "}"])).toEqual({ GET: ["list"], POST: ["create"] });
   });
 
+  it("is not one that loses its first one", async () => {
+    expect(await calledByMethod(["delete WRITES[0];", "if (WRITES.includes(request.method)) return create(request);", "list(request);"], ["const WRITES = ['POST'];"])).toEqual({ GET: [], POST: [] });
+  });
+
   it("tells nothing where it holds the methods of something else", async () => {
     expect(await calledByMethod(["if (!CARDS.includes(payment.method)) return refund(request);", "charge(request);"], ["const CARDS = ['card', 'cash'];"])).toEqual({ GET: ["charge", "refund"], POST: ["charge", "refund"] });
   });
@@ -501,6 +512,8 @@ describe("a condition that is not read, in the handler of one method (R510)", ()
     ["a call of a router", "GET /orders", ["app.get('/orders', (req, res) => {", ...BODY, "});"]],
     ["one with filters", "GET /orders", ["app.get('/orders', auth, only((req) => req.user), async (req, res) => {", ...BODY, "});"]],
     ["one in a wrapper", "GET /orders", ["app.get('/orders', asyncHandler(async (req, res) => {", ...BODY, "}));"]],
+    ["one for a template", "GET /orders", ["app.get(`/orders`, auth, (req, res) => {", ...BODY, "});"]],
+    ["one of a file", "GET /api/orders", ["export default nc().get(async (req, res) => {", ...BODY, "});"], "pages/api/orders.ts"],
     ["one of a chain", "GET /orders", ["app.route('/orders').get(function (req, res) {", ...BODY, "}).post(create);"]],
     ["an object", "GET /orders", ["app.route({ method: 'GET', url: '/orders', handler: async (req, res) => {", ...BODY, "} });"]],
     ["an object with a method", "GET /orders", ["app.route({ method: Method.GET, url: '/orders', async handler(req, res) {", ...BODY, "} });"]],
@@ -531,6 +544,11 @@ describe("a condition that is not read, in the handler of one method (R510)", ()
     ["two annotations", "GET /orders", ["class Orders {", "  @Get('/orders')", "  @Post('/orders')", "  handle(@Req() req) {", ...BODY, "  }", "}"], "src/a.ts", 2],
     ["two annotations, from the second one on", "GET /orders", ["class Orders {", "  @Post('/orders')", "  @Get('/orders')", "  handle(@Req() req) {", ...BODY, "  }", "}"], "src/a.ts", 3],
     ["a method that another one calls", "GET /orders", ["class Orders {", "  @Get('/orders')", "  handle(@Req() req) {", ...BODY, "  }", "  @Post('/orders')", "  add(@Req() req) { return this.handle(req); }", "}"], "src/a.ts", 2],
+    ["what a cache makes", "GET /api/orders", ["export default cache.get('orders', async (req, res) => {", ...BODY, "});"], "pages/api/orders.ts"],
+    ["what a cache makes for a constant", "GET /api/orders", ["export default cache.get(KEY, async (req, res) => {", ...BODY, "});"], "pages/api/orders.ts"],
+    ["one that gets a name", "GET /orders", ["app.get('/orders', run = (req, res) => {", ...BODY, "});", "app.post('/orders', run);"]],
+    ["an exported one that gets a name", "GET /api/orders", ["export const GET = (run = async (req) => {", ...BODY, "});", "export { run as POST };"], "app/api/orders/route.ts"],
+    ["an annotation with another name", "GET /orders", ["class Orders {", "  @Get('/orders')", "  @HttpPost('/orders')", "  handle(@Req() req) {", ...BODY, "  }", "}"], "src/a.ts", 2],
     ["an annotation for all", "GET /orders", ["class Orders {", "  @RequestMapping(\"/orders\")", "  @GetMapping(\"/orders\")", "  public void handle(HttpServletRequest req) {", "    if (isWrite(req.getMethod())) return create(req);", "    list(req);", "  }", "}"], "src/A.java", 2],
   ])("stops at it: %s", async (_, locator, lines, path, first) => {
     expect(await of(locator, lines, path, first)).toEqual([]);

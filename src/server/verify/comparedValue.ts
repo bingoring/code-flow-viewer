@@ -176,6 +176,11 @@ function namesFrom({ parent }: Scan, given: Given[]): Names {
   };
 }
 
+/** R511: the method of something else than a request, or in what a request brings: `payment.method`, `request.body.method`. */
+const OF_ANOTHER =
+  /(?:^| )(?!\w*(?:req|http))\w*(?:pay|order|ship|deliver|charge|invoice|card|checkout|refund|auth|login|contact|notif|verif|transfer|account|subscription|billing|transaction|purchase|donation|user|customer|body|query|params|data|input|payload|dto|form)\w*(?: \( \))? \. (?!_)\w*method(?: \( \))?$/i;
+export const isOfAnother = (text: string): boolean => OF_ANOTHER.test(text);
+
 /** Whether a text is that of a member that says it is something else than a method: `req . query . kind`. A variable by itself, or what a call gives, may be one. */
 export const isOtherMember = (text: string): boolean => /^[\w$]+(?: \. [\w$]+)+$/.test(text) && !/(?:method|verb)$/i.test(text);
 
@@ -183,7 +188,7 @@ export const isOtherMember = (text: string): boolean => /^[\w$]+(?: \. [\w$]+)+$
 export function knownMethod(scan: Scan, language: Language, method: string): Known {
   const { tokens, pair } = scan;
   const isRequest = (text: string): boolean => IS_OF_REQUEST.test(text) || IS_BARE.test(text);
-  const heldIn = (plain: string): "same" | "maybe" | null => (IS_CHOICE.test(plain) ? null : isRequest(plain) ? "same" : IS_METHOD.test(plain) ? "maybe" : null);
+  const heldIn = (plain: string): "same" | "maybe" | null => (IS_CHOICE.test(plain) || isOfAnother(plain) ? null : isRequest(plain) ? "same" : IS_METHOD.test(plain) ? "maybe" : null);
   /** `"POST"`, `Method.POST`, `METHOD_POST` */
   const isMethodName = (t: Token): boolean => (t.kind === "string" ? METHODS.has(t.text.toUpperCase()) : t.kind === "word" && /^[A-Z]/.test(t.text) && namesMethod(t.text));
   /** What is compared with `"POST"` may be the method, wherever it comes from: `const verb = (req.method || "GET").toUpperCase()`. */

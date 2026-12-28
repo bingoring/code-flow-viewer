@@ -388,6 +388,8 @@ describe("what a name leads to (R406)", () => {
     ["action:paid", ["@OnEvent('created', { emits: { event: 'paid' } })", "async run(m) { await onOther(m); }"]],
     ["action:paid", ["@SqsConsumer({ queue: 'orders', dlq: { queue: 'paid' } })", "async run(m) { await onOther(m); }"]],
     ["action:paid", ["@SqsConsumer({ queue: 'orders', retry: [{ queue: 'paid' }] })", "async run(m) { await onOther(m); }"]],
+    ...["redrivePolicy", "errorQueue", "retryTopic", "'dead-letter'", "failure"].map((key): [string, string[]] => ["action:paid", [`@SqsConsumer({ queue: 'orders', ${key}: { queue: 'paid' } })`, "async run(m) { await onOther(m); }"]]),
+    ...["dlq", "fallback", "retry", "replyTo", "output", "errorQueue"].map((key): [string, string[]] => ["action:paid", [`consumer.subscribe({ topic: 'orders', ${key}: { queue: 'paid' }, run: onOther });`]]),
     ["action:paid", ["{ name: 'created', onSuccess: { type: 'paid' }, run: onOther },"]],
     ["action:paid", ["const labels = { paid: 'Paid', refunded: 'Refunded' };"]],
     ["screen:/orders", ["{ path: '/checkout', component: Checkout, meta: { back: '/orders' } },"]],

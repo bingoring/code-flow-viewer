@@ -1,6 +1,6 @@
 import { METHODS } from "../../shared/locator";
 import { firstTokenAt, isMark, isWord, languageOf, scanFile, type Language, type Scan, type Token } from "./codeScan";
-import { isOtherMember, knownMethod, knownName, namesMethod } from "./comparedValue";
+import { isOfAnother, isOtherMember, knownMethod, knownName, namesMethod } from "./comparedValue";
 import { afterWhole, partsBy, textBetween, truthOf, type Known, type Truth } from "./conditions";
 import { standsInFunction } from "./fileMethods";
 import { functionAt, methodEnd } from "./functionAt";
@@ -24,10 +24,6 @@ const MAX_GROUPS = 10;
 
 /** The most brackets around a call that are read (R515). With more of them it is taken for one of a router: what it is given is not known to run for the method. */
 const MAX_WRAPS = 100;
-
-/** R511: the method of something else than a request, or in what a request brings: `payment.method`, `request.body.method`. */
-const OF_ANOTHER =
-  /(?:^| )(?!\w*(?:req|http))\w*(?:pay|order|ship|deliver|charge|invoice|card|checkout|refund|auth|login|contact|notif|verif|transfer|account|subscription|billing|transaction|purchase|donation|user|customer|body|query|params|data|input|payload|dto|form)\w*(?: \( \))? \. (?!_)\w*method(?: \( \))?$/i;
 
 class OtherRuns {
   readonly out: Range[] = [];
@@ -212,7 +208,7 @@ class OtherRuns {
     const head = textBetween(tokens, open + 1, body - 2);
     if (this.known.isValue?.(head, open) === true) return true;
     const mayBe = this.known.mayBe?.(head, open) === true;
-    const isAnother = OF_ANOTHER.test(head) || isOtherMember(head);
+    const isAnother = isOfAnother(head) || isOtherMember(head);
     const close = pair[body]!;
     let isUnread = this.known.says?.(open + 1, body - 1) === true;
     for (let j = body + 1; j < close; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) {

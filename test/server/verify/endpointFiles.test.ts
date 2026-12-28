@@ -65,6 +65,8 @@ describe("the methods of a file below pages/api (R419)", () => {
     ["POST", [HANDLER, "  if (!allows(req, res, ['POST'])) return;", "}"]],
     ["POST", [HANDLER, "  assertMethod(req, 'POST');", "}"]],
     ["POST", ["export default allow('POST', create);"]],
+    ["POST", ["const handler = nc();", "if (enabled) handler.post(create);", "export default handler;"]],
+    ["POST", ["const handler = nc();", "if (closed) handler.get(list);", "else handler.post(create);", "export default handler;"]],
     ["POST", ["const app = await build();", "app.post(create);", "export default app;"]],
     ["POST", ["export default withMethods(['GET', 'POST'], create);"]],
     ["POST", ["export default handlers({ GET: list, POST: create });"]],
