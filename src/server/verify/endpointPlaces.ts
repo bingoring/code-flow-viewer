@@ -326,6 +326,8 @@ export class EndpointPlaces {
     const inner = isMark(tokens[i + 1], ":") && isMark(tokens[i + 2], "{") ? i + 2 : -1;
     const routes = inner === -1 ? [] : argumentsOf(scan, inner).filter((e) => tokens[e.start]!.kind === "string" && isMark(tokens[e.start + 1], ":") && isRoute(wholeOf(tokens[e.start]!)));
     if (routes.length > 0) return routes.slice(0, MAX_PLACES).map((e) => ({ rank: this.rankOf([wholeOf(tokens[e.start]!)]), start: e.start + 2, end: e.end, call: null, paths: [wholeOf(tokens[e.start]!)] }));
+    // R418: `{ "/orders": { get: { summary: "List" } } }` only tells of it.
+    if (inner !== -1 && scan.pair[inner]! > inner + 1 && holdsOnlyTexts(scan, inner + 1, scan.pair[inner]!)) return [];
     let around = parent[i]!;
     for (let n = 0; n < MAX_AROUND; n++) {
       const found = this.pathOfKey(around) ?? this.pathInObject(around, i);

@@ -420,6 +420,73 @@ describe("what a name leads to (R406)", () => {
     expect(await claim(start, lines, path).step()).toBe(NOT);
   });
 
+  // R418: what is sent, made or only told of stands in the same calls and objects as what is registered.
+  it.each<Shape>([
+    ["action:paid", ["await jobQueue.add('paid', { id });"]],
+    ["action:paid", ["await jobQueue.add('paid', build(order));"]],
+    ["action:paid", ["export const again = (o) => jobQueue.add('paid', o);"]],
+    ["action:paid", ["jobs.add('paid', { id });"]],
+    ["action:paid", ["eventQueue.add('paid', { id }, { delay: 5 });"]],
+    ["action:paid", ["const data = { id: 1 };", "jobQueue.add('paid', data);"]],
+    ["action:paid", ["helpers.addJob('paid', { id });"]],
+    ["action:paid", ["agenda.schedule('in 1 hour', 'paid', { id });"]],
+    ["action:paid", ["createTask('paid', { id });"]],
+    ["action:paid", ["queueJob('paid', { id });"]],
+    ["action:paid", ["const e = createEvent('paid', { id });"]],
+    ["action:paid", ["span.addEvent('paid', { id });"]],
+    ["action:paid", ["const events = new QueueEvents('paid', { connection: 1 });"]],
+    ["action:paid", ["BullModule.registerQueue({ name: 'paid' })"]],
+    ["action:paid", ["await admin.createTopics({ topics: [{ topic: 'paid' }] });"]],
+    ["action:paid", ["const asPaid = (o) => ({ type: 'paid', payload: o });"]],
+    ["action:paid", ["const message = { type: 'paid', id };"]],
+    ["action:paid", ["const options = [{ value: 'paid', label: 'Paid' }];"]],
+    ["cron:cleanup", ["return { job: 'cleanup', ok: true };"]],
+    ["action:paid", ["return { type: 'paid', run: true };"]],
+    ["action:paid", ["type Paid = { type: 'paid'; id: string };"]],
+    ["action:paid", ["val names = mapOf(\"paid\" to \"Paid\")"], "src/A.kt"],
+    ["screen:/orders", ["const MENU = [", "  { path: '/orders', label: 'Orders' },", "];"]],
+    ["screen:/orders", ["setCookie('x', 1, { path: '/orders' });"]],
+    ["screen:/orders", ["<MenuItem path=\"/orders\" label=\"Orders\" />"], "src/a.tsx"],
+    ["GET /orders", ["const LIMITS = [{ method: 'GET', path: '/orders', max: 10 }];"]],
+    ["GET /orders", ["const docs = { '/orders': { get: { summary: 'List' } } };"]],
+  ])("is not registered by what only tells of it: %s of %j", async (start, lines, path) => {
+    expect(await claim(start, lines, path).step()).toBe(NOT);
+  });
+
+  it.each<Shape>([
+    ["action:paid", ["jobHandlers.add('paid', onPaid);"]],
+    ["action:paid", ["jobHandlers.add('paid', (m) => onPaid(m));"]],
+    ["action:paid", ["scheduler.addJob('paid', () => onPaid(1));"]],
+    ["action:paid", ["scheduler.createJob({ name: 'paid', run: onPaid });"]],
+    ["action:paid", ["agenda.schedule('0 0 * * *', 'paid', onPaid);"]],
+    ["action:paid", ["export const paid = task({ id: 'paid', run: (m) => onPaid(m) });"]],
+    ["action:paid", ["export const paid = task({ id: 'paid' }, async (m) => onPaid(m));"]],
+    ["action:paid", ["queue('paid').process(onPaid);"]],
+    ["action:paid", ["const rules = [{ on: 'paid', do: onPaid }];"]],
+    ["screen:/orders", ["const routes = [{ path: '/orders', lazy: () => import('./Orders') }, Orders];"]],
+    ["screen:/orders", ["<PrivateRoute path=\"/orders\"><Orders /></PrivateRoute>"], "src/a.tsx"],
+    ["GET /orders", ["const routes = [{ method: 'GET', path: '/orders', handler: listOrders }];"]],
+    ["GET /orders", ["const routes = [['GET', '/orders', listOrders]];"]],
+    ["GET /orders", ["const routes = { '/orders': { get: { handler: listOrders } } };"]],
+    ["GET /orders", ["createRoute({ method: 'get', path: '/orders', responses: {} });"]],
+  ])("is registered by what also says what runs for it: %s of %j", async (start, lines, path) => {
+    expect(await claim(start, lines, path).step()).toBe(OK);
+  });
+
+  it.each<[string, string[], number, string]>([
+    ["a method of the class", ["class Jobs {", "  start() { this.scheduler.addJob('paid', this.onPaid); }", "  onPaid(m) { return 1; }", "}"], 2, OK],
+    ["a field of the class", ["class Jobs {", "  start() { this.scheduler.addJob('paid', this.order); }", "  order = { id: 1 };", "}"], 2, NOT],
+    ["a bound method", ["class Jobs {", "  start() { this.scheduler.addJob('paid', this.onPaid.bind(this)); }", "}"], 2, OK],
+    ["an imported function", ["import { onPaid } from './fns';", "jobHandlers.add('paid', onPaid);"], 2, OK],
+    ["a function of the file", ["function run(m) { return 1; }", "jobHandlers.add('paid', run);"], 2, OK],
+    ["an arrow function of the file", ["const run = (m) => 1;", "jobHandlers.add('paid', run);"], 2, OK],
+    ["a parameter", ["export const again = (order) => {", "  jobQueue.add('paid', order);", "};"], 2, NOT],
+    ["a part of a value", ["export const again = (o) => {", "  const { order } = o;", "  return jobQueue.add('paid', order);", "};"], 3, NOT],
+    ["an awaited value", ["export const again = async (o) => {", "  const order = await find(o);", "  return jobQueue.add('paid', order);", "};"], 3, NOT],
+  ])("knows what a call is given for the name: %s", async (_, lines, first, expected) => {
+    expect(await claim("action:paid", lines, "src/a.ts", first).step()).toBe(expected);
+  });
+
   it.each<Shape>([
     ["action:paid", ["const PAID = 'paid';", "worker.on(PAID, onPaid);"]],
     ["cron:paid", ["export const name = 'paid';"]],
