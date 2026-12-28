@@ -45,7 +45,7 @@ export interface ModelLocal {
 
 /**
  * R219, R393: a refusal and where it is said: under the input for a typed name, under the select for a preset. `alert`: the
- * focus does not move to the input to say it, as it is there already.
+ * focus does not move to the input to say it, as it is there already or the user went elsewhere.
  */
 export interface ModelError {
   at: "select" | "input";
@@ -98,13 +98,20 @@ export function modelLocalAfterSave<L extends ModelLocal & { sending: boolean; e
 }
 
 /**
+ * R219, R393: whether the refusal of a typed name gives the focus to its input: from its own controls (the button that saved
+ * it) or when it fell out of everything, not when it is in the input already or the user went elsewhere meanwhile.
+ */
+export const refusalMovesFocus = (typed: boolean, focus: "input" | "controls" | "fell" | "elsewhere"): boolean => typed && (focus === "controls" || focus === "fell");
+
+/**
  * R219, R393: after a save that was refused. The select goes back to the saved model; a typed name stays in its input. The
  * refusal of a preset is said under the select, also when 「직접 입력」 was opened meanwhile: nothing typed was refused. A stored
  * name that filled it and was not changed is no text of the user's: the input shows the stored model again, whatever that is.
- * `isInInput`: the focus is in the input by now (the user went on typing).
+ * `focusStays`: the focus is in the input by now (the user went on typing), or elsewhere: moving it there would say nothing or
+ * take it from the user.
  */
-export function modelLocalAfterRefusal<L extends ModelLocal & { sending: boolean; error: ModelError | null; saved: string | null }>(local: L, model: string | null, typed: boolean, text: string, isInInput = false): L {
-  return { ...local, draft: local.filled ? null : (local.draft ?? (typed ? model : null)), filled: undefined, pending: null, sending: false, error: { at: typed ? "input" : "select", text, ...(typed && isInInput && { alert: true }) }, saved: null };
+export function modelLocalAfterRefusal<L extends ModelLocal & { sending: boolean; error: ModelError | null; saved: string | null }>(local: L, model: string | null, typed: boolean, text: string, focusStays = false): L {
+  return { ...local, draft: local.filled ? null : (local.draft ?? (typed ? model : null)), filled: undefined, pending: null, sending: false, error: { at: typed ? "input" : "select", text, ...(typed && focusStays && { alert: true }) }, saved: null };
 }
 
 /** R219: the model a choice of the select saves at once; null for 「직접 입력」, which waits for its name. */

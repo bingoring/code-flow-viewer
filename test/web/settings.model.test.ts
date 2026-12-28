@@ -53,6 +53,7 @@ import {
   presetOf,
   probeAnswerOf,
   probeViewOf,
+  refusalMovesFocus,
   selectValueOf,
   serverRowsOf,
   shownProbe,
@@ -445,6 +446,12 @@ describe("R219: the analysis model", () => {
     expect(modelLocalAfterRefusal(typed, "claude-a", true, "t", true).error).toEqual({ at: "input", text: "t", alert: true });
     expect(modelLocalAfterRefusal(typed, "claude-a", true, "t").error).not.toHaveProperty("alert");
     expect(modelLocalAfterRefusal(sending, "opus", false, "t", true).error).toEqual({ at: "select", text: "t" });
+  });
+
+  it("R219, R393: a refused name takes the focus to its input, but not from where the user went meanwhile", () => {
+    const where = ["controls", "fell", "input", "elsewhere"] as const;
+    expect(where.map((focus) => refusalMovesFocus(true, focus))).toEqual([true, true, false, false]);
+    expect(where.map((focus) => refusalMovesFocus(false, focus))).toEqual([false, false, false, false]);
   });
 
   it("R219: what a save says, and what a typed name must be", () => {

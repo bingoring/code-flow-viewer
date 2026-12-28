@@ -5,6 +5,7 @@ import type { SettingsResponse, UpdateSettingsRequest } from "../../shared/api";
 import { requestJson } from "../api";
 import { Icon } from "../flow/icons";
 import { useKeepFocus } from "../focusKeeper";
+import { focusFell } from "../focusLoss";
 import type { SettingsScope } from "../reload";
 import {
   CUSTOM_MODEL_LABEL,
@@ -23,6 +24,7 @@ import {
   modelSaveErrorText,
   modelViewOf,
   presetOf,
+  refusalMovesFocus,
   SAVE_MODEL_BUTTON,
   type ModelError,
   type ModelLocal,
@@ -52,7 +54,7 @@ export function ModelSetting({ model, on }: ModelSettingProps) {
   const mounted = useMounted();
   const seq = useRef(0);
   const customInput = useRef<HTMLInputElement>(null);
-  // A refusal of a typed name gives the focus to its input once it is drawn with the error.
+  // The input takes the focus once it is drawn with the error (a name that cannot be sent, refusalMovesFocus).
   const focusInput = useRef(false);
 
   // R185, R219: the saved model read again is the one to show (not after a read that failed, nor at a retry).
@@ -82,10 +84,12 @@ export function ModelSetting({ model, on }: ModelSettingProps) {
       if (!mounted.current || mine !== seq.current) return;
       if (res.ok) setLocal((l) => modelLocalAfterSave(l, next, typed));
       else {
-        // R219: the input of a typed name takes the focus.
-        focusInput.current = typed;
-        const isInInput = customInput.current !== null && document.activeElement === customInput.current;
-        setLocal((l) => modelLocalAfterRefusal(l, next, typed, modelSaveErrorText(res), isInInput));
+        // R219, R393: the input of a typed name takes the focus from its button, not from where the user went meanwhile.
+        const input = customInput.current;
+        const active = document.activeElement;
+        const moves = refusalMovesFocus(typed, input !== null && active === input ? "input" : focusFell() ? "fell" : input?.closest(".model-custom")?.contains(active) ? "controls" : "elsewhere");
+        focusInput.current = moves;
+        setLocal((l) => modelLocalAfterRefusal(l, next, typed, modelSaveErrorText(res), !moves));
       }
     });
   };
