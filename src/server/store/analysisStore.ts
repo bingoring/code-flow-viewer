@@ -7,7 +7,7 @@ export interface RecordedGroup {
   pid: number;
   at: number | null;
 }
-const groupsOf = (json: string): RecordedGroup[] => (JSON.parse(json) as (number | RecordedGroup)[]).map((g) => (typeof g === "number" ? { pid: g, at: null } : g));
+export const groupsOf = (json: string): RecordedGroup[] => (JSON.parse(json) as (number | RecordedGroup)[]).map((g) => (typeof g === "number" ? { pid: g, at: null } : g));
 
 /** Server-side analysis run record (domain-entities §2.4). Includes sessionFile, which never leaves the server (2-2 R64). */
 export interface AnalysisRunRow {

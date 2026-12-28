@@ -390,6 +390,32 @@ export interface LineText {
   text: string;
 }
 
+/** Code away from a step that helps to understand it: what it calls, what stores a value it reads, what uses a value it makes (2-14). */
+export interface ExplainedSource {
+  name: string;
+  text: string;
+  repoKey: string;
+  path: string;
+  line: number;
+  /** The last line of the function or the value that begins there; null when none does, or when its end is not certain. */
+  lineEnd: number | null;
+}
+
+/** How a step works, in the words of the analyzer. The app checks the lines, the names and the places, never whether it is right. */
+export interface StepExplanation {
+  nodeId: number;
+  how: string | null;
+  notes: LineText[];
+  sources: ExplainedSource[];
+  /** What was looked for in the registered repos and not found. */
+  missing: string[];
+}
+
+/** Why a step is left without an explanation: its file is not as it was analyzed, or the commit or the repo is gone. */
+export const EXPLAIN_SKIPS = ["file_changed", "commit_gone", "repo_missing"] as const;
+export type ExplainSkip = (typeof EXPLAIN_SKIPS)[number];
+export type ExplainStatus = "running" | "done" | "stopped" | "failed";
+
 /** What starts a flow from outside the readable code, as the analyzer wrote it: no step, and without a verdict (2-9 R276). */
 export interface Trigger {
   kind: TriggerKind;

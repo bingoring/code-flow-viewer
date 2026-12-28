@@ -82,9 +82,9 @@ COMMIT
 ## §4. 고르기, 견주기, 묶기 (`pick.ts`)
 
 ```ts
-stepsToExplain(db, runId, flowId: number | null): StepToExplain[]                 // R451. 레포, 경로, 시작 줄 순서
-splitByFile(steps, hashOf): { ready: StepToExplain[]; skipped: Skipped[] }         // R452
-batchesOf(steps, { maxSteps: 6, maxLines: 500 }): StepToExplain[][]                // R454. 순수
+codeSteps(db, runId, flowId: number | null): (CodeStep & { isDone })[]            // R451. explainStore. 레포, 경로, 시작 줄 순서
+splitByFile(steps, hashOf): { ready: CodeStep[]; skipped: SkippedStep[] }         // R452
+batchesOf(steps, { maxSteps: 6, maxLines: 500 }): CodeStep[][]                // R454. 순수
 ```
 
 - `hashOf`는 파일마다 `readNow`를 한 번만 부르고 한꺼번에 8개까지 읽는다(R126과 같다).
@@ -130,7 +130,7 @@ copiesFor(db, run, { dataDir, env, signal }): Promise<{ copies: Map<string, Copy
 ## §7. 확인 (`check.ts`)
 
 ```ts
-checkStep(step, answer, { fileOf, storedHash, lines }): Checked
+checkStep(step, answer, { repos, reader, known }): Promise<ExplainedStep | null>   // null: 단계의 파일이 바뀌었다(R459)
 ```
 
 순서: 글 다듬기(R463의 공백과 제어 문자) → 함께 볼 코드의 위치(R460) → 함께 볼 코드의 글(길이, R461) → 동작과 줄 설명(줄, 길이, R461) → 찾지 못한 것(길이) → 개수(R463).
@@ -138,7 +138,7 @@ checkStep(step, answer, { fileOf, storedHash, lines }): Checked
 - **함께 볼 코드의 글은 자기 이름과 단계의 코드, 다른 함께 볼 코드의 이름을 말할 수 있다.** 그래서 위치를 통과한 항목을 모두 모은 다음 글을 확인한다. 글 때문에 빠진 항목은 되돌아가 다시 확인하지 않는다. 동작과 줄 설명은 마지막에 남은 항목으로만 확인한다.
 - 이름의 마지막 조각은 이름 끝에 있는 글자, 숫자, `_`, `$`의 가장 긴 조각이다. 뒤의 괄호는 뗀다(`shuffle()` → `shuffle`). 조각이 없으면 이름 전체를 그 줄에서 찾는다.
 - 코드에서 이름을 찾을 때 띄어쓰기는 하나로 줄여 견준다. 여러 줄에 걸친 이름은 찾지 못한 것으로 본다.
-- 개수의 한도는 맨 마지막에 본다. 틀린 항목이 자리를 차지해 맞는 항목이 밀려나지 않게 하기 위해서다.
+- 개수의 한도는 틀린 항목을 뺀 뒤에 본다. 틀린 항목이 자리를 차지해 맞는 항목이 밀려나지 않게 하기 위해서다. 함께 볼 코드의 개수는 동작과 줄 설명을 확인하기 전에 맞춘다. 화면에 없는 코드의 이름을 말하는 글이 남지 않게 하기 위해서다.
 - 파일은 호출이 끝난 뒤에 읽고, 한 호출의 확인 안에서는 파일마다 한 번만 읽는다. 8MiB가 넘거나 글이 아닌 파일을 가리킨 항목은 버린다.
 
 ## §8. 예상 시간 (`callStore.ts`)

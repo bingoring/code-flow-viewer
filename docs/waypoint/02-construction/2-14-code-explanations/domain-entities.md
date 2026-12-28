@@ -69,7 +69,7 @@ CREATE INDEX analysis_calls_by_run ON analysis_calls (run_id);
 export interface ExplainedSource {
   name: string; text: string;
   repoKey: string; path: string; line: number;
-  /** 함수의 끝 줄. 모르거나 함수가 아니면 null */
+  /** 그 줄에서 시작하는 함수나 값의 끝 줄. 시작하는 것이 없거나 끝이 확실하지 않으면 null */
   lineEnd: number | null;
 }
 export interface StepExplanation {
@@ -128,15 +128,14 @@ export interface ActiveJob {
   promise: Promise<void>;
 }
 
-// explain/pick.ts
-export interface StepToExplain {
+// store/explainStore.ts
+export interface CodeStep {
   nodeId: number; kind: NodeKind; name: string; role: string | null;
   repoKey: string; path: string; lineStart: number; lineEnd: number;
   blobSha1: string;
 }
-
-// explain/check.ts
-export interface Checked { explanation: Omit<StepExplanation, "nodeId">; dropped: number; sourceFiles: FileStateRow[] }
+/** 확인을 마친 답. check.ts가 만들고 저장이 받는다 */
+export interface ExplainedStep { explanation: StepExplanation; dropped: number; sourceFiles: FileStateRow[] }
 ```
 
 ## §6. 분석기에 주는 파일 (`runs/explain-<분석 id>/`)

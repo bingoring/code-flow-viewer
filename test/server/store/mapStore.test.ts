@@ -148,7 +148,7 @@ describe("migration 4", () => {
     const ws = insertWorkspace(old, { root: "/w", name: "w", registeredAt: "t" });
     addOldRun(old, ws, "old");
     old.prepare("UPDATE analysis_runs SET status = 'completed', output_json = '{}' WHERE id = 'old'").run(); // the 2-3 way, before the verified column exists
-    expect(migrate(old)).toBe(8);
+    expect(migrate(old)).toBe(9);
     expect(getAnalysisRun(old, "old")).toMatchObject({ status: "completed", verified: false });
     for (const t of MAP_TABLES) expect(count(old, t)).toBe(0);
   });
@@ -177,7 +177,7 @@ INSERT INTO link_observations (link_id, run_id, evidence_json, claimed_line, lin
 INSERT INTO flows VALUES (1, ${ws}, 'old', '${SESSION}', 0, 'f', NULL, 'latest');
 INSERT INTO flow_steps (id, flow_id, ref, node_id) VALUES (1, 1, 's1', 1), (2, 1, 's2', 2);
 INSERT INTO flow_links VALUES (1, 1, 2, 1)`);
-    expect(migrate(old)).toBe(8);
+    expect(migrate(old)).toBe(9);
     expect(loadFlowGraph(old, 1)!.links).toEqual([{ fromStepId: 1, toStepId: 2, kind: "call", evidence: null, claimed: null, linkKey: null, why: null, verdict: { confirmed: false, reason: "string_missing" } }]);
     expect(old.prepare("SELECT claimed_line, claimed_json FROM link_observations").all()).toEqual([{ claimed_line: 7, claimed_json: null }]);
   });
@@ -198,7 +198,7 @@ INSERT INTO flows VALUES (1, ${ws}, 'old', '${SESSION}', 0, 'f', NULL, 'latest')
 INSERT INTO flow_steps (id, flow_id, ref, node_id) VALUES (1, 1, 's1', 1), (2, 1, 's2', 2);
 INSERT INTO flow_links VALUES (1, 1, 2, 1);
 INSERT INTO flow_entries (flow_id, step_id, role, basis, basis_activity_seq, basis_verdict) VALUES (1, 1, 'other', 'none', NULL, NULL)`);
-    expect(migrate(old)).toBe(8);
+    expect(migrate(old)).toBe(9);
     const g = loadFlowGraph(old, 1)!;
     expect(g.steps.map((st) => [st.node!.role, st.node!.notes, st.node!.inputs])).toEqual([[null, [], ["x"]], [null, [], []]]);
     expect(g.links[0]).toMatchObject({ why: null, verdict: { confirmed: true } });

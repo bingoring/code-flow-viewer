@@ -2,7 +2,7 @@
 import { useState, type ReactNode } from "react";
 import type { FlowGraph, FlowGraphNode, FlowGraphStep } from "../../shared/api";
 import { STALE_LABELS } from "../../shared/labels";
-import { REASON_LABELS, type ReasonCode } from "../../shared/verdicts";
+import { NO_CODE, REASON_LABELS } from "../../shared/verdicts";
 import { MetaRow } from "../MetaRow";
 import { CodeBlock, type CodeSource } from "./CodeBlock";
 import { editsForStep, type FlowCause } from "./edits";
@@ -17,9 +17,6 @@ import { kindOf, Mark, seenText } from "./StepCard";
 import { StepEdits } from "./StepEdits";
 import { ChildSteps, SeenBy, StepsAfter, StepsBefore } from "./StepLists";
 import { useWide } from "./useWide";
-
-/** R161: without a place in the repo there is no code to ask for. */
-const NO_CODE: readonly ReasonCode[] = ["path_outside_copy", "locator_invalid", "repo_missing"];
 
 /** The code block of a step; null when there is no place to ask for. The causes that point at a line of the file are told there, where it goes on and what they do (R160, R249, R279). */
 export function stepCode(node: FlowGraphNode, causes: FlowCause[], next: NextStep[], codeStatus: PanelProps["codeStatus"]): CodeSource | null {

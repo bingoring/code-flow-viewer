@@ -30,7 +30,7 @@ export class MergeError extends Error {}
 const trimSlash = (p: string): string => (p.length > 1 ? p.replace(/\/+$/, "") : p);
 
 /** repoKey, or a copyPath / baseCopyPath (trailing slash ignored), to the repoKey; null when not in the table. */
-function normalizeRepo(repo: string, allowed: AllowedRepo[]): string | null {
+export function normalizeRepo(repo: string, allowed: AllowedRepo[]): string | null {
   const byKey = allowed.find((r) => r.repoKey === repo);
   if (byKey) return byKey.repoKey;
   const p = trimSlash(repo);

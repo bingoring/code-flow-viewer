@@ -20,6 +20,9 @@ export const REASON_CODES = [
 ] as const;
 export type ReasonCode = (typeof REASON_CODES)[number];
 
+/** R161: with these reasons a step has no place in a repo, so there is no code to ask for. */
+export const NO_CODE: readonly ReasonCode[] = ["path_outside_copy", "locator_invalid", "repo_missing"];
+
 export type Verdict = { confirmed: true } | { confirmed: false; reason: ReasonCode };
 
 export const REASON_LABELS: Record<ReasonCode, string> = {

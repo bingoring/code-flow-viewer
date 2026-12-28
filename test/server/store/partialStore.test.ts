@@ -13,7 +13,7 @@ import {
   listAnalysisRunSummaries,
   type NewAnalysisRun,
 } from "../../../src/server/store/analysisStore";
-import { estimateCallsMs, insertCall, type CallRecord } from "../../../src/server/store/callStore";
+import { estimateCallsMs, estimateExplainMs, insertCall, type CallRecord } from "../../../src/server/store/callStore";
 import { saveVerifiedRun } from "../../../src/server/store/mapStore";
 import {
   deletePartialsOfOtherVersions,
@@ -205,7 +205,7 @@ describe("the results kept for a resume", () => {
     addRun(db, ws, "a");
     savePartialFlow(db, { workspaceId: ws, sessionId: S1 }, partial("a"));
     savePartialBatch(db, "a", 0, batch(1));
-    insertCall(db, { runId: "a", kind: "flow", batchIndex: null, outcome: "ok", durationMs: 1, finishedAt: "t" });
+    insertCall(db, { runId: "a", kind: "flow", batchIndex: null, outcome: "ok", durationMs: 1, finishedAt: "t", model: null });
     deleteWorkspace(db, ws);
     for (const t of ["analysis_partials", "analysis_partial_batches", "analysis_calls"]) expect(count(db, t)).toBe(0);
   });
@@ -224,13 +224,14 @@ VALUES ('old', ?, ?, '/f', 'failed', 'timeout', '["w"]', ?, 100, 2, 4, 2, 9, '[]
 });
 
 describe("the times of the calls", () => {
-  const call = (runId: string, kind: CallRecord["kind"], durationMs: number, outcome: CallRecord["outcome"] = "ok"): CallRecord => ({
+  const call = (runId: string, kind: CallRecord["kind"], durationMs: number, outcome: CallRecord["outcome"] = "ok", model: string | null = "opus"): CallRecord => ({
     runId,
     kind,
     batchIndex: kind === "flow" ? null : 0,
     outcome,
     durationMs,
     finishedAt: "t",
+    model,
   });
 
   it("R302: the flow mean plus a batch mean for each round of concurrent calls, over the same model and the calls that ended well", () => {
@@ -246,14 +247,14 @@ describe("the times of the calls", () => {
     insertCall(db, call("a", "batch", 40_000));
     insertCall(db, call("a", "batch", 900_000, "timeout"));
     insertCall(db, call("a", "flow", 1, "schema_mismatch"));
-    insertCall(db, call("sonnet", "flow", 1));
+    insertCall(db, call("sonnet", "flow", 1, "ok", "sonnet"));
     expect(estimateCallsMs(db, want)).toBe(100_000 + 3 * 30_000);
     expect(estimateCallsMs(db, { ...want, flow: false, batches: 2 })).toBe(30_000);
     expect(estimateCallsMs(db, { ...want, flow: false, batches: 0 })).toBe(0);
     // The account's default model is counted by itself.
     expect(estimateCallsMs(db, { ...want, model: null })).toBeNull();
     addRun(db, ws, "default", { model: null });
-    insertCall(db, call("default", "flow", 7_000));
+    insertCall(db, call("default", "flow", 7_000, "ok", null));
     expect(estimateCallsMs(db, { ...want, model: null, batches: 0 })).toBe(7_000);
   });
 
@@ -263,5 +264,20 @@ describe("the times of the calls", () => {
     for (let i = 0; i < 5; i++) insertCall(db, call("a", "flow", 1_000_000));
     for (let i = 0; i < 20; i++) insertCall(db, call("a", "flow", 60_000));
     expect(estimateCallsMs(db, { model: "opus", flow: true, batches: 0, concurrency: 2 })).toBe(60_000);
+  });
+
+  it("2-14 R472: explaining calls are timed by themselves and by their own model, until then by the batches", () => {
+    const { db, ws } = setup();
+    addRun(db, ws, "a");
+    const want = { model: "opus", calls: 5, concurrency: 2 };
+    expect(estimateExplainMs(db, want)).toEqual({ ms: null, fromBatches: false });
+    insertCall(db, call("a", "batch", 40_000));
+    expect(estimateExplainMs(db, want)).toEqual({ ms: 120_000, fromBatches: true });
+    insertCall(db, call("a", "explain", 10_000));
+    insertCall(db, call("a", "explain", 1_000, "timeout"));
+    insertCall(db, call("a", "explain", 90_000, "ok", "sonnet")); // the model of the call, not that of its run
+    expect(estimateExplainMs(db, want)).toEqual({ ms: 30_000, fromBatches: false });
+    expect(estimateExplainMs(db, { ...want, model: "sonnet", calls: 2 })).toEqual({ ms: 90_000, fromBatches: false });
+    expect(estimateCallsMs(db, { model: "opus", flow: false, batches: 2, concurrency: 2 })).toBe(40_000);
   });
 });

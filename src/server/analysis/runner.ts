@@ -772,6 +772,7 @@ export class AnalysisRunner {
           outcome: answer.ok ? "ok" : answer.code,
           durationMs: out.durationMs,
           finishedAt: new Date().toISOString(),
+          model: ctx.model ?? null,
         }),
       );
       return answer;

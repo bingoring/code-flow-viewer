@@ -13,6 +13,7 @@ import { migrate, openDatabase } from "../../../src/server/store/db";
 import { insertAnalysisRun } from "../../../src/server/store/analysisStore";
 import { saveVerifiedRun } from "../../../src/server/store/mapStore";
 import { insertCall } from "../../../src/server/store/callStore";
+import { codeSteps, saveExplained, startExplainJob } from "../../../src/server/store/explainStore";
 import { savePartialBatch, savePartialFlow } from "../../../src/server/store/partialStore";
 import { runGit } from "../../../src/server/git/git";
 import { deleteWorkspace, getWorkspace, insertWorkspace, listOutsideCopies, upsertOutsideCopies } from "../../../src/server/store/workspaceStore";
@@ -654,14 +655,17 @@ const richRun = (repoKey: string): VerifiedRun => ({
   fileStates: [{ repoKey, path: "src/a.ts", state: "ok", blobSha1: "a".repeat(40) }],
   warnings: [],
 });
-/** Two runs of one session: the first stored with a flow, the second without flows and with what a stopped run keeps (2-10). */
+/** Two runs of one session: the first stored with a flow and its explanations (2-14), the second without flows and with what a stopped run keeps (2-10). */
 function seedRuns(workspaceId: number, prefix: string, sessionId: string, repoKey: string): string[] {
   const ids = [`${prefix}-1`, `${prefix}-2`];
   for (const id of ids) {
     insertAnalysisRun(db, { id, workspaceId, sessionId, sessionFile: "/f.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt: "2026-12-10T00:00:01Z" });
   }
   saveVerifiedRun(db, { runId: ids[0]!, workspaceId, sessionId, verified: richRun(repoKey), complete: { sessionSnapshot: SNAPSHOT, output: { flows: [] }, finishedAt: "2026-12-10T00:00:09Z", durationMs: 1 } });
-  insertCall(db, { runId: ids[1]!, kind: "flow", batchIndex: null, outcome: "ok", durationMs: 1, finishedAt: "t" });
+  startExplainJob(db, { runId: ids[0]!, flowId: null, model: null, totalCalls: 1, startedAt: "t" });
+  const steps = codeSteps(db, ids[0]!, null).map(({ nodeId }) => ({ explanation: { nodeId, how: null, notes: [], sources: [], missing: [] }, dropped: 0, sourceFiles: [] }));
+  saveExplained(db, ids[0]!, { steps, skipped: [], version: "1", at: "t" });
+  insertCall(db, { runId: ids[1]!, kind: "flow", batchIndex: null, outcome: "ok", durationMs: 1, finishedAt: "t", model: null });
   savePartialFlow(db, { workspaceId, sessionId }, { runId: ids[1]!, flow: { flows: [], truncatedFields: [], leftOut: 0 }, files: [], texts: [], copies: [], activityCount: 1, sessionGz: new Uint8Array(1), savedAt: "t" });
   savePartialBatch(db, ids[1]!, 0, { value: { activities: [] }, truncated: [], seqOf: [] });
   return ids;
