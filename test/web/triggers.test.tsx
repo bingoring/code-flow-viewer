@@ -42,8 +42,9 @@ describe("R281: the lane outside the code", () => {
   });
 
   it("R281: it changes nothing else in the model: neither the ratio nor the cards, the lines and the lanes of the repos", () => {
-    const { triggers, ...rest } = model;
-    const { triggers: none, ...plain } = buildFlowModel(without(flow), null);
+    // It gives its entry another title (2-13 R439).
+    const { triggers, entries, ...rest } = model;
+    const { triggers: none, entries: _, ...plain } = buildFlowModel(without(flow), null);
     expect(rest).toEqual(plain);
     expect(none).toEqual([]);
   });

@@ -3,7 +3,8 @@ import type { ActivityKind, NodeKind } from "../../shared/analyzerSchema";
 import type { AnalysisRunDetail, CodeStatusResponse, FlowGraph, FlowGraphLink, FlowGraphStep, StepVerdicts, Trigger } from "../../shared/api";
 import { computeStepVerdicts } from "../../shared/flowVerdicts";
 import { REASON_LABELS } from "../../shared/verdicts";
-import { CARD_H, cardHeight, layoutFlow, OUTSIDE_LANE, wireIdOf, type CardScope, type FlowLayout, type LayoutParts, type LayoutWire } from "./layout";
+import { CARD_H, cardHeight, OUTSIDE_LANE, widestGaps, wireIdOf, type CardScope, type FlowLayout, type LayoutWire, type PartTitle } from "./layout";
+import { layoutParts, splitView, type ViewPart } from "./parts";
 
 export type StepMark = "confirmed" | "unconfirmed" | "detached";
 export type StaleMark = "changed" | "missing" | "repo_missing";
@@ -42,6 +43,14 @@ export interface FlowTrigger {
   trigger: Trigger;
 }
 
+/** Where the flow starts, for the parts of the diagram (2-13 R432). */
+export interface FlowEntry {
+  stepId: number;
+  cardId: number; // the card of that step
+  scope: CardScope; // which toggle shows what it leads to
+  title: PartTitle;
+}
+
 export interface TimelineItem {
   number: number; // 1..N in this flow
   seq: number;
@@ -58,6 +67,7 @@ export interface FlowModel {
   /** For each link of the flow, in its order, the ids of the lines it runs along, from its start to its end (2-9 R261). */
   linkWires: string[][];
   triggers: FlowTrigger[];
+  entries: FlowEntry[]; // the main one first
   timeline: TimelineItem[];
   otherEntries: number;
   detachedSteps: number; // steps with mark "detached", groups not counted
@@ -69,6 +79,9 @@ export interface FlowModel {
 export function hasMainEntry(flow: FlowGraph): boolean {
   return flow.entries.some((e) => e.role === "main");
 }
+
+/** The entries in the order that decides over cards and parts: the main one, then the others as they are stored. */
+const entriesInOrder = (flow: FlowGraph): FlowGraph["entries"] => flow.entries.toSorted((a, b) => Number(b.role === "main") - Number(a.role === "main"));
 
 /** The steps by id, the groups of an owner in flow order and the children of a group in child order. */
 interface StepIndex {
@@ -104,7 +117,7 @@ export function visitOrder(flow: FlowGraph): number[] {
     queue.push(id);
     for (const s of [...groupsOf(id), ...childrenOf(id)]) add(s.id, queue);
   };
-  for (const e of flow.entries.toSorted((a, b) => Number(b.role === "main") - Number(a.role === "main"))) {
+  for (const e of entriesInOrder(flow)) {
     const queue: number[] = [];
     add(e.stepId, queue);
     for (const from of queue) for (const l of outgoing.get(from) ?? []) add(l.toStepId, queue);
@@ -262,6 +275,13 @@ export function buildFlowModel(flow: FlowGraph, codeStatus: CodeStatusResponse |
   const { wires, linkWires } = buildWires(flow, index, cardOf);
   showReachedCards(cards, wires);
 
+  const entryScope = ({ role }: FlowGraph["entries"][number]): CardScope => (role === "other" && hasMainEntry(flow) ? "other" : "main");
+  const entries = entriesInOrder(flow).map((e): FlowEntry => {
+    const { node, group } = index.byId.get(e.stepId)!;
+    const title: PartTitle = e.trigger ? { name: e.trigger.name, kind: null } : { name: node?.name ?? group!.name, kind: node?.kind ?? null };
+    return { stepId: e.stepId, cardId: cardOf.get(e.stepId)!, scope: entryScope(e), title };
+  });
+
   const lanesOf = (list: FlowCard[]): string[] => list.map((c) => c.lane);
   const steps = cards.flatMap((c) => (c.kind === "group" ? c.children : [c]));
   return {
@@ -269,9 +289,10 @@ export function buildFlowModel(flow: FlowGraph, codeStatus: CodeStatusResponse |
     cards,
     wires,
     linkWires,
-    triggers: flow.entries.flatMap(({ stepId, role, trigger }): FlowTrigger[] =>
-      trigger ? [{ id: -stepId, stepId, cardId: cardOf.get(stepId)!, scope: role === "other" && hasMainEntry(flow) ? "other" : "main", trigger }] : [],
+    triggers: flow.entries.flatMap((e): FlowTrigger[] =>
+      e.trigger ? [{ id: -e.stepId, stepId: e.stepId, cardId: cardOf.get(e.stepId)!, scope: entryScope(e), trigger: e.trigger }] : [],
     ),
+    entries,
     timeline,
     otherEntries: others.length,
     detachedSteps: steps.filter((c) => c.mark === "detached").length,
@@ -282,27 +303,34 @@ export function buildFlowModel(flow: FlowGraph, codeStatus: CodeStatusResponse |
 
 /**
  * R139: the cards on the screen, in visit order, and the wires between them. The cards of the main path always show, and
- * a flow without one has no others; the two toggles add the rest. A trigger shows with the path it starts (2-9 R281).
+ * a flow without one has no others; the two toggles add the rest. A trigger and an entry show with the path they start
+ * (2-9 R281, 2-13 R432).
  */
-export function visibleFlow(model: FlowModel, show: { showOther: boolean; showDetached: boolean }): Pick<FlowModel, "cards" | "wires" | "triggers"> {
+export function visibleFlow(model: FlowModel, show: { showOther: boolean; showDetached: boolean }): Pick<FlowModel, "cards" | "wires" | "triggers" | "entries"> {
   const shown: Record<CardScope, boolean> = { main: true, other: show.showOther, detached: show.showDetached };
   const cards = model.cards.filter((c) => shown[c.scope]);
   const ids = new Set(cards.map((c) => c.id));
-  return { cards, wires: model.wires.filter((w) => ids.has(w.from) && ids.has(w.to)), triggers: model.triggers.filter((t) => shown[t.scope]) };
+  return { cards, wires: model.wires.filter((w) => ids.has(w.from) && ids.has(w.to)), triggers: model.triggers.filter((t) => shown[t.scope]), entries: model.entries.filter((e) => shown[e.scope]) };
 }
 
-/** The places of what is on the screen. The triggers lie in a lane of their own above the repos, which is there only with them (2-9 R281). */
+/**
+ * The places of what is on the screen, part by part (2-13 R435). The triggers lie in a lane of their own above the repos
+ * of their part, which is there only with them (2-9 R281).
+ */
 export function layoutOf(model: FlowModel, { openGroups, ...show }: { openGroups: ReadonlySet<number>; showOther: boolean; showDetached: boolean }): FlowLayout {
-  const partsOf = ({ cards, wires, triggers }: ReturnType<typeof visibleFlow>): LayoutParts => ({
-    cards: [
-      ...triggers.map((t) => ({ id: t.id, lane: OUTSIDE_LANE, scope: t.scope, height: CARD_H })),
-      ...cards.map((c) => ({ id: c.id, lane: c.lane, scope: c.scope, height: cardHeight(c.children.length, openGroups.has(c.id)) })),
-    ],
-    wires: [...triggers.map(triggerWire), ...wires],
-  });
-  const { cards, wires } = partsOf(visibleFlow(model, show));
-  const views = [false, true].flatMap((showOther) => [false, true].map((showDetached) => partsOf(visibleFlow(model, { showOther, showDetached }))));
-  return layoutFlow([OUTSIDE_LANE, ...model.lanes], cards, wires, views);
+  const partsAt = (setting: typeof show): ViewPart[] => {
+    const { cards, wires, triggers, entries } = visibleFlow(model, setting);
+    return splitView({
+      laneOrder: [OUTSIDE_LANE, ...model.lanes],
+      cards: [
+        ...triggers.map((t) => ({ id: t.id, lane: OUTSIDE_LANE, scope: t.scope, height: CARD_H })),
+        ...cards.map((c) => ({ id: c.id, lane: c.lane, scope: c.scope, height: cardHeight(c.children.length, openGroups.has(c.id)) })),
+      ],
+      wires: [...triggers.map(triggerWire), ...wires],
+    }, entries);
+  };
+  const everySetting = [false, true].flatMap((showOther) => [false, true].flatMap((showDetached) => partsAt({ showOther, showDetached })));
+  return layoutParts(partsAt(show), widestGaps(everySetting.map((p) => p.input)));
 }
 
 /**

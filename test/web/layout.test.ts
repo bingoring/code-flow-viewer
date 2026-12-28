@@ -243,6 +243,7 @@ const draft = (boxes: Record<number, Box>, routes: Route[]): FlowLayout => ({
   boxes: new Map(Object.entries(boxes).map(([id, b]) => [Number(id), b])),
   lanes: [],
   routes,
+  parts: [],
   bounds: { x: 0, y: 0, width: 0, height: 0 },
 });
 
@@ -625,7 +626,7 @@ describe("R141~R147: layout of the shop flow", () => {
 
 describe("R141~R147: layout of special flows", () => {
   it("R141: a flow without cards has an empty layout", () => {
-    expect(layoutFlow(["a"], [], [])).toEqual({ boxes: new Map(), lanes: [], routes: [], bounds: { x: 0, y: 0, width: 0, height: 0 } });
+    expect(layoutFlow(["a"], [], [])).toEqual({ boxes: new Map(), lanes: [], routes: [], parts: [], bounds: { x: 0, y: 0, width: 0, height: 0 } });
   });
 
   it("R143: a link that goes back to an earlier card is drawn as exactly one back line", () => {

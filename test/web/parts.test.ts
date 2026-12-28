@@ -1,0 +1,170 @@
+// The parts of a flow that no line connects (2-13 R431~R437).
+import { describe, it, expect } from "vitest";
+import type { Trigger } from "../../src/shared/api";
+import { CARD_H, COL_W, LANE_GAP, LANE_TOP, layoutFlow, markPoint, OUTSIDE_LANE, type FlowLayout } from "../../src/web/flow/layout";
+import { buildFlowModel, layoutOf, triggerWire, visibleFlow, type FlowModel } from "../../src/web/flow/model";
+import { PART_GAP, PART_HEAD } from "../../src/web/flow/parts";
+import { child, entry, flowGraph, group, link, shopGraph, step, type FlowParts } from "../helpers/flowGraph";
+
+const NONE = new Set<number>();
+const CLOSED = { openGroups: NONE, showOther: false, showDetached: false };
+const SETTINGS = [[false, false], [true, false], [false, true], [true, true]].map(([showOther, showDetached]) => ({ openGroups: NONE, showOther: showOther!, showDetached: showDetached! }));
+const nightly: Trigger = { kind: "schedule", name: "매일 새벽 예약 실행", line: null };
+
+const modelOf = (parts: FlowParts): FlowModel => buildFlowModel(flowGraph(parts), null);
+const laidOut = (parts: FlowParts, show: typeof CLOSED = CLOSED): FlowLayout => layoutOf(modelOf(parts), show);
+/** Per part: the cards in their order, the title with the number of further entries, and the first card. */
+const summary = (l: FlowLayout) => l.parts.map((p) => [p.cards, p.title && `${p.title.name}${p.title.more > 0 ? ` +${p.title.more}` : ""}`, p.first]);
+
+/** 1 > 2 and 3 > 4, both shown at once: without a main entry nothing is hidden. */
+const TWO: FlowParts = { steps: [step(1, "a"), step(2, "a"), step(3, "b"), step(4, "b")], links: [link(1, 2), link(3, 4)], entries: [entry(1, "other"), entry(3, "other")] };
+
+describe("R431, R433: what makes up a part", () => {
+  it("R431: cards that no line connects are two parts, in the order of their entries", () => {
+    expect(summary(laidOut(TWO))).toEqual([[[1, 2], "f1", "card:1"], [[3, 4], "f3", "card:3"]]);
+    expect(summary(laidOut({ ...TWO, entries: TWO.entries!.toReversed() }))).toEqual([[[3, 4], "f3", "card:3"], [[1, 2], "f1", "card:1"]]);
+    const three = laidOut({ steps: [...TWO.steps!, step(5, "a")], links: TWO.links!, entries: [...TWO.entries!, entry(5, "other")] });
+    expect(three.parts.map((p) => p.cards)).toEqual([[1, 2], [3, 4], [5]]);
+  });
+
+  it("R431: the direction, the verdict and the repo of a line do not matter", () => {
+    for (const l of [link(4, 2), link(2, 3, "string_missing"), link(3, 2, null, "boundary")]) expect(laidOut({ ...TWO, links: [...TWO.links!, l] }).parts, `${l.fromStepId}>${l.toStepId}`).toEqual([]);
+  });
+
+  it("R431: a group is in the part of its owner, also when only a child of it is an entry", () => {
+    const flow = { steps: [step(1), group(2, 1), child(3, 2, 0), step(4), step(5)], links: [link(3, 5)], entries: [entry(3, "other"), entry(4, "other")] };
+    const [first, second] = laidOut(flow).parts;
+    expect([first!.cards.toSorted(), first!.title!.name]).toEqual([[1, 2, 5], "f3"]);
+    expect([second!.cards, second!.title!.name]).toEqual([[4], "f4"]);
+  });
+
+  it("R431, R432: a path that shares a step with another is in the same part, and its entry counts in the title", () => {
+    expect(laidOut({ ...TWO, links: [...TWO.links!, link(1, 4)] }).parts).toEqual([]);
+    // A third entry in the second part.
+    const flow = { steps: [...TWO.steps!, step(5, "b")], links: [...TWO.links!, link(5, 4)], entries: [...TWO.entries!, entry(5, "other")] };
+    expect(summary(laidOut(flow))).toEqual([[[1, 2], "f1", "card:1"], [[3, 4, 5], "f3 +1", "card:3"]]);
+  });
+
+  it("R433: the cards of the entries A, B and C with A and C in one part come part by part", () => {
+    const flow = { steps: [step(1), step(2), step(3), step(4)], links: [link(1, 4), link(3, 4)], entries: [entry(1, "other"), entry(2, "other"), entry(3, "other")] };
+    expect(modelOf(flow).cards.map((c) => c.id)).toEqual([1, 4, 2, 3]);
+    expect(laidOut(flow).parts.map((p) => p.cards)).toEqual([[1, 4, 3], [2]]);
+  });
+
+  it("R433: what no entry leads to is one part, the last, in the order of the cards", () => {
+    const flow = { steps: [step(9), step(1), step(2), step(8), step(7)], links: [link(1, 2), link(8, 7)], entries: [entry(1, "main")] };
+    const open = laidOut(flow, { ...CLOSED, showDetached: true });
+    expect(summary(open)).toEqual([[[1, 2], "f1", "card:1"], [[9, 8, 7], null, "card:9"]]);
+    expect(laidOut(flow).parts).toEqual([]);
+    // Nothing but such cards is a flow in one piece.
+    expect(laidOut({ steps: [step(1), step(2)] }, { ...CLOSED, showDetached: true }).parts).toEqual([]);
+  });
+
+  it("R431: a step without an entry that leads into the main path belongs to that", () => {
+    const flow = { steps: [step(1), step(2), step(3)], links: [link(1, 2), link(3, 2)], entries: [entry(1, "main")] };
+    expect(laidOut(flow, { ...CLOSED, showDetached: true }).parts).toEqual([]);
+  });
+
+  it("R431: two parts that only their triggers tell apart: each has its own, and starts with it", () => {
+    const at = laidOut({ steps: [step(1), step(2)], entries: [entry(1, "other", nightly), entry(2, "other", { ...nightly, name: "결제사 알림" })] });
+    expect(summary(at)).toEqual([[[1], "매일 새벽 예약 실행", "trigger:1"], [[2], "결제사 알림", "trigger:2"]]);
+    expect(at.parts.map((p) => p.title!.kind)).toEqual([null, null]);
+    expect(at.lanes.map((l) => [l.key, l.part])).toEqual([[OUTSIDE_LANE, 0], ["r", 0], [OUTSIDE_LANE, 1], ["r", 1]]);
+  });
+});
+
+describe("R432: the entries of the model", () => {
+  it("R432: the main one first, then in the stored order, each with its card, its scope and its name", () => {
+    const flow = { steps: [step(1), group(2, 1), child(3, 2, 0, "r", { kind: "filter", name: "requireUser" }), step(4, "r", { kind: "endpoint", name: "GET /a" }), step(5)], entries: [entry(3, "other"), entry(5, "other", nightly), entry(4, "main")] };
+    expect(modelOf(flow).entries).toEqual([
+      { stepId: 4, cardId: 4, scope: "main", title: { name: "GET /a", kind: "endpoint" } },
+      { stepId: 3, cardId: 2, scope: "other", title: { name: "requireUser", kind: "filter" } },
+      { stepId: 5, cardId: 5, scope: "other", title: { name: "매일 새벽 예약 실행", kind: null } },
+    ]);
+    expect(modelOf(TWO).entries.map((e) => e.scope)).toEqual(["main", "main"]);
+  });
+
+  it("R432: a hidden entry counts neither in the title nor in the order", () => {
+    // Entry 3 comes into the main path, so its part has two entries once it shows.
+    const flow = { steps: [step(1), step(2), step(3), step(4)], links: [link(1, 2), link(3, 2)], entries: [entry(4, "other"), entry(3, "other"), entry(1, "main")] };
+    expect(laidOut(flow).parts).toEqual([]);
+    expect(summary(laidOut(flow, { ...CLOSED, showOther: true }))).toEqual([[[1, 2, 3], "f1 +1", "card:1"], [[4], "f4", "card:4"]]);
+  });
+});
+
+describe("R434: a flow in one piece", () => {
+  it("R434: is laid out as one flow: no titles, no room for them", () => {
+    const model = buildFlowModel(shopGraph(), null);
+    for (const show of SETTINGS) {
+      const { cards, wires, triggers } = visibleFlow(model, show);
+      const whole = layoutFlow([OUTSIDE_LANE, ...model.lanes], cards.map((c) => ({ id: c.id, lane: c.lane, scope: c.scope, height: CARD_H })), [...triggers.map(triggerWire), ...wires]);
+      expect(layoutOf(model, show)).toEqual(whole);
+      expect([whole.parts, whole.bounds.y]).toEqual([[], 0]);
+    }
+  });
+});
+
+describe("R435~R437: the parts below one another", () => {
+  it("R435, R437: a title's room above each part, a gap between them, and bounds from the first title to the last lane", () => {
+    const { parts, lanes, boxes, bounds } = laidOut(TWO);
+    const height = lanes[0]!.height;
+    expect(parts.map((p) => p.y)).toEqual([-PART_HEAD, height + PART_GAP]);
+    expect(lanes.map((l) => l.y)).toEqual([0, height + PART_GAP + PART_HEAD]);
+    expect([1, 2, 3, 4].map((id) => [boxes.get(id)!.x, boxes.get(id)!.y])).toEqual([[0, LANE_TOP], [COL_W, LANE_TOP], [0, lanes[1]!.y + LANE_TOP], [COL_W, lanes[1]!.y + LANE_TOP]]);
+    expect(bounds).toEqual({ x: 0, y: -PART_HEAD, width: COL_W + 184, height: PART_HEAD + height + PART_GAP + PART_HEAD + height });
+    // The parts are farther apart than two lanes of one part.
+    expect(PART_GAP + PART_HEAD).toBeGreaterThan(5 * LANE_GAP);
+  });
+
+  it("R435, R436: two parts with the same repo have a lane of it each, in the order of their own cards", () => {
+    const flow = { steps: [step(1, "a"), step(2, "b"), step(3, "b"), step(4, "a")], links: [link(1, 2), link(3, 4)], entries: [entry(1, "other"), entry(3, "other")] };
+    const { lanes, boxes } = laidOut(flow);
+    expect(lanes.map((l) => [l.part, l.key])).toEqual([[0, "a"], [0, "b"], [1, "b"], [1, "a"]]);
+    expect(lanes.every((l, i) => i === 0 || l.y >= lanes[i - 1]!.y + lanes[i - 1]!.height + LANE_GAP)).toBe(true);
+    expect(boxes.get(3)!.y).toBeLessThan(boxes.get(4)!.y);
+  });
+
+  it("R435: a part of another path alone is laid out as a main path of the same cards", () => {
+    const own = [step(5, "b"), step(6, "b"), step(7, "c"), step(8, "b")];
+    const links = [link(5, 6), link(5, 8, "string_missing"), link(6, 7, null, "boundary"), link(8, 5)];
+    const alone = laidOut({ steps: own, links, entries: [entry(5, "main")] });
+    const { parts, boxes, routes } = laidOut({ steps: [step(1, "a"), ...own], links, entries: [entry(1, "main"), entry(5, "other")] }, { ...CLOSED, showOther: true });
+    const down = parts[1]!.y + PART_HEAD;
+    for (const [id, box] of alone.boxes) expect(boxes.get(id), `card ${id}`).toEqual({ ...box, y: box.y + down });
+    expect(routes).toEqual(alone.routes.map((r) => ({ ...r, points: r.points.map(([x, y]) => [x, y + down]) })));
+  });
+
+  it("R437: a line back that runs left of or below the cards is inside the bounds", () => {
+    const { bounds, routes, lanes } = laidOut({ ...TWO, links: [...TWO.links!, link(4, 3)] });
+    expect(routes.filter((r) => r.kind === "back")).toHaveLength(1);
+    for (const [x, y] of routes.flatMap((r) => r.points)) {
+      expect(x >= bounds.x && x <= bounds.x + bounds.width).toBe(true);
+      expect(y >= bounds.y && y <= bounds.y + bounds.height).toBe(true);
+    }
+    expect(bounds.y + bounds.height).toBe(lanes.at(-1)!.y + lanes.at(-1)!.height);
+  });
+
+  it("R390: the 「?」 of a line in the second part lies on that line", () => {
+    const at = laidOut({ ...TWO, links: [link(1, 2), link(3, 4, "string_missing")] });
+    const route = at.routes.find((r) => r.from === 3)!;
+    const [x, y] = markPoint(at, route);
+    const [[x1, y1], [x2, y2]] = [route.points[0]!, route.points.at(-1)!];
+    expect([y1, y2]).toEqual([y, y]);
+    expect(x > x1 && x < x2).toBe(true);
+  });
+
+  it("R435, R389: a toggle that brings in another part moves no card of the main path, neither sideways nor down", () => {
+    // 2 > 3 > 4 > 2 go round over two lanes, and so do 12 > 13 > 14 > 12 with more lines in the same gap.
+    const ring = (n: number, back: number[]) => [link(n, n + 1), link(n + 1, n + 2), link(n + 2, n + 3), ...back.map((from) => link(n + from, n + 1))];
+    const steps = (n: number, lane: string) => [step(n, lane), step(n + 1, lane), step(n + 2, `${lane}2`), step(n + 3, `${lane}2`)];
+    const model = modelOf({
+      steps: [...steps(1, "a"), ...steps(11, "b"), step(21, "a")],
+      links: [...ring(1, [3]), ...ring(11, [2, 3]), link(11, 13)],
+      entries: [entry(1, "main"), entry(11, "other")],
+    });
+    const layouts = SETTINGS.map((show) => layoutOf(model, show));
+    expect(layouts.map((l) => l.parts.length)).toEqual([0, 2, 2, 3]);
+    expect(layouts[0]!.routes.some((r) => r.kind === "back")).toBe(true);
+    for (const l of layouts) for (const id of [1, 2, 3, 4]) expect(l.boxes.get(id), `card ${id}`).toEqual(layouts[0]!.boxes.get(id));
+  });
+});
