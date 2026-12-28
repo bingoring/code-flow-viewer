@@ -1,6 +1,6 @@
 // Dev-only: explains the steps of one flow with the real claude, within a number of calls that was agreed on (2-14 R491).
 // Like the crosscheck it reads os.homedir(), here to refuse the data folder of the server that is in use.
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -76,7 +76,11 @@ function recorder(d: DataDir): (call: MadeCall) => (outcome: AnalyzerOutcome) =>
   let next = recordedCalls(d).length + 1;
   return (call) => {
     const file = join(rawDirOf(d), `${String(next++).padStart(4, "0")}.json`);
-    const write = (outcome: RecordedCall["outcome"]): void => writeFileSync(file, `${JSON.stringify({ ...call, outcome }, null, 1)}\n`, { mode: 0o600 });
+    // Renamed once it is whole: a full disk or a kill leaves what was there, never half a file.
+    const write = (outcome: RecordedCall["outcome"]): void => {
+      writeFileSync(`${file}.part`, `${JSON.stringify({ ...call, outcome }, null, 1)}\n`, { mode: 0o600 });
+      renameSync(`${file}.part`, file);
+    };
     write(null);
     return write;
   };
@@ -164,7 +168,7 @@ async function callClaude(db: DatabaseSync, d: DataDir, maxCalls: number, o: Exp
 }
 
 /** R491: the kept answers to the prompt as it is now go through the check as it is now. The newest answer on a step counts. */
-async function recheck(db: DatabaseSync, d: DataDir, { args: { flow }, env, print }: ExplainOptions): Promise<number> {
+async function recheck(db: DatabaseSync, d: DataDir, { args: { flow }, env, print, signal = new AbortController().signal }: ExplainOptions): Promise<number> {
   const run = runOfFlow(db, flow);
   const workspace = run && getWorkspace(db, run.workspaceId);
   if (!run || !workspace) {
@@ -183,8 +187,9 @@ async function recheck(db: DatabaseSync, d: DataDir, { args: { flow }, env, prin
   let shapeless = 0;
   let unchecked = 0;
   try {
-    const { repos } = await copiesFor(db, { ...run, workspaceRoot: workspace.root }, { dataDir: d, env, signal: new AbortController().signal, temp });
+    const { repos } = await copiesFor(db, { ...run, workspaceRoot: workspace.root }, { dataDir: d, env, signal, temp });
     for (const [i, call] of kept.entries()) {
+      if (signal.aborted) break;
       const answer = call.outcome?.ok && answersTo(call.nodeIds.map((id) => stepOf.get(id)!), call.outcome.structuredOutput);
       if (!answer || !answer.ok) {
         print(`${i + 1}번째 답은 모양이 맞지 않습니다.`);
@@ -200,6 +205,10 @@ async function recheck(db: DatabaseSync, d: DataDir, { args: { flow }, env, prin
     for (const dir of temp) await removeTempCopy(dir);
     // Storing counts as a call that has ended; none was made here.
     if (completed !== undefined) db.prepare("UPDATE explain_jobs SET completed_calls = ? WHERE run_id = ?").run(completed, run.runId);
+  }
+  if (signal.aborted) {
+    print("멈췄습니다. 남겨 둔 답은 --recheck로 다시 확인할 수 있습니다.");
+    return 1;
   }
   const counts = [...dropped].map(([reason, what]) => `${reason} ${what.length}`);
   print(`버린 글: ${[...(shapeless > 0 ? [`shape ${shapeless}`] : []), ...counts].join(", ") || "없음"}`);

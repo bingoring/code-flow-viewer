@@ -1,7 +1,7 @@
 import type { ExplainedSource, LineText } from "../../shared/api";
-import { EXPLAIN_LIMITS, lengthOf, type SourceAnswer, type StepAnswer } from "../../shared/explainSchema";
+import { EXPLAIN_LIMITS, lengthOf, SOURCE_NAME_MAX, type SourceAnswer, type StepAnswer } from "../../shared/explainSchema";
 import { normalizeRepo } from "../analysis/merge";
-import type { CodeStep, ExplainedStep, KnownHash } from "../store/explainStore";
+import type { CodeStep, ExplainedStep, KnownFile } from "../store/explainStore";
 import { bodyEnd } from "../verify/bodyEnd";
 import type { CodeReader, ReadFile } from "../verify/codeReader";
 import { pathOnDisk, stripDot } from "../verify/sanitize";
@@ -18,9 +18,22 @@ export interface CheckContext {
   repos: { repoKey: string; copyPath: string }[];
   /** A reader of those folders that was made after the answer had come. */
   reader: CodeReader;
-  known: KnownHash;
+  /** The files that the run has read, under every name it has for one: by `filesOnDisk`. */
+  known: (repoKey: string, pathOnDisk: string) => KnownFile[];
   /** Hears of everything that is left out, except what had no right shape to begin with. */
   onDrop?: (reason: DropReason, what: string) => void;
+}
+
+/** R460: the files that a run has read, by the one place that each has on the disk now. */
+export async function filesOnDisk(files: KnownFile[], repos: CheckContext["repos"]): Promise<CheckContext["known"]> {
+  const byPlace = new Map<string, KnownFile[]>();
+  const keyOf = (repoKey: string, path: string): string => JSON.stringify([repoKey, path]);
+  for (const f of files) {
+    const repo = repos.find((r) => r.repoKey === f.repoKey);
+    const path = repo === undefined ? null : await pathOnDisk(repo.copyPath, f.path);
+    if (path !== null) byPlace.set(keyOf(f.repoKey, path), [...(byPlace.get(keyOf(f.repoKey, path)) ?? []), f]);
+  }
+  return (repoKey, path) => byPlace.get(keyOf(repoKey, path)) ?? [];
 }
 
 type Lines = readonly string[];
@@ -29,6 +42,14 @@ const linesOf = (file: ReadFile): Lines => (file.ok ? file.lines : []);
 const rangeOf = (lines: Lines, from: number, to: number): string => lines.slice(from - 1, to).join("\n");
 /** Spaces count as one, so that a name reads the same however its line is written. */
 const evenly = (code: string): string => code.replace(/[^\S\n]+/g, " ");
+
+/** A whole file, evenly spaced; made once for all the items that are in it. */
+const evenFiles = new WeakMap<Lines, string>();
+function evenFile(lines: Lines): string {
+  const made = evenFiles.get(lines) ?? evenly(lines.join("\n"));
+  evenFiles.set(lines, made);
+  return made;
+}
 
 const WORD = /[\p{L}\p{N}_$]/u;
 
@@ -50,8 +71,8 @@ function hasWord(at: string, word: string): boolean {
 /** R460: whether a line, evenly spaced, has what the name says. A name of several words is no name but what the line says itself. */
 const namesLine = (line: string, name: string): boolean => hasWord(line, lastPart(name)) && (!/\s/.test(withoutArgs(name)) || line.includes(withoutArgs(name)));
 
-/** R461: whether the code has all the words of a name: `picksCache` and `read` of `picksCache.read(id)`. */
-const hasAllWords = (code: string, name: string): boolean => (name.match(/[\p{L}\p{N}_$]+/gu) ?? []).every((word) => hasWord(code, word));
+/** The words of a name: `picksCache`, `read` and `id` of `picksCache.read(id)`. */
+const wordsOf = (name: string): string[] => name.match(/[\p{L}\p{N}_$]+/gu) ?? [];
 
 /** R461: whether every name between backticks is in the code. A name that is shortened with an ellipsis is looked for in its parts. */
 function namesAreIn(text: string, code: string): boolean {
@@ -98,25 +119,26 @@ export async function checkStep(step: CodeStep, answer: StepAnswer, { repos, rea
   const places = new Set<string>();
   const place = async ({ name, text, ...s }: SourceAnswer): Promise<{ source: ExplainedSource; code: string; file: FileStateRow } | DropReason> => {
     // First, as what looks for its words takes longer the longer it is.
-    if (lengthOf(name) > EXPLAIN_LIMITS.sourceName) return "length";
+    if (lengthOf(name) > SOURCE_NAME_MAX) return "length";
     const repoKey = normalizeRepo(s.repo, repos);
-    const path = repoKey === null ? null : await diskPath(repoKey, s.path);
-    if (repoKey === null || path === null) return "place";
-    if (repoKey === step.repoKey && path === ownPath && s.line >= step.lineStart && s.line <= step.lineEnd) return "place";
+    const onDisk = repoKey === null ? null : await diskPath(repoKey, s.path);
+    if (repoKey === null || onDisk === null) return "place";
+    if (repoKey === step.repoKey && onDisk === ownPath && s.line >= step.lineStart && s.line <= step.lineEnd) return "place";
+    // The name that the run has for it, so that the screen finds the step that is there (R481).
+    const names = known(repoKey, onDisk);
+    const path = (names.find((f) => f.path === stripDot(s.path)) ?? names[0])?.path ?? onDisk;
     const read = await reader.read(repoKey, path);
     const file = fileStateOf(reader, repoKey, path);
     const line = linesOf(read)[s.line - 1];
     if (!read.ok || file === undefined || line === undefined || !namesLine(evenly(line), name)) return "place";
-    // The run may know the file by the name that was written.
-    const isOther = (stored: string | null | undefined): boolean => stored !== undefined && stored !== file.blobSha1;
-    if (isOther(known(repoKey, path)) || isOther(known(repoKey, stripDot(s.path)))) return "place";
-    const at = JSON.stringify([repoKey, path, s.line]);
+    if (names.some((f) => f.blobSha1 !== file.blobSha1)) return "place";
+    const at = JSON.stringify([repoKey, onDisk, s.line]);
     if (places.has(at)) return "place";
     places.add(at);
     const lineEnd = bodyEnd(path, read.lines, s.line);
     const range = evenly(rangeOf(read.lines, s.line, lineEnd ?? s.line));
     // `PicksCache.read` is written nowhere, but its words are: in the file that defines it, or in the step that calls it.
-    const isCode = hasAllWords(`${own}\n${evenly(read.lines.join("\n"))}`, name);
+    const isCode = wordsOf(name).every((word) => hasWord(own, word) || hasWord(evenFile(read.lines), word));
     return { source: { name, text, repoKey, path, line: s.line, lineEnd }, code: isCode ? `${name}\n${range}` : range, file };
   };
   const found: Exclude<Awaited<ReturnType<typeof place>>, DropReason>[] = [];

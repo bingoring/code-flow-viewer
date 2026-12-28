@@ -5,7 +5,10 @@ import { cliJsonSchema, describeIssues, isBlank } from "./analyzerSchema";
 // it, and what was looked for and not found.
 
 /** R456. Characters are code points. None of these is in the schema: an answer is not thrown away over one long text. */
-export const EXPLAIN_LIMITS = { how: 240, notes: 12, noteText: 120, sources: 6, sourceName: 80, sourceText: 120, missing: 4, missingText: 60 } as const;
+export const EXPLAIN_LIMITS = { how: 240, notes: 12, noteText: 120, sources: 6, sourceText: 120, missing: 4, missingText: 60 } as const;
+
+/** R456: a name is as long as the code has it, so the analyzer is told no limit; what looks for its words takes longer the longer it is. */
+export const SOURCE_NAME_MAX = 200;
 
 const posInt = z.number().int().min(1);
 const atMost = (max: number): string => `At most ${max} characters.`;

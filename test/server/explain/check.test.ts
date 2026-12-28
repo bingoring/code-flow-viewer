@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { checkStep } from "../../../src/server/explain/check";
-import type { CodeStep, KnownHash } from "../../../src/server/store/explainStore";
+import { checkStep, filesOnDisk } from "../../../src/server/explain/check";
+import type { CodeStep, KnownFile } from "../../../src/server/store/explainStore";
 import { blobSha1OfBytes, CodeReader } from "../../../src/server/verify/codeReader";
 import type { SourceAnswer, StepAnswer } from "../../../src/shared/explainSchema";
 import { scratch } from "../../helpers/scratch";
@@ -29,7 +29,8 @@ const FILES: Record<string, Record<string, string[]>> = {
   desk: { "src/calendar.ts": [`export async function saveClosedDays(days: string[]) {`, `  await cache.set("closed-days", days);`, `}`] },
 };
 
-function library(known: KnownHash = () => undefined) {
+/** `known`: files that the run has read, by the names it has for them. */
+function library(known: KnownFile[] = []) {
   const dir = s.realDir("explain-check-");
   for (const [repo, files] of Object.entries(FILES))
     for (const [path, lines] of Object.entries(files)) {
@@ -48,15 +49,16 @@ function library(known: KnownHash = () => undefined) {
     lineEnd: 8,
     blobSha1: hashOf("library", "src/due.ts"),
   };
-  const check = (answer: Partial<StepAnswer>, more: Partial<CodeStep> = {}) =>
+  const check = async (answer: Partial<StepAnswer>, more: Partial<CodeStep> = {}) =>
     checkStep(
       { ...step, ...more },
       { id: 1, how: null, notes: [], sources: [], missing: [], leftOut: 0, ...answer },
-      { repos, reader: new CodeReader(new Map(repos.map((r) => [r.repoKey, r.copyPath]))), known },
+      { repos, reader: new CodeReader(new Map(repos.map((r) => [r.repoKey, r.copyPath]))), known: await filesOnDisk(known, repos) },
     );
   return { dir, check };
 }
 const hashOf = (repo: string, path: string): string => blobSha1OfBytes(Buffer.from(`${FILES[repo]![path]!.join("\n")}\n`));
+const read = (path: string, blobSha1: string | null = "0".repeat(40)): KnownFile => ({ repoKey: "library", path, blobSha1 });
 const next = (more: Partial<SourceAnswer> = {}): SourceAnswer => ({ name: "openDays.next", repo: "library", path: "src/days.ts", line: 2, text: "쉬는 날이면 미룬다", ...more });
 
 describe("checkStep", () => {
@@ -136,9 +138,9 @@ describe("checkStep", () => {
     });
 
     it("a file the run read with other content is dropped", async () => {
-      const kept = await library((_, path) => (path === "src/days.ts" ? hashOf("library", path) : undefined)).check({ sources: [next()] });
+      const kept = await library([read("src/days.ts", hashOf("library", "src/days.ts"))]).check({ sources: [next()] });
       expect(kept!.explanation.sources).toHaveLength(1);
-      for (const hash of ["0".repeat(40), null]) expect(await library(() => hash).check({ sources: [next()] })).toMatchObject({ explanation: { sources: [] }, dropped: 1 });
+      for (const hash of ["0".repeat(40), null]) expect(await library([read("src/days.ts", hash)]).check({ sources: [next()] })).toMatchObject({ explanation: { sources: [] }, dropped: 1 });
     });
 
     it.each(["next", "openDays.next()", "openDays.next(day)", "OpenDays#next", "openDays?.next"])("the last part of %s is looked for", async (name) => {
@@ -155,20 +157,44 @@ describe("checkStep", () => {
       }
       const twice = await library().check({ sources: [next(), next({ path: "src/DAYS.ts" })] });
       expect(twice).toMatchObject({ explanation: { sources: [{ path: "src/days.ts" }] }, dropped: 1, sourceFiles: [{ path: "src/days.ts" }] });
-      const changed = library((_, path) => (path === "src/days.ts" ? "0".repeat(40) : undefined));
-      expect(await changed.check({ sources: [next({ path: "src/DAYS.ts" })] })).toMatchObject({ explanation: { sources: [] }, sourceFiles: [] });
-      // The other way round: the run knows it by the name of a link.
-      const linked = library((_, path) => (path === "src/again.ts" ? "0".repeat(40) : undefined));
-      symlinkSync("days.ts", join(linked.dir, "library", "src/again.ts"));
-      expect(await linked.check({ sources: [next({ path: "src/again.ts" })] })).toMatchObject({ explanation: { sources: [] }, dropped: 1 });
+      expect(await library([read("src/days.ts")]).check({ sources: [next({ path: "src/DAYS.ts" })] })).toMatchObject({ explanation: { sources: [] }, sourceFiles: [] });
       expect(await library().check({ sources: [next()] })).toMatchObject({ dropped: 0 });
+    });
+
+    it("a file that the run knows by the name of a link keeps that name, whichever of its names the answer has", async () => {
+      const withLink = (known: KnownFile[]) => {
+        const l = library(known);
+        symlinkSync("days.ts", join(l.dir, "library", "src/again.ts"));
+        return l;
+      };
+      const same = hashOf("library", "src/days.ts");
+      for (const path of ["src/again.ts", "src/days.ts"]) {
+        expect(await withLink([read("src/again.ts", same)]).check({ sources: [next({ path })] })).toMatchObject({ explanation: { sources: [{ path: "src/again.ts" }] }, sourceFiles: [{ path: "src/again.ts" }] });
+        expect(await withLink([read("src/again.ts", same), read("src/days.ts", same)]).check({ sources: [next({ path })] })).toMatchObject({ explanation: { sources: [{ path }] } });
+        expect(await withLink([read("src/again.ts")]).check({ sources: [next({ path })] })).toMatchObject({ explanation: { sources: [] }, dropped: 1 });
+      }
+    });
+
+    it("many items in one large file take no longer than reading it once", async () => {
+      const l = library();
+      writeFileSync(join(l.dir, "library", "src/large.ts"), `${"const  a  =  1;\n".repeat(150_000)}export const last = 1;\n`);
+      const msFor = async (length: number): Promise<number> => {
+        const began = performance.now();
+        const r = await l.check({ sources: Array.from({ length }, (_, i) => next({ name: "a", path: "src/large.ts", line: i + 1 })) });
+        expect(r!.dropped).toBe(Math.max(0, length - 6));
+        return performance.now() - began;
+      };
+      await msFor(1);
+      const one = await msFor(1);
+      const many = await msFor(400);
+      expect(many).toBeLessThan(one * 20);
     });
 
     it("a name of several words is what the line says, and a long one is none", async () => {
       const sources = async (name: string) => (await library().check({ sources: [next({ name })] }))!.explanation.sources.length;
       expect(await sources("next(day: Date): Date")).toBe(1);
       expect(await sources("books are refunded twice by next")).toBe(0);
-      expect([await sources(`${"a.".repeat(38)}next`), await sources(`${"a.".repeat(39)}next`)]).toEqual([1, 0]);
+      expect([await sources(`${"a.".repeat(98)}next`), await sources(`${"a.".repeat(99)}next`)]).toEqual([1, 0]);
       const began = Date.now();
       expect(await sources(`${"a".repeat(200_000)}!`)).toBe(0);
       expect(Date.now() - began).toBeLessThan(2000);

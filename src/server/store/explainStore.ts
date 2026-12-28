@@ -185,9 +185,22 @@ const fileKey = (repoKey: string, path: string): string => JSON.stringify([repoK
 /** The hash each file of the run had: null for one that could not be read, nothing for one the run knows nothing of. */
 export type KnownHash = (repoKey: string, path: string) => string | null | undefined;
 export function knownHashes(db: DatabaseSync, runId: string): KnownHash {
-  const rows = db.prepare("SELECT repo_key, path, blob_sha1 FROM file_states WHERE run_id = ?").all(runId) as { repo_key: string; path: string; blob_sha1: string | null }[];
-  const hashes = new Map(rows.map((r) => [fileKey(r.repo_key, r.path), r.blob_sha1]));
+  const hashes = new Map(knownFiles(db, runId).map((f) => [fileKey(f.repoKey, f.path), f.blobSha1]));
   return (repoKey, path) => hashes.get(fileKey(repoKey, path));
+}
+
+export type KnownFile = Pick<FileStateRow, "repoKey" | "path" | "blobSha1">;
+export const knownFiles = (db: DatabaseSync, runId: string): KnownFile[] =>
+  (db.prepare("SELECT repo_key, path, blob_sha1 FROM file_states WHERE run_id = ?").all(runId) as { repo_key: string; path: string; blob_sha1: string | null }[]).map((r) => ({
+    repoKey: r.repo_key,
+    path: r.path,
+    blobSha1: r.blob_sha1,
+  }));
+
+/** The places of other code in the explanations of a run, by step. */
+export function storedSources(db: DatabaseSync, runId: string): Map<number, ExplainedSource[]> {
+  const rows = db.prepare("SELECT node_id, sources_json FROM node_explanations WHERE run_id = ?").all(runId) as { node_id: number; sources_json: string }[];
+  return new Map(rows.map((r) => [r.node_id, JSON.parse(r.sources_json) as ExplainedSource[]]));
 }
 
 /** The checked answer on one step. */

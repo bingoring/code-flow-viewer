@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseArgs, runExplain, type Args } from "../../scripts/explain/main";
@@ -44,10 +44,10 @@ describe("runExplain", () => {
     installFakeClaude(t, { name: "analyzer", ...scenario });
     const x = makeLibrary(s, t);
     const lines: string[] = [];
-    const run = (mode: Args["mode"], o: { data?: string; home?: string; flow?: number } = {}): Promise<number> => {
+    const run = (mode: Args["mode"], o: { data?: string; home?: string; flow?: number; signal?: AbortSignal } = {}): Promise<number> => {
       lines.length = 0;
       const args: Args = { data: o.data ?? dirname(x.dataDir.root), flow: o.flow ?? x.flowIds[1]!, mode };
-      return runExplain({ args, home: o.home ?? join(t.home, "someone"), env: t.env, print: (l) => void lines.push(l), claudeFallbacks: [] });
+      return runExplain({ args, home: o.home ?? join(t.home, "someone"), env: t.env, print: (l) => void lines.push(l), claudeFallbacks: [], signal: o.signal });
     };
     const started = (): number => readFakeAnalyzerCalls(t).filter((c) => c.event === "start").length;
     const raw = join(x.dataDir.root, "explain-raw");
@@ -122,6 +122,41 @@ describe("runExplain", () => {
     expect(b.lines.at(-1)).toBe("단계 1개는 답을 받은 때와 코드가 달라 다시 확인하지 못했습니다. 저장된 설명은 그대로 두었습니다.");
     expect(b.explained("dueDate")!.how).toBe(GOOD);
     expect(LIBRARY_STEPS.filter((n) => b.explained(n.name)).length).toBe(6);
+  });
+
+  it.each([
+    ["has changed", (repo: string) => edit(repo, "src/calendar.ts")],
+    ["is gone", (repo: string) => rmSync(join(repo, "src/calendar.ts"))],
+    ["is in a repo that is gone", (repo: string) => rmSync(repo, { recursive: true })],
+  ])("keeps what is stored of a step when the file of other code that it shows %s", async (_, change) => {
+    const how = "`saveClosedDays`가 저장한 날을 건너뛴다.";
+    const b = setup({ explanations: { dueDate: { how, sources: [{ name: "saveClosedDays", repo: "desk", path: "src/calendar.ts", line: 1, text: "쉬는 날을 저장한다." }] } } });
+    await b.run({ kind: "call", maxCalls: 1 });
+    const before = b.explained("dueDate")!;
+    expect([before.how, before.sources.length]).toEqual([how, 1]);
+    change(b.x.repo.desk!);
+    expect(await b.run({ kind: "recheck" })).toBe(1);
+    expect(b.lines.at(-1)).toContain("단계 1개는 답을 받은 때와 코드가 달라");
+    expect(b.explained("dueDate")).toEqual(before);
+  });
+
+  it("ends a second look when it is told to, and leaves what is stored", async () => {
+    const b = setup({ explanations: { dueDate: { how: GOOD } } });
+    await b.run({ kind: "call", maxCalls: 1 });
+    const file = join(b.raw, "0001.json");
+    writeFileSync(file, readFileSync(file, "utf8").replace(GOOD, "다른 글"));
+    expect(await b.run({ kind: "recheck" }, { signal: AbortSignal.abort() })).toBe(1);
+    expect(b.lines).toEqual(["멈췄습니다. 남겨 둔 답은 --recheck로 다시 확인할 수 있습니다."]);
+    expect(b.explained("dueDate")!.how).toBe(GOOD);
+  });
+
+  it("is not in the way of itself with a record that was cut off while it was written", async () => {
+    const b = setup();
+    mkdirSync(b.raw);
+    writeFileSync(join(b.raw, "0001.json.part"), '{ "runId"');
+    expect(await b.run({ kind: "call", maxCalls: 1 })).toBe(0);
+    expect(b.lines[0]).toContain("앞서 이 폴더에서 부른 횟수 0번");
+    expect(b.kept()).toEqual(["0001.json"]);
   });
 
   it("counts a call that nothing heard the end of", async () => {

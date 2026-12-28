@@ -19,8 +19,6 @@ describe("the prompts", () => {
     expect(lines.slice(0, 4)).toEqual(analyzer.slice(0, 4));
     expect(analyzer).toContain(lines.at(-1));
     expect(text).toContain("/runs/r/steps-3.json");
-    // The one change of the prompt between the real calls (R491) is to say the limit of a name as well.
-    const { sourceName: _untold, ...told } = EXPLAIN_LIMITS;
-    for (const limit of Object.values(told)) expect(text).toContain(String(limit));
+    for (const limit of Object.values(EXPLAIN_LIMITS)) expect(text).toContain(String(limit));
   });
 });

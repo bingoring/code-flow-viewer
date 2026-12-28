@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
-import type { ExplainEstimate, FailureCode, ServerEvent } from "../../shared/api";
+import type { ExplainEstimate, ExplainedSource, FailureCode, ServerEvent } from "../../shared/api";
 import { EXPLAIN_JSON_SCHEMA, parseExplainOutput, type StepAnswer } from "../../shared/explainSchema";
 import { runBatches, type BatchAttempt, type CallFailure } from "../analysis/batchPool";
 import type { ActiveJob, JobSlot, SlotRefusal } from "../analysis/jobSlot";
@@ -18,6 +18,7 @@ import { estimateExplainMs, insertCall } from "../store/callStore";
 import {
   codeSteps,
   finishExplainJob,
+  knownFiles,
   knownHashes,
   loadExplainedRun,
   planExplainJob,
@@ -25,6 +26,7 @@ import {
   saveExplained,
   setExplainPgids,
   startExplainJob,
+  storedSources,
   type CodeStep,
   type ExplainedRun,
   type ExplainedStep,
@@ -34,7 +36,7 @@ import { loadFlowGraph } from "../store/mapStore";
 import { getWorkspace } from "../store/workspaceStore";
 import { untilAborted } from "../untilAborted";
 import { CodeReader } from "../verify/codeReader";
-import { checkStep, type CheckContext } from "./check";
+import { checkStep, filesOnDisk, type CheckContext } from "./check";
 import { copiesFor, sourcesNow, type ReadableRepo, type ReadCopies } from "./copies";
 import { writeInputs, writeSteps } from "./inputs";
 import { batchesOf, splitByFile } from "./pick";
@@ -339,7 +341,10 @@ interface GivenAnswer {
   answer: StepAnswer;
 }
 
-/** R459, R467: stores what is right of the answers of one call. Returns the steps whose answers say nothing any more. `replaces`: an explanation that is there gives way to the new one. */
+/**
+ * R459, R467: stores what is right of the answers of one call. Returns the steps whose answers say nothing any more.
+ * `replaces`: an explanation that is there gives way to the new one, unless the other code it shows has changed since.
+ */
 export async function storeAnswers(
   db: DatabaseSync,
   runId: string,
@@ -349,11 +354,20 @@ export async function storeAnswers(
 ): Promise<SkippedStep[]> {
   // R459: a reader of its own for each call, so that it sees the files as they are after it.
   const reader = new CodeReader(new Map(repos.map((r) => [r.repoKey, r.copyPath])));
-  const context: CheckContext = { repos, reader, known: knownHashes(db, runId), onDrop };
+  const context: CheckContext = { repos, reader, known: await filesOnDisk(knownFiles(db, runId), repos), onDrop };
+  const isAsKnown = knownHashes(db, runId);
+  const shown = replaces ? storedSources(db, runId) : new Map<number, ExplainedSource[]>();
+  const isAsShown = async (nodeId: number): Promise<boolean> => {
+    for (const { repoKey, path } of shown.get(nodeId) ?? []) {
+      await reader.read(repoKey, path);
+      if (reader.fileStates().find((f) => f.repoKey === repoKey && f.path === path)?.blobSha1 !== isAsKnown(repoKey, path)) return false;
+    }
+    return true;
+  };
   const explained: ExplainedStep[] = [];
   const changed: SkippedStep[] = [];
   for (const { step, answer } of given) {
-    const checked = await checkStep(step, answer, context);
+    const checked = (await isAsShown(step.nodeId)) ? await checkStep(step, answer, context) : null;
     if (checked === null) changed.push({ nodeId: step.nodeId, reason: "file_changed" });
     else explained.push(checked);
   }
