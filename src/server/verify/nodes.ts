@@ -5,6 +5,7 @@ import { matchesAllRoute } from "./allRoutes";
 import type { CodeReader } from "./codeReader";
 import { firstTokenAt, isMark, languageOf, scanFile } from "./codeScan";
 import { methodCalls, receiverOf } from "./codeText";
+import { exportsMethod, handlesMethod } from "./fileMethods";
 import { registersStart } from "./registration";
 import { stripDot } from "./sanitize";
 import { sendsOverLines } from "./sendCalls";
@@ -167,18 +168,22 @@ function matchesCallPath(endpoint: Endpoint, statement: string): boolean {
 /**
  * R116: an endpoint whose path is its file path: a `route` file below `app/` whose statement exports the method, or a file
  * below `pages/api/` that names the method in the range (GET needs no name there). Next.js has the method in capitals, so
- * `db.draft.delete(` is not DELETE.
+ * `db.draft.delete(` is not DELETE. R419: the name counts where the file handles it, not where it only stands. `lines` are
+ * those of the file, `searched` the masked ones of R113.
  */
-function matchesEndpointFile(endpoint: Endpoint, filePath: string, statement: string, range: string[]): boolean {
-  const file = routeFile(filePath);
+function matchesEndpointFile(endpoint: Endpoint, node: NodeClaim, registrationEnd: number, lines: string[], searched: string[]): boolean {
+  const { path, lineStart, lineEnd } = node;
+  const file = routeFile(path);
   if (file === null) return false;
   const method: Needle = { text: endpoint.method, kind: "name" };
   if (file.root === "app") {
+    if (file.name !== "route" || !sameRoute(file.dirs, endpoint.path)) return false;
+    const statement = searched.slice(lineStart - 1, registrationEnd).join("\n");
     const exported = statement.search(/^[ \t]*export\b/m);
-    return file.name === "route" && exported !== -1 && containsNeedle(statement.slice(exported), method) && sameRoute(file.dirs, endpoint.path);
+    return exported !== -1 && containsNeedle(statement.slice(exported), method) && exportsMethod(path, lines, lineStart, registrationEnd, endpoint.method) !== false;
   }
   if (file.dirs[0] !== "api") return false;
-  if (endpoint.method !== "GET" && !containsNeedle(range.join("\n"), method)) return false;
+  if (endpoint.method !== "GET" && !(handlesMethod(path, lines, lineStart, lineEnd, endpoint.method) ?? containsNeedle(searched.slice(lineStart - 1, lineEnd).join("\n"), method))) return false;
   return sameRoute(file.name === "index" ? file.dirs : [...file.dirs, file.name], endpoint.path);
 }
 
@@ -318,7 +323,7 @@ export async function verifyNode(step: { node: NodeClaim }, reader: CodeReader, 
       // R405, R406: the tokens tell which place registers it. Where they are not read, the text has to do.
       const registered =
         (registersStart({ ...node, path, registrationEnd }, lines, searched) ?? (allIn(statement, registrationStrings(p, "receive")) || (p.kind === "endpoint" && matchesCallPath(p, statement)))) ||
-        (p.kind === "endpoint" && (matchesEndpointFile(p, path, statement, range) || matchesAllRoute(path, lines, lineStart, p.path))) ||
+        (p.kind === "endpoint" && (matchesEndpointFile(p, { ...node, path }, registrationEnd, lines, searched) || matchesAllRoute(path, lines, lineStart, p.path))) ||
         (p.kind === "queue_action" && matchesActionFile(p.action, path, statement, searched));
       return registered ? { verdict: OK, registrationEnd } : fail("not_in_registration", registrationEnd);
     }
