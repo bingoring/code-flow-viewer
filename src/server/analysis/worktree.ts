@@ -106,7 +106,7 @@ async function hasEveryFile(dir: string, opts: { env: NodeJS.ProcessEnv; signal?
   return (await count(dir).catch(() => NaN)) === files;
 }
 
-/** Like rm -rf, but an abort ends it between two files (R387): a copy can have hundreds of thousands. Rejects when something cannot be removed. */
+/** Like rm -rf, but an abort ends it between two files (R387): a copy can have hundreds of thousands. Rejects when something cannot be removed, after the rest is gone. */
 export async function removeTree(path: string, signal?: AbortSignal): Promise<void> {
   const st = await lstat(path).catch((err: unknown) => {
     if (errorCodeOf(err) === "ENOENT") return null;
@@ -114,12 +114,15 @@ export async function removeTree(path: string, signal?: AbortSignal): Promise<vo
   });
   if (st === null) return;
   if (!st.isDirectory()) return unlink(path);
+  const failures: unknown[] = [];
   for (const e of await readdir(path, { withFileTypes: true })) {
     if (signal?.aborted) return;
     const child = join(path, e.name);
-    await (e.isDirectory() ? removeTree(child, signal) : unlink(child));
+    await (e.isDirectory() ? removeTree(child, signal) : unlink(child)).catch((err: unknown) => void failures.push(err));
   }
-  if (!signal?.aborted) await rmdir(path);
+  if (signal?.aborted) return;
+  if (failures.length > 0) throw failures[0];
+  await rmdir(path);
 }
 
 /** R91: removes a temporary copy. False when some of it is still there. */

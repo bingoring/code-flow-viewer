@@ -88,6 +88,14 @@ describe("worktree helpers", () => {
     expect(await readRepoGitState(repo, env)).toEqual({ commit: head, branch: "main", dirty: true });
   });
 
+  it("R90: a file that git does not know counts as a change, also when the settings leave such files out", async () => {
+    const { env, repo } = setup();
+    git(repo, env, "config", "status.showUntrackedFiles", "no");
+    expect(await readRepoGitState(repo, env)).toMatchObject({ dirty: false });
+    writeFileSync(join(repo, "untracked.txt"), "x");
+    expect(await readRepoGitState(repo, env)).toMatchObject({ dirty: true });
+  });
+
   it("R410: the shared git folder of a repo, also asked from a worktree of it; null when git fails", async () => {
     const { env, base, repo } = setup();
     const wt = join(base, "linked");
@@ -108,6 +116,21 @@ describe("worktree helpers", () => {
     await removeTree(at);
     await removeTree(at); // gone already
     expect([existsSync(at), existsSync(join(base, "kept", "f"))]).toEqual([false, true]);
+  });
+
+  it("R387: what cannot be removed from a tree is told, and the rest of it goes, as with rm -rf", async () => {
+    const { base } = setup();
+    const at = join(base, "tree");
+    for (const name of ["a", "b", "c"]) {
+      mkdirSync(join(at, name, "in"), { recursive: true });
+      writeFileSync(join(at, name, "in", "f"), "");
+    }
+    for (const name of ["a", "b"]) chmodSync(join(at, name, "in"), 0o500);
+    await expect(removeTree(at)).rejects.toMatchObject({ code: "EACCES" });
+    expect(readdirSync(at).sort()).toEqual(["a", "b"]);
+    for (const name of ["a", "b"]) chmodSync(join(at, name, "in"), 0o700);
+    await removeTree(at);
+    expect(existsSync(at)).toBe(false);
   });
 });
 
@@ -212,6 +235,20 @@ describe("R89, R411 (R-1): a temporary copy", () => {
     const dir = join(x.base, "copy");
     expect(await makeTempCopy(x.repo, dir, "side", x.env)).toBe(withSub);
     expect([readFileSync(join(dir, "run.bat"), "utf8"), readdirSync(join(dir, "lib", "sub"))]).toEqual(["a\r\nb\r\n", []]);
+  });
+
+  it("is made by a git that makes repos of SHA-256 when it is not told otherwise", async () => {
+    const { env, base, repo } = setup();
+    wrapGit(env, 'export GIT_DEFAULT_HASH="${GIT_DEFAULT_HASH:-sha256}"');
+    expect(await makeTempCopy(repo, join(base, "copy"), "main", env)).toBe(git(repo, env, "rev-parse", "main").trim());
+  });
+
+  it("is not made of a repo in a folder with a line break in its name, which the list of object folders cannot hold", async () => {
+    const { env, base } = setup();
+    const repo = join(base, "two\nlines");
+    makeGitRepo(repo, { "a.txt": "a" }, { env });
+    expect(await makeTempCopy(repo, join(base, "copy"), "main", env)).toBeNull();
+    expect(existsSync(join(base, "copy"))).toBe(false);
   });
 
   it("in a folder that lies in another repo, it is its own: neither that repo nor its settings have a part in it", async () => {
