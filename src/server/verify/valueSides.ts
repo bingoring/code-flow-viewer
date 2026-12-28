@@ -14,11 +14,11 @@ const CHOOSES = ["||", "&&", "??"];
 /** The most tokens in a bracket that are read for a choice. */
 const MAX_CHOICE = 200;
 
-/** The sides of the choice in a bracket that hold the token at `i`: `raw.method` for `((override || raw.method) === READ)`. Only the brackets behind `from` count. */
-export function chosenAt(scan: Scan, i: number, from: number): Range | null {
+/** The sides of the choice in a bracket that hold the token at `i`: `raw.method` for `((override || raw.method) === READ)`. Only the brackets behind `from` count. "unread" when a bracket is too long to tell. */
+export function chosenAt(scan: Scan, i: number, from: number): Range | "unread" | null {
   const { pair, parent } = scan;
   for (let open = parent[i]!; open >= from; open = parent[open]!) {
-    if (pair[open]! - open > MAX_CHOICE) return null;
+    if (pair[open]! - open > MAX_CHOICE) return "unread";
     const sides = sidesOf(scan, { start: open + 1, end: pair[open]! });
     if (sides.length > 1) return sides.find((s) => i >= s.start && i < s.end) ?? null;
   }

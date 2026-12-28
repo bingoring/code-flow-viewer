@@ -337,6 +337,14 @@ describe("a method that is changed or cast before it is asked for (R503)", () =>
     }
   });
 
+  it("may be one of those in a bracket that is too long to be read", async () => {
+    const long = `pick(${Array.from({ length: 120 }, (_, i) => `a${i}`).join(", ")})`;
+    const calledFor = (value: string) => calledByMethod([`if (${value} === READ) return list(request);`, "create(request);"]);
+    expect.soft(await calledFor(`((${long} || request.raw.method) as Method)`)).toEqual({ GET: [], POST: [] });
+    expect.soft(await calledFor(`(${long} || request.raw.method)`)).toEqual({ GET: [], POST: [] });
+    expect((await calledFor(`(${long} || order.method)`)).GET).toEqual(["list", "create"]);
+  });
+
   it.each(["order.method ?? payment.method", "override || order.method"])("is not one of a payment that is chosen: %s", async (value) => {
     const body = [`switch (${value}) {`, "  case Kind.CARD:", "    charge(request);", "    break;", "  default:", "    refund(request);", "}", `if ((${value}) === Kind.CARD) audit(request);`];
     expect(await calledByMethod(body)).toEqual({ GET: ["charge", "refund", "audit"], POST: ["charge", "refund", "audit"] });

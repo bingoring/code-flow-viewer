@@ -242,7 +242,7 @@ export function knownMethod(scan: Scan, language: Language, method: string): Kno
     if (saysAt(i) !== "member") return false;
     if (IS_CHOICE.test(chainTo(scan, i))) return true;
     const side = chosenAt(scan, i, from);
-    return side !== null && !isOfAnother(plainValue(textOf(side)));
+    return side !== null && !isOfAnother(side === "unread" ? chainTo(scan, i) : plainValue(textOf(side)));
   };
   return {
     asks: (i) => {
