@@ -575,6 +575,7 @@ describe("a condition that is not read (R416)", () => {
     ["two calls, below another argument", "export default withLog('orders', withSession(", "));"],
     ["a name", "const handler = withAuth(", ");\nexport default handler;"],
     ["an object", "export default { config, handler:", "};"],
+    ["more brackets than are read (R515)", `export default ${"wrap(".repeat(120)}`, `${")".repeat(120)};`],
     ["`module.exports`, below a function without `;`", "const noop = () => {}\nmodule.exports = wrap(", ")"],
   ])("so does one in %s", async (_, head, end) => {
     const own = [["get", "list"], ["post", "create"], ["delete", "purge"]].flatMap(([method, name]) => [`    .${method}(async (req, res) => {`, `      ${name}(req);`, "    })"]);

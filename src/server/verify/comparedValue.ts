@@ -129,7 +129,7 @@ function givenIn(scan: Scan, language: Language, { key, plain, heldIn, isNamed }
   for (let i = 1; i < tokens.length; i++) {
     if (!isMark(tokens[i], "=") || isMark(tokens[i + 1], "{")) continue;
     const start = isWord(tokens[i + 1], "await") ? i + 2 : i + 1;
-    const end = afterValue(scan, start, language);
+    const end = afterValue(scan, start, language, MAX_VALUE);
     if (end <= start || end - start > MAX_VALUE) continue;
     const text = textBetween(tokens, start, end - 1);
     if (isMark(tokens[i - 1], "}")) {

@@ -22,6 +22,9 @@ interface Range {
 /** The most brackets around a comparison that belong to its condition. With more of them, nothing around it is known to run for one method. */
 const MAX_GROUPS = 10;
 
+/** The most brackets around a call that are read (R515). With more of them it is taken for one of a router: what it is given is not known to run for the method. */
+const MAX_WRAPS = 100;
+
 /** R511: a value that a request holds, but not in what it brings: `request.raw.method`, not `request.body.method`. */
 const OF_REQUEST = /(?:^| )_?(?:req|request|ctx|context)(?: \. (?!body|query|params|data|input|payload)\w+)* \. \w*method\b/i;
 
@@ -225,7 +228,11 @@ class OtherRuns {
   /** Whether the call at `i`, which stands in brackets, can be one of a router: it is in no function, and not what the method itself is given: `app.post("/orders", cache.delete(create))`. */
   private isWrappedRouter(i: number, method: string): boolean {
     const { tokens, parent } = this.scan;
-    for (let at = parent[i]!; at !== -1; at = parent[at]!) if (isMark(tokens[at], "(") && isDot(tokens[at - 2]) && tokens[at - 1]!.text.toUpperCase() === method) return false;
+    let n = 0;
+    for (let at = parent[i]!; at !== -1; at = parent[at]!) {
+      if (++n > MAX_WRAPS) return true;
+      if (isMark(tokens[at], "(") && isDot(tokens[at - 2]) && tokens[at - 1]!.text.toUpperCase() === method) return false;
+    }
     return standsInFunction(this.scan, i) !== true;
   }
 
