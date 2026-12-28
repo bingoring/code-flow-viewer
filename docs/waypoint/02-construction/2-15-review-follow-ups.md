@@ -79,7 +79,7 @@ R-1 독립 리뷰가 찾았지만 고치지 않은 결함 가운데 오너가 �
 ## 체크리스트
 
 - [x] 재현 자료 확인, 모양마다 지금 판정 확인
-- [x] 계획 작성, Build Spec 초안
+- [x] 계획 작성, Build Spec 초안 → 커밋 8f898b8, [Build Spec](https://github.com/bingoring/code-flow-viewer/blob/8f898b8/docs/waypoint/02-construction/2-15-review-follow-ups/index.md)
 - [ ] 계획 검토
 - [ ] 가. 전부터 있던 틀린 「확인됨」 네 모양(R501~R504)
 - [ ] 나. R-1의 수정이 만든 틀린 「확인됨」(R505~R509, V2-2)
@@ -147,4 +147,4 @@ R-1 독립 리뷰가 찾았지만 고치지 않은 결함 가운데 오너가 �
 
 ## 진행 기록
 
-- 2026-12-28 재현 자료로 지금 판정을 확인하고 계획과 Build Spec 초안을 씀 / 다음: 계획 검토
+- 2026-12-28 재현 자료로 지금 판정을 확인하고 계획과 Build Spec 초안을 씀 (8f898b8) / 다음: 계획 검토
