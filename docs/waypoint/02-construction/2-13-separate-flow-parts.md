@@ -47,9 +47,17 @@ stage: 2-13-separate-flow-parts
 - [x] 화면 목업
 - [x] 계획 작성
 - [x] 계획 검토
-- [x] [Build Spec](2-13-separate-flow-parts/index.md)
+- [x] Build Spec → [index.md](2-13-separate-flow-parts/index.md), 머지된 코드에 맞춘 커밋 b68afa1
 - [ ] (화면) A. 묶음 찾기와 묶음별 배치
+
+  | 바꾸기 전 | 바꾼 뒤 |
+  |---|---|
+  | ![두 묶음 흐름, 바꾸기 전](https://github.com/user-attachments/assets/004babd8-9e39-4245-b369-f7218d9a1ff6) | 결과 검토 전에 찍는다 |
 - [ ] (화면) B. 제목, 가장자리 버튼, 처음 보이는 자리
+
+  | 바꾸기 전 | 바꾼 뒤 |
+  |---|---|
+  | ![낮은 창의 두 묶음 흐름, 바꾸기 전](https://github.com/user-attachments/assets/15fc7d52-434e-490c-95cb-9e2263b88c62) | 결과 검토 전에 찍는다 |
 - [ ] C. 접근성, 테마와 좁은 화면, 데모, 저장된 흐름 확인
 - [ ] 독립 리뷰
 - [ ] 결과 검토
@@ -134,3 +142,4 @@ stage: 2-13-separate-flow-parts
 - 2026-12-24 [Build Spec](2-13-separate-flow-parts/index.md) 작성(R401~R418). 규칙은 R-1 브랜치 `897be06`의 코드와 대조했다 / 다음: R-1(PR #37) 머지 뒤 rebase하고 A부터 구현
 - 2026-12-25 스펙을 대조한 뒤 R-1 브랜치가 바뀌었다(`897be06` → `cc3c5af`). R-1이 규칙 번호 R401~R414를 써서 이 스펙의 R401~R418과 겹치고, `layoutFlow`에 `LayoutParts` 매개변수가 생기는 등 `layout.ts`가 크게 바뀌었다 / 다음: R-1(PR #37)이 머지되면 rebase하고, 스펙의 번호를 새로 매기고 배치 규칙을 새 코드와 대조한 뒤 A부터 구현
 - 2026-12-28 R-1(PR #37)이 머지되어 이 브랜치를 rebase하고 스펙을 머지된 코드(`77106d5`)에 맞췄다. 규칙 번호는 R431~R448로 바꾸었다. 토글로 묶음이 생겨도 주 경로 카드의 자리가 바뀌지 않도록, 틈의 너비를 모든 묶음에 같게 쓰고 첫 묶음을 지금 자리에서 시작한다(R435). 승인받은 화면은 바뀌지 않는다 / 다음: 데모 `parts`를 만들고 「바꾸기 전」 사진을 찍은 뒤 A 구현
+- 2026-12-28 데모 `parts` 추가(c40da8d)와 「바꾸기 전」 사진 두 장 / 다음: A 구현
