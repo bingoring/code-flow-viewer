@@ -139,6 +139,36 @@ describe("scanWorkspace", () => {
     expect((await scanWorkspace(root, t.env)).result.truncated).toBe(false);
   });
 
+  it("R378: a worktree beside its repo that git fails on is told once, and as kept when it is a copy all the same", async () => {
+    const { root } = setup();
+    const a = join(root, "a");
+    repo(a);
+    const wt = join(root, "a-wt");
+    git(a, "worktree", "add", wt, "-b", "f");
+    const real = execFileSync("/bin/sh", ["-c", "command -v git"], { env: t.env, encoding: "utf8" }).trim();
+    /** git fails on the worktree the first `times` times it is asked for its top level. */
+    const scan = async (times: number) => {
+      const asked = join(t.home, "asked");
+      rmSync(asked, { force: true });
+      writeFileSync(join(t.fakeBin, "git"), `#!/bin/sh\ncase "$*" in *"-C ${wt} "*--show-toplevel*) echo x >> "${asked}"; [ $(wc -l < "${asked}") -le ${times} ] && exit 128;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+      const { repos, skipped, kept } = (await scanWorkspace(root, t.env)).result;
+      return { copies: repos.flatMap((r) => r.copies.map((c) => c.path)), skipped, kept };
+    };
+    const told = [{ path: wt, reason: "git_failed" }];
+    expect(await scan(9)).toEqual({ copies: [a], skipped: told, kept: undefined });
+    expect(await scan(1)).toEqual({ copies: [a, wt], skipped: [], kept: told });
+    expect(await scan(0)).toEqual({ copies: [a, wt], skipped: [], kept: undefined });
+  });
+
+  it("R378: a worktree without a commit that the walk comes to before its repo is a copy, and no folder that was left out", async () => {
+    const { root } = setup();
+    repo(join(root, "b"));
+    git(join(root, "b"), "worktree", "add", join(root, "a-wt"), "-b", "f");
+    git(join(root, "a-wt"), "checkout", "-q", "--orphan", "empty");
+    const { repos, skipped, kept } = (await scanWorkspace(root, t.env)).result;
+    expect([repos.map((r) => r.copies.length), skipped, kept]).toEqual([[2], [], undefined]);
+  });
+
   it("R51: a repo without commits is skipped as no_commits", async () => {
     const { root } = setup();
     mkdirSync(join(root, "empty"));

@@ -70,6 +70,23 @@ function repoOf(key: string, found: Iterable<RepoCopyInfo>, opts: { root: string
 
 const inOrder = (repos: ScanResult["repos"]): ScanResult["repos"] => [...repos].sort((a, b) => byText(a.displayName, b.displayName) || byText(a.key, b.key));
 
+/**
+ * R420: each folder that was not read as a repo is told once, and those whose copies are in the repos all the same apart
+ * from those that were left out. The walk and the worktree list of a repo can both come to a folder.
+ */
+function toldApart(notRead: ScanResult["skipped"], repos: ScanResult["repos"]): Pick<ScanResult, "skipped" | "kept"> {
+  const copies = repos.flatMap((r) => r.copies.map((c) => c.path));
+  const skipped = new Map<string, ScanResult["skipped"][number]>();
+  const kept = new Map<string, NonNullable<ScanResult["kept"]>[number]>();
+  for (const { path, reason } of notRead) {
+    const isThere = copies.some((c) => (reason === "unreadable" ? isInsideOrEqual(c, path) : c === path));
+    if (!isThere) skipped.set(path, skipped.get(path) ?? { path, reason });
+    // The other reasons are no failure: the folder is a copy because its repo lists it.
+    else if (reason === "git_failed" || reason === "unreadable") kept.set(path, kept.get(path) ?? { path, reason });
+  }
+  return { skipped: [...skipped.values()], ...(kept.size > 0 ? { kept: [...kept.values()] } : {}) };
+}
+
 /** The time keepUnread may take to ask git about the copies it keeps; what is not asked by then is kept. */
 const KEEP_BUDGET_MS = 20_000;
 
@@ -104,7 +121,7 @@ export async function keepUnread(
     for (const c of copies) if ((await sharedGitDir(c.path)) === shared) return true;
     return false;
   };
-  const skipped = [...result.skipped];
+  const notRead = [...result.skipped, ...(result.kept ?? [])];
   const isUnread = (path: string): boolean => failed.some((f) => isInsideOrEqual(path, f));
   const found = new Set(result.repos.flatMap((r) => r.copies.map((c) => c.path)));
   const repos = new Map(result.repos.map((r) => [r.key, r] as const));
@@ -117,7 +134,7 @@ export async function keepUnread(
       // git calls a worktree in a folder it may not look into prunable, as it does one that is gone.
       if (there !== null) continue;
       unread = true;
-      if (!isUnread(c.path)) skipped.push({ path: c.path, reason: "unreadable" });
+      if (!isUnread(c.path)) notRead.push({ path: c.path, reason: "unreadable" });
     }
     if (!unread) continue;
     const copies = [...(repos.get(old.key)?.copies ?? [])];
@@ -138,7 +155,8 @@ export async function keepUnread(
     const ownerPath = old.defaultCopyBy === "owner" ? old.defaultCopyPath : undefined;
     repos.set(old.key, repoOf(old.key, copies, { root, ownerPath }));
   }
-  return { ...result, skipped, repos: inOrder([...repos.values()]) };
+  const all = inOrder([...repos.values()]);
+  return { repos: all, ...toldApart(notRead, all), truncated: result.truncated };
 }
 
 /** Whether the folder has the `.git` of a copy, a folder or a worktree's file; null when that cannot be told. */
@@ -313,14 +331,14 @@ export async function scanWorkspace(
       const wtTop = await git(wtReal, ["rev-parse", "--show-toplevel"]);
       if (!wtTop.ok) {
         failed.push(wtReal);
-        skipped.push({ path: wt, reason: "git_failed" });
+        skipped.push({ path: wtReal, reason: "git_failed" });
         continue;
       }
       if ((await realPathOrSelf(wtTop.stdout.replace(/\n$/, ""))) !== wtReal) continue;
       const wtDirs = await gitDirsAt(wtReal, git);
       if (!wtDirs) {
         failed.push(wtReal);
-        skipped.push({ path: wt, reason: "git_failed" });
+        skipped.push({ path: wtReal, reason: "git_failed" });
         continue;
       }
       // R53: a deleted worktree's folder reused by another repo is still listed. It is not a copy and
@@ -333,5 +351,5 @@ export async function scanWorkspace(
 
   timedOut ||= budgetHit;
   const repos = inOrder([...byKey].map(([key, copies]) => repoOf(key, copies.values(), { root: realRoot, ownerPath: opts.ownerDefaults?.get(key) })));
-  return { result: { repos, skipped, truncated: left.length > 0 || timedOut }, timedOut, failed };
+  return { result: { repos, ...toldApart(skipped, repos), truncated: left.length > 0 || timedOut }, timedOut, failed };
 }

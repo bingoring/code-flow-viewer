@@ -235,7 +235,9 @@ describe("WorkspaceRegistry.scan when git fails (R-1)", () => {
     const mend = breakGit(pattern, where === "all" ? "" : where === "wt" ? wt : shop.api);
     const failed = (await reg.scan(id))!;
     mend();
-    expect(failed.skipped).toContainEqual({ path: where === "wt" ? wt : shop.api, reason: "git_failed" });
+    // The folders that are in the repos all the same are none that were left out.
+    expect(failed.skipped).toEqual([]);
+    expect(failed.kept).toEqual((where === "all" ? [shop.api, shop.web, shop.worker] : [where === "wt" ? wt : shop.api]).map((path) => ({ path, reason: "git_failed" })));
     expect(failed.repos).toEqual(before);
     expect(reg.repos(id)).toEqual(before);
     expect((await reg.scan(id))!.repos).toEqual(before);
@@ -341,7 +343,7 @@ describe("WorkspaceRegistry.scan when git fails (R-1)", () => {
     chmodSync(closed, 0o000);
     try {
       const scan = (await reg.scan(id))!;
-      expect(scan.skipped).toEqual([{ path: which === "a folder above it" ? closed : wt, reason: "unreadable" }]);
+      expect([scan.skipped, scan.kept]).toEqual([[], [{ path: which === "a folder above it" ? closed : wt, reason: "unreadable" }]]);
       expect(reg.repos(id)).toEqual(before);
     } finally {
       chmodSync(closed, 0o700);
