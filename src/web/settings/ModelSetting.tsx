@@ -19,6 +19,7 @@ import {
   modelLocalAfterRead,
   modelLocalAfterRefusal,
   modelLocalAfterSave,
+  modelLocalAfterTyping,
   modelSaveErrorText,
   modelViewOf,
   presetOf,
@@ -117,7 +118,7 @@ export function ModelSetting({ model, on }: ModelSettingProps) {
       local={local}
       customRef={customInput}
       onSelect={onSelect}
-      onDraft={(text) => setLocal((l) => ({ ...l, draft: text, filled: undefined }))}
+      onDraft={(text) => setLocal((l) => modelLocalAfterTyping(l, text))}
       onSave={onSave}
       onRetry={on.retry}
     />

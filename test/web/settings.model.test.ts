@@ -48,6 +48,7 @@ import {
   modelLocalAfterRead,
   modelLocalAfterRefusal,
   modelLocalAfterSave,
+  modelLocalAfterTyping,
   modelViewOf,
   presetOf,
   probeAnswerOf,
@@ -394,8 +395,6 @@ describe("R219: the analysis model", () => {
     // The name that it replaces is not left there as if it were stored: the input stays open for another.
     const untouched = modelLocalAfterSave(modelLocalAfterCustom({ ...local, sending: true }, "claude-y"), "opus", false);
     expect([modelViewOf("claude-y", untouched), untouched.saved]).toEqual([{ select: CUSTOM_MODEL, custom: "" }, modelSavedText("opus")]);
-    // Refused, it still is the stored one.
-    expect(modelLocalAfterRefusal(modelLocalAfterCustom({ ...local, sending: true }, "claude-y"), "opus", false, "t").draft).toBe("claude-y");
     // The answer of the preset's save leaves what was typed, and says what was saved.
     const typing = { ...modelLocalAfterCustom({ ...local, sending: true }, "sonnet"), draft: "claude-x" };
     const done = modelLocalAfterSave(typing, "opus", false);
@@ -411,6 +410,18 @@ describe("R219: the analysis model", () => {
     expect(modelLocalAfterCustom(local, "claude-y").draft).toBe("");
     const typed = { ...local, pending: { model: "claude-x", typed: true } };
     expect(modelLocalAfterCustom(typed, "sonnet")).toMatchObject({ draft: "claude-x", pending: typed.pending });
+  });
+
+  it("R393: a stored name that the user did not change follows the stored model once the save of a preset is refused; one that was changed stays", () => {
+    const sending: ModelSettingLocal = { draft: null, pending: { model: "opus" }, sending: true, error: null, saved: null };
+    const opened = modelLocalAfterCustom(sending, "claude-y");
+    const refused = modelLocalAfterRefusal(opened, "opus", false, "t");
+    // It still is the stored one, until another tab stores another.
+    expect(modelViewOf("claude-y", refused)).toEqual({ select: CUSTOM_MODEL, custom: "claude-y" });
+    expect(modelViewOf("sonnet", refused)).toEqual({ select: "sonnet", custom: null });
+    expect(modelViewOf("claude-z", refused)).toEqual({ select: CUSTOM_MODEL, custom: "claude-z" });
+    const changed = modelLocalAfterTyping(opened, "claude-y-2");
+    for (const after of [modelLocalAfterRefusal(changed, "opus", false, "t"), modelLocalAfterSave(changed, "opus", false)]) expect(modelViewOf("sonnet", after)).toEqual({ select: CUSTOM_MODEL, custom: "claude-y-2" });
   });
 
   it("R393: a name changed after it was sent stays in its input when the save is done", () => {

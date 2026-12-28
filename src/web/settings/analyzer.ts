@@ -84,6 +84,9 @@ export function modelLocalAfterCustom<L extends ModelLocal & { sending: boolean;
   return { ...local, draft: shown ?? stored ?? "", filled: shown === null && stored !== null ? true : undefined, pending: local.pending?.typed === true ? local.pending : null, error: null };
 }
 
+/** R393: the text of the 「직접 입력」 input changed: it is the user's own from now on, also when it is the stored name again. */
+export const modelLocalAfterTyping = <L extends ModelLocal>(local: L, text: string): L => ({ ...local, draft: text, filled: undefined });
+
 /**
  * R219, R393: after a save that was done. What the user typed meanwhile (「직접 입력」 chosen while a preset was being saved, or
  * the name changed after it was sent) stays in its input; what was saved is said beside it. The name that was replaced does
@@ -96,11 +99,12 @@ export function modelLocalAfterSave<L extends ModelLocal & { sending: boolean; e
 
 /**
  * R219, R393: after a save that was refused. The select goes back to the saved model; a typed name stays in its input. The
- * refusal of a preset is said under the select, also when 「직접 입력」 was opened meanwhile: nothing typed was refused.
+ * refusal of a preset is said under the select, also when 「직접 입력」 was opened meanwhile: nothing typed was refused. A stored
+ * name that filled it and was not changed is no text of the user's: the input shows the stored model again, whatever that is.
  * `isInInput`: the focus is in the input by now (the user went on typing).
  */
 export function modelLocalAfterRefusal<L extends ModelLocal & { sending: boolean; error: ModelError | null; saved: string | null }>(local: L, model: string | null, typed: boolean, text: string, isInInput = false): L {
-  return { ...local, draft: local.draft ?? (typed ? model : null), pending: null, sending: false, error: { at: typed ? "input" : "select", text, ...(typed && isInInput && { alert: true }) }, saved: null };
+  return { ...local, draft: local.filled ? null : (local.draft ?? (typed ? model : null)), filled: undefined, pending: null, sending: false, error: { at: typed ? "input" : "select", text, ...(typed && isInInput && { alert: true }) }, saved: null };
 }
 
 /** R219: the model a choice of the select saves at once; null for 「직접 입력」, which waits for its name. */
