@@ -68,8 +68,10 @@ function saysOfAttributes(scan: Scan, i: number, method: string): boolean | unde
   const { tokens, parent } = scan;
   if (!isMark(tokens[i - 1], "=") || !isWord(tokens[i - 2]) || !ADDRESS_ATTRIBUTES.has(tokens[i - 2]!.text) || ["const", "let", "var"].some((w) => isWord(tokens[i - 3], w)) || isDot(tokens[i - 3])) return undefined;
   for (const step of [-1, 1]) {
-    for (let j = i + step, n = 0; tokens[j] !== undefined && n < MAX_ATTRIBUTES && !isMark(tokens[j], "<") && !isMark(tokens[j], ">") && !isMark(tokens[j], ";"); j += step, n++) {
+    for (let j = i + step, n = 0; tokens[j] !== undefined && !isMark(tokens[j], "<") && !isMark(tokens[j], ">") && !isMark(tokens[j], ";"); j += step, n++) {
       if (parent[j] === parent[i] && /^(?:form)?method$/i.test(tokens[j]!.text) && isMark(tokens[j + 1], "=") && tokens[j + 2]?.kind === "string") return tokens[j + 2]!.text.toUpperCase() === method;
+      // Behind them the method may still be said.
+      if (n === MAX_ATTRIBUTES) return false;
     }
   }
   return method === "GET";

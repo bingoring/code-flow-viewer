@@ -150,6 +150,8 @@ export function hidesFunction(path: string, lines: string[], first: number, last
     if (!isWord(tokens[i], name)) continue;
     const before = isMark(tokens[i - 1], "*") ? tokens[i - 2] : tokens[i - 1];
     if (isWord(before, "function") || isWord(before, "fun")) return true;
+    // `let pay; pay = () => 1;`
+    if (isMark(tokens[i + 1], "=") && !isDot(before) && functionAt(scan, i + 2) !== null) return true;
     if (!isWord(before) || !BINDS.has(before!.text)) continue;
     if (functionOf(scan, i) !== null) return true;
     // A function that a call takes: `= useCallback(async () => {`.

@@ -170,6 +170,7 @@ describe("a line that sends a request (R414)", () => {
     ["a log of a text", "  log.info('POST /orders');"],
     ["another method behind the address", "  await wretch('/orders').put(o, 'post');"],
     ["a form that asks", "  return <form method=\"get\" action=\"/orders\" name=\"post\" />;"],
+    ["a form with more attributes than are read", `  return <form method="get" ${Array.from({ length: 80 }, (_, i) => `d${i}="x"`).join(" ")} action="/orders" />;`],
     ["a method that is not known", "  await fetch('/orders', { method, body: { type: 'POST' } });"],
     ["an error", "  throw new Error('POST /orders failed');"],
     ["an error with the request alone", "  throw new Error('POST /orders');"],
@@ -182,6 +183,11 @@ describe("a line that sends a request (R414)", () => {
     ["another address in the headers", "  await fetch('/log', { method: 'POST', headers: { referer: '/orders' } });"],
   ])("%s is none", async (_, line) => {
     expect(await send("http:POST /orders", [line])).toBe(NO);
+  });
+
+  it("does not say that an element asks where its method stands behind more attributes than are read", async () => {
+    const form = (count: number): string[] => [`  return <form method="post" ${Array.from({ length: count }, (_, i) => `d${i}="x"`).join(" ")} action="/orders" />;`];
+    expect([await send("http:GET /orders", form(5)), await send("http:GET /orders", form(80)), await send("http:GET /orders", ["  return <a href=\"/orders\">Orders</a>;"])]).toEqual([NO, NO, OK]);
   });
 
   it.each([

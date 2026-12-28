@@ -248,6 +248,12 @@ describe("the name of a function where it is no call (R401)", () => {
       const link = await from([`  ${own}`, "  log(1);", "  log(2);", "  log(3);", "  return pay();"]);
       expect.soft([own, await link(5)]).toEqual([own, "string_missing"]);
     }
+    for (const own of ["pay = () => order.total;", "pay = async function () { return 1; };"]) {
+      const link = await from(["  let pay;", `  ${own}`, "  log(1);", "  log(2);", "  return pay();"]);
+      expect.soft([own, await link(5)]).toEqual([own, "string_missing"]);
+    }
+    const kept = await from(["  shop.pay = () => order.total;", "  log(1);", "  log(2);", "  log(3);", "  return pay();"]);
+    expect.soft(await kept(5)).toBe(OK);
     const member = await from(["  const pay = () => order.total;", "  log(1);", "  log(2);", "  log(3);", "  return shop.pay();"]);
     expect.soft(await member(5)).toBe(OK);
     const hook = await from(["  const { pay } = usePay();", "  log(1);", "  log(2);", "  log(3);", "  return pay();"]);
