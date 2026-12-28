@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { revealViewport, startViewport } from "../../src/web/flow/camera";
 import { cardHeight, childBox, layoutFlow, MARK_SIZE, markPoint } from "../../src/web/flow/layout";
-import { buildFlowModel, visibleFlow, type FlowModel } from "../../src/web/flow/model";
+import { buildFlowModel, layoutOf, visibleFlow, type FlowModel } from "../../src/web/flow/model";
+import { PART_HEAD } from "../../src/web/flow/parts";
 import { firstView, focusTarget, selectionBox, viewAfterResize, viewShowing, type Look } from "../../src/web/flow/useCamera";
 import { child, entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
 
@@ -71,6 +72,44 @@ describe("R163: the first view of a flow", () => {
     const low = { width: 400, height: 300 };
     const scene = sceneOf(buildFlowModel(flow, null), [2]);
     expect(firstView(scene, low)).toEqual(placed(scene, 2, 14, low));
+  });
+});
+
+describe("R441: the first view of a flow of several parts", () => {
+  /** 1 to 8 in one part and 11, 12 in another. */
+  const sceneWith = (error?: number) => {
+    const steps = [1, 2, 3, 4, 5, 6, 7, 8, 11, 12].map((id) => step(id, id > 10 ? "b" : `a${id % 4}`, { error: id === error }));
+    const model = buildFlowModel(flowGraph({ steps, links: [...[1, 2, 3, 4, 5, 6, 7].map((n) => link(n, n + 1)), link(11, 12)], entries: [entry(1, "other"), entry(11, "other")] }), null);
+    const openGroups = new Set<number>();
+    return { model, openGroups, layout: layoutOf(model, { openGroups, showOther: false, showDetached: false }) };
+  };
+  const low = { width: 960, height: 300 };
+  const topOf = (scene: ReturnType<typeof sceneWith>, part: number, view: { y: number; zoom: number }) => scene.layout.parts[part]!.y * view.zoom + view.y;
+
+  it("R441: without an error step the title of the first part is at the top", () => {
+    const scene = sceneWith();
+    const view = firstView(scene, low);
+    expect(scene.layout.parts).toHaveLength(2);
+    expect(topOf(scene, 0, view)).toBeCloseTo(8, 9);
+  });
+
+  it("R441: an error step in the second part shows with the title of that part", () => {
+    for (const s of [low, { width: 390, height: 300 }]) {
+      const scene = sceneWith(12);
+      const view = firstView(scene, s);
+      expect(topOf(scene, 1, view)).toBeGreaterThanOrEqual(8 - 1e-9);
+      expect((scene.layout.parts[1]!.y + PART_HEAD) * view.zoom + view.y).toBeLessThanOrEqual(s.height - 24);
+      const card = scene.layout.boxes.get(12)!;
+      expect(revealViewport(card, view, s)).toBeNull();
+    }
+  });
+
+  it("R441: without room for both the step wins", () => {
+    const scene = sceneWith(8);
+    const tiny = { width: 960, height: 120 };
+    const view = firstView(scene, tiny);
+    expect(revealViewport(scene.layout.boxes.get(8)!, view, tiny)).toBeNull();
+    expect(topOf(scene, 0, view)).toBeLessThan(0);
   });
 });
 

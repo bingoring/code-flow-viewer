@@ -60,6 +60,22 @@ describe("R163: first view", () => {
     expect(onScreen(bounds, high).top + onScreen(bounds, high).bottom).toBeCloseTo(2000, 6);
   });
 
+  it("R441: a flow of several parts that is taller than the canvas leaves no more room free above and below it than 8 and 24px", () => {
+    const tall = { x: 0, y: -48, width: 600, height: 1200 };
+    const size: Size = { width: 960, height: 500 };
+    const [first, middle, last] = [40, 500, 1070].map((y) => onScreen(tall, startViewport(tall, boxAt(0, y), size, true)));
+    expect(first!.top).toBeCloseTo(8, 9);
+    expect(last!.bottom).toBeCloseTo(500 - MARGIN, 9);
+    // In between the focus card is in the middle, as in a flow in one piece.
+    expect(middle).toEqual(onScreen(tall, startViewport(tall, boxAt(0, 500), size)));
+    expect(onScreen(tall, startViewport(tall, boxAt(0, 40), size)).top).toBeGreaterThan(8);
+  });
+
+  it("R441: one that fits is centered all the same", () => {
+    const low = { x: 0, y: -48, width: 600, height: 400 };
+    for (const size of [{ width: 1440, height: 700 }, { width: 400, height: 700 }]) expect(startViewport(low, boxAt(0, 40), size, true)).toEqual(startViewport(low, boxAt(0, 40), size));
+  });
+
   it("R163: without a focus card the flow starts at the left margin", () => {
     const v = startViewport(bounds, null, { width: 960, height: 700 });
     expect(onScreen(bounds, v).left).toBeCloseTo(MARGIN, 10);

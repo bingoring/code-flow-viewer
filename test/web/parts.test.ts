@@ -3,7 +3,8 @@ import { describe, it, expect } from "vitest";
 import type { Trigger } from "../../src/shared/api";
 import { CARD_H, COL_W, LANE_GAP, LANE_TOP, layoutFlow, markPoint, OUTSIDE_LANE, type FlowLayout } from "../../src/web/flow/layout";
 import { buildFlowModel, layoutOf, triggerWire, visibleFlow, type FlowModel } from "../../src/web/flow/model";
-import { PART_GAP, PART_HEAD } from "../../src/web/flow/parts";
+import { MARGIN, revealViewport } from "../../src/web/flow/camera";
+import { cardsInOrder, edgeParts, headRect, headRoom, PART_GAP, PART_HEAD, partIntro, partView, titleHeight, titleText } from "../../src/web/flow/parts";
 import { child, entry, flowGraph, group, link, shopGraph, step, type FlowParts } from "../helpers/flowGraph";
 
 const NONE = new Set<number>();
@@ -167,4 +168,82 @@ describe("R435~R437: the parts below one another", () => {
     expect(layouts[0]!.routes.some((r) => r.kind === "back")).toBe(true);
     for (const l of layouts) for (const id of [1, 2, 3, 4]) expect(l.boxes.get(id), `card ${id}`).toEqual(layouts[0]!.boxes.get(id));
   });
+});
+
+describe("R438: the order of the cards", () => {
+  it("R438: part by part, and in a flow in one piece the drawn cards in visit order", () => {
+    const flow = { steps: [step(1), step(2), step(3), step(4)], links: [link(1, 4), link(3, 4)], entries: [entry(1, "other"), entry(2, "other"), entry(3, "other")] };
+    const model = modelOf(flow);
+    expect(cardsInOrder(model, layoutOf(model, CLOSED)).map((c) => c.id)).toEqual([1, 4, 3, 2]);
+    const shop = buildFlowModel(shopGraph(), null);
+    expect(cardsInOrder(shop, layoutOf(shop, CLOSED)).map((c) => c.id)).toEqual([1, 2, 3, 4, 8, 9, 10, 11, 12, 13]);
+  });
+});
+
+describe("R439, R446: the words of a title", () => {
+  const titles = [
+    { name: "매일 새벽 예약 실행", kind: null, more: 0 },
+    { name: "GET /reports/daily/:day", kind: "endpoint", more: 0 },
+    { name: "GET /a", kind: "endpoint", more: 2 },
+    null,
+  ] as const;
+
+  it("R439: the start, the name, the kind of a step and the number of further entries", () => {
+    expect(titles.map(titleText)).toEqual(["시작 매일 새벽 예약 실행", "시작 GET /reports/daily/:day 엔드포인트", "시작 GET /a 엔드포인트 외 2곳", "시작점에서 이어지지 않는 단계"]);
+  });
+
+  it("R446: what the name of the first card begins with", () => {
+    expect(titles.map(partIntro)).toEqual(["매일 새벽 예약 실행에서 시작하는 묶음, ", "GET /reports/daily/:day에서 시작하는 묶음, ", "GET /a 외 2곳에서 시작하는 묶음, ", "시작점에서 이어지지 않는 단계, "]);
+  });
+});
+
+describe("R442, R443: the parts out of sight", () => {
+  // Titles at -48, 200 and 500.
+  const parts = [-48, 200, 500].map((y, i) => ({ y, cards: [i + 1], title: null, first: `card:${i + 1}` }));
+  const wide = { width: 1440, height: 400 };
+  const at = (y: number, zoom = 1, size = wide) => edgeParts(parts, { x: 0, y, zoom }, size);
+
+  it("R443: below: the first title that begins in the last 40px or under them", () => {
+    expect(at(56)).toEqual({ above: null, below: 2 });
+    expect([at(160), at(161)].map((e) => e.below)).toEqual([2, 1]);
+  });
+
+  it("R443: above: the last part whose next title has come within 32px of its place at the top", () => {
+    expect([at(-160), at(-161)].map((e) => e.above)).toEqual([null, 0]);
+    expect(at(8 - 200)).toEqual({ above: 0, below: null });
+    expect(at(8 - 500)).toEqual({ above: 1, below: null });
+    expect(at(-5000)).toEqual({ above: 1, below: null });
+  });
+
+  it("R443: a canvas without a size has no buttons", () => {
+    expect([at(56, 1, { width: 0, height: 400 }), at(56, 1, { width: 1440, height: 0 })]).toEqual([{ above: null, below: null }, { above: null, below: null }]);
+  });
+
+  it("R442: the title of a part that is not the first keeps clear of the button above it on a narrow canvas", () => {
+    expect([[0, 390], [1, 390], [1, 639], [1, 640], [1, 1440]].map(([i, w]) => headRoom(i!, w!))).toEqual([8, 52, 52, 8, 8]);
+    expect(at(52 - 200, 1, { width: 390, height: 400 }).above).toBe(0);
+  });
+
+  for (const width of [390, 1440]) for (const zoom of [0.15, 0.7, 1, 1.5]) {
+    it(`R442, R443: going to a part at ${width}px and ${zoom * 100}% puts its title at its place, and to it and its card leads no button`, () => {
+      const size = { width, height: 700 };
+      const box = { x: 2000, y: 588, width: 184, height: 64 };
+      const now = { x: 24, y: 24, zoom };
+      const to = partView(parts, 2, box, now, size);
+      expect((parts[2]!.y + PART_HEAD) * zoom + to.y - titleHeight(zoom)).toBeCloseTo(headRoom(2, width), 9);
+      expect([to.zoom, to.x]).toEqual([zoom, revealViewport(box, { ...now, y: to.y }, size)?.x ?? 24]);
+      expect(edgeParts(parts, to, size)).toEqual({ above: 1, below: null });
+    });
+
+    it(`R441, R445: at ${width}px and ${zoom * 100}% the box of a title brings it to its place and moves nothing sideways that the card does not`, () => {
+      const size = { width, height: 700 };
+      const beside = { x: 100, y: 588, width: 184, height: 64 };
+      const now = { x: MARGIN, y: -3000, zoom };
+      const rect = headRect(parts, 2, beside, zoom, size);
+      expect(rect.height).toBeGreaterThan(0);
+      const to = revealViewport(rect, now, size)!;
+      expect(to.x).toBe(revealViewport(beside, now, size)?.x ?? MARGIN);
+      expect((parts[2]!.y + PART_HEAD) * zoom + to.y - titleHeight(zoom)).toBeCloseTo(headRoom(2, width), 9);
+    });
+  }
 });
