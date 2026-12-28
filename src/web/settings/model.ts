@@ -145,7 +145,7 @@ export function copyChangedText(repo: Repo, value: string, workspace: Named): st
 /** R216: a refused change, said under the choice. */
 export function copyErrorText(res: HttpResult<unknown>): string {
   const error = errorOf(res);
-  if (error === "analysis_running") return "이 작업 폴더의 세션을 분석하는 중이라 바꾸지 못했습니다.";
+  if (error === "analysis_running") return "이 작업 폴더의 세션을 분석하거나 코드 설명을 쓰는 중이라 바꿀 수 없습니다.";
   if (error === "scan_running") return "레포를 찾는 중이라 바꾸지 못했습니다.";
   return "기본 사본을 바꾸지 못했습니다.";
 }

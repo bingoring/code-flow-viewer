@@ -195,12 +195,14 @@ export interface ServerRow {
 
 /** R221: the facts of GET /api/status; the run in progress is a link to its progress. */
 export function serverRowsOf(status: StatusResponse, timeZone?: string): ServerRow[] {
+  const run = status.activeRun;
   return [
     { term: "버전", value: status.version },
     { term: "시작 시각", value: formatDateTime(status.startedAt, timeZone) },
     { term: "데이터 폴더", value: status.dataDir, mono: true },
     { term: "데이터 형식 버전", value: String(status.schemaVersion) },
     { term: "훅이 남긴 세션 시작 기록", value: `${status.sessionStartEvents}개` },
-    status.activeRun !== null ? { term: "지금 분석", value: "진행 보기", href: `#/analyses/${status.activeRun.runId}` } : { term: "지금 분석", value: "없음" },
+    // R487: while its explanations are written, the analysis itself has ended.
+    run === null ? { term: "지금 분석", value: "없음" } : { term: "지금 분석", value: run.kind === "explain" ? "코드 설명 쓰는 중, 진행 보기" : "진행 보기", href: `#/analyses/${run.runId}` },
   ];
 }

@@ -416,12 +416,14 @@ describe("R194, R196: the run in progress", () => {
   it("R196: a start is blocked by the running run of the list or by the status's active run, named by its session", () => {
     const running = run(5, 2, "analyzing");
     const items = [item(1, []), item(2, [running], { title: "쿠폰 할인 추가" })];
-    expect(blockerOf(items, null)).toEqual({ runId: running.id, title: "쿠폰 할인 추가" });
+    expect(blockerOf(items, null)).toEqual({ runId: running.id, title: "쿠폰 할인 추가", kind: "analysis" });
     const quiet = [item(1, [], { title: "README 오타" }), item(2, [])];
     expect(blockerOf(quiet, null)).toBeNull();
-    expect(blockerOf(quiet, { runId: uuid(9, "a0a0"), workspaceId: 1, sessionId: uuid(1), kind: "analysis" })).toEqual({ runId: uuid(9, "a0a0"), title: "README 오타" });
+    expect(blockerOf(quiet, { runId: uuid(9, "a0a0"), workspaceId: 1, sessionId: uuid(1), kind: "analysis" })).toEqual({ runId: uuid(9, "a0a0"), title: "README 오타", kind: "analysis" });
+    // R487: what the status says it does goes with it.
+    expect(blockerOf(quiet, { runId: uuid(9, "a0a0"), workspaceId: 1, sessionId: uuid(1), kind: "explain" })).toEqual({ runId: uuid(9, "a0a0"), title: "README 오타", kind: "explain" });
     // A session the list does not have yet: the run is known, its title is not.
-    expect(blockerOf(quiet, { runId: uuid(9, "a0a0"), workspaceId: 1, sessionId: uuid(7), kind: "analysis" })).toEqual({ runId: uuid(9, "a0a0"), title: null });
+    expect(blockerOf(quiet, { runId: uuid(9, "a0a0"), workspaceId: 1, sessionId: uuid(7), kind: "analysis" })).toEqual({ runId: uuid(9, "a0a0"), title: null, kind: "analysis" });
   });
 });
 

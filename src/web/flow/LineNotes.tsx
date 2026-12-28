@@ -4,6 +4,7 @@ import { HiddenComma } from "../MetaRow";
 import { Icon } from "./icons";
 import { isNext, type CodeMark, type NextMark } from "./lineMarks";
 import { Mark } from "./StepCard";
+import { Words } from "./Words";
 
 /** The step of a next mark was chosen. */
 export type OnNext = (stepId: number) => void;
@@ -12,7 +13,7 @@ export type OnNext = (stepId: number) => void;
 const MAX_NEXT = 3;
 
 function Note({ mark }: { mark: Exclude<CodeMark, NextMark> }) {
-  if (mark.kind === "text") return <span className="line-note"><span><span><span className="visually-hidden">설명 </span>{mark.text}</span></span></span>;
+  if (mark.kind === "text") return <span className="line-note"><span><span><span className="visually-hidden">설명 </span><Words text={mark.text} /></span></span></span>;
   if (mark.kind === "evidence") return mark.claimed ? null : <span className="line-note is-evidence"><span><strong>근거</strong></span></span>;
   return (
     <span className="line-note is-cause">

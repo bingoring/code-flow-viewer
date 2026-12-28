@@ -1,5 +1,5 @@
 // The causes on a step and the edits that belong to it (2-5 R160).
-import type { CauseLine, CodeBasis, FlowGraphNode, SessionViewResponse } from "../../shared/api";
+import type { CauseLine, CodeBasis, FlowGraphNode, LineText, SessionViewResponse } from "../../shared/api";
 import { DiffView } from "./DiffView";
 import type { FlowCause, StepEdit } from "./edits";
 import type { CodeMark } from "./lineMarks";
@@ -66,6 +66,8 @@ const causeMarks = (causes: FlowCause[]): CodeMark[] =>
 
 export interface StepEditsProps extends Pick<PanelProps, "model" | "repoName" | "onRetrySessionView"> {
   node: FlowGraphNode;
+  /** What is said of the lines of the step (notesOf). */
+  notes: LineText[];
   causes: FlowCause[];
   /** Empty until the session view is there. */
   edits: StepEdit[];
@@ -79,7 +81,7 @@ export interface StepEditsProps extends Pick<PanelProps, "model" | "repoName" | 
   sessionView: PanelProps["sessionView"];
 }
 
-export function StepEdits({ model, repoName, onRetrySessionView, node, causes, edits, next, onNext, codeBasis, wide, view, sessionView }: StepEditsProps) {
+export function StepEdits({ model, repoName, onRetrySessionView, node, notes, causes, edits, next, onNext, codeBasis, wide, view, sessionView }: StepEditsProps) {
   const failed = sessionView !== null && view === null;
   if (causes.length === 0 && edits.length === 0 && !failed) return null;
   const place = (file: RepoFile): string => placeOf(file, node.repoKey, repoName);
@@ -89,7 +91,7 @@ export function StepEdits({ model, repoName, onRetrySessionView, node, causes, e
       {blocksOf(causes, edits).map(({ causes, edit }, i) => (
         <div key={i} className="step-edit">
           {causes.map((cause, j) => <Cause key={j} cause={cause} model={model} view={view} place={place} />)}
-          {edit && <DiffView place={place(edit.edit)} stepEdit={edit} marks={{ before: causeMarks(causes), after: marksAfterEdit(next, { edit: edit.edit, node, codeBasis }) }} onNext={onNext} wide={wide} />}
+          {edit && <DiffView place={place(edit.edit)} stepEdit={edit} marks={{ before: causeMarks(causes), after: marksAfterEdit(next, { edit: edit.edit, node, notes, codeBasis }) }} onNext={onNext} wide={wide} />}
         </div>
       ))}
       {failed && <SessionProblem sessionView={sessionView} onRetry={onRetrySessionView} />}

@@ -4,7 +4,7 @@
 // are pure functions in model.ts and cancel.ts; ProgressScreenView draws them.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type Ref } from "react";
 import type { AnalysisRunDetail, CancelAnalysisResponse, ServerEvent } from "../../shared/api";
-import { getJson, requestJson } from "../api";
+import { getJson, isNoSession, requestJson } from "../api";
 import { RESUME_NEXT_TEXT } from "../../shared/labels";
 import { FailureDetail, FailureReason, hasProbeLink, ProbeLink } from "../Failure";
 import { Icon } from "../flow/icons";
@@ -21,6 +21,7 @@ import { confirmKeyOf, confirmSlotReducer, NO_CONFIRM, openConfirmOf, RESUME_BUT
 import { CANCEL_CLOSED, cancelAnswerOf, cancelOpen, cancelReducer, type CancelAction, type CancelState } from "./cancel";
 import { CancelConfirm } from "./CancelConfirm";
 import { applyProgressRead, INITIAL_PROGRESS, readProgress, runsOf, sessionOf, type FlowsLoad, type ListedSession, type ProgressState } from "./data";
+import { explainLineOf, STOP_EXPLAIN_BUTTON, STOP_EXPLAIN_FAILED_TEXT, type ExplainStop } from "./explaining";
 import {
   againOfferedFor,
   completedNoteOf,
@@ -52,6 +53,7 @@ export function ProgressScreen({ runId }: { runId: string }) {
   const [state, setState] = useState<ProgressState>(INITIAL_PROGRESS);
   const [cancel, dispatchCancel] = useReducer(cancelReducer, CANCEL_CLOSED);
   const [again, dispatchAgain] = useReducer(confirmSlotReducer, NO_CONFIRM);
+  const [explainStop, setExplainStop] = useState<ExplainStop>("none");
   const start = useStartOfScreen();
   const [now, setNow] = useState(() => Date.now());
   const heading = useRef<HTMLHeadingElement>(null);
@@ -125,7 +127,7 @@ export function ProgressScreen({ runId }: { runId: string }) {
   // R209, R228, WCAG 2.4.3: after every change of what the screen shows, the focus goes where focusAfter says: to the
   // cancel confirm's title when it opens, back to 「분석 취소」 when the user closes it, and to an element that stays when
   // the change took away the control that had it (only then, so a focus the user put elsewhere stays there).
-  const view: FocusView = { load: state.load.kind, running, cancel, reread: rereadAtOf(state) !== null, again: canAgainOf(state), resume: resumeOf(state) !== null };
+  const view: FocusView = { load: state.load.kind, running, cancel, reread: rereadAtOf(state) !== null, again: canAgainOf(state), resume: resumeOf(state) !== null, explaining: isExplaining(state) };
   const shownView = useRef(view);
   useLayoutEffect(() => {
     const before = shownView.current;
@@ -136,7 +138,7 @@ export function ProgressScreen({ runId }: { runId: string }) {
     const to: Record<FocusTarget, HTMLElement | null> = { heading: heading.current, status: status.current, cancel_title: cancelTitle.current, cancel_trigger: cancelTrigger.current };
     if (target !== null) to[target]?.focus();
     // The view's parts are its identity: a new object with the same parts is no change.
-  }, [view.load, view.running, view.cancel, view.reread, view.again, view.resume]);
+  }, [view.load, view.running, view.cancel, view.reread, view.again, view.resume, view.explaining]);
 
   // R209: the cancel. Its answer, when the user is still here, reads the run again; one that comes after the user left
   // moves no focus and reads nothing.
@@ -153,6 +155,20 @@ export function ProgressScreen({ runId }: { runId: string }) {
     });
   }, [cancel.kind, runId, readRun]);
 
+  // R469, R486: nothing that is written is lost, so it is not asked about. 409 and 404: it has ended already.
+  useEffect(() => {
+    if (!view.explaining) setExplainStop("none");
+  }, [view.explaining]);
+  const stopExplaining = useCallback(() => {
+    if (explainStop === "asked") return;
+    setExplainStop("asked");
+    void requestJson(`/api/analyses/${runId}/explanations/cancel`, { method: "POST" }).then((res) => {
+      if (!alive.current) return;
+      if (!(res.ok || res.status === 409 || res.status === 404 || isNoSession(res))) setExplainStop("failed");
+      readRun();
+    });
+  }, [explainStop, runId, readRun]);
+
   const on: ProgressScreenViewProps["on"] = {
     retry: () => {
       // Everything is read again: a run that could not be read anew (its button goes, the h1 takes the focus), or what
@@ -162,6 +178,7 @@ export function ProgressScreen({ runId }: { runId: string }) {
     },
     cancel: dispatchCancel,
     sendCancel,
+    stopExplaining,
     toggleAgain: (resume, open) => dispatchAgain({ type: "toggle", key: confirmKeyOf(AGAIN, resume), open, held: null }),
     againOpened: ({ key }) => dispatchAgain({ type: "opened", key }),
     againBusy: ({ key }, busy, unseen) => dispatchAgain({ type: "busy", key, busy, unseen }),
@@ -185,6 +202,7 @@ export function ProgressScreen({ runId }: { runId: string }) {
         state={state}
         cancel={cancel}
         again={again}
+        explainStop={explainStop}
         now={now}
         on={on}
         headingRef={heading}
@@ -213,11 +231,15 @@ const canAgainOf = (state: ProgressState): boolean => state.load.kind === "ok" &
 /** R317: the run 「이어서 분석」 resumes, or null. It needs no session: the run kept what it read of it. */
 const resumeOf = (state: ProgressState): string | null => (state.load.kind === "ok" ? resumeOfferedFor(state.load.run, runsOf(state)?.runs ?? null) : null);
 
+const isExplaining = ({ load }: ProgressState): boolean => load.kind === "ok" && explainLineOf(load.run)?.canStop === true;
+
 export interface ProgressScreenViewProps {
   state: ProgressState;
   cancel: CancelState;
   /** The slot of the confirms of 「다시 분석」 and 「이어서 분석」. */
   again: ConfirmSlot;
+  /** Whether the explanations were asked to stop. */
+  explainStop: ExplainStop;
   now: number;
   /** The browser's own when absent; tests give one. */
   timeZone?: string;
@@ -233,6 +255,8 @@ export interface ProgressScreenViewProps {
     /** Opening and closing the cancel confirm. */
     cancel(action: CancelAction): void;
     sendCancel(): void;
+    /** 「설명 멈추기」. */
+    stopExplaining(): void;
     /** `resume`: the run of 「이어서 분석」, or null for 「다시 분석」. */
     toggleAgain(resume: string | null, open: boolean): void;
     againOpened(confirm: OpenConfirm): void;
@@ -247,7 +271,7 @@ export interface ProgressScreenViewProps {
 
 /** R202-R209: the head, the status sentence (a live region drawn in every state), the body and the facts beside it. */
 export function ProgressScreenView(props: ProgressScreenViewProps) {
-  const { state, timeZone, headingRef, statusRef, on } = props;
+  const { state, explainStop, timeZone, headingRef, statusRef, on } = props;
   const { load, head } = state;
   const session = sessionOf(state);
   const lead = session !== null && head !== null ? leadText(head.workspace.name, session.startedAt, timeZone) : null;
@@ -286,7 +310,7 @@ export function ProgressScreenView(props: ProgressScreenViewProps) {
               </button>
             </div>
           )}
-          {run !== null && load.kind === "ok" && <RunBody run={run} flows={load.flows} resumable={resumeOf(state) !== null} rereadAt={rereadAtOf(state)} timeZone={timeZone} onRetry={on.retry} />}
+          {run !== null && load.kind === "ok" && <RunBody run={run} flows={load.flows} resumable={resumeOf(state) !== null} rereadAt={rereadAtOf(state)} timeZone={timeZone} explainStop={explainStop} onStopExplaining={on.stopExplaining} onRetry={on.retry} />}
         </div>
         {run !== null && <RunAside {...props} run={run} session={session} />}
       </div>
@@ -298,7 +322,7 @@ export function ProgressScreenView(props: ProgressScreenViewProps) {
  * R204-R207, R209: the failure, the copy warning, what could not be read beside the run, then the flows of a completed run
  * (in place of its steps, as the approved design draws it) or the steps, and what the analyzer left.
  */
-function RunBody({ run, flows, resumable, rereadAt, timeZone, onRetry }: { run: AnalysisRunDetail; flows: FlowsLoad; resumable: boolean; rereadAt: number | null; timeZone?: string; onRetry(): void }) {
+function RunBody({ run, flows, resumable, rereadAt, timeZone, explainStop, onStopExplaining, onRetry }: { run: AnalysisRunDetail; flows: FlowsLoad; resumable: boolean; rereadAt: number | null; timeZone?: string; explainStop: ExplainStop; onStopExplaining(): void; onRetry(): void }) {
   const steps = stepsOf(run);
   const band = warningBandOf(run);
   const note = completedNoteOf(run);
@@ -318,6 +342,7 @@ function RunBody({ run, flows, resumable, rereadAt, timeZone, onRetry }: { run: 
           </button>
         </div>
       )}
+      <RunExplained run={run} stop={explainStop} onStop={onStopExplaining} />
       {run.status === "completed" ? (
         // R209: the flows, or why there are none (R192's words); 「다시 분석」 is beside, in the aside.
         note !== null ? <p className="steps-note">{note}</p> : <ResultFlows flows={flows} />
@@ -328,6 +353,22 @@ function RunBody({ run, flows, resumable, rereadAt, timeZone, onRetry }: { run: 
       )}
       {failed && <FailureDetail detail={run.failureDetail} />}
     </>
+  );
+}
+
+/** R486: how far the explanations are, above the flows. Its place is there from the start, so that what comes into it is read. */
+function RunExplained({ run, stop, onStop }: { run: AnalysisRunDetail; stop: ExplainStop; onStop(): void }) {
+  const line = explainLineOf(run);
+  return (
+    <div className="run-explained">
+      <p role="status">{line?.text}</p>
+      {line?.canStop && (
+        <button className="secondary" type="button" aria-disabled={stop === "asked" ? "true" : undefined} onClick={onStop}>
+          {STOP_EXPLAIN_BUTTON}
+        </button>
+      )}
+      {line?.canStop && stop === "failed" && <p role="alert">{STOP_EXPLAIN_FAILED_TEXT}</p>}
+    </div>
   );
 }
 

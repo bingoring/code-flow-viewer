@@ -203,7 +203,7 @@ describe("R218: deleting a workspace", () => {
 
   it("R218: while a run of the workspace is in progress it cannot be deleted; the way to its progress instead", () => {
     const html = confirm({ blockedRunId: "a0a00000-0000-4000-8000-000000000007" });
-    expect(textOf(html)).toContain("이 작업 폴더의 세션을 분석하고 있어 지금은 지울 수 없습니다.");
+    expect(textOf(html)).toContain("이 작업 폴더의 세션을 분석하거나 코드 설명을 쓰고 있어 지금은 지울 수 없습니다.");
     expect(html).toContain('<a class="button secondary" href="#/analyses/a0a00000-0000-4000-8000-000000000007">진행 보기</a>');
     expect(html).not.toContain("<input");
     expect(html).not.toContain("notes-app 지우기");
@@ -249,7 +249,7 @@ describe("R218: deleting a workspace", () => {
     const read = deleteConfirmReducer(running, { type: "block_changed" });
     const blocked = confirm({ state: read, blockedRunId: "a0a00000-0000-4000-8000-000000000007" });
     expect(blocked).not.toContain(DELETE_RUNNING_TEXT);
-    expect(textOf(blocked)).toContain("이 작업 폴더의 세션을 분석하고 있어 지금은 지울 수 없습니다.");
+    expect(textOf(blocked)).toContain("이 작업 폴더의 세션을 분석하거나 코드 설명을 쓰고 있어 지금은 지울 수 없습니다.");
     // The next send clears it.
     expect(confirm({ state: deleteConfirmReducer(running, { type: "send" }) })).not.toContain(DELETE_RUNNING_TEXT);
     // Through the card: the status's activeRun is null (the run is starting) or not of this workspace, then names it.
@@ -257,7 +257,7 @@ describe("R218: deleting a workspace", () => {
     expect(card({ activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 2, sessionId: "s", kind: "analysis" as const } }, { confirm: running })).toContain(alert);
     const named = card({ activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 1, sessionId: "s", kind: "analysis" as const } }, { confirm: read });
     expect(named).not.toContain(DELETE_RUNNING_TEXT);
-    expect(textOf(named)).toContain("이 작업 폴더의 세션을 분석하고 있어 지금은 지울 수 없습니다.");
+    expect(textOf(named)).toContain("이 작업 폴더의 세션을 분석하거나 코드 설명을 쓰고 있어 지금은 지울 수 없습니다.");
   });
 });
 

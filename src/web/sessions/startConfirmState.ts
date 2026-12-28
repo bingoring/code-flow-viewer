@@ -6,6 +6,7 @@ import type {
   AnalysisEstimateResponse,
   AnalyzerLogin,
   ChangedFile,
+  JobKind,
   ResumeAnalysisRequest,
   ResumePreview,
   ResumePreviewResponse,
@@ -63,7 +64,7 @@ export type StartConfirmState =
 
 export type StartOutcome =
   | { kind: "started"; runId: string }
-  | { kind: "running"; activeRunId: string | null }
+  | { kind: "running"; activeRunId: string | null; activeKind: JobKind | null }
   | { kind: "confirm"; estimate: AnalysisEstimate }
   | { kind: "resume_changed"; resume: ResumePreview }
   | { kind: "unavailable" }
@@ -140,7 +141,7 @@ function afterSend(state: Extract<StartConfirmState, { kind: "sending" }>, outco
     case "started":
       return { kind: "started", runId: outcome.runId, view };
     case "running":
-      return { kind: "blocked", blocker: { runId: outcome.activeRunId, title: null }, refused: "running" };
+      return { kind: "blocked", blocker: { runId: outcome.activeRunId, title: null, kind: outcome.activeKind }, refused: "running" };
     case "confirm":
       // The session grew after the confirm opened (R198): the new estimate is shown.
       return view.kind === "start" ? { kind: "ready", view: { ...view, estimate: outcome.estimate }, refreshing, refused: "grown" } : failed("other");
@@ -401,16 +402,19 @@ export function previewActionOf(res: HttpResult<ResumePreviewResponse>): ReadAct
   return { type: "estimate_failed", error: isUnavailable(res) ? "unavailable" : "other" };
 }
 
+/** R198: the run that a refused start names, and what it does. */
+export function activeRunOf(body: Record<string, unknown> | null): { activeRunId: string | null; activeKind: JobKind | null } {
+  const { activeRunId: id, activeKind: kind } = body ?? {};
+  return { activeRunId: typeof id === "string" ? id : null, activeKind: kind === "analysis" || kind === "explain" ? kind : null };
+}
+
 /** R198, R310: the answer of POST …/analyses or POST /api/analyses/:id/resume as a step of the confirm. */
 export function sentActionOf(res: HttpResult<StartAnalysisResponse>): StartConfirmAction {
   const outcome = ((): StartOutcome => {
     if (res.ok) return typeof res.value.analysis?.id === "string" ? { kind: "started", runId: res.value.analysis.id } : { kind: "failed", error: "other" };
     if (isNoSession(res)) return { kind: "no_session" };
     const error = errorOf(res);
-    if (res.status === 409 && error === "analysis_running") {
-      const id = res.body?.activeRunId;
-      return { kind: "running", activeRunId: typeof id === "string" ? id : null };
-    }
+    if (res.status === 409 && error === "analysis_running") return { kind: "running", ...activeRunOf(res.body) };
     if (res.status === 409 && error === "confirmation_required" && typeof res.body?.estimate === "object" && res.body.estimate !== null) {
       return { kind: "confirm", estimate: res.body.estimate as AnalysisEstimate };
     }
@@ -436,11 +440,15 @@ export const ESTIMATE_FAILED_TEXT = "예상을 계산하지 못했습니다.";
 export const BLOCKED_LEAD = "지금은 분석을 시작할 수 없습니다.";
 export const STARTING_TEXT = "시작하는 중입니다";
 
-/** R196. Without the title (a run the list does not have yet) the sentence names no session. */
-export const blockedText = (title: string | null): string =>
-  title === null ? "다른 세션을 분석하고 있습니다. 분석은 한 번에 하나만 합니다." : `다른 세션을 분석하고 있습니다: 「${title}」. 분석은 한 번에 하나만 합니다.`;
+export const WAIT_OR_STOP_TEXT = "기다리거나 설명을 멈추면 시작할 수 있습니다.";
+/** R196, R487. Without the title (a run the list does not have yet) the sentence names no session. */
+export function blockedText({ title, kind }: Pick<Blocker, "title" | "kind">): string {
+  if (kind === null) return "다른 작업을 시작하는 중입니다. 한 번에 하나만 실행합니다.";
+  if (kind === "explain") return `${title === null ? "다른 분석의" : `「${title}」의`} 코드 설명을 쓰고 있습니다. ${WAIT_OR_STOP_TEXT}`;
+  return title === null ? "다른 세션을 분석하고 있습니다. 분석은 한 번에 하나만 합니다." : `다른 세션을 분석하고 있습니다: 「${title}」. 분석은 한 번에 하나만 합니다.`;
+}
 
-const modelText = (model: string | null): string => `모델: ${model ?? "계정 기본 모델"}.`;
+export const modelText = (model: string | null): string => `모델: ${model ?? "계정 기본 모델"}.`;
 
 /** R197 */
 export const estimateText = (view: EstimateView): string =>
@@ -458,9 +466,13 @@ export function timeText(view: ConfirmView): string | null {
   if (view.kind === "resume" && view.resume.remainingCalls === 0) return null;
   const ms = view.kind === "start" ? view.estimate.estimatedMs : view.resume.estimatedMs;
   if (ms === null) return "이 모델로 분석한 기록이 없어 걸리는 시간은 어림하지 못했습니다.";
-  const lead = ms < 60_000 ? "1분 안에 끝날 것으로 보입니다." : `약 ${Math.round(ms / 60_000)}분 걸릴 것으로 보입니다.`;
-  return `${lead} 이 모델의 지난 호출 시간으로 어림했습니다.`;
+  return `${tookText(ms)} ${BY_PAST_CALLS_TEXT}`;
 }
+export const tookText = (ms: number): string => (ms < 60_000 ? "1분 안에 끝날 것으로 보입니다." : `약 ${Math.round(ms / 60_000)}분 걸릴 것으로 보입니다.`);
+export const BY_PAST_CALLS_TEXT = "이 모델의 지난 호출 시간으로 어림했습니다.";
+
+/** 2-14 R485: the calls of the confirm are not all there will be. */
+export const EXPLAINS_TOO_TEXT = "분석이 끝나면 단계마다 코드 설명도 씁니다. 모델을 더 부르고, 그 횟수는 흐름을 찾은 뒤에 정해집니다.";
 
 const LONG_MS = 10 * 60_000;
 /**
@@ -488,7 +500,7 @@ export function changedFileNames(files: ChangedFile[]): { names: string[]; more:
 export const REFUSED_TEXT: Record<Refusal, string> = {
   files: "그사이 파일이 달라져 시작하지 않았습니다. 내용을 확인하고 다시 누르세요.",
   grown: "그사이 세션이 길어져 시작하지 않았습니다. 예상을 확인하고 다시 누르세요.",
-  running: "그때 다른 세션을 분석하고 있어 시작하지 않았습니다. 내용을 확인하고 다시 누르세요.",
+  running: "그때 다른 작업을 하고 있어 시작하지 않았습니다. 내용을 확인하고 다시 누르세요.",
 };
 /** R320: `canRestart`: 「처음부터 분석」 is beside it; without the session it is not. */
 export const unavailableText = (canRestart: boolean): string =>

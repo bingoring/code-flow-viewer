@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AnalysisRunDetail, CodeStatusResponse, FlowGraph, FlowListItem } from "../../src/shared/api";
+import type { Explaining } from "../../src/web/flow/Explaining";
+import { NOTHING_TO_SAY } from "../../src/web/flow/explainState";
 import { FlowHeader, type FlowHeaderProps } from "../../src/web/flow/FlowHeader";
 import type { RetryButtonProps } from "../../src/web/flow/RetryButton";
 import { Wire } from "../../src/web/flow/FlowEdge";
@@ -18,8 +20,12 @@ const run = (o: Partial<AnalysisRunDetail> = {}): FlowHeaderProps["run"] => ({ k
 const FAILED = { kind: "error", at: FAILED_AT } as const;
 const UNREAD = [FAILED, { kind: "no_session" }, { kind: "not_found" }] as const;
 const status = (o: Partial<CodeStatusResponse> = {}): FlowHeaderProps["codeStatus"] => ({ kind: "ok", value: { comparedWithDefault: false, files: [], ...o } });
+const explaining = (o: Partial<Explaining> = {}): Explaining => ({
+  read: null, view: NOTHING_TO_SAY, isOpen: false, stop: "none", onToggle: NONE, onStop: NONE, onBusy: NONE, onStarted: NONE,
+  onFocus: NONE, onBlur: NONE, onDrawn: NONE, statusRef: { current: null }, buttonRef: { current: null }, ...o,
+});
 const propsOf = (flow: FlowGraph, o: Partial<FlowHeaderProps> = {}): FlowHeaderProps => ({
-  flow, model: buildFlowModel(flow, null), run: run(), codeStatus: null, latestFlows: null,
+  flow, model: buildFlowModel(flow, null), run: run(), codeStatus: null, latestFlows: null, explaining: explaining(),
   showOther: false, showDetached: false, onShow: NONE, onRetry: NONE, legendOpen: false, onLegendOpen: NONE, ...o,
 });
 const draw = (flow: FlowGraph, o: Partial<FlowHeaderProps> = {}): string => renderToStaticMarkup(<FlowHeader {...propsOf(flow, o)} />);
@@ -35,6 +41,24 @@ const toggles = (html: string): [string, string][] => [...html.matchAll(/<button
 /** Step 4 hangs on child 3 alone, so no verdict scope of the main path reaches it, but a line does. */
 const reachedByLine = (...entries: ReturnType<typeof entry>[]): FlowGraph =>
   flowGraph({ steps: [step(1), group(2, 1), child(3, 2, 0), step(4)], links: [link(3, 4)], entries: [entry(1, "main"), ...entries] });
+
+describe("2-14 R484, R485: the explanations in the header", () => {
+  const offer = { kind: "offer", text: null, button: "코드 설명 만들기" } as const;
+
+  it("R485: the button opens the confirm below the row of the header", () => {
+    const closed = draw(shopGraph(), { explaining: explaining({ view: offer }) });
+    expect(closed).toMatch(/<button[^>]*aria-expanded="false"[^>]*>코드 설명 만들기<\/button>/);
+    expect(closed).not.toContain('class="confirm"');
+    const open = draw(shopGraph(), { explaining: explaining({ view: offer, isOpen: true }) });
+    expect(open).toMatch(/<button[^>]*aria-expanded="true"[^>]*>코드 설명 만들기<\/button>/);
+    expect(open.indexOf('class="confirm"')).toBeGreaterThan(open.indexOf("표시 설명"));
+    expect(textOf(open)).toContain("이 흐름의 코드 설명을 만들까요?");
+  });
+
+  it("R484: nothing is said and nothing can be pressed when every step has its words", () => {
+    expect(textOf(draw(shopGraph()))).not.toContain("설명 만들기");
+  });
+});
 
 describe("R153: title, symptom and ratio", () => {
   it("R153: the title is the heading that takes the focus (R129), the symptom its type and message", () => {
@@ -193,10 +217,10 @@ describe("R130, R151: what is known about the code and the run", () => {
     expect(textOf(draw(shopGraph(), { run: FAILED, codeStatus: FAILED }))).toContain(`${NO_RUN} ${triedText()} 다시 시도 ${NO_CODE_STATUS} ${triedText()} 다시 시도`);
   });
 
-  it("R130: both texts are announced when they come again, the buttons are no part of them", () => {
+  it("R130, R484: all texts are announced when they come again, the buttons are no part of them", () => {
     const html = draw(shopGraph(), { run: FAILED, codeStatus: FAILED });
-    expect([...html.matchAll(/role="status"[^>]*>(.*?)<\/span><\/span>/g)].map((m) => `${m[1]}</span>`)).toEqual([NO_RUN + triedHtml(), NO_CODE_STATUS + triedHtml()]);
-    expect(draw(shopGraph()).match(/role="status"[^>]*><\/span>/g)).toHaveLength(2);
+    expect([...html.matchAll(/role="status"[^>]*>(.*?)<\/span><\/span>/g)].map((m) => `${m[1]}</span>`).filter((said) => said !== "</span>")).toEqual([NO_RUN + triedHtml(), NO_CODE_STATUS + triedHtml()]);
+    expect(draw(shopGraph()).match(/role="status"[^>]*><\/span>/g)).toHaveLength(3);
   });
 
   it("R130: each button reads its own part again, after the focus has gone to the title, as the button disappears", () => {

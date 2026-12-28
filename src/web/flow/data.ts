@@ -2,6 +2,7 @@ import type {
   AnalysisDetailResponse,
   CodeSnippetResponse,
   CodeStatusResponse,
+  FlowExplanationsResponse,
   FlowGraphResponse,
   FlowListItem,
   FlowListResponse,
@@ -24,6 +25,7 @@ export type FlowLoad =
        */
       codeStatus: Promise<JsonOutcome<CodeStatusResponse>>;
       sessionView: Promise<JsonOutcome<SessionViewResponse>>;
+      explanations: Promise<JsonOutcome<FlowExplanationsResponse>>;
       /** The latest flows of the session of a superseded flow; null when not asked for or not readable (R132). */
       latest: Promise<FlowListItem[] | null>;
     };
@@ -31,21 +33,23 @@ export type FlowLoad =
 const readRun = (get: Get, { flow }: FlowGraphResponse, signal?: AbortSignal) => get<AnalysisDetailResponse>(`/api/analyses/${encodeURIComponent(flow.runId)}`, signal);
 const readCodeStatus = (get: Get, flowId: number, signal?: AbortSignal) => get<CodeStatusResponse>(`/api/flows/${flowId}/code-status`, signal);
 const readSessionView = (get: Get, flowId: number, signal?: AbortSignal) => get<SessionViewResponse>(`/api/flows/${flowId}/session-view`, signal);
+const readExplanations = (get: Get, flowId: number, signal?: AbortSignal) => get<FlowExplanationsResponse>(`/api/flows/${flowId}/explanations`, signal);
 
 /** R132: only a superseded flow asks for them, and only its run says where they are. */
 function readLatest(get: Get, { flow }: FlowGraphResponse, run: JsonOutcome<AnalysisDetailResponse>, signal?: AbortSignal): Promise<FlowListItem[] | null> {
   return flow.status === "superseded" && run.kind === "ok" ? loadLatestFlows(get, run.value.analysis, signal) : Promise.resolve(null);
 }
 
-/** W1 steps 2, 3, 5, 6: the flow first, then its run, with code-status and session-view started beside it. */
+/** W1 steps 2, 3, 5, 6: the flow first, then its run, with code-status, session-view and the explanations started beside it. */
 export async function loadFlow(get: Get, flowId: number, signal?: AbortSignal): Promise<FlowLoad> {
   const flow = await get<FlowGraphResponse>(`/api/flows/${flowId}`, signal);
   if (flow.kind !== "ok") return flow;
   const graph = flow.value;
   const codeStatus = readCodeStatus(get, flowId, signal);
   const sessionView = readSessionView(get, flowId, signal);
+  const explanations = readExplanations(get, flowId, signal);
   const run = await readRun(get, graph, signal);
-  return { kind: "ok", graph, run, codeStatus, sessionView, latest: readLatest(get, graph, run, signal) };
+  return { kind: "ok", graph, run, codeStatus, sessionView, explanations, latest: readLatest(get, graph, run, signal) };
 }
 
 /** What is read beside the flow (R130); null until it is there, and while it is read again. */
@@ -54,18 +58,24 @@ export interface FlowExtras {
   run: JsonOutcome<AnalysisDetailResponse> | null;
   codeStatus: JsonOutcome<CodeStatusResponse> | null;
   sessionView: JsonOutcome<SessionViewResponse> | null;
+  /** 2-14: once they are there they stay while they are read again, and when that fails. */
+  explanations: JsonOutcome<FlowExplanationsResponse> | null;
   /** Also null when not asked for or not readable (R132). */
   latest: FlowListItem[] | null;
 }
 
-export const NO_EXTRAS: FlowExtras = { run: null, codeStatus: null, sessionView: null, latest: null };
+export const NO_EXTRAS: FlowExtras = { run: null, codeStatus: null, sessionView: null, explanations: null, latest: null };
 
 /** What can be read again alone, without the flow. */
-export type FlowPart = "run" | "codeStatus" | "sessionView";
+export type FlowPart = "run" | "codeStatus" | "sessionView" | "explanations";
 
 export interface FlowReader {
   /** Reads a part again, and only that. It counts as not come yet until the answer is there. Nothing before the flow has come or after close. */
   retry(part: FlowPart): void;
+  /** 2-14: some of the explanations may have come, or the job may have ended. */
+  rereadExplanations(): void;
+  /** 2-14: the server has begun to explain this flow. Said at once, not when the next read tells it. */
+  explainingStarted(): void;
   /** Aborts what is still being read. Nothing is handed on afterwards. */
   close(): void;
 }
@@ -81,7 +91,7 @@ export function openFlow(get: Get, flowId: number, on: { onLoad: (load: FlowLoad
     });
   };
 
-  const reads = { run: 0, codeStatus: 0, sessionView: 0 };
+  const reads = { run: 0, codeStatus: 0, sessionView: 0, explanations: 0 };
   /** Of several reads of a part only the newest counts. */
   const followPart = <T>(part: FlowPart, promise: Promise<T>, use: (value: T) => void): void => {
     const read = ++reads[part];
@@ -90,7 +100,17 @@ export function openFlow(get: Get, flowId: number, on: { onLoad: (load: FlowLoad
     });
   };
 
+  let explained: FlowExplanationsResponse | null = null;
+  const useExplanations = (read: JsonOutcome<FlowExplanationsResponse>): void => {
+    if (read.kind === "ok") explained = read.value;
+    else if (explained !== null) return;
+    on.onExtras({ explanations: read });
+  };
+  const readExplanationsNow = (): void => followPart("explanations", readExplanations(get, flowId, signal), useExplanations);
+
   let graph: FlowGraphResponse | null = null;
+  /** Asked for before the flow was there. What is on its way then may be older than what was asked for. */
+  let isStale = false;
   follow(loadFlow(get, flowId, signal), (load) => {
     on.onLoad(load);
     if (load.kind !== "ok") return;
@@ -99,6 +119,8 @@ export function openFlow(get: Get, flowId: number, on: { onLoad: (load: FlowLoad
     on.onExtras({ run: load.run });
     followPart("codeStatus", load.codeStatus, (codeStatus) => on.onExtras({ codeStatus }));
     followPart("sessionView", load.sessionView, (sessionView) => on.onExtras({ sessionView }));
+    if (isStale) readExplanationsNow();
+    else followPart("explanations", load.explanations, useExplanations);
     follow(load.latest, (latest) => on.onExtras({ latest }));
   });
   return {
@@ -108,12 +130,23 @@ export function openFlow(get: Get, flowId: number, on: { onLoad: (load: FlowLoad
       on.onExtras({ [part]: null });
       if (part === "codeStatus") followPart(part, readCodeStatus(get, flowId, signal), (codeStatus) => on.onExtras({ codeStatus }));
       if (part === "sessionView") followPart(part, readSessionView(get, flowId, signal), (sessionView) => on.onExtras({ sessionView }));
+      if (part === "explanations") readExplanationsNow();
       if (part === "run") {
         followPart(part, readRun(get, loaded, signal), (run) => {
           on.onExtras({ run });
           follow(readLatest(get, loaded, run, signal), (latest) => on.onExtras({ latest }));
         });
       }
+    },
+    rereadExplanations() {
+      if (signal.aborted) return;
+      if (graph === null) isStale = true;
+      else readExplanationsNow();
+    },
+    explainingStarted() {
+      if (signal.aborted || graph === null) return;
+      if (explained !== null) useExplanations({ kind: "ok", value: { ...explained, job: { status: "running", covers: true, failureCode: null } } });
+      readExplanationsNow();
     },
     close: () => abort.abort(),
   };

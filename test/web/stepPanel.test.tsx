@@ -175,7 +175,7 @@ describe("R157: step panel", () => {
 
     it("R279: what the lines do goes to the code with their numbers", () => {
       const node = step(1, "r", { notes: [{ line: 3, text: "금액을 다시 계산한다" }] }).node!;
-      expect(stepCode(node, [], [], null)!.marks).toEqual([{ kind: "text", line: 3, text: "금액을 다시 계산한다" }]);
+      expect(stepCode(node, node.notes, [], [], null)!.marks).toEqual([{ kind: "text", line: 3, text: "금액을 다시 계산한다" }]);
     });
   });
 
@@ -458,19 +458,19 @@ describe("R161: code of a step", () => {
     const status: DetailPanelProps["codeStatus"] = { kind: "ok", value: { comparedWithDefault: false, files: [{ repoKey: "web", path: "src/a.ts", state: "same" }, { repoKey: "api", path: "src/a.ts", state: "changed" }] } };
 
     it("R161: its lines, one more around them, and the state of its file", () => {
-      expect(stepCode(node!, [], [], status)).toEqual({
+      expect(stepCode(node!, [], [], [], status)).toEqual({
         file: { repoKey: "api", path: "src/a.ts" }, place: "src/a.ts", range: { from: 10, to: 20 }, around: 1, marks: [], fileState: "changed",
       });
-      expect(stepCode(node!, [], [], null)!.fileState).toBeNull();
+      expect(stepCode(node!, [], [], [], null)!.fileState).toBeNull();
     });
 
     it("R160: the causes that point at a line of the step's own file", () => {
       const causes = [state(3), state(12), state(4, "src/b.ts"), state(5, "src/a.ts", "web"), cause(1, editLine(0, 6)), cause(1, { kind: "unresolved", repoKey: "api", path: "src/a.ts", beforeLine: 7 })];
-      expect(stepCode(node!, causes, [], null)!.marks).toEqual([3, 12].map((line) => ({ kind: "cause", line, name: "cause 1", confirmed: true })));
+      expect(stepCode(node!, [], causes, [], null)!.marks).toEqual([3, 12].map((line) => ({ kind: "cause", line, name: "cause 1", confirmed: true })));
     });
 
     it("R161: nothing for a step without a place in the repo", () => {
-      const of = (reason: ReasonCode) => stepCode(step(1, "api", { reason }).node!, [], [], null);
+      const of = (reason: ReasonCode) => stepCode(step(1, "api", { reason }).node!, [], [], [], null);
       expect([of("path_outside_copy"), of("locator_invalid"), of("repo_missing")]).toEqual([null, null, null]);
       expect(of("symbol_missing")).not.toBeNull();
     });

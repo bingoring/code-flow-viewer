@@ -2,7 +2,7 @@
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AnalysisRunDetail, FailureCode, FlowListItem } from "../../src/shared/api";
-import { FAILURE_TEXT } from "../../src/shared/labels";
+import { EXPLAIN_FAILURE_TEXT, FAILURE_TEXT } from "../../src/shared/labels";
 import { hasProbeLink } from "../../src/web/Failure";
 import { CANCEL_CLOSED, type CancelState } from "../../src/web/progress/cancel";
 import { INITIAL_PROGRESS, type FlowsLoad, type ProgressLoad, type ProgressState } from "../../src/web/progress/data";
@@ -23,6 +23,7 @@ const ACTIONS: ProgressScreenViewProps["on"] = {
   retry: () => {},
   cancel: () => {},
   sendCancel: () => {},
+  stopExplaining: () => {},
   toggleAgain: () => {},
   againOpened: () => {},
   againBusy: () => {},
@@ -45,7 +46,7 @@ function shown(r: AnalysisRunDetail, flows: FlowsLoad = { kind: "none" }, opts: 
   };
 }
 const draw = (state: ProgressState, over: Partial<ProgressScreenViewProps> = {}) =>
-  renderToStaticMarkup(<ProgressScreenView state={state} cancel={CANCEL_CLOSED} again={NO_CONFIRM} now={NOW} timeZone="Asia/Seoul" on={ACTIONS} {...over} />);
+  renderToStaticMarkup(<ProgressScreenView state={state} cancel={CANCEL_CLOSED} again={NO_CONFIRM} explainStop="none" now={NOW} timeZone="Asia/Seoul" on={ACTIONS} {...over} />);
 const loadOnly = (load: ProgressLoad): ProgressState => ({ ...INITIAL_PROGRESS, load });
 
 /** The live region of the status sentence and what it holds. */
@@ -326,6 +327,45 @@ describe("R209: what can be done", () => {
     expect(html).not.toContain("steps-note");
   });
 
+  describe("R486: the explanations of a completed run", () => {
+    const flows: FlowsLoad = { kind: "ok", flows: [flow(21, "쿠폰 코드 검증과 할인 계산", 7, 6)] };
+    const completed = (explain: AnalysisRunDetail["explain"]) => shown(runDetail("completed", { verified: true, flowCount: 1, summary: SUMMARY, explain }), flows);
+    const part = (html: string) => /<div class="run-explained">.*?<\/div>/.exec(html)![0];
+    const RUNNING = { status: "running", done: 4, total: 12, failureCode: null } as const;
+
+    it("R486: while they are written: how far they are, above the flows, which can be opened now, and 「설명 멈추기」", () => {
+      const html = draw(completed(RUNNING));
+      expect(part(html)).toBe(
+        '<div class="run-explained"><p role="status">코드 설명을 쓰는 중입니다. 단계 12개 가운데 4개를 마쳤습니다. 흐름은 지금 열어 볼 수 있습니다.</p><button class="secondary" type="button">설명 멈추기</button></div>',
+      );
+      expect(html.indexOf("run-explained")).toBeLessThan(html.indexOf("result-flows"));
+    });
+
+    it("R486: asked, it cannot be pressed again but stays; a failure to stop says so", () => {
+      expect(part(draw(completed(RUNNING), { explainStop: "asked" }))).toContain('<button class="secondary" type="button" aria-disabled="true">설명 멈추기</button>');
+      const failed = part(draw(completed(RUNNING), { explainStop: "failed" }));
+      expect(failed).toContain('<p role="alert">코드 설명을 멈추지 못했습니다. 다시 누르세요.</p>');
+      expect(failed).not.toContain("aria-disabled");
+    });
+
+    it("R486: ended before all were there: why, and where the rest can be made", () => {
+      const text = (explain: AnalysisRunDetail["explain"]) => textOf(part(draw(completed(explain), { explainStop: "failed" })));
+      const rest = "흐름을 열어 나머지를 만들 수 있습니다.";
+      expect(text({ ...RUNNING, status: "failed", failureCode: "usage_limit" })).toBe(`코드 설명을 마치지 못했습니다: ${EXPLAIN_FAILURE_TEXT.usage_limit}. ${rest}`);
+      expect(text({ ...RUNNING, status: "stopped" })).toBe(`코드 설명을 도중에 멈췄습니다. ${rest}`);
+      expect(text({ ...RUNNING, status: "stopped", failureCode: "server_restart" })).toBe(`서버가 다시 시작되어 코드 설명을 멈췄습니다. ${rest}`);
+    });
+
+    it("R486: with nothing to say its place is empty, so that what comes there is read", () => {
+      const EMPTY = '<div class="run-explained"><p role="status"></p></div>';
+      expect(part(draw(completed(null)))).toBe(EMPTY);
+      expect(part(draw(completed({ ...RUNNING, status: "done", done: 12 })))).toBe(EMPTY);
+      // The rest was made from the flow after the job had failed.
+      expect(part(draw(completed({ ...RUNNING, status: "failed", done: 12, failureCode: "usage_limit" })))).toBe(EMPTY);
+      expect(part(draw(shown(runDetail("analyzing", { explain: RUNNING }))))).toBe(EMPTY);
+    });
+  });
+
   it("R205, R209, R192: a completed run with no flows to show draws no steps, says why as its row in the list does, and offers 「다시 분석」", () => {
     const cases: [AnalysisRunDetail, string][] = [
       [runDetail("completed", { verified: true, flowCount: 0 }), "코드를 바꾸지 않은 세션이면 흐름이 없을 수 있습니다."],
@@ -407,7 +447,7 @@ describe("R317, R325: 「이어서 분석」 on the progress screen", () => {
       againClosed: (...a) => said.push(["closed", ...a]),
     };
     const confirmIn = (state: ProgressState, key: string) =>
-      elementsOf<StartConfirmProps>(<ProgressScreenView state={state} cancel={CANCEL_CLOSED} again={slot(key)} now={NOW} on={on} />, StartConfirm)[0]!.props;
+      elementsOf<StartConfirmProps>(<ProgressScreenView state={state} cancel={CANCEL_CLOSED} again={slot(key)} explainStop="none" now={NOW} on={on} />, StartConfirm)[0]!.props;
     const how = { returnFocus: true, reloadList: false };
     const say = (p: StartConfirmProps) => {
       said.length = 0;

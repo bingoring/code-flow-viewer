@@ -220,7 +220,7 @@ describe("R215: a workspace card", () => {
   });
 
   it("R216: a refused change says why", () => {
-    expect(copyErrorText(refused(409, { error: "analysis_running" }))).toBe("이 작업 폴더의 세션을 분석하는 중이라 바꾸지 못했습니다.");
+    expect(copyErrorText(refused(409, { error: "analysis_running" }))).toBe("이 작업 폴더의 세션을 분석하거나 코드 설명을 쓰는 중이라 바꿀 수 없습니다.");
     expect(copyErrorText(refused(409, { error: "scan_running" }))).toBe("레포를 찾는 중이라 바꾸지 못했습니다.");
     expect(copyErrorText(refused(503, { error: "server_stopping" }))).toBe("기본 사본을 바꾸지 못했습니다.");
     expect(copyErrorText(refused(null))).toBe("기본 사본을 바꾸지 못했습니다.");
@@ -263,7 +263,7 @@ describe("R218: deleting a workspace", () => {
     expect(deleteAnswerOf(refused(401))).toEqual({ kind: "no_session" });
     // A 409 without its counts cannot be drawn anew; it is a failure to press again.
     expect(deleteAnswerOf(refused(409, { error: "analyses_changed" })).kind).toBe("failed");
-    expect(DELETE_BLOCKED_TEXT).toBe("이 작업 폴더의 세션을 분석하고 있어 지금은 지울 수 없습니다.");
+    expect(DELETE_BLOCKED_TEXT).toBe("이 작업 폴더의 세션을 분석하거나 코드 설명을 쓰고 있어 지금은 지울 수 없습니다.");
   });
 
   it("R218, R228: opening, typing, a wrong name, sending and closing; a close while sending is ignored", () => {
@@ -310,8 +310,8 @@ describe("R218: deleting a workspace", () => {
     // with activeRun null (the run is still starting, which the server refuses already). Once the status names the run,
     // the blocked shape is drawn instead of it (settings.test.tsx).
     const running = deleteConfirmReducer(deleteConfirmReducer(failed, { type: "send" }), { type: "answer", answer: { kind: "running" }, seen });
-    expect(running).toEqual({ kind: "open", typed: "", nameError: false, changed: null, failure: "이 작업 폴더의 세션을 분석하고 있어 지우지 못했습니다." });
-    expect(DELETE_RUNNING_TEXT).toBe("이 작업 폴더의 세션을 분석하고 있어 지우지 못했습니다.");
+    expect(running).toEqual({ kind: "open", typed: "", nameError: false, changed: null, failure: "이 작업 폴더의 세션을 분석하거나 코드 설명을 쓰고 있어 지우지 못했습니다." });
+    expect(DELETE_RUNNING_TEXT).toBe("이 작업 폴더의 세션을 분석하거나 코드 설명을 쓰고 있어 지우지 못했습니다.");
     // It says what happened to this press: once the run ends, the body comes back without 「지금은 지울 수 없습니다」.
     expect(DELETE_RUNNING_TEXT).not.toContain("지금은");
     // The next send clears it.
@@ -528,6 +528,9 @@ describe("R221: the server", () => {
     ]);
     const running = serverRowsOf({ ...STATUS, activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 1, sessionId: "s", kind: "analysis" as const } }, "Asia/Seoul");
     expect(running[5]).toEqual({ term: "지금 분석", value: "진행 보기", href: "#/analyses/a0a00000-0000-4000-8000-000000000007" });
+    // 2-14 R487
+    const explaining = serverRowsOf({ ...STATUS, activeRun: { runId: "a0a00000-0000-4000-8000-000000000007", workspaceId: 1, sessionId: "s", kind: "explain" as const } }, "Asia/Seoul");
+    expect(explaining[5]).toEqual({ term: "지금 분석", value: "코드 설명 쓰는 중, 진행 보기", href: "#/analyses/a0a00000-0000-4000-8000-000000000007" });
     noDot(rows);
   });
 });

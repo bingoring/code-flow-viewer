@@ -51,8 +51,12 @@
     column-gap: 40px;
   }
 
-  .is-full .panel-body > :is(.panel-role, .panel-reasons) {
+  .is-full .panel-body > :is(.panel-role, .panel-how, .panel-reasons) {
     grid-column: 1 / -1;
+  }
+
+  .is-full .panel-body > .panel-how {
+    max-width: 72ch;
   }
 
   /* Half of it lies on the diagram. */
@@ -98,8 +102,8 @@
   grid-area: 3 / 1;
 }
 
-/* Takes back the filled look that app.css gives every button. */
-.flow-screen button {
+/* Takes back the filled look that app.css gives every button. A `.button`, as in the confirm of 2-14, keeps it. */
+.flow-screen button:where(:not(.button)) {
   min-height: 0;
   padding: 0;
   background: none;
@@ -130,8 +134,13 @@
   color: var(--accent);
 }
 
+.flow-screen .flow-button[aria-disabled="true"] {
+  color: var(--muted);
+  cursor: default;
+}
+
 @media (hover: hover) {
-  .flow-screen .flow-button:not([aria-pressed="true"]):hover {
+  .flow-screen .flow-button:not([aria-pressed="true"], [aria-disabled="true"]):hover {
     background: var(--lane);
   }
 }
@@ -231,6 +240,20 @@
 /* Out of the row while it is empty, so that it takes no gap; `display: none` would take it from screen readers. */
 .flow-note:empty {
   position: absolute;
+}
+
+/* 2-14 R485: it is as wide as the header, and its words keep the room the other confirms have. */
+.flow-header .confirm {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.flow-header .confirm h2 {
+  margin: 0;
+}
+
+.flow-header .confirm p {
+  margin-block-start: 8px;
 }
 
 .flow-superseded,
@@ -1089,8 +1112,52 @@
   text-wrap: pretty;
 }
 
-.panel .panel-role + .panel-reasons {
+/* 2-14 R479: how it works stands right below what it does, which then reads as its lead. */
+.panel-role:has(+ .panel-how) {
+  font-weight: 600;
+}
+
+.panel-how {
+  line-height: 1.6;
+  text-wrap: pretty;
+  word-break: keep-all;
+}
+
+.panel :is(.panel-role + .panel-how, .panel-role + .panel-reasons) {
   margin-block-start: -12px;
+}
+
+.word-code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+
+/* 2-14 R481 */
+.panel .sources {
+  display: grid;
+  gap: 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.sources > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+
+.sources p {
+  line-height: 1.5;
+  word-break: keep-all;
+}
+
+.panel .missing {
+  display: grid;
+  gap: 2px;
+  padding: 0;
+  color: var(--muted);
+  list-style: none;
 }
 
 .panel .panel-title {
@@ -1606,6 +1673,12 @@ button.panel-row > :is(.panel-name, .link-name) {
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
   overflow-wrap: anywhere;
+}
+
+/* Its words are no name out of the code. */
+.flow-screen .go.is-words {
+  justify-self: start;
+  font-family: inherit;
 }
 
 .flow-screen .is-unsure .go {

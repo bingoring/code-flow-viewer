@@ -1,5 +1,5 @@
 // R186-R194: the session list as data. Pure functions outside React (R232), so that they are tested without a DOM.
-import type { AnalysisRunSummary, SessionListResponse, SessionSummary, StatusResponse, WorkspaceListItem } from "../../shared/api";
+import type { AnalysisRunSummary, JobKind, SessionListResponse, SessionSummary, StatusResponse, WorkspaceListItem } from "../../shared/api";
 import { FAILURE_TEXT } from "../../shared/labels";
 import type { AroundTable } from "../focusKeeper";
 import { formatDateTime, formatElapsed } from "../format";
@@ -217,10 +217,14 @@ export function runningRun(items: SessionItem[]): RunningSession | null {
   return null;
 }
 
-/** R196: what blocks a start. `runId` is null when the server named no run (a start in progress); `title` when the list has no such session. */
+/**
+ * R196: what blocks a start. `runId` and `kind` are null when the server named no run (a start in progress); `title` when the
+ * list has no such session. `kind` is what the run does: an analysis, or its explanations are written (2-14 R487).
+ */
 export interface Blocker {
   runId: string | null;
   title: string | null;
+  kind: JobKind | null;
 }
 
 /**
@@ -230,10 +234,10 @@ export interface Blocker {
 export function blockerOf(items: SessionItem[], activeRun: StatusResponse["activeRun"]): Blocker | null {
   if (activeRun) {
     const session = items.find((i) => i.id === activeRun.sessionId && i.workspace.id === activeRun.workspaceId) ?? items.find((i) => i.id === activeRun.sessionId);
-    return { runId: activeRun.runId, title: session?.title ?? null };
+    return { runId: activeRun.runId, title: session?.title ?? null, kind: activeRun.kind };
   }
   const running = runningRun(items);
-  return running ? { runId: running.run.id, title: running.title } : null;
+  return running ? { runId: running.run.id, title: running.title, kind: "analysis" } : null;
 }
 
 /** A session's place in the screen: its workspace and its id. */

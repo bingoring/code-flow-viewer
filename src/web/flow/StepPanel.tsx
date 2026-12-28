@@ -1,16 +1,17 @@
-// A step of the flow in full, the most important part first (2-8 R254); a group has its verdict, its steps and its own activities.
+// A step of the flow in full, the most important part first (2-8 R254, 2-14 R479); a group has its verdict, its steps and its own activities.
 import { useState, type ReactNode } from "react";
-import type { FlowGraph, FlowGraphNode, FlowGraphStep } from "../../shared/api";
+import type { FlowGraph, FlowGraphNode, FlowGraphStep, LineText, StepExplanation } from "../../shared/api";
 import { STALE_LABELS } from "../../shared/labels";
 import { NO_CODE, REASON_LABELS } from "../../shared/verdicts";
 import { MetaRow } from "../MetaRow";
 import { CodeBlock, type CodeSource } from "./CodeBlock";
 import { editsForStep, type FlowCause } from "./edits";
+import { How, Sources } from "./Explained";
 import { Icon } from "./icons";
 import type { CodeMark } from "./lineMarks";
 import { findCard, isSameFile, stepReasons, type FlowCard } from "./model";
 import { isInHunks } from "./causeLines";
-import { marksAfterEdit, nextMarks, stepsAfter, textMarks, type NextStep } from "./nextSteps";
+import { marksAfterEdit, nextMarks, notesOf, stepsAfter, textMarks, type NextStep } from "./nextSteps";
 import { CardName, Chips, PanelFrame, Reasons, Section, stateNow, VerdictFact, type PanelProps } from "./PanelParts";
 import { causesElsewhere } from "./panelRows";
 import { kindOf, Mark, seenText } from "./StepCard";
@@ -19,7 +20,7 @@ import { ChildSteps, SeenBy, StepsAfter, StepsBefore } from "./StepLists";
 import { useWide } from "./useWide";
 
 /** The code block of a step; null when there is no place to ask for. The causes that point at a line of the file are told there, where it goes on and what they do (R160, R249, R279). */
-export function stepCode(node: FlowGraphNode, causes: FlowCause[], next: NextStep[], codeStatus: PanelProps["codeStatus"]): CodeSource | null {
+export function stepCode(node: FlowGraphNode, notes: LineText[], causes: FlowCause[], next: NextStep[], codeStatus: PanelProps["codeStatus"]): CodeSource | null {
   const { verdict, repoKey, path, lineStart, lineEnd } = node;
   if (!verdict.confirmed && NO_CODE.includes(verdict.reason)) return null;
   return {
@@ -30,13 +31,14 @@ export function stepCode(node: FlowGraphNode, causes: FlowCause[], next: NextSte
     marks: [
       ...causes.flatMap(({ name, line, verdict }): CodeMark[] => (line.kind === "state" && isSameFile(line, node) ? [{ kind: "cause", line: line.line, name, confirmed: verdict.confirmed }] : [])),
       ...nextMarks(next),
-      ...textMarks(node),
+      ...textMarks(notes),
     ],
     fileState: stateNow(codeStatus, node),
   };
 }
 
-export function StepPanel({ stepId, ...props }: PanelProps & { stepId: number }) {
+/** `explanation`: null while the step has none. */
+export function StepPanel({ stepId, explanation, ...props }: PanelProps & { stepId: number; explanation: StepExplanation | null }) {
   const { flow, model, repoName, codeStatus } = props;
   const step = flow.steps.find((s) => s.id === stepId)!;
   const card = findCard(model, stepId)!;
@@ -45,9 +47,10 @@ export function StepPanel({ stepId, ...props }: PanelProps & { stepId: number })
   return (
     <PanelFrame {...props} title={<CardName card={card} />} facts={[`${repoName(card.lane)}의 ${kindOf(card)}`, <VerdictFact mark={card.mark} />, seenText(card), state]}>
       {step.node?.role && <p className="panel-role">{step.node.role}</p>}
+      <How how={explanation?.how ?? null} />
       <Reasons reasons={stepReasons(flow, model, stepId)} />
       {step.node ? (
-        <NodeSections {...props} step={step} node={step.node} />
+        <NodeSections {...props} step={step} node={step.node} explanation={explanation} />
       ) : (
         <>
           <div className="panel-code"><ChildSteps {...props} card={card} /></div>
@@ -78,19 +81,20 @@ function FoldedCode({ label, startsOpen, children }: { label: string; startsOpen
   );
 }
 
-function NodeSections(props: PanelProps & { step: FlowGraphStep; node: FlowGraphNode }) {
+function NodeSections(props: PanelProps & { step: FlowGraphStep; node: FlowGraphNode; explanation: StepExplanation | null }) {
   const [column, wide] = useWide(SPLIT_FROM);
-  const { flow, model, repoName, codeStatus, sessionView, onRetrySessionView, readSnippet, onSelect, full, step, node } = props;
+  const { flow, model, repoName, codeStatus, sessionView, onRetrySessionView, readSnippet, onSelect, full, step, node, explanation } = props;
   const view = sessionView?.kind === "ok" ? sessionView.value : null;
   const causes = flow.debug?.causes.filter((c) => c.stepId === step.id) ?? [];
   // A guessed activity is no sign that its edit belongs here.
   const matchedSeqs = flow.activities.filter((a) => a.stepId === step.id && a.verdict === "match").map((a) => a.seq);
   const edits = view ? editsForStep({ step, causes, view, matchedSeqs, codeBasis: flow.codeBasis }) : [];
   const next = stepsAfter(flow, model, step.id);
+  const notes = notesOf(node, explanation);
   const onNext = (stepId: number): void => onSelect({ kind: "step", stepId });
-  const code = stepCode(node, causes, next, codeStatus);
+  const code = stepCode(node, notes, causes, next, codeStatus);
   const block = code && <CodeBlock {...code} whole={full} readSnippet={readSnippet} onNext={onNext} />;
-  const hasLines = code !== null || edits.some(({ edit }) => marksAfterEdit([], { edit, node, codeBasis: flow.codeBasis }).some((m) => isInHunks(edit.hunks ?? [], m.line)));
+  const hasLines = code !== null || edits.some(({ edit }) => marksAfterEdit([], { edit, node, notes, codeBasis: flow.codeBasis }).some((m) => isInHunks(edit.hunks ?? [], m.line)));
   const showsEdit = edits.some(({ edit, main }) => main.length > 0 && isSameFile(edit, node));
   return (
     <>
@@ -101,6 +105,7 @@ function NodeSections(props: PanelProps & { step: FlowGraphStep; node: FlowGraph
           repoName={repoName}
           onRetrySessionView={onRetrySessionView}
           node={node}
+          notes={notes}
           causes={causes}
           edits={edits}
           next={next}
@@ -117,11 +122,12 @@ function NodeSections(props: PanelProps & { step: FlowGraphStep; node: FlowGraph
         )}
       </div>
       <div className="panel-more">
+        {explanation && <Sources {...props} explanation={explanation} stepId={step.id} lane={node.repoKey} />}
         <StepsAfter {...props} steps={next} lane={node.repoKey} />
         <StepsBefore {...props} stepId={step.id} />
         <Values node={node} />
         <SeenBy {...props} stepId={step.id} />
-        <Unchecked node={node} next={next} hasLines={hasLines} />
+        <Unchecked node={node} explanation={explanation} next={next} hasLines={hasLines} />
       </div>
     </>
   );
@@ -158,9 +164,13 @@ function Values({ node: { kind, inputs, outputs } }: { node: FlowGraphNode }) {
   );
 }
 
-/** R280: said once, at the end of the panel, of everything in it that nobody checked. `hasLines`: there is code, or a line of a diff, that the notes stand at. */
-function Unchecked({ node: { role, notes, inputs, outputs }, next, hasLines }: { node: FlowGraphNode; next: NextStep[]; hasLines: boolean }) {
-  const hasTexts = role !== null || (hasLines && notes.length > 0) || next.some((n) => n.why !== null);
+/** What an explanation says beside its notes on the lines. */
+const saysMore = (explanation: StepExplanation | null): boolean => explanation !== null && (explanation.how !== null || explanation.sources.length + explanation.missing.length > 0);
+
+/** R280, R483: said once, at the end of the panel, of everything in it that nobody checked. `hasLines`: there is code, or a line of a diff, that the notes stand at. */
+function Unchecked({ node, explanation, next, hasLines }: { node: FlowGraphNode; explanation: StepExplanation | null; next: NextStep[]; hasLines: boolean }) {
+  const { role, inputs, outputs } = node;
+  const hasTexts = role !== null || saysMore(explanation) || (hasLines && notesOf(node, explanation).length > 0) || next.some((n) => n.why !== null);
   const hasValues = inputs.length > 0 || outputs.length > 0;
   if (!hasTexts && !hasValues) return null;
   const what = !hasTexts ? "입력과 출력은 분석기가 적은 값이며" : hasValues ? "역할과 설명, 입력과 출력은 분석기가 적은 글이며" : "역할과 설명은 분석기가 적은 글이며";
