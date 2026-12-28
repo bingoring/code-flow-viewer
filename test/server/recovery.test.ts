@@ -583,6 +583,7 @@ it.each<[string, (x: { t: ReturnType<typeof makeTestHome>; repo: string }) => ((
     const id = "0b7e4c1a-93d2-4f6e-8a55-1c2d3e4f5a6b-0";
     const wt = lockedWorktree(d, repo, id, t.env);
     for (const file of ["gitdir", "commondir"]) writeFileSync(join(repo, ".git", "worktrees", id, file), "");
+    rmSync(join(repo, ".git", "worktrees", id, "index")); // R514: git writes it last
     const mend = spoil({ t, repo });
     const lines: string[] = [];
     if (mend) await recover(d, db, (l) => lines.push(l), undefined, t.env);
