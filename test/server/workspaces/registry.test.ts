@@ -262,6 +262,23 @@ describe("WorkspaceRegistry.scan when git fails (R-1)", () => {
     expect((await reg.scan(id))!.repos).toEqual(before);
   });
 
+  it.each([
+    ["*worktree*list*", "api"],
+    ["*git-common-dir*", "wt"],
+  ] as const)("R378: a repo that got a remote, or lost it, is known by its new key, also when git cannot tell all of it (%s of %s)", async (pattern, where) => {
+    const { reg, id, shop, wt, api, before } = await withOwnerChoice({ ownHistory: "a commit" });
+    const [byHistory, byRemote] = [api()!.key, "example.com/acme/api"];
+    for (const [change, key] of [[["add", "origin", "https://example.com/acme/api.git"], byRemote], [["remove", "origin"], byHistory]] as const) {
+      git(shop.api, "remote", ...change);
+      const mend = breakGit(pattern, where === "wt" ? wt : shop.api);
+      const { repos } = (await reg.scan(id))!;
+      mend();
+      expect(repos.filter((r) => r.copies.some((c) => c.path === shop.api || c.path === wt)).map((r) => r.key)).toEqual([key]);
+      expect((await reg.scan(id))!.repos.length).toBe(before.length);
+      expect(api()).toMatchObject({ key, copies: [{ path: shop.api }, { path: wt }] });
+    }
+  });
+
   it("R378: a copy whose folder is a link to another copy now is not kept", async () => {
     const { reg, id, shop, wt, api } = await withOwnerChoice();
     rmSync(wt, { recursive: true });

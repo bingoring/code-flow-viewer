@@ -90,19 +90,23 @@ function toldApart(notRead: ScanResult["skipped"], repos: ScanResult["repos"]): 
 /** The time keepUnread may take to ask git about the copies it keeps; what is not asked by then is kept. */
 const KEEP_BUDGET_MS = 20_000;
 
-/** The git folder that the worktrees of a repo share, as the `.git` of one of them names it: also when git fails there. */
+/** The git folder that the worktrees of a repo share, from the files that git finds it by: also when git fails there. */
 async function sharedGitDir(copyPath: string): Promise<string> {
+  const lineOf = async (file: string): Promise<string> => (await readRegularFile(file, 64 * 1024))?.toString("utf8").replace(/\n$/, "") ?? "";
   const dotGit = join(copyPath, ".git");
-  const named = /^gitdir: (.+)$/m.exec((await readRegularFile(dotGit, 64 * 1024))?.toString("utf8") ?? "");
-  return realPathOrSelf(named ? resolve(copyPath, named[1]!).replace(/\/worktrees\/[^/]+$/, "") : dotGit);
+  const own = resolve(copyPath, /^gitdir: (.+)$/.exec(await lineOf(dotGit))?.[1] ?? dotGit);
+  return realPathOrSelf(resolve(own, await lineOf(join(own, "commondir"))));
 }
+
+/** R51: the key of a repo without a remote is the first commit below HEAD, which is not the same in all its worktrees. */
+const isByHistory = (key: string): boolean => key.startsWith("root:");
 
 /**
  * R378: a stored repo with a copy that could not be read this time (git failed on it, the scan did not come to it, or a
  * folder above it is closed) keeps the copies the scan did not find, and with them the owner's choice, as long as they may
- * still be copies: one failed call does not tell that a copy is gone. One that git calls another repo is none, unless it is
- * a worktree of this one: without a remote the key is the first commit below HEAD (R51), and a worktree can have a history
- * of its own. The scan may have taken such a one for a repo of its own when it could not list the worktrees of this one.
+ * still be copies: one failed call does not tell that a copy is gone. One that git calls another repo is none, unless only
+ * its history tells so and it is a worktree of this one. The scan may have taken such a one for a repo of its own when it
+ * could not list the worktrees of this one.
  */
 export async function keepUnread(
   { result, failed = [] }: ScanOutcome,
@@ -111,12 +115,14 @@ export async function keepUnread(
   git: { env: NodeJS.ProcessEnv; signal?: AbortSignal },
 ): Promise<ScanResult> {
   const until = Date.now() + KEEP_BUDGET_MS;
-  const hasOtherKey = async (path: string, key: string): Promise<boolean> => {
+  /** Whether the folder is a copy of the repo with `key`, as far as git can tell: "by history" when only that says it is not. */
+  const isCopy = async (path: string, key: string): Promise<boolean | "by history"> => {
     const id = await identifyRepoAt(path, git.env, { signal: git.signal, remainingMs: () => until - Date.now() });
-    return id.ok ? id.key !== key || id.topLevel !== path : id.reason === "no_commits";
+    if (!id.ok) return id.reason !== "no_commits" || (isByHistory(key) && "by history");
+    if (id.topLevel !== path) return false;
+    return id.key === key || (isByHistory(key) && isByHistory(id.key) && "by history");
   };
   const isWorktreeOf = async (path: string, copies: RepoCopyInfo[]): Promise<boolean> => {
-    if ((await realPathOrSelf(path)) !== path) return false; // a link to another copy
     const shared = await sharedGitDir(path);
     for (const c of copies) if ((await sharedGitDir(c.path)) === shared) return true;
     return false;
@@ -139,12 +145,15 @@ export async function keepUnread(
     if (!unread) continue;
     const copies = [...(repos.get(old.key)?.copies ?? [])];
     const others: RepoCopyInfo[] = [];
-    for (const c of kept) ((await hasOtherKey(c.path, old.key)) ? others : copies).push(c);
+    for (const c of kept) {
+      const is = await isCopy(c.path, old.key);
+      if (is) (is === true ? copies : others).push(c);
+    }
     // One that git failed on can be found all the same, in the list of another: nothing says then that it has another key.
     const sure = [...copies, ...old.copies.filter((c) => failed.includes(c.path) && !kept.includes(c))];
     for (const c of others) if (await isWorktreeOf(c.path, sure)) copies.push(c);
-    for (const { path } of old.copies) {
-      const now = [...repos.values()].find((r) => r.key !== old.key && r.copies.some((c) => c.path === path));
+    for (const { path } of isByHistory(old.key) ? old.copies : []) {
+      const now = [...repos.values()].find((r) => r.key !== old.key && isByHistory(r.key) && r.copies.some((c) => c.path === path));
       if (now === undefined || !(await isWorktreeOf(path, sure))) continue;
       copies.push(now.copies.find((c) => c.path === path)!);
       const rest = now.copies.filter((c) => c.path !== path);
