@@ -280,6 +280,31 @@ describe("demo outside", () => {
   });
 });
 
+describe("demo parts", () => {
+  const run = demo("parts");
+
+  it("R448: two entries of equal weight, so neither is the main one, and no line leads from the steps of one to those of the other", () => {
+    const { flow } = run().graph;
+    const refOf = (id: number): string => flow.steps.find((s) => s.id === id)!.ref;
+    expect(flow.entries.map((e) => [refOf(e.stepId), e.role, e.basis, e.trigger?.name ?? null])).toEqual([
+      ["nightly", "other", "session_activity", "매일 새벽 예약 실행"],
+      ["daily", "other", "session_activity", null],
+    ]);
+    expect(flow.entries.map((e) => Object.keys(computeStepVerdicts(flow, e.stepId).stepVerdicts).map((id) => refOf(Number(id))).sort())).toEqual([
+      ["nightly", "payout", "records", "save", "settle"],
+      ["daily", "filters", "find", "requireAdmin", "requireUser"],
+    ]);
+    expect(run().analysis.warnings).toEqual([]);
+  });
+
+  it("R448: the parts are in two repos, and the second one has the only unconfirmed link: its filter is taken by the router's other name", () => {
+    const { flow } = run().graph;
+    expect(flow.links.filter((l) => !l.verdict.confirmed).map((l) => [l.fromStepId, l.toStepId])).toEqual([[stepOf(run(), "daily").id, stepOf(run(), "requireUser").id]]);
+    expect(new Set(flow.steps.flatMap((s) => s.node?.repoKey ?? [])).size).toBe(2);
+    expect(stepOf(run(), "find").node.role).not.toBeNull();
+  });
+});
+
 describe("demo gaps", () => {
   const run = demo("gaps");
 
