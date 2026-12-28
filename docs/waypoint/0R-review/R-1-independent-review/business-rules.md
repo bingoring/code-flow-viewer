@@ -76,22 +76,26 @@
 - R402: 매개변수의 수도 이름도 오류를 받는다고 말하지 않는 다른 파일의 함수가 라우트의 마지막 인자이면 핸들러로 본다.
 - R414: 이름은 보내는 것 같지만 보내지 않는 호출(`sendEmail("paid", o)`, `track({ event: "paid" })`, `save({ type: "paid" })`)과, 글로만 견주는 언어와 파일의 줄은 구별하지 못한다. 라우트를 등록하는 줄(`router.post("/orders", …)`)과 이름이 HTTP 메서드인 다른 객체의 멤버(`` cache.delete(`/orders/${id}`) ``)도 모양이 같아 통과한다.
 - R414: 보낸다고 말하지 않는 함수(`tell("paid", o)`), 한 겹 감싼 이름(`dispatch(createAction("paid"))`), 변수에 담은 이름은 「확인 안 됨」이다. 받는 쪽을 만드는 호출이나 색인에 든 이름(`topic("paid").publishMessage(o)`, `new Queue("paid").add(o)`, `queues["paid"].add(o)`), 둘째 인자의 이름(`pusher.trigger("orders", "paid", o)`), 보낸다고 말하지 않는 라이브러리의 호출(`put(paid(o))`, `commandBus.execute(new PayOrder(o))`, `agenda.now("paid", o)`, `redis.lpush("paid", o)`)도 그렇다. 주소를 `query` 키의 함수가 돌려주는 요청(RTK Query의 `query: () => "/orders"`)도 보내기로 보지 못한다(5회차 V1-4, V1-5, V2-5).
+- R414: 보내는 줄에 이름과 같은 글이 따로 있으면 글의 자리만 보므로, 멤버로 적은 이름(`bus.emit(Events.paid, { status: "paid" })`, `queues.paid.add(o, { jobId: "paid" })`)은 「확인 안 됨」이다(5회차 F-8). 반대로 듣는 줄과 보내는 줄이 다르거나 줄에 이름의 글이 없으면, 받은 값의 변수 이름이 이벤트 이름과 같을 때(`socket.on("paid", (paid) => {` 아래의 `queue.send(paid)`) 그 이름의 보내기로 통과한다(5회차 「전과 같음」).
 - R415: 앞 인자가 이름 하나인 감싸개(`validate(OrderDto, createOrder)`, `requireRole(Role.Admin, list)`)의 핸들러는 「확인 안 됨」이다. 뒤 인자의 이름이 설정이면(`unlessElse(listOptions, options)`) 앞 인자를 핸들러로 인정한다(5회차 V2-2, V2-3, V3-10).
 - R415: 마지막 인자가 함수인지 읽지 못하는 등록은 핸들러를 정하지 못한다. 오류를 받는 함수의 이름으로 감싼 핸들러(`app.get("/orders", guard, catchErrors(list))`, `handleErrors(list)`)는 오류를 받는 함수로 보므로, `list`는 「확인 안 됨」이고 앞의 `guard`가 핸들러로 통과한다. 이름이 그렇게 끝나지 않는 `catchAsync`, `asyncHandler`, `withErrorHandling`은 맞게 읽는다. `{ list }`처럼 함수가 아닌 것이 마지막이어도 앞의 함수가 핸들러가 된다(5회차 「전과 같음」). 응답을 스스로 끝내거나 `next("route")`를 부르는 함수 뒤의 핸들러는 실행되지 않지만 핸들러로 인정한다.
 - R416: 다른 함수에 맡긴 비교(`if (isPost(req))`)는 메서드를 가르는 것으로 보지 않으므로, 다른 메서드의 가지에 있는 호출이 통과한다. 원래 이름으로 되돌아가는 별명도 그렇다. Kotlin의 `when`으로 시작하는 함수의 첫 줄을 시작점으로 적으면 「확인 안 됨」이다.
 - R416: 메서드를 인자로 넘긴 조건(`if (!ALLOWED.includes(req.method)) return;`, `if (!csrf.verify(req.method)) return;`)은 메서드를 가르는 것과 구별하지 못해서, 그 아래의 부름이 모두 「확인 안 됨」이다. 결과를 변수에 담아 견주면 확인된다. 요청이 아닌 `method`(결제 수단 따위)를 상수나 함수로 견주는 조건, 견주는 값과 이름이 같은 다른 객체의 멤버(`status`로 가른 뒤의 `order.status`), 보내는 내용에서 이름을 가르는 삼항(`{ kind: msg.action === "paid" ? "a" : "b" }`)도 같다(5회차 V2-1, V2-4, V3-6~V3-9).
 - R416: 세미콜론이 없는 코드에서 조건문의 `}` 다음 줄이 `[`로 시작하면 그 조건을 읽지 못하고, 다른 메서드의 가지에 있는 부름이 통과한다(5회차 V3-3).
+- R416: 요청이 아닌 `….method`를 열거형으로 가르는 `switch`(`switch (payment.method) { case PaymentMethod.CARD: …`, Java의 `switch (payment.getMethod())`)는 메서드를 가르는 것과 구별하지 못해서 그 안의 호출이 모두 「확인 안 됨」이다. 라벨이 글이면(`case "card":`) JS·TS에서는 확인된다. 함수 밖에서 꺼낸 핸들러(`handler: Container.get(create)`)는 `GET` 라우터의 핸들러로 보아 「확인 안 됨」이다. 세미콜론이 없고 약 300토큰을 넘는 핸들러에서는 `.get(…)`, `.put(…)`, `.delete(…)`의 인자 안에 있는 호출(`cache.get(keyOf(req))`)도 그렇다(5회차 F-4, F-6, F-7).
+- R416: `switch`에 글과 상수의 라벨을 섞어 쓰고 상수 쪽이 찾는 메서드이면(`case "GET": … case CREATE_METHOD: … default: …`) `default`의 호출이 통과한다. `switch (request.raw.method.toUpperCase())`처럼 두 겹 안의 메서드를 함수나 괄호로 감싼 머리와, Java의 `case "GET" ->`는 가지를 가려내지 못한다. 함수 안에서 만든 라우터(`function make() { return withSession(nc().get(…).post(…)); }`)와, 세미콜론이 없고 위에 식으로 끝나는 화살표 함수가 있는 감싼 라우터도 다른 메서드의 핸들러에 있는 호출이 통과한다(5회차 F-3과 「전과 같음」).
 - R417: Express 5의 `/orders{.:format}`, `/orders{.json}`은 `GET /orders`와 맞추지 못한다(5회차 V2-7).
 - R418: 데코레이터의 인자 안에 다른 큐를 가리키는 객체(`@SqsConsumer({ queue: "orders", deadLetter: { queue: "paid" } })`)가 있으면 그 이름의 등록으로도 통과한다. 이름과 핸들러 사이에 여러 줄의 객체가 있는 항목(`meta: {` … `},` 뒤의 `component`), `topic("paid").onPublish(…)`, `addJob("paid", h.onPaid)`는 「확인 안 됨」이다(5회차 V1-3, V1-6, V1-8, V2-6).
 - R419: 받을 메서드를 변수에 담아 견주거나(`allowed.includes(req.method)`) 옵션으로 넘기는(`createHandler({ methods: ["POST"], handler })`) 파일은 그 메서드를 처리한다고 보지 못한다(5회차 V1-9).
 - R419: 메서드를 처리한다는 뜻이 아닌 자리도 받는다. `pages/api` 파일에서 `log(req, "POST")`, 색을 고르는 표 `{ POST: "red" }`, 요청이 아닌 것을 가르는 `case "POST":`가 있으면 `POST` 시작점이 통과한다. 세미콜론 없이 쓴 `const POST = handler`는 내보내지 않아도 앞 문장의 `export`에 이어진 것으로 본다(5회차 「전과 같음」).
 - R416: `const verb = request.raw.method`처럼 두 겹 안의 메서드를 담은 변수와, 대괄호로 부른 라우터(`nc()["get"](list)["post"](create)`)는 다른 메서드의 호출과 핸들러를 가려내지 못한다(5회차 「전과 같음」).
+- R419: `pages/api` 파일에서는 함수 밖에 있는 `.post(…)`와 `.delete(…)`가 라우터의 것인지 보지 않는다. `seen.delete("x")`, `const warm = api.post("/warmup")`, 타입 인자가 둘 이상인 호출로 감싼 화살표 함수(`(o) => unwrap<Order, ApiError>(api.post("/audit", o))`)가 있으면 그 메서드의 시작점이 통과한다(5회차 F-1, F-2).
 - R418: 이름과 함께 놓인 값이 함수인지 확인하지 않는 모양이 있다. `{ type: "paid", payload: task }`, `jobQueue.add({ name: "paid", data: job })`, `{ name: "paid", action: track }`, 다른 파일에서 가져온 값을 넘기는 `addJob("paid", payload)`가 시작점으로 통과한다(5회차 「전과 같음」).
 - R417: `/orders/:id:cancel`은 `POST /orders/:id`로도 통과한다(5회차 「전과 같음」).
 - R418: `new Queue("paid")`처럼 큐를 만드는 문장은 시작점으로 본다. 핸들러가 아닌 함수나 컴포넌트를 값으로 둔 표(`{ paid: CheckIcon }`)와, 건너뛸 경로를 견주는 조건문(`if (["/orders"].includes(req.path)) return next();`)도 등록과 모양이 같아 통과한다.
 - R418: 클래스에 붙인 어노테이션(`@KafkaListener` 아래의 클래스)은 클래스 전체를 한 단계로 보므로, 메시지를 받지 않는 메서드의 호출도 그 단계의 것이 된다.
 - R366: `orUnread`는 이 앱의 결함으로 난 오류도 「확인 안 됨」으로 바꾼다. 실행은 끝나지만 결함이 드러나지 않을 수 있다.
-- R366: 다음은 시간이 크기의 제곱으로 늘어난다. 핸들러 하나에 `return null;`이나 상수 인자가 수천 개 있는 것(1,000줄에 0.4초, 2,000줄에 1.3초), JSX 요소가 수천 개 이어진 파일(4,000개에 1.1초), 같은 이름이 수천 줄 되풀이되는 객체(8,000줄에 1.9초)다(5회차 V1-7, V3-4, V3-5).
+- R366: 다음은 시간이 크기의 제곱으로 늘어난다. 핸들러 하나에 `return null;`이나 상수 인자가 수천 개 있는 것(1,000줄에 0.4초, 2,000줄에 1.3초), JSX 요소가 수천 개 이어진 파일(4,000개에 1.1초), 같은 이름이 수천 줄 되풀이되는 객체(8,000줄에 2.1초), `.put(…)`이 수천 겹으로 겹친 파일(8,000겹에 0.8초)이다(5회차 V1-7, V3-4, V3-5, F-5).
 
 ## §3. git과 파일 읽기
 
