@@ -88,7 +88,7 @@ describe("R183, R184: nextLiveState, every row of the table", () => {
     expect(nextLiveState(stopped(2), WAIT_OVER)).toEqual({ ...NOTHING, state: waited(connecting(0, 2)), openSource: true });
   });
 
-  it("R392: a try of its own is known as one until it opens or fails, and the button ends that without a second source", () => {
+  it("R392: a try of its own is known as one until it opens or fails, and the button ends that", () => {
     const trying = waited(connecting(0, 1));
     expect(nextLiveState(trying, OPEN).state).toEqual(LIVE);
     const once = nextLiveState(trying, ERROR_CONNECTING).state;
@@ -97,7 +97,9 @@ describe("R183, R184: nextLiveState, every row of the table", () => {
     expect(checked).toEqual(waited(checking(1)));
     expect(nextLiveState(checked, status("ok")).state).toEqual(stopped(2));
     expect(nextLiveState(checked, status("network")).state).toEqual(offline(1));
-    expect(nextLiveState(once, RETRY)).toEqual({ ...NOTHING, state: connecting(1, 1) });
+    // A source that has not failed yet is connecting now; after an error the browser waits, and a new one does not (R184).
+    expect(nextLiveState(trying, RETRY)).toEqual({ ...NOTHING, state: connecting(0, 1) });
+    expect(nextLiveState(once, RETRY)).toEqual({ ...NOTHING, state: connecting(0, 1), openSource: true });
     // While it reads the status there is no source to end: a new one is opened at once, as from the stop.
     expect(nextLiveState(checked, RETRY)).toEqual({ ...NOTHING, state: connecting(0, 1), openSource: true });
   });
@@ -327,6 +329,22 @@ describe("R183: LiveConnection opens one source per tab, only while the document
 });
 
 describe("R184: LiveConnection when the stream fails", () => {
+  it("R184, R392: the button pressed while the browser waits after an error puts a new source in the place of the one that waits", async () => {
+    const t = setup();
+    t.conn.start();
+    t.last().fail(2);
+    t.checks[0]!("ok");
+    await settle();
+    t.fireTimer();
+    t.last().fail(0);
+    t.conn.retryNow();
+    expect(t.sources).toHaveLength(3);
+    expect(t.open()).toEqual([t.sources[2]]);
+    t.last().open();
+    expect(t.conn.state).toEqual(LIVE);
+    t.conn.stop();
+  });
+
   it("R184: two errors in a row and a status check that fails on the network: offline, and checked again after 10 s", async () => {
     const t = setup();
     t.conn.start();

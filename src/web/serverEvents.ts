@@ -67,8 +67,9 @@ export function nextLiveState(s: LiveState, input: LiveInput): LiveStep {
     case "connecting":
     case "live": {
       if (input.type === "open") return step({ kind: "live" }, { reread: true });
-      // R392: pressed while it already tries by itself: the band goes, as at any press.
-      if (input.type === "retry_now" && s.kind === "connecting" && s.waited) return step({ kind: "connecting", errors: s.errors, attempt: s.attempt });
+      // R392: pressed while it already tries by itself: the band goes, as at any press. After an error the browser waits
+      // before its next try, so a new source takes the place of the one that waits.
+      if (input.type === "retry_now" && s.kind === "connecting" && s.waited) return step({ kind: "connecting", errors: 0, attempt: s.attempt }, { openSource: s.errors > 0 });
       if (input.type !== "error") return stay;
       const attempt = s.kind === "connecting" ? s.attempt : 0;
       const waited = s.kind === "connecting" && s.waited ? { waited: s.waited } : {};
