@@ -23,6 +23,8 @@ const SAYS_WHETHER = /^(?:is|has|can|should|needs?|was)[A-Z_]/;
 const MAX_VALUE = 200;
 
 const withoutCall = (text: string): string => text.replace(/ \( \)$/, "");
+/** Whether a text is the method of something, which a request can be under any name: `request.raw.method`, `payment.method`. */
+export const isSomeMethod = (text: string): boolean => IS_METHOD.test(withoutCall(text));
 const lastOf = (text: string): string => text.slice(text.lastIndexOf(" ") + 1);
 
 /** A name that a file gives the value, or in `isAbout` something that it says of it. */

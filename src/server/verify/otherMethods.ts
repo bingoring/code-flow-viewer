@@ -1,7 +1,8 @@
 import { METHODS } from "../../shared/locator";
 import { firstTokenAt, isMark, isWord, languageOf, scanFile, type Language, type Scan, type Token } from "./codeScan";
-import { knownMethod, knownName } from "./comparedValue";
+import { isSomeMethod, knownMethod, knownName } from "./comparedValue";
 import { afterWhole, partsBy, textBetween, truthOf, type Known, type Truth } from "./conditions";
+import { standsInFunction } from "./fileMethods";
 import { functionAt, methodEnd } from "./functionAt";
 import { stripDot } from "./sanitize";
 import { afterStatement, closesHead, endsAt } from "./statements";
@@ -107,8 +108,9 @@ class OtherRuns {
     const body = pair[open]! + 1;
     if (!isMark(tokens[body], "{")) return;
     const close = pair[body]!;
-    if (this.known.isValue?.(textBetween(tokens, open + 1, body - 2), open) !== true) {
-      if (this.isUnreadSwitch(open, body)) this.add(body + 1, close);
+    const asks = this.switchAsks(open, body);
+    if (asks !== true) {
+      if (asks === "unread") this.add(body + 1, close);
       return;
     }
     const isCase = (j: number): boolean => isWord(tokens[j], "case") || (isWord(tokens[j], "default") && isMark(tokens[j + 1], ":"));
@@ -140,17 +142,26 @@ class OtherRuns {
     }
   }
 
-  /** R416: whether a `switch` asks for something about the value, or a label of it does: `switch (true) { case isPost: … }`. */
-  private isUnreadSwitch(open: number, body: number): boolean {
+  /**
+   * R416: whether a `switch` asks for the value, and `unread` when it or a label of it asks for something about the value:
+   * `switch (true) { case isPost: … }`. The method of something is that of a request where a label is one, and may be it
+   * where a label is no text: `switch (request.raw.method) { case METHOD_GET: … }`.
+   */
+  private switchAsks(open: number, body: number): Truth {
     const { tokens, pair } = this.scan;
-    if (this.known.says?.(open + 1, body - 1) === true) return true;
+    const head = textBetween(tokens, open + 1, body - 2);
+    if (this.known.isValue?.(head, open) === true) return true;
+    const isMethod = this.method !== null && isSomeMethod(head);
+    let isUnread = this.known.says?.(open + 1, body - 1) === true;
     for (let j = body + 1; j < pair[body]!; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) {
       if (!isWord(tokens[j], "case")) continue;
       const from = j;
       while (j < pair[body]! && !isMark(tokens[j], ":")) j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
-      if (this.known.says?.(from + 1, j) === true) return true;
+      const label = tokens.slice(from + 1, j);
+      if (isMethod && label.some((t) => METHODS.has(t.kind === "string" ? t.text.toUpperCase() : t.text))) return true;
+      isUnread ||= this.known.says?.(from + 1, j) === true || (isMethod && label.some((t) => t.kind === "word"));
     }
-    return false;
+    return isUnread ? "unread" : false;
   }
 
   /** `{ GET: list, POST: create }`, `{ POST(req) { … } }` */
@@ -163,11 +174,19 @@ class OtherRuns {
     else this.add(i + 1, methodEnd(scan, i) + 1);
   }
 
-  /** R416: what a router that a file exports takes for another method: `handler.post(create)`. */
+  /** R416: what a router that a file exports takes for another method: `handler.post(create)`, `withSession(nc().get(list).post(create))`. */
   private readCall(i: number, method: string): void {
     const { tokens, pair, parent } = this.scan;
     const name = tokens[i]!.text.toUpperCase();
-    if (parent[i] === -1 && name !== method && METHODS.has(name) && isDot(tokens[i - 1]) && isMark(tokens[i + 1], "(")) this.add(i + 2, pair[i + 1]!);
+    if (name === method || !METHODS.has(name) || !isDot(tokens[i - 1]) || !isMark(tokens[i + 1], "(")) return;
+    if (parent[i] === -1 || (this.language === "js" && this.isWrappedRouter(i, method))) this.add(i + 2, pair[i + 1]!);
+  }
+
+  /** Whether the call at `i`, which stands in brackets, can be one of a router: it is in no function, and not what the method itself is given: `app.post("/orders", cache.delete(create))`. */
+  private isWrappedRouter(i: number, method: string): boolean {
+    const { tokens, parent } = this.scan;
+    for (let at = parent[i]!; at !== -1; at = parent[at]!) if (isMark(tokens[at], "(") && isDot(tokens[at - 2]) && tokens[at - 1]!.text.toUpperCase() === method) return false;
+    return standsInFunction(this.scan, i) !== true;
   }
 
   /** `req.method === "POST" ? create(req) : list(req)`, `req.method === "POST" && create(req)` */

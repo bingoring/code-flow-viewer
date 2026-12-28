@@ -1,8 +1,9 @@
-import { firstTokenAt, isMark, isWord, scanFile, type Scan } from "./codeScan";
+import { afterReturnType, firstTokenAt, isMark, isWord, scanFile, type Scan } from "./codeScan";
 import { subjectOf } from "./conditions";
 import { methodEnd } from "./functionAt";
 import { chainStart } from "./ownUnits";
 import { calleeOf } from "./sendCalls";
+import { isObject } from "./sentPlaces";
 import { isDot } from "./useOrder";
 
 // R419 (R-1): which methods a file handles whose path is the route. The name of a method also stands where a request is sent,
@@ -17,18 +18,38 @@ const HEADERS = /^(?:setHeader|writeHead|header|headers|set|append)$/;
 /** Names of the request that a check is given with the method: `assertMethod(req, "POST")`. */
 const REQUEST = /^(?:req|request|ctx|context|event)$/;
 
-/** Whether the token at `i` stands in no function. */
-function isOutside({ tokens, pair, parent }: Scan, i: number): boolean {
+/** Whether the `{` at `at` begins the body of a function: `) {`, `=> {`, `): Promise<void> {`. */
+function isBody(scan: Scan, at: number): boolean {
+  const { tokens, pair, parent } = scan;
+  if (isMark(tokens[at - 1], ")") || isMark(tokens[at - 1], "=>")) return true;
+  for (let j = at - 1, n = 0; j > parent[at]! && n < MAX_FRONT && !isMark(tokens[j], ";"); n++) {
+    if (isMark(tokens[j], ")") && isMark(tokens[j + 1], ":")) return afterReturnType(scan, j + 1, "{") === at;
+    j = tokens[j]!.kind === "close" ? pair[j]! - 1 : j - 1;
+  }
+  return false;
+}
+
+/** Whether the token at `i` stands in a function; null when that is not read: in the body of a class. */
+export function standsInFunction(scan: Scan, i: number): boolean | null {
+  const { tokens, pair, parent } = scan;
   let n = 0;
+  let isRead = true;
   for (let at = i; at !== -1; at = parent[at]!) {
-    if (isMark(tokens[at], "{") && (isMark(tokens[at - 1], ")") || isMark(tokens[at - 1], "=>"))) return false;
+    if (isMark(tokens[at], "{")) {
+      if (isBody(scan, at)) return true;
+      isRead &&= isObject(scan, at);
+    }
     for (let j = at - 1; j > parent[at]! && !isMark(tokens[j], ",") && !isMark(tokens[j], ";"); j--) {
-      if (isMark(tokens[j], "=>") || ++n > MAX_FRONT) return false;
+      // One that ends in front of it is another statement, in code without `;`.
+      if (isMark(tokens[j], "=>") && !(isMark(tokens[j + 1], "{") && pair[j + 1]! < at)) return true;
+      if (++n > MAX_FRONT) return null;
       if (tokens[j]!.kind === "close" && pair[j] !== -1) j = pair[j]!;
     }
   }
-  return true;
+  return isRead ? false : null;
 }
+
+const isOutside = (scan: Scan, i: number): boolean => standsInFunction(scan, i) === false;
 
 /** Whether the code at `i`, which names the method, makes the handler of the file take it. */
 function takesMethod(scan: Scan, i: number, method: string): boolean {

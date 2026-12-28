@@ -133,6 +133,8 @@ describe("a handler of several methods (R399)", () => {
     ["a table with the other method first", inHandler("return { POST: create, GET: list }[req.method](req);"), ["list"]],
     ["a table of methods with bodies", inHandler("return { async GET(r) { return list(r); }, async POST(r) { return create(r); } }[req.method](req);"), ["list"]],
     ["an argument with the name of a method", inHandler("log(POST, 1);", "return list(req, DELETE, audit(req));"), ["audit", "list"]],
+    ["what a request that it sends is given", inHandler("res.json(await api.post(URL, audit(req)));", "return list(req);"), ["audit", "list"]],
+    ["what a request in a function with a type is given", ["export default async function handler(req: Req, res: Res): Promise<void> {", "  res.json(await api.post(URL, audit(req)));", "  list(req);", "}"], ["audit", "list"]],
     ["the method of a request that it sends", inHandler("audit(req);", "return fetch(URL, { method: 'POST', body: list(req) });"), ["audit", "list"]],
     ["another value with the name of a method", inHandler("if (req.body.action === 'delete') {", "  return purge(req);", "}", "return list(req);"), ["list", "purge"]],
   ])("the calls for other methods are none of it: %s", async (_, lines, calls) => {
@@ -169,6 +171,28 @@ describe("a handler of several methods (R399)", () => {
       const said = async (name: string): Promise<string> => repo.link("register", start, await repo.node("function", `src/shop.ts#${name}`, `src/shop.ts:${FNS.indexOf(name) + 1}`));
       expect.soft([method, await said(own), await said(other)]).toEqual([method, OK, "not_in_registration"]);
     }
+  });
+
+  const inSwitch = (head: string, get: string, post: string): string[] =>
+    inHandler(`switch (${head}) {`, `  case ${get}:`, "    return list(req);", `  case ${post}:`, "    return create(req);", "  default:", "    return purge(req);", "}");
+
+  it.each(["request.raw.method", "c.req.raw.method", "(req as any).method", "event.requestContext.httpMethod", "httpReq.method", "request.raw?.method", "httpRequest.getMethod()"])(
+    "R416: a `switch` over the method of a request under any name: %s",
+    async (head) => {
+      const run = (method: string, get: string, post: string): Promise<string[]> =>
+        calledFrom("endpoint", `${method} /orders`, "src/a.ts", ["app.all('/orders', async (req, res) => {", ...inSwitch(head, get, post).slice(1, -1), "});"], 1);
+      for (const [get, post] of [["'GET'", "'POST'"], ["HttpMethod.GET", "HttpMethod.POST"]] as const) {
+        expect.soft([get, await run("GET", get, post)]).toEqual([get, ["list"]]);
+        expect.soft([get, await run("POST", get, post)]).toEqual([get, ["create"]]);
+        expect.soft([get, await run("DELETE", get, post)]).toEqual([get, ["purge"]]);
+      }
+      // Which method these labels are cannot be told, so nothing in the `switch` is known to run.
+      for (const [get, post] of [["METHOD_GET", "METHOD_POST"], ["Http.Get", "Http.Post"]] as const) expect.soft([get, await run("GET", get, post)]).toEqual([get, []]);
+    },
+  );
+
+  it("R416: a `switch` over the method of something else is none of the request", async () => {
+    expect(await calledFrom("endpoint", "GET /api/orders", "pages/api/orders.ts", inSwitch("payment.method", "'card'", "'cash'"), 1)).toEqual(["list", "create", "purge"]);
   });
 
   it("a send for another method is none of it", async () => {
@@ -250,6 +274,34 @@ describe("a condition that is not read (R416)", () => {
   it("a router that a file exports runs only the handler of the method", async () => {
     const lines = ["export default nc()", "  .get((req, res) => {", "    list(req);", "  })", "  .post((req, res) => {", "    create(req);", "  });"];
     expect(await calledFrom("endpoint", "GET /api/orders", "pages/api/orders.ts", lines, 1)).toEqual(["list"]);
+  });
+
+  it.each([
+    ["a call", "export default withSession(", ");"],
+    ["a call that a call gives", "export default compose(auth)(", ");"],
+    ["brackets", "export default (", ");"],
+    ["two calls, below another argument", "export default withLog('orders', withSession(", "));"],
+    ["a name", "const handler = withAuth(", ");"],
+    ["an object", "export default { config, handler:", "};"],
+    ["`module.exports`, below a function without `;`", "const noop = () => {}\nmodule.exports = wrap(", ")"],
+  ])("so does one in %s", async (_, head, end) => {
+    const own = [["get", "list"], ["post", "create"], ["delete", "purge"]].flatMap(([method, name]) => [`    .${method}(async (req, res) => {`, `      ${name}(req);`, "    })"]);
+    const lines = [...head.split("\n"), "  nc()", ...own, end];
+    const first = lines.indexOf("  nc()");
+    for (const [method, name] of [["GET", "list"], ["POST", "create"], ["DELETE", "purge"]] as const) expect.soft([method, await calledFrom("endpoint", `${method} /api/orders`, "pages/api/orders.ts", lines, first)]).toEqual([method, [name]]);
+  });
+
+  it("a call named like another method in a method of Java is none of a router", async () => {
+    const lines = ["class Orders {", "  @GetMapping(\"/orders\")", "  List<Order> orders(String q) throws IOException {", "    return client.post(URL, audit(q));", "  }", "}"];
+    const repo = codeRepo(s, { "src/Orders.java": lines, "src/Audit.java": ["class Audit {", "  static String audit(String q) { return q; }", "}"] });
+    const start = await repo.node("endpoint", "GET /orders", "src/Orders.java:2-5");
+    expect(await repo.link("call", start, await repo.node("function", "src/Audit.java#audit", "src/Audit.java:2"), "src/Orders.java:4")).toBe(OK);
+  });
+
+  it("a call that the registration of the method is given is none of a router", async () => {
+    const repo = codeRepo(s, { "src/a.ts": ["app.post('/orders', cache.delete(create));"], ...SHOP });
+    const start = await repo.node("endpoint", "POST /orders", "src/a.ts:1");
+    expect(await repo.link("register", start, await repo.node("function", "src/shop.ts#create", `src/shop.ts:${FNS.indexOf("create") + 1}`))).toBe(OK);
   });
 
   it("a send in a branch for another action is none of it", async () => {
