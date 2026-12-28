@@ -33,6 +33,8 @@ export function ask(info: ServerInfo, path: string, opts: { method?: "GET" | "PO
       },
     );
     req.on("error", reject);
+    // Comes after the end of a whole answer. One that switches to another protocol (101) has nothing but this.
+    req.on("close", () => reject(new Error("closed without a whole answer")));
     req.end();
   });
 }

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { once } from "node:events";
 import { spawn } from "node:child_process";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createServer, type AddressInfo } from "node:net";
 import { chmodSync, existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
@@ -139,6 +139,31 @@ describe("another program under the port of a server that ended", () => {
     } finally {
       process.off("uncaughtException", onLost);
       child.kill("SIGKILL");
+    }
+  });
+
+  /** What a program that sends `head` and ends the connection is taken for. */
+  async function askedOf(answer: string): Promise<[unknown, unknown]> {
+    const srv = createServer((c) => { c.on("error", () => {}); c.once("data", () => c.end(answer)); }).listen(0, "127.0.0.1");
+    await once(srv, "listening");
+    try {
+      const info: ServerInfo = { ...(await closedPortInfo()), port: (srv.address() as AddressInfo).port };
+      const inTime = (p: Promise<unknown>): Promise<unknown> => Promise.race([p, new Promise((r) => setTimeout(r, 7000, "no end"))]);
+      return [await inTime(health(info)), await inTime(requestStop(info, { force: true }).catch((err: Error) => err.message))];
+    } finally {
+      srv.close();
+    }
+  }
+
+  it("is no server when it switches to another protocol, which nobody asked for", async () => {
+    expect(await askedOf("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")).toEqual([null, "서버에 연결하지 못했습니다."]);
+    expect(await askedOf("")).toEqual([null, "서버에 연결하지 못했습니다."]);
+  }, 40_000);
+
+  it("is the server when it gives a whole answer and closes the connection at once, with the length told or not", async () => {
+    const body = JSON.stringify({ app: "code-flow-viewer", version: "v1", instanceId: INSTANCE, busy: false });
+    for (const length of [`Content-Length: ${Buffer.byteLength(body)}\r\n`, ""]) {
+      expect(await askedOf(`HTTP/1.1 200 OK\r\nConnection: close\r\n${length}\r\n${body}`)).toEqual([JSON.parse(body), "stopping"]);
     }
   });
 
