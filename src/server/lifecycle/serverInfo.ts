@@ -23,11 +23,16 @@ export function readServerInfo(file: string): ServerInfo | null {
   }
 }
 
-/** Atomic write: temp file with mode 0600, then rename (R9). */
+/** Atomic write: temp file with mode 0600, then rename (R9). One that cannot be put in its place is not left behind: it has the key. */
 export function writeServerInfo(file: string, info: ServerInfo): void {
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(info), { mode: 0o600 });
-  renameSync(tmp, file);
+  try {
+    renameSync(tmp, file);
+  } catch (err) {
+    rmSync(tmp, { force: true });
+    throw err;
+  }
 }
 
 /** Removes the file only when it still belongs to this instance (R11). */

@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scratch } from "../helpers/scratch";
 import { readServerInfo, writeServerInfo, removeServerInfoIfOwned, type ServerInfo } from "../../src/server/lifecycle/serverInfo";
@@ -15,6 +15,13 @@ describe("serverInfo (R9)", () => {
     writeServerInfo(f, info);
     expect(readServerInfo(f)).toEqual(info);
     expect(statSync(f).mode & 0o777).toBe(0o600);
+    expect(readdirSync(d)).toEqual(["server.json"]);
+  });
+
+  it("leaves no file with the key behind when it cannot be put in its place", () => {
+    const d = dir(); const f = join(d, "server.json");
+    mkdirSync(join(f, "in-the-way"), { recursive: true });
+    expect(() => writeServerInfo(f, info)).toThrow();
     expect(readdirSync(d)).toEqual(["server.json"]);
   });
 
