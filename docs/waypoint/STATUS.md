@@ -22,7 +22,7 @@
 | 2-11 | Unnamed Filters | MERGED | | | | [2-11](02-construction/2-11-unnamed-filters.md) · [PR #33](https://github.com/bingoring/code-flow-viewer/pull/33) |
 | 2-12 | Named Filters | MERGED | | | | [2-12](02-construction/2-12-named-filters.md) · [PR #35](https://github.com/bingoring/code-flow-viewer/pull/35) |
 | 2-13 | Separate Flow Parts | AI_PROPOSED | 흐름도 묶음 | 결과 검토: 이어지지 않은 단계를 묶음으로 나눈 화면(PR #41, 사진은 이슈 #38) | | [PR #41](https://github.com/bingoring/code-flow-viewer/pull/41) |
-| 2-14 | Code Explanations | IN_PROGRESS | 코드 설명 | 구현: 저장과 확인(A) 완료, 설명을 만드는 부분(B)과 API(C)를 확인하는 중 | | [PR #42](https://github.com/bingoring/code-flow-viewer/pull/42) |
+| 2-14 | Code Explanations | IN_PROGRESS | 코드 설명 | 구현: 설명을 만드는 서버와 API(A~C) 완료, 화면(D)을 만드는 중 | | [PR #42](https://github.com/bingoring/code-flow-viewer/pull/42) |
 | 2-15 | Review Follow-ups | IN_PROGRESS | | 구현: 틀린 「확인됨」부터 묶음마다 테스트를 쓰고 고치는 중 | | [PR #44](https://github.com/bingoring/code-flow-viewer/pull/44) |
 | R-1 | Independent Code Review 🔍 | MERGED | | | | [R-1](0R-review/R-1-independent-review.md) · [PR #37](https://github.com/bingoring/code-flow-viewer/pull/37) |
 | R-2 | Follow-up Code Review 🔍 | PENDING | | | 2-13 계획 · 2-14 계획 · 2-15 계획 | |
