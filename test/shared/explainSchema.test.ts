@@ -17,10 +17,11 @@ describe("parseExplainOutput", () => {
   });
 
   it("a step with nothing to say has no text and nothing left out", () => {
-    expect(steps({ steps: [{ id: 2 }, { id: 3, how: null, notes: null, sources: [], missing: [" \u200b"] }, { id: 4, how: "  \n", notes: [{ line: 1, text: "" }] }] })).toEqual([
+    expect(steps({ steps: [{ id: 2 }, { id: 3, how: null, notes: null, sources: [], missing: [" \u200b"] }, { id: 4, how: "  \n", notes: [{ line: 1, text: "" }] }, { id: 5, how: "\u0001" }] })).toEqual([
       { id: 2, ...empty },
       { id: 3, ...empty },
       { id: 4, ...empty },
+      { id: 5, ...empty },
     ]);
   });
 

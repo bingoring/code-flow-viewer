@@ -474,6 +474,8 @@ export interface RunExplaining {
   /** Without the steps that were left out. */
   total: number;
   failureCode: FailureCode | null;
+  /** What the app or the analyzer said of the failure. */
+  failureDetail: string | null;
 }
 
 /** What starts a flow from outside the readable code, as the analyzer wrote it: no step, and without a verdict (2-9 R276). */

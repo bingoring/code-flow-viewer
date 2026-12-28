@@ -704,6 +704,11 @@ h1 {
   font-size: var(--text-sm);
 }
 
+.run-explained > .detail {
+  max-inline-size: 100%;
+  margin-block-start: 0;
+}
+
 .detail summary {
   color: var(--muted);
 }

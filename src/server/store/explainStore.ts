@@ -200,9 +200,11 @@ export interface ExplainedStep {
   sourceFiles: FileStateRow[];
 }
 
-/** R467: the result of one call, all or nothing. A step that has a row keeps it. */
-export function saveExplained(db: DatabaseSync, runId: string, r: { steps: ExplainedStep[]; skipped: SkippedStep[]; version: string; at: string }): void {
+/** R467: the result of one call, all or nothing. A step that has a row keeps it, unless this one `replaces` it. */
+export function saveExplained(db: DatabaseSync, runId: string, r: { steps: ExplainedStep[]; skipped: SkippedStep[]; version: string; at: string; replaces?: boolean }): void {
   inTransaction(db, () => {
+    const remove = db.prepare("DELETE FROM node_explanations WHERE run_id = ? AND node_id = ?");
+    if (r.replaces) for (const { nodeId } of r.steps) remove.run(runId, nodeId);
     const addFile = db.prepare("INSERT INTO file_states (run_id, repo_key, path, state, blob_sha1) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING");
     for (const { sourceFiles } of r.steps) for (const f of sourceFiles) addFile.run(runId, f.repoKey, f.path, f.state, f.blobSha1);
     // R460: a call beside this one can have stored the same new file with other content.
@@ -265,7 +267,7 @@ export function runExplaining(db: DatabaseSync, runId: string): RunExplaining | 
   const job = getExplainJob(db, runId);
   if (job === null) return null;
   const { total, done, skipped } = countExplained(db, runId, job.flowId);
-  return { status: job.status, done, total: total - skipped, failureCode: job.failureCode };
+  return { status: job.status, done, total: total - skipped, failureCode: job.failureCode, failureDetail: job.failureDetail };
 }
 
 /** R463: how many texts and items were left out of all explanations of a run. */

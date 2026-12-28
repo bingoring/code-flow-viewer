@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { RepoCodeState } from "../../shared/api";
@@ -62,12 +63,14 @@ export async function copiesFor(
   await assertApartFromData([run.workspaceRoot, ...all.flatMap((r) => r.root ?? [])], dataDir.root);
   const repos: ReadableRepo[] = [];
   const sources = new Map<string, StepSource>();
-  let next = 0; // a folder name never comes twice, also after one that failed
+  // A folder name never comes twice: not after one that failed, and not where a job that was killed left its own.
+  const mark = randomBytes(4).toString("hex");
+  let next = 0;
   for (const { repoKey, displayName, root, temp } of all) {
     let again: string | null = null;
     for (const home of temp === null ? [] : homesOf(root, temp.base)) {
       if (again !== null || signal.aborted) break;
-      const dir = join(dataDir.worktrees, `explain-${run.runId}-${next++}`);
+      const dir = join(dataDir.worktrees, `explain-${run.runId}-${mark}-${next++}`);
       made.push(dir);
       if ((await makeTempCopy(home, dir, temp!.commit, env, signal)) !== null) again = dir;
       else await removeTempCopy(dir);

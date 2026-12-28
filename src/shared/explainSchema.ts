@@ -5,7 +5,7 @@ import { cliJsonSchema, describeIssues, isBlank } from "./analyzerSchema";
 // it, and what was looked for and not found.
 
 /** R456. Characters are code points. None of these is in the schema: an answer is not thrown away over one long text. */
-export const EXPLAIN_LIMITS = { how: 240, notes: 12, noteText: 120, sources: 6, sourceText: 120, missing: 4, missingText: 60 } as const;
+export const EXPLAIN_LIMITS = { how: 240, notes: 12, noteText: 120, sources: 6, sourceName: 80, sourceText: 120, missing: 4, missingText: 60 } as const;
 
 const posInt = z.number().int().min(1);
 const atMost = (max: number): string => `At most ${max} characters.`;
@@ -79,7 +79,8 @@ export function parseExplainOutput(raw: unknown): { ok: true; steps: StepAnswer[
     };
     const { how: written } = own.data;
     if (written !== undefined && written !== null && typeof written !== "string") leftOut++;
-    const how = typeof written === "string" && !isBlank(written) ? cleanText(written) : null;
+    const text = typeof written === "string" ? cleanText(written) : "";
+    const how = isBlank(text) ? null : text;
     const notes = items(NoteSchema, "notes", (n) => ({ ...n, text: cleanText(n.text) }), (n) => !isBlank(n.text));
     const sources = items(SourceSchema, "sources", (s) => ({ ...s, name: cleanText(s.name), text: cleanText(s.text) }), (s) => !isBlank(s.name) && !isBlank(s.text));
     const missing = items(MissingSchema, "missing", cleanText, (m) => !isBlank(m));

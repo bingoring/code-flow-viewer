@@ -6,7 +6,9 @@ import { Explainer, type ExplainerDeps } from "../../../src/server/explain/expla
 import { EXPLAINER_VERSION } from "../../../src/server/explain/prompt";
 import { getAnalysisRun } from "../../../src/server/store/analysisStore";
 import { insertCall } from "../../../src/server/store/callStore";
-import { countExplained, getExplainJob, listExplanations } from "../../../src/server/store/explainStore";
+import { countExplained, getExplainJob, listExplanations, stopUnfinishedExplainJobs } from "../../../src/server/store/explainStore";
+import { listFlowsByRun, listFlowsBySession, loadFlowGraph } from "../../../src/server/store/mapStore";
+import { computeStepVerdicts } from "../../../src/shared/flowVerdicts";
 import type { ServerEvent } from "../../../src/shared/api";
 import { edit, LIBRARY_STEPS, makeLibrary, RUN_ID } from "../../helpers/explainBench";
 import { exampleGit } from "../../helpers/exampleRepos";
@@ -192,6 +194,59 @@ describe("what a call answers (R467)", () => {
     expect(b.lines.join("\n")).toContain("explaining call failed unexpectedly");
     expect(b.lines.join("\n") + b.job()!.failureDetail).not.toContain("빌린");
     expect([slot.busy, b.isClean()]).toEqual([false, true]);
+  });
+});
+
+describe("a call that is counted (R491)", () => {
+  it("is not made when it cannot be written down", async () => {
+    const record = (): never => {
+      throw Object.assign(new Error("private text"), { code: "ENOSPC" });
+    };
+    const b = setup({}, { attempts: 1, record });
+    b.explainer.startAfter(RUN_ID);
+    await b.done();
+    expect([b.calls(), b.job()!.status, b.job()!.completedCalls]).toEqual([[], "failed", 0]);
+    expect(b.lines.join("\n") + b.job()!.failureDetail).not.toContain("private");
+  });
+});
+
+describe("the end of a job", () => {
+  it("is written once more when it could not be, so that the screens do not wait for a job that is over", async () => {
+    const b = setup();
+    b.x.db.exec("CREATE TRIGGER no BEFORE UPDATE OF status ON explain_jobs BEGIN SELECT RAISE(ABORT, 'full'); END");
+    b.explainer.startAfter(RUN_ID);
+    const ended = b.done();
+    expect(await waitFor(() => b.lines.length > 0, 10_000, 10)).toBe(true);
+    expect([b.job()!.status, slot.busy]).toEqual(["running", true]);
+    b.x.db.exec("DROP TRIGGER no");
+    await ended;
+    expect([b.job()!.status, slot.busy, b.lines.length]).toEqual(["done", false, 1]);
+    expect(b.lines[0]).toMatch(/^explaining end not saved /);
+  });
+
+  it("R464: the run, its flows and the verdicts are the same before it and after it, whether it fails, is stopped or is cut off", async () => {
+    const b = setup({ explanations: { dueDate: DUE }, steps: { "explain-1": ["auth", "hang"] } });
+    const shown = () => {
+      const { db, flowIds, workspaceId } = b.x;
+      const flows = flowIds.map((id) => loadFlowGraph(db, id)!);
+      return JSON.stringify([flows, flows.map((f) => computeStepVerdicts(f)), listFlowsByRun(db, RUN_ID), listFlowsBySession(db, workspaceId, "s"), getAnalysisRun(db, RUN_ID)]);
+    };
+    const before = shown();
+    b.explainer.startAfter(RUN_ID);
+    await b.done();
+    expect([b.job()!.status, b.explained().includes("dueDate")]).toEqual(["failed", true]);
+    expect(shown()).toBe(before);
+
+    b.x.db.exec("DELETE FROM node_explanations");
+    b.explainer.startAfter(RUN_ID);
+    expect(await waitFor(() => b.calls().includes("explain-1#1"), 10_000, 10)).toBe(true);
+    expect(await b.explainer.stop(RUN_ID)).toBe(true);
+    expect([b.job()!.status, b.explained().includes("dueDate")]).toEqual(["stopped", true]);
+    expect(shown()).toBe(before);
+
+    b.x.db.exec("UPDATE explain_jobs SET status = 'running', finished_at = NULL");
+    expect(stopUnfinishedExplainJobs(b.x.db, "t")).toHaveLength(1);
+    expect([b.job()!.failureCode, shown()]).toEqual(["server_restart", before]);
   });
 });
 

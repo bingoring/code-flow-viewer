@@ -1,6 +1,7 @@
 import { promises as fs } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import type { ExplainEstimate, FailureCode, ServerEvent } from "../../shared/api";
 import { EXPLAIN_JSON_SCHEMA, parseExplainOutput, type StepAnswer } from "../../shared/explainSchema";
 import { runBatches, type BatchAttempt, type CallFailure } from "../analysis/batchPool";
@@ -44,6 +45,8 @@ import { buildExplainPrompt, EXPLAINER_VERSION } from "./prompt";
 
 const DEFAULTS = { concurrency: 2, callMs: 900_000, maxOutputTokens: 64_000 };
 const DETAIL_MAX = 500;
+/** How long after a failure the end of a job is written once more. */
+const END_AGAIN_MS = 1000;
 
 export interface ExplainerDeps {
   db: DatabaseSync;
@@ -56,23 +59,25 @@ export interface ExplainerDeps {
   claudeFallbacks?: string[];
   concurrency?: number;
   callMs?: number;
-  /** How often a call is tried at most; and what hears of every call as it came. Both for the calls of R491, which are counted. */
+  /**
+   * Both for the calls of R491, which are counted: how often a call is tried at most, and what keeps each. It hears of a call
+   * before that is made, and of its outcome through what it returns. A call that it cannot keep is not made.
+   */
   attempts?: number;
-  record?: (call: RecordedCall) => void;
+  record?: (call: MadeCall) => (outcome: AnalyzerOutcome) => void;
   /** The model of a job that a button starts (R472). */
   settings: { model(): string | null };
   notify?: (e: ServerEvent, opts?: { terminal?: boolean }) => void;
   log?: (line: string) => void;
 }
 
-export interface RecordedCall {
+export interface MadeCall {
   runId: string;
   batch: number;
   /** The steps it was asked about, in the order of their numbers. */
   nodeIds: number[];
   model: string | null;
   version: string;
-  outcome: AnalyzerOutcome;
 }
 
 export type EstimateExplainResult = { ok: true; estimate: ExplainEstimate } | { ok: false; error: "flow_not_found" | "server_stopping" };
@@ -205,14 +210,18 @@ export class Explainer {
 
     // R469: a stop wins over what it made fail.
     const isStopped = signal.aborted;
-    this.attempt("end", () =>
+    const writeEnd = (): void =>
       finishExplainJob(db, runId, {
         status: isStopped ? "stopped" : failure === null ? "done" : "failed",
         failureCode: isStopped ? null : (failure?.code ?? null),
         failureDetail: isStopped ? null : (failure?.detail.slice(0, DETAIL_MAX) ?? null),
         finishedAt: new Date().toISOString(),
-      }),
-    );
+      });
+    // Without it the screens would say until the next start that it goes on, with a button that can stop nothing.
+    if (!this.attempt("end", writeEnd)) {
+      await delay(END_AGAIN_MS);
+      this.attempt("end", writeEnd);
+    }
     slot.release(active);
     this.emit(job.run, { terminal: true });
     this.emitStatus();
@@ -283,8 +292,9 @@ export class Explainer {
       const steps = batches[k]!;
       try {
         await writeSteps(held.dir, k, steps);
+        const keep = this.deps.record?.({ runId, batch: k, nodeIds: steps.map((s) => s.nodeId), model, version: EXPLAINER_VERSION });
         const out = await call(buildExplainPrompt(held.dir, k, steps.length), stop);
-        this.attempt("raw answer", () => this.deps.record?.({ runId, batch: k, nodeIds: steps.map((s) => s.nodeId), model, version: EXPLAINER_VERSION, outcome: out }));
+        this.attempt("raw answer", () => keep?.(out));
         const answer = out.ok ? answersTo(steps, out.structuredOutput) : ({ ok: false, code: out.failure, detail: out.detail } as const);
         this.attempt("call record", () =>
           insertCall(db, { runId, kind: "explain", batchIndex: k, outcome: answer.ok ? "ok" : answer.code, durationMs: out.durationMs, finishedAt: new Date().toISOString(), model }),
@@ -303,11 +313,14 @@ export class Explainer {
 
   private readonly log = (line: string): void => this.deps.log?.(line);
 
-  private attempt(what: string, write: () => void): void {
+  /** False when it failed. */
+  private attempt(what: string, write: () => void): boolean {
     try {
       write();
+      return true;
     } catch (e) {
       this.log(`explaining ${what} not saved ${errorCodeOf(e)}`);
+      return false;
     }
   }
 
@@ -326,8 +339,14 @@ interface GivenAnswer {
   answer: StepAnswer;
 }
 
-/** R459, R467: stores what is right of the answers of one call. */
-export async function storeAnswers(db: DatabaseSync, runId: string, given: GivenAnswer[], repos: ReadableRepo[], onDrop?: CheckContext["onDrop"]): Promise<void> {
+/** R459, R467: stores what is right of the answers of one call. Returns the steps whose answers say nothing any more. `replaces`: an explanation that is there gives way to the new one. */
+export async function storeAnswers(
+  db: DatabaseSync,
+  runId: string,
+  given: GivenAnswer[],
+  repos: ReadableRepo[],
+  { onDrop, replaces }: { onDrop?: CheckContext["onDrop"]; replaces?: boolean } = {},
+): Promise<SkippedStep[]> {
   // R459: a reader of its own for each call, so that it sees the files as they are after it.
   const reader = new CodeReader(new Map(repos.map((r) => [r.repoKey, r.copyPath])));
   const context: CheckContext = { repos, reader, known: knownHashes(db, runId), onDrop };
@@ -338,7 +357,8 @@ export async function storeAnswers(db: DatabaseSync, runId: string, given: Given
     if (checked === null) changed.push({ nodeId: step.nodeId, reason: "file_changed" });
     else explained.push(checked);
   }
-  saveExplained(db, runId, { steps: explained, skipped: changed, version: EXPLAINER_VERSION, at: new Date().toISOString() });
+  saveExplained(db, runId, { steps: explained, skipped: changed, version: EXPLAINER_VERSION, at: new Date().toISOString(), replaces });
+  return changed;
 }
 
 /** R467: the answers on the steps that were asked for. A number that comes twice says nothing certain about either. */

@@ -169,9 +169,9 @@ describe("explanation routes", () => {
     expect([(await detail()).explain, (await detail()).warnings]).toEqual([null, []]);
     edit(b.x.repo.desk!, "src/calendar.ts");
     b.explainer.startAfter(RUN_ID);
-    expect((await detail()).explain).toEqual({ status: "running", done: 0, total: 8, failureCode: null });
+    expect((await detail()).explain).toEqual({ status: "running", done: 0, total: 8, failureCode: null, failureDetail: null });
     await b.done();
-    expect([(await detail()).explain, (await detail()).warnings]).toEqual([{ status: "done", done: 7, total: 7, failureCode: null }, ["코드와 맞지 않거나 너무 긴 설명 1개를 뺐습니다."]]);
+    expect([(await detail()).explain, (await detail()).warnings]).toEqual([{ status: "done", done: 7, total: 7, failureCode: null, failureDetail: null }, ["코드와 맞지 않거나 너무 긴 설명 1개를 뺐습니다."]]);
     expect(b.x.db.prepare("SELECT warnings_json FROM analysis_runs").get()).toEqual({ warnings_json: "[]" });
     expect(b.logs.filter((l) => l.startsWith("api error"))).toEqual([]);
   });

@@ -12,6 +12,7 @@ import { dataDirPaths, ensureDataDir, type DataDir } from "../../../src/server/d
 import { migrate, openDatabase } from "../../../src/server/store/db";
 import { listAnalysisRuns, listAnalysisRunSummaries } from "../../../src/server/store/analysisStore";
 import { listFlowsByRun, saveVerifiedRun } from "../../../src/server/store/mapStore";
+import type { ActiveJob } from "../../../src/server/analysis/jobSlot";
 import { removeTempCopy } from "../../../src/server/analysis/worktree";
 import { verifyRun } from "../../../src/server/verify/verifier";
 import { SessionIndex } from "../../../src/server/sessions/sessionIndex";
@@ -1135,6 +1136,29 @@ describe("AnalysisRunner busy, estimate, settings and notifications", () => {
     throws = true;
     expect([await run({ name: "analyzer" }), order]).toEqual(["completed", ["free completed", "told"]]);
     expect(lines.filter((l) => l.startsWith("explaining"))).toEqual(["explaining was not started ERR_X"]);
+  });
+
+  it("R465: nothing can take the slot between the end of a run and its explaining", async () => {
+    const x = await setup({ name: "analyzer" }, {
+      explainAfter: (runId) => {
+        const { slot } = x.runner;
+        const promise = new Promise<void>((done) => void setImmediate(() => (release(job), done())));
+        const job: ActiveJob = { kind: "explain", runId, workspaceId: 1, sessionId: "s", controller: new AbortController(), promise };
+        slot.take(job);
+      },
+    });
+    const { slot } = x.runner;
+    const release = slot.release.bind(slot);
+    const seen: (string | undefined)[] = [];
+    slot.release = (job) => {
+      release(job);
+      // Runs before anything that waits after the release: the slot has to be taken by then.
+      queueMicrotask(() => seen.push(slot.active?.kind));
+    };
+    const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId: writeSession(x, 1) });
+    expect(r.ok).toBe(true);
+    await settle(x.runner);
+    expect(seen).toEqual(["explain"]);
   });
 
   it("R181: a notify that throws does not break the run; each failure is logged with its code only", async () => {

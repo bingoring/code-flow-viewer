@@ -369,6 +369,7 @@ function RunExplained({ run, stop, onStop }: { run: AnalysisRunDetail; stop: Exp
         </button>
       )}
       {line?.canStop && stop === "failed" && <p role="alert">{STOP_EXPLAIN_FAILED_TEXT}</p>}
+      <FailureDetail detail={line?.detail ?? null} />
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PrepareCodeError } from "../../../src/server/analysis/prepareCode";
@@ -66,8 +66,9 @@ describe("copiesFor (R453, R455)", () => {
     exampleGit(x.repo.library!, ["branch", "-D", "side"], t.env);
     const before = contentsOf(x.repo.library!);
     const { repos, sources, addDirs, temp } = await copies(x);
-    const dir = join(x.dataDir.worktrees, `explain-${RUN_ID}-0`);
+    const dir = join(x.dataDir.worktrees, readdirSync(x.dataDir.worktrees)[0]!);
     expect(temp).toEqual([dir]);
+    expect(dir).toContain(`explain-${RUN_ID}-`);
     expect(repos.find((r) => r.repoKey === "library")!.copyPath).toBe(dir);
     expect(sources.get("library")).toEqual({ root: dir });
     expect(addDirs).toEqual([dir]);
@@ -131,14 +132,13 @@ describe("copiesFor (R453, R455)", () => {
     expect(readdirSync(x.dataDir.worktrees)).toEqual([]);
   });
 
-  it("tells the caller of a folder also when it cannot be removed after a failure", async () => {
+  it("is not stopped by the folder that a job of the same run left when it was killed, and leaves it alone", async () => {
     const x = onBranch();
-    // A folder of that name is there already, so no copy can be made in it.
-    const dir = join(x.dataDir.worktrees, `explain-${RUN_ID}-0`);
-    writeFileSync(dir, "");
-    const { temp } = await copies(x);
-    expect(temp).toContain(dir);
-    rmSync(dir, { force: true });
+    const left = (await copies(x)).temp[0]!;
+    writeFileSync(join(left, "mine"), "");
+    const { sources, temp } = await copies(x);
+    expect(sources.get("library")).toEqual({ root: temp[0] });
+    expect([temp.includes(left), existsSync(join(left, "mine"))]).toEqual([false, true]);
   });
 });
 

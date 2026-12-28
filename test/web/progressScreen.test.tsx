@@ -331,7 +331,7 @@ describe("R209: what can be done", () => {
     const flows: FlowsLoad = { kind: "ok", flows: [flow(21, "쿠폰 코드 검증과 할인 계산", 7, 6)] };
     const completed = (explain: AnalysisRunDetail["explain"]) => shown(runDetail("completed", { verified: true, flowCount: 1, summary: SUMMARY, explain }), flows);
     const part = (html: string) => /<div class="run-explained">.*?<\/div>/.exec(html)![0];
-    const RUNNING = { status: "running", done: 4, total: 12, failureCode: null } as const;
+    const RUNNING = { status: "running", done: 4, total: 12, failureCode: null, failureDetail: null } as const;
 
     it("R486: while they are written: how far they are, above the flows, which can be opened now, and 「설명 멈추기」", () => {
       const html = draw(completed(RUNNING));
@@ -352,6 +352,10 @@ describe("R209: what can be done", () => {
       const text = (explain: AnalysisRunDetail["explain"]) => textOf(part(draw(completed(explain), { explainStop: "failed" })));
       const rest = "흐름을 열어 나머지를 만들 수 있습니다.";
       expect(text({ ...RUNNING, status: "failed", failureCode: "usage_limit" })).toBe(`코드 설명을 마치지 못했습니다: ${EXPLAIN_FAILURE_TEXT.usage_limit}. ${rest}`);
+      const detail = "claude: <usage> resets at 5";
+      const failed = part(draw(completed({ ...RUNNING, status: "failed", failureCode: "usage_limit", failureDetail: detail })));
+      expect(failed).toContain("분석기가 남긴 내용");
+      expect(failed).toContain("<pre>claude: &lt;usage&gt; resets at 5</pre>");
       expect(text({ ...RUNNING, status: "stopped" })).toBe(`코드 설명을 도중에 멈췄습니다. ${rest}`);
       expect(text({ ...RUNNING, status: "stopped", failureCode: "server_restart" })).toBe(`서버가 다시 시작되어 코드 설명을 멈췄습니다. ${rest}`);
     });
@@ -361,7 +365,7 @@ describe("R209: what can be done", () => {
       expect(part(draw(completed(null)))).toBe(EMPTY);
       expect(part(draw(completed({ ...RUNNING, status: "done", done: 12 })))).toBe(EMPTY);
       // The rest was made from the flow after the job had failed.
-      expect(part(draw(completed({ ...RUNNING, status: "failed", done: 12, failureCode: "usage_limit" })))).toBe(EMPTY);
+      expect(part(draw(completed({ ...RUNNING, status: "failed", done: 12, failureCode: "usage_limit", failureDetail: "x" })))).toBe(EMPTY);
       expect(part(draw(shown(runDetail("analyzing", { explain: RUNNING }))))).toBe(EMPTY);
     });
   });

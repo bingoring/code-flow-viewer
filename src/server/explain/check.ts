@@ -4,7 +4,7 @@ import { normalizeRepo } from "../analysis/merge";
 import type { CodeStep, ExplainedStep, KnownHash } from "../store/explainStore";
 import { bodyEnd } from "../verify/bodyEnd";
 import type { CodeReader, ReadFile } from "../verify/codeReader";
-import { stripDot } from "../verify/sanitize";
+import { pathOnDisk, stripDot } from "../verify/sanitize";
 import type { FileStateRow } from "../verify/types";
 
 // R459~R463: what the app can say about an explanation without understanding it: that its lines, names and places are in
@@ -32,19 +32,26 @@ const evenly = (code: string): string => code.replace(/[^\S\n]+/g, " ");
 
 const WORD = /[\p{L}\p{N}_$]/u;
 
-/** R460: the last part of a name as it is written where it is defined or used: `read` of `cache.read()`. */
-function lastPart(name: string): string {
-  return /[\p{L}\p{N}_$]+$/u.exec(name.replace(/\s*\([^()]*\)$/, ""))?.[0] ?? name;
-}
+/** A name without the arguments that are written after it. */
+const withoutArgs = (name: string): string => name.replace(/\s*\([^()]*\)$/, "");
 
-function hasWord(line: string, word: string): boolean {
-  const at = evenly(line);
+/** R460: the last part of a name as it is written where it is defined or used: `read` of `cache.read()`. */
+const lastPart = (name: string): string => /[\p{L}\p{N}_$]+$/u.exec(withoutArgs(name))?.[0] ?? name;
+
+/** Whether the code, evenly spaced, has the word. */
+function hasWord(at: string, word: string): boolean {
   const isEdge = (outside: string | undefined, inside: string | undefined): boolean => outside === undefined || !WORD.test(outside) || !WORD.test(inside ?? "");
   for (let i = at.indexOf(word); i !== -1; i = at.indexOf(word, i + 1)) {
     if (isEdge(at[i - 1], word[0]) && isEdge(at[i + word.length], word.at(-1))) return true;
   }
   return false;
 }
+
+/** R460: whether a line, evenly spaced, has what the name says. A name of several words is no name but what the line says itself. */
+const namesLine = (line: string, name: string): boolean => hasWord(line, lastPart(name)) && (!/\s/.test(withoutArgs(name)) || line.includes(withoutArgs(name)));
+
+/** R461: whether the code has all the words of a name: `picksCache` and `read` of `picksCache.read(id)`. */
+const hasAllWords = (code: string, name: string): boolean => (name.match(/[\p{L}\p{N}_$]+/gu) ?? []).every((word) => hasWord(code, word));
 
 /** R461: whether every name between backticks is in the code. A name that is shortened with an ellipsis is looked for in its parts. */
 function namesAreIn(text: string, code: string): boolean {
@@ -86,29 +93,36 @@ export async function checkStep(step: CodeStep, answer: StepAnswer, { repos, rea
   const wrongText = (text: string, max: number, code: string): DropReason | null => (lengthOf(text) > max ? "length" : namesAreIn(text, code) ? null : "name");
 
   // R460: the places of the other code, then its texts: these can name the code of each other.
+  const diskPath = async (repoKey: string, path: string): Promise<string | null> => pathOnDisk(repos.find((r) => r.repoKey === repoKey)!.copyPath, path);
+  const ownPath = await diskPath(step.repoKey, step.path);
   const places = new Set<string>();
-  const place = async (s: SourceAnswer): Promise<{ source: ExplainedSource; code: string; file: FileStateRow } | null> => {
+  const place = async ({ name, text, ...s }: SourceAnswer): Promise<{ source: ExplainedSource; code: string; file: FileStateRow } | DropReason> => {
+    // First, as what looks for its words takes longer the longer it is.
+    if (lengthOf(name) > EXPLAIN_LIMITS.sourceName) return "length";
     const repoKey = normalizeRepo(s.repo, repos);
-    if (repoKey === null) return null;
-    const path = stripDot(s.path);
-    if (repoKey === step.repoKey && path === stepPath && s.line >= step.lineStart && s.line <= step.lineEnd) return null;
+    const path = repoKey === null ? null : await diskPath(repoKey, s.path);
+    if (repoKey === null || path === null) return "place";
+    if (repoKey === step.repoKey && path === ownPath && s.line >= step.lineStart && s.line <= step.lineEnd) return "place";
     const read = await reader.read(repoKey, path);
     const file = fileStateOf(reader, repoKey, path);
     const line = linesOf(read)[s.line - 1];
-    if (!read.ok || file === undefined || line === undefined || !hasWord(line, lastPart(s.name))) return null;
-    const stored = known(repoKey, path);
-    if (stored !== undefined && stored !== file.blobSha1) return null;
+    if (!read.ok || file === undefined || line === undefined || !namesLine(evenly(line), name)) return "place";
+    // The run may know the file by the name that was written.
+    const isOther = (stored: string | null | undefined): boolean => stored !== undefined && stored !== file.blobSha1;
+    if (isOther(known(repoKey, path)) || isOther(known(repoKey, stripDot(s.path)))) return "place";
     const at = JSON.stringify([repoKey, path, s.line]);
-    if (places.has(at)) return null;
+    if (places.has(at)) return "place";
     places.add(at);
     const lineEnd = bodyEnd(path, read.lines, s.line);
-    const { name, text } = s;
-    return { source: { name, text, repoKey, path, line: s.line, lineEnd }, code: evenly(`${name}\n${rangeOf(read.lines, s.line, lineEnd ?? s.line)}`), file };
+    const range = evenly(rangeOf(read.lines, s.line, lineEnd ?? s.line));
+    // `PicksCache.read` is written nowhere, but its words are: in the file that defines it, or in the step that calls it.
+    const isCode = hasAllWords(`${own}\n${evenly(read.lines.join("\n"))}`, name);
+    return { source: { name, text, repoKey, path, line: s.line, lineEnd }, code: isCode ? `${name}\n${range}` : range, file };
   };
-  const found: NonNullable<Awaited<ReturnType<typeof place>>>[] = [];
+  const found: Exclude<Awaited<ReturnType<typeof place>>, DropReason>[] = [];
   for (const s of answer.sources) {
     const at = await place(s);
-    if (at === null) drop("place", s);
+    if (typeof at === "string") drop(at, s);
     else found.push(at);
   }
   const codeWith = (sources: typeof found): string => [own, ...sources.map((s) => s.code)].join("\n");

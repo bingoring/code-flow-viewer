@@ -1,5 +1,7 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseArgs, runExplain, type Args } from "../../scripts/explain/main";
 import { EXPLAINER_VERSION } from "../../src/server/explain/prompt";
@@ -9,6 +11,7 @@ import { edit, LIBRARY_STEPS, makeLibrary, RUN_ID } from "../helpers/explainBenc
 import { installFakeClaude, readFakeAnalyzerCalls, type FakeScenario } from "../helpers/fakeClaude";
 import { scratch } from "../helpers/scratch";
 import { makeTestHome, type TestHome } from "../helpers/testHome";
+import { waitFor } from "../helpers/wait";
 
 // 2-14 R491: the calls of the real claude are counted: never more than was agreed on, and a kept answer costs none.
 
@@ -111,10 +114,65 @@ describe("runExplain", () => {
     expect(b.explained("dueDate")!.how).toBe(GOOD);
   });
 
+  it("keeps what is stored of a step whose file is not the one that was explained, and says so", async () => {
+    const b = setup({ explanations: { dueDate: { how: GOOD } } });
+    await b.run({ kind: "call", maxCalls: 1 });
+    edit(b.x.repo.library!, "src/due.ts");
+    expect(await b.run({ kind: "recheck" })).toBe(1);
+    expect(b.lines.at(-1)).toBe("단계 1개는 답을 받은 때와 코드가 달라 다시 확인하지 못했습니다. 저장된 설명은 그대로 두었습니다.");
+    expect(b.explained("dueDate")!.how).toBe(GOOD);
+    expect(LIBRARY_STEPS.filter((n) => b.explained(n.name)).length).toBe(6);
+  });
+
+  it("counts a call that nothing heard the end of", async () => {
+    const b = setup({ explainDelayMs: 500 });
+    const running = b.run({ kind: "call", maxCalls: 1 });
+    expect(await waitFor(() => b.started() === 1, 10_000, 5)).toBe(true);
+    const file = join(b.raw, "0001.json");
+    const during = readFileSync(file, "utf8");
+    expect((JSON.parse(during) as { outcome: unknown }).outcome).toBeNull();
+    await running;
+    // As if the script had been killed during the call.
+    writeFileSync(file, during);
+    expect(await b.run({ kind: "recheck" })).toBe(1);
+    b.x.db.exec("DELETE FROM node_explanations");
+    await b.run({ kind: "call", maxCalls: 1 });
+    expect(b.lines[0]).toContain("앞서 이 폴더에서 부른 횟수 1번");
+    expect(b.kept()).toEqual(["0001.json", "0002.json"]);
+  });
+
+  it.each(["SIGINT", "SIGTERM", "SIGHUP"] as const)("ends the calls in progress on %s, also when it comes again and again", async (signal) => {
+    const b = setup({ steps: { "explain-0": ["hang"] } });
+    b.x.db.close();
+    // The script takes the HOME of the fake claude for that of the user, whose data folder it refuses.
+    const data = join(s.realDir("cfv-data-"), basename(b.x.dataDir.root));
+    cpSync(b.x.dataDir.root, data, { recursive: true });
+    const args = [join(import.meta.dirname, "../../scripts/explain.mjs"), "--data", dirname(data), "--flow", String(b.x.flowIds[1]), "--max-calls", "1"];
+    const child = spawn(process.execPath, args, { env: t.env, cwd: t.home, stdio: ["ignore", "pipe", "ignore"] });
+    let out = "";
+    child.stdout.on("data", (chunk) => (out += chunk));
+    const ended = once(child, "exit");
+    expect(await waitFor(() => b.started() === 1, 20_000, 20)).toBe(true);
+    const again = setInterval(() => child.kill(signal), 1);
+    await ended; // by one more of them when all is done: node does not listen any more while it exits
+    clearInterval(again);
+    expect(out).toContain("부른 횟수 1번, 끝난 상태 stopped");
+    const { pid } = readFakeAnalyzerCalls(t)[0]!;
+    expect(() => process.kill(pid, 0)).toThrow("ESRCH");
+    expect(JSON.parse(readFileSync(join(data, "explain-raw/0001.json"), "utf8"))).toMatchObject({ outcome: { ok: false } });
+  });
+
   it("refuses the data folder in use, one that a server holds, one without a database, and a flow that is not there", async () => {
     const b = setup();
     const call = { kind: "call", maxCalls: 9 } as const;
     expect([await b.run(call, { home: t.home }), b.lines]).toEqual([1, ["지금 쓰는 데이터 폴더에는 쓰지 않습니다. DB의 사본이 있는 폴더를 지정하세요."]]);
+    // By another name of the folder, and by a link to its database.
+    const REFUSED = "지금 쓰는 데이터 폴더에는 쓰지 않습니다. DB의 사본이 있는 폴더를 지정하세요.";
+    const linked = s.realDir("cfv-linked-");
+    mkdirSync(join(linked, basename(b.x.dataDir.root)));
+    symlinkSync(b.x.dataDir.db, join(linked, basename(b.x.dataDir.root), basename(b.x.dataDir.db)));
+    const otherCase = join(dirname(t.home), basename(t.home).toUpperCase());
+    for (const data of [linked, ...(existsSync(otherCase) ? [otherCase] : [])]) expect([await b.run(call, { data, home: t.home }), b.lines]).toEqual([1, [REFUSED]]);
     const empty = s.dir("cfv-empty-");
     expect([await b.run(call, { data: empty }), readdirSync(empty)]).toEqual([1, []]);
     const release = holdInstance(b.x.dataDir.instanceLock)!;

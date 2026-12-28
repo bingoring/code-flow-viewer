@@ -1,18 +1,19 @@
 // Dev-only: explains the steps of one flow with the real claude, within a number of calls that was agreed on (2-14 R491).
 // Like the crosscheck it reads os.homedir(), here to refuse the data folder of the server that is in use.
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { JobSlot } from "../../src/server/analysis/jobSlot";
 import { removeTempCopy } from "../../src/server/analysis/worktree";
+import type { AnalyzerOutcome } from "../../src/server/analyzer/runClaude";
 import { dataDirPaths, ensureDataDir, type DataDir } from "../../src/server/dataDir";
 import { allowlistedEnv } from "../../src/server/env";
 import type { DropReason } from "../../src/server/explain/check";
 import { copiesFor } from "../../src/server/explain/copies";
-import { answersTo, Explainer, storeAnswers, type RecordedCall } from "../../src/server/explain/explainer";
+import { answersTo, Explainer, storeAnswers, type MadeCall } from "../../src/server/explain/explainer";
 import { EXPLAINER_VERSION } from "../../src/server/explain/prompt";
-import { holdInstance } from "../../src/server/lifecycle/instanceLock";
+import { fileId, holdInstance } from "../../src/server/lifecycle/instanceLock";
 import { migrate, openDatabase } from "../../src/server/store/db";
 import { codeSteps, getExplainJob, runOfFlow } from "../../src/server/store/explainStore";
 import { getModelSetting } from "../../src/server/store/settingsStore";
@@ -57,6 +58,9 @@ export interface ExplainOptions {
   claudeFallbacks?: string[];
 }
 
+/** `outcome`: null while the call goes on, and for good when nothing was there any more to hear of its end. */
+export type RecordedCall = MadeCall & { outcome: AnalyzerOutcome | null };
+
 const rawDirOf = (d: DataDir): string => join(d.root, "explain-raw");
 
 /** Every call that was made with this data folder, the oldest first. */
@@ -66,11 +70,20 @@ function recordedCalls(d: DataDir): RecordedCall[] {
   return readdirSync(dir).filter((f) => f.endsWith(".json")).sort().map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")) as RecordedCall);
 }
 
-function recorder(d: DataDir): (call: RecordedCall) => void {
+/** R491: a call is written down before it is made, so that none goes uncounted. */
+function recorder(d: DataDir): (call: MadeCall) => (outcome: AnalyzerOutcome) => void {
   mkdirSync(rawDirOf(d), { recursive: true, mode: 0o700 });
   let next = recordedCalls(d).length + 1;
-  return (call) => writeFileSync(join(rawDirOf(d), `${String(next++).padStart(4, "0")}.json`), `${JSON.stringify(call, null, 1)}\n`, { mode: 0o600 });
+  return (call) => {
+    const file = join(rawDirOf(d), `${String(next++).padStart(4, "0")}.json`);
+    const write = (outcome: RecordedCall["outcome"]): void => writeFileSync(file, `${JSON.stringify({ ...call, outcome }, null, 1)}\n`, { mode: 0o600 });
+    write(null);
+    return write;
+  };
 }
+
+/** Whether both are there and are one file or folder, whatever their names. */
+const isSame = (a: string, b: string): boolean => fileId(a) !== null && fileId(a) === fileId(b);
 
 /** The exit code: 0 done, 1 it could not begin or did not get to the end. */
 export async function runExplain(o: ExplainOptions): Promise<number> {
@@ -80,8 +93,8 @@ export async function runExplain(o: ExplainOptions): Promise<number> {
     print(`DB가 없습니다: ${d.db}`);
     return 1;
   }
-  const own = dataDirPaths(home).root;
-  if (existsSync(own) && realpathSync(own) === realpathSync(d.root)) {
+  const own = dataDirPaths(home);
+  if (isSame(own.root, d.root) || isSame(own.db, d.db)) {
     print("지금 쓰는 데이터 폴더에는 쓰지 않습니다. DB의 사본이 있는 폴더를 지정하세요.");
     return 1;
   }
@@ -140,7 +153,8 @@ async function callClaude(db: DatabaseSync, d: DataDir, maxCalls: number, o: Exp
   }
   const made = recordedCalls(d).slice(before);
   for (const { batch, nodeIds, outcome } of made) {
-    print(`호출 ${batch}: 단계 ${nodeIds.length}개, ${Math.round(outcome.durationMs / 1000)}초, 도구 ${outcome.toolCalls}번, ${outcome.ok ? "성공" : `실패(${outcome.failure})`}`);
+    const end = outcome === null ? "끝을 알 수 없음" : `${Math.round(outcome.durationMs / 1000)}초, 도구 ${outcome.toolCalls}번, ${outcome.ok ? "성공" : `실패(${outcome.failure})`}`;
+    print(`호출 ${batch}: 단계 ${nodeIds.length}개, ${end}`);
   }
   const job = getExplainJob(db, runOfFlow(db, flow)!.runId);
   print(`부른 횟수 ${made.length}번, 끝난 상태 ${job?.status}${job?.failureCode ? `(${job.failureCode})` : ""}`);
@@ -157,7 +171,7 @@ async function recheck(db: DatabaseSync, d: DataDir, { args: { flow }, env, prin
     print(`흐름 ${flow}번이 없습니다.`);
     return 1;
   }
-  const kept = recordedCalls(d).filter((c) => c.runId === run.runId && c.version === EXPLAINER_VERSION && c.outcome.ok);
+  const kept = recordedCalls(d).filter((c) => c.runId === run.runId && c.version === EXPLAINER_VERSION && c.outcome?.ok);
   if (kept.length === 0) {
     print("이 지시문으로 받아 남겨 둔 답이 없습니다.");
     return 1;
@@ -167,22 +181,20 @@ async function recheck(db: DatabaseSync, d: DataDir, { args: { flow }, env, prin
   const temp: string[] = [];
   const dropped = new Map<DropReason, string[]>();
   let shapeless = 0;
+  let unchecked = 0;
   try {
     const { repos } = await copiesFor(db, { ...run, workspaceRoot: workspace.root }, { dataDir: d, env, signal: new AbortController().signal, temp });
-    const remove = db.prepare("DELETE FROM node_explanations WHERE run_id = ? AND node_id = ?");
     for (const [i, call] of kept.entries()) {
-      const answer = call.outcome.ok && answersTo(call.nodeIds.map((id) => stepOf.get(id)!), call.outcome.structuredOutput);
+      const answer = call.outcome?.ok && answersTo(call.nodeIds.map((id) => stepOf.get(id)!), call.outcome.structuredOutput);
       if (!answer || !answer.ok) {
         print(`${i + 1}번째 답은 모양이 맞지 않습니다.`);
         continue;
       }
       const isNewest = (nodeId: number): boolean => !kept.slice(i + 1).some((later) => later.nodeIds.includes(nodeId));
       const given = answer.steps.filter(({ step }) => isNewest(step.nodeId));
-      for (const { step, answer: a } of given) {
-        remove.run(run.runId, step.nodeId);
-        shapeless += a.leftOut;
-      }
-      await storeAnswers(db, run.runId, given, repos, (reason, what) => void dropped.set(reason, [...(dropped.get(reason) ?? []), what]));
+      for (const { answer: a } of given) shapeless += a.leftOut;
+      const onDrop = (reason: DropReason, what: string): void => void dropped.set(reason, [...(dropped.get(reason) ?? []), what]);
+      unchecked += (await storeAnswers(db, run.runId, given, repos, { onDrop, replaces: true })).length;
     }
   } finally {
     for (const dir of temp) await removeTempCopy(dir);
@@ -192,7 +204,8 @@ async function recheck(db: DatabaseSync, d: DataDir, { args: { flow }, env, prin
   const counts = [...dropped].map(([reason, what]) => `${reason} ${what.length}`);
   print(`버린 글: ${[...(shapeless > 0 ? [`shape ${shapeless}`] : []), ...counts].join(", ") || "없음"}`);
   for (const [reason, what] of dropped) for (const w of what) print(`  ${reason}: ${w}`);
-  return 0;
+  if (unchecked > 0) print(`단계 ${unchecked}개는 답을 받은 때와 코드가 달라 다시 확인하지 못했습니다. 저장된 설명은 그대로 두었습니다.`);
+  return unchecked > 0 ? 1 : 0;
 }
 
 export async function main(argv: string[]): Promise<number> {
@@ -202,6 +215,7 @@ export async function main(argv: string[]): Promise<number> {
     return 1;
   }
   const cut = new AbortController();
-  process.once("SIGINT", () => cut.abort());
+  // `on`, not `once`: a second one would end the script and leave the calls running, which no one counts.
+  for (const name of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(name, () => cut.abort());
   return runExplain({ args, home: homedir(), env: allowlistedEnv(process.env), print: (line) => console.log(line), signal: cut.signal });
 }
