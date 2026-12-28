@@ -127,6 +127,17 @@ describe("R217: what a scan says", () => {
     noDot(both);
   });
 
+  it("R420: folders that could not be read are told apart when their copies are in the list all the same", () => {
+    const kept = [
+      { path: "/home/dev/projects/shop/api", reason: "git_failed" as const },
+      { path: "/home/dev/projects/shop/closed", reason: "unreadable" as const },
+    ];
+    const memo = "목록에 있지만 이번에 읽지 못한 폴더 2개: shop/api(git이 읽지 못함), shop/closed(폴더를 읽지 못함)";
+    expect(scanMemo(scan({ kept }), SHOP)).toEqual([memo]);
+    expect(scanMemo(scan({ skipped: [{ path: "/home/dev/projects/shop/legacy", reason: "no_commits" }], kept }), SHOP)).toEqual(["레포로 넣지 않은 폴더 1개: shop/legacy(커밋이 없음)", memo]);
+    noDot([memo]);
+  });
+
   it("R217, R226: a scan out of time keeps the repos and says so; other refusals say the scan did not finish", () => {
     expect(SCAN_TIMEOUT_TEXT).toBe("레포를 다 찾기 전에 시간 제한(60초)을 넘었습니다. 앞에 찾은 레포를 그대로 둡니다. 레포가 많으면 더 좁은 폴더를 따로 등록하세요.");
     expect(rescanAnswerOf(refused(503, { error: "scan_timeout" }))).toEqual({ kind: "failed", text: SCAN_TIMEOUT_TEXT, gone: false });
