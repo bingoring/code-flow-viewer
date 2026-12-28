@@ -623,6 +623,7 @@ describe("the time that a statement with many places takes (R366)", () => {
     ["calls in calls", "GET /orders", `${many(10_000, "f(")}app.get('/orders', a)${many(10_000, ")")};`],
     ["lists in lists", "action:paid", `x(${many(5_000, "['paid', ")}b${many(5_000, "]")});`],
     ["brackets of a condition", "action:paid", `if (${many(5_000, "(")}a !== 'paid'${many(5_000, ")")}) b(); else c();`],
+    ["the same function in many arguments", "POST /orders", `app.post('/orders', f(${many(10_000, "g(a, b), ")}run));`],
     ["screens", "screen:/checkout", many(8_000, "<Route path=\"/checkout\" element={<A />} />")],
   ])("grows with its size: %s", async (_, start, line) => {
     const begin = performance.now();

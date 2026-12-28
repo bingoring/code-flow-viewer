@@ -2,6 +2,7 @@ import { afterReturnType, afterTypes, firstTokenAt, isMark, isWord, languageOf, 
 import { stripDot } from "./sanitize";
 import { isDot } from "./useOrder";
 import { functionAt, parameterCount } from "./functionAt";
+import { wordsOf } from "./scopes";
 import { afterValue } from "./statementReader";
 
 // R359, R367 (R-1): what a line says of the function that it names: whether it defines it, and with which parameters.
@@ -156,9 +157,16 @@ function isErrorHandler(scan: Scan, i: number): boolean | null {
   return tokens.slice(i, value).some((t) => isWord(t, ERROR_TYPE)) || holdsErrorHandler(scan, value, afterValue(scan, value, "js"));
 }
 
+/** The names of a file for which that is known: many arguments may have the same (R366). */
+const errorHandlers = new WeakMap<Scan, Map<string, boolean>>();
+
 /** R402: whether the tokens of a file give the name to a function for errors. */
 export function isErrorHandlerIn(scan: Scan, name: string): boolean {
-  return scan.tokens.some((t, i) => t.kind === "word" && t.text === name && isErrorHandler(scan, i) === true);
+  const known = errorHandlers.get(scan) ?? new Map<string, boolean>();
+  errorHandlers.set(scan, known);
+  const found = known.get(name) ?? wordsOf(scan, name).some((i) => isErrorHandler(scan, i) === true);
+  known.set(name, found);
+  return found;
 }
 
 /** R402: whether a name is a function with four parameters: the one that the line defines, or for a line that only uses it one of the file. */
