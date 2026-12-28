@@ -202,6 +202,8 @@ HTTP 송신의 메서드와 경로가 다른 줄에 있으면, 경로가 든 가
 - 이름만으로 보내기처럼 보이는 호출은 보내지 않아도 통과한다(R-1). `sendEmail('paid', order)`, 이름 키가 든 객체를 받는 호출(`save({ type: 'paid' })`, `track({ event: 'paid' })`)이 그렇다. JS·TS가 아닌 언어의 보내기는 글로만 견주므로, 이름이 적히기만 한 줄도 통과한다.
 - 다른 함수에 맡긴 비교는 메서드나 이름을 가르는 조건으로 읽지 않는다(R-1). `if (isPost(req)) create(req); if (isGet(req)) list(req);`에서는 두 호출이 모두 `POST` 시작점의 것으로 통과한다. 같은 이름을 잠시 다른 값으로 바꿨다가 되돌리는 별명도 그렇다.
 - 앞의 함수가 요청을 끝내거나 다음 라우트로 넘겨서(`next('route')`) 실행되지 않는 핸들러와 필터도 등록한 것으로 통과한다(R-1).
+- 데코레이터의 인자에 실패한 메시지를 보낼 큐처럼 다른 것을 가리키는 객체가 있으면(`@SqsConsumer({ queue: 'orders', deadLetter: { queue: 'paid' } })`) 그 이름의 시작점으로도 통과한다. 세미콜론이 없는 코드에서 조건문의 `}` 다음 줄이 `[`로 시작하면 다른 메서드의 가지에 있는 호출이 통과한다. 뒤 인자가 설정인 감싸개(`unlessElse(listOptions, options)`)는 앞 인자가 핸들러로 통과한다. 오류를 받는 함수의 이름으로 감싼 핸들러(`app.get('/orders', guard, catchErrors(list))`)는 `guard`가 핸들러로 통과하고 `list`가 「확인 안 됨」이 된다(R-1).
+- 이름이나 메서드의 글이 등록과 비슷한 자리에 있으면 등록이 아니어도 통과한다(R-1). `pages/api` 파일의 `log(req, 'POST')`, `{ POST: 'red' }`, 요청이 아닌 것을 가르는 `case 'POST':`는 `POST` 시작점으로, `{ type: 'paid', payload: task }`와 `jobQueue.add({ name: 'paid', data: job })`는 `paid` 시작점으로, `/orders/:id:cancel`은 `/orders/:id`로 통과한다. 두 겹 안의 메서드를 담은 변수(`const verb = request.raw.method`)로 가른 다른 메서드의 호출도 통과한다.
 - 어노테이션을 클래스에 붙인 이벤트 시작점(`@KafkaListener` 아래의 클래스)은 클래스 전체를 한 단계로 본다. 메시지를 받지 않는 메서드의 호출도 그 단계의 것으로 통과한다(R-1).
 - 에러 요청 근거는 경로만 비교하므로 메서드가 달라도 인정한다.
 - 주 경로가 있으면 주 경로로 도달하지 않는 단계는 확인 비율에 들지 않는다(§6.4). 그 수는 실행 경고와 흐름 화면 머리글의 「떨어진 단계 N개」에 나온다.
@@ -258,6 +260,7 @@ HTTP 송신의 메서드와 경로가 다른 줄에 있으면, 경로가 든 가
 - 이벤트와 액션의 보내기 가운데 이름이 보내는 자리에 있지 않은 것(R-1): 보낸다고 말하지 않는 함수(`tell('paid', order)`), 한 겹 감싼 이름(`dispatch(createAction('paid'))`), 변수나 상수에 담은 이름(`emit(PAID, order)`에서 이름의 글이 다른 줄에 있는 것), 이름에 빈칸이 든 이벤트(`'order paid'`, 위치자에도 적을 수 없다).
 - 무엇이 실행되는지 함께 적지 않은 등록(R-1): 핸들러를 다른 문장에서 정하는 `addJob('paid', options)`, 이름과 설정만 든 객체(`{ type: 'paid', retries: 3 }`).
 - 마지막 인자가 함수인지 읽지 못하는 등록의 핸들러(`app.get('/orders', guard, handlers[name])`), 읽지 못하는 조각이 든 경로(`/(login|signin)`, `/ab?cd`), 메서드나 이름을 견주는지 읽지 못하는 조건문 안의 호출(R-1).
+- 메서드를 인자로 넘긴 조건(`if (!ALLOWED.includes(req.method)) return;`) 아래의 모든 호출, 이름과 핸들러 사이에 여러 줄의 객체가 있는 항목(`meta: {` … `},` 뒤의 `component`), 앞 인자가 이름 하나인 감싸개(`validate(OrderDto, createOrder)`)의 핸들러, 받을 메서드를 변수나 옵션에 담은 `pages/api` 파일, 받는 쪽을 만드는 호출에 이름이 든 보내기(`topic('paid').publishMessage(o)`, `new Queue('paid').add(o)`), RTK Query의 `query: () => '/orders'`(R-1).
 - Kotlin의 `when`을 시작점의 첫 줄로 적은 것, 앞의 호출이 한 줄 화살표 함수를 넘긴 이어 쓴 등록(`app.route('/a').get((req, res) => res.end())` 아래의 `.post(h)`)을 앞 호출의 줄부터 적은 것, 데코레이터나 어노테이션의 줄부터 적은 함수 단계(R-1).
 - 앞에 `/`가 없는 자식 라우트(`<Route path="orders">`), `component: () => import('./Orders')`와 `components`의 두 번째 화면, Express 4의 `/orders/:id?`에 적은 `GET /orders`, 메서드가 없는 `@RequestMapping("/orders")`(R-1).
 - 한 줄로 쓴 HTTP 송신 가운데 메서드를 변수로 넘기는 것(`fetch("/orders", { method })`)과, 메서드와 경로를 저마다 다른 변수에 담은 줄(`const method = "POST", path = "/orders"`)(R-1).
