@@ -315,6 +315,16 @@ describe("R349, R410 (R-1): what earlier versions registered in the repos of the
     expect(readFileSync(join(x.kept, "hotfix", "commondir"), "utf8")).toBe("");
   });
 
+  it("one in a folder beside ours whose name goes on from it stays", async () => {
+    const x = registered();
+    const beside = `${x.ours}-mine`;
+    mkdirSync(beside);
+    git(x.repo, x.env, "worktree", "add", "-q", "--detach", join(beside, "x"), "main");
+    rmSync(beside, { recursive: true });
+    expect(await dropGoneWorktrees(x.common, x.ours)).toBe(true);
+    expect(x.ids()).toEqual(["hotfix", "run-0", "run-1", "x"]);
+  });
+
   it("a link in place of a registration is removed, not what it leads to", async () => {
     const x = registered();
     const elsewhere = join(x.base, "elsewhere");

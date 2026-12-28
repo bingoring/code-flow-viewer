@@ -98,6 +98,7 @@ export async function clearLeftovers(left: Leftovers, d: DataDir, log: (line: st
     }
   }
   const seen = new Set<string>();
+  let isUnknown = false; // git did not tell which repo a registered copy is of
   for (const copy of new Set([...left.defaultCopies, ...left.copies])) {
     if (signal?.aborted) return;
     if (!existsSync(copy)) continue;
@@ -105,9 +106,10 @@ export async function clearLeftovers(left: Leftovers, d: DataDir, log: (line: st
     if (signal?.aborted) return;
     if (commonGitDir !== null && seen.has(commonGitDir)) continue;
     if (commonGitDir !== null) seen.add(commonGitDir);
+    else isUnknown = true;
     if (commonGitDir === null || !(await dropGoneWorktrees(commonGitDir, d.worktrees, left.worktrees))) log("recovery could not clean worktree registrations of a repo");
   }
-  for (const n of named) if (!seen.has(n)) log("recovery left the worktree registration of an unregistered repo");
+  for (const n of named) if (!seen.has(n) && !isUnknown) log("recovery left the worktree registration of an unregistered repo");
 }
 
 /** Start-time recovery (R13, R102): fail unfinished analyses, kill their groups, clean runs/, then ingest the inbox. What `leftovers` lists is for clearLeftovers. */

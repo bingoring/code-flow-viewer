@@ -535,6 +535,36 @@ it("R410: a registration that an older version had only begun goes with the fold
   }
 });
 
+it.each<[string, (x: { t: ReturnType<typeof makeTestHome>; repo: string }) => (() => void) | null]>([
+  ["the folder of the repo was away", ({ repo }) => (renameSync(repo, `${repo}-away`), () => renameSync(`${repo}-away`, repo))],
+  ["git failed", ({ t }) => (writeFileSync(join(t.fakeBin, "git"), "#!/bin/sh\nexit 1\n", { mode: 0o755 }), () => rmSync(join(t.fakeBin, "git")))],
+  ["the server ended after it had removed the folder", () => null],
+])("R410: a registration that an older version had only begun goes at a later start when %s at the first", async (_, spoil) => {
+  const t = makeTestHome();
+  try {
+    const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
+    const db = s.db(openDatabase(d.db)); migrate(db);
+    const base = s.realDir("cfv-rcs-");
+    const repo = join(base, "plain"); makeGitRepo(repo, { "p.txt": "p" }, { env: t.env });
+    registerCopies(db, base, [repo]);
+    const id = "0b7e4c1a-93d2-4f6e-8a55-1c2d3e4f5a6b-0";
+    const wt = lockedWorktree(d, repo, id, t.env);
+    for (const file of ["gitdir", "commondir"]) writeFileSync(join(repo, ".git", "worktrees", id, file), "");
+    const mend = spoil({ t, repo });
+    const lines: string[] = [];
+    if (mend) await recover(d, db, (l) => lines.push(l), undefined, t.env);
+    else rmSync(wt, { recursive: true });
+    mend?.();
+    expect([existsSync(wt), readdirSync(join(repo, ".git", "worktrees"))]).toEqual([false, [id]]);
+    // Not known to be a repo nobody registered when git did not tell whose the registered copy is.
+    expect(lines.filter((l) => l.includes("unregistered"))).toEqual([]);
+    await recover(d, db, (l) => lines.push(l), undefined, t.env);
+    expect([existsSync(join(repo, ".git", "worktrees")), lines.length <= 1]).toEqual([false, true]);
+  } finally {
+    t.cleanup();
+  }
+});
+
 it("R387: an abort ends the git part and leaves the rest of it to the next start", async () => {
   const t = makeTestHome();
   try {

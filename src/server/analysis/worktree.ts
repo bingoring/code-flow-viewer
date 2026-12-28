@@ -137,13 +137,16 @@ export async function commonGitDirAt(copyPath: string, env: NodeJS.ProcessEnv, s
   return r.ok ? realOf(resolve(copyPath, r.stdout.replace(/\n$/, ""))) : null;
 }
 
+/** The folder of a temporary worktree is named by the id of its run and a number, and git gives a registration that name. */
+const NAME_OF_OURS = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-\d+$/;
+
 /** The most bytes of the file that names the worktree of a registration. */
 const MAX_NAMED_BYTES = 64 * 1024;
 
 /**
  * R102, R349, R410: drops what versions before R411 registered in the repo of the user: the worktrees in `dir`, our own
- * folder, that are gone. One that names no worktree yet is known by its own name: git gave it that of the folder, and
- * `names` are those that were in `dir`. False when one of them stays.
+ * folder, that are gone. One that names no worktree yet is known by its own name: one of `names`, those that were in `dir`,
+ * or one that only we give. At a later start the folder is gone and tells no name. False when one of them stays.
  *
  * The files are read and removed without git. `git worktree prune` also drops the user's own worktrees whose folder is away
  * for now (moved, or on a disk that is not mounted), with their HEAD and index. `git worktree list` and `remove` fail for all
@@ -162,7 +165,7 @@ export async function dropGoneWorktrees(commonGitDir: string, dir: string, names
   for (const id of ids) {
     const kept = join(all, id);
     const named = (await readRegularFile(join(kept, "gitdir"), MAX_NAMED_BYTES))?.toString("utf8").replace(/\n$/, "") ?? "";
-    const worktree = named === "" ? (names.includes(id) ? join(ours, id) : null) : dirname(resolve(kept, named));
+    const worktree = named === "" ? (names.includes(id) || NAME_OF_OURS.test(id) ? join(ours, id) : null) : dirname(resolve(kept, named));
     if (worktree !== null && realOf(dirname(worktree)) === ours && !existsSync(worktree)) gone.push(kept);
   }
   let ok = true;
