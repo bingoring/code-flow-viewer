@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
@@ -168,6 +168,23 @@ describe("SessionIndex", () => {
       t2.cleanup();
     }
   }, 5000);
+
+  it("R381: so is one that became a link to a file with the size and the time that are stored of it", async () => {
+    const first = (n: string) => new SessionBuilder({ home: t.home, cwd: CWD, sessionId: `${n.repeat(8)}-0000-4000-8000-000000000000` }).user("one").write();
+    let swap = (): void => {};
+    const { index } = setup({ summarize: (...args) => { swap(); return continueSummary(...args); } });
+    const [a, b] = [first("a"), first("b")];
+    expect((await index.refresh([a.projectDir])).summaries).toHaveLength(2);
+    const other = join(t.home, "x.jsonl");
+    writeFileSync(other, readFileSync(b.file));
+    for (const f of [b.file, other]) utimesSync(f, 1_760_000_000, 1_760_000_000);
+    await index.refresh([a.projectDir]);
+    // It is changed while the file before it is read, so after the folder was listed.
+    appendFileSync(a.file, "{}\n");
+    swap = () => { rmSync(b.file); symlinkSync(other, b.file); };
+    const { summaries, skippedFiles } = await index.refresh([a.projectDir]);
+    expect([summaries.map((x) => x.file), skippedFiles]).toEqual([[a.file], 1]);
+  });
 
   it("R62: a refresh whose index write throws rejects, and the next refresh still runs", async () => {
     let boom = true;

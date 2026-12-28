@@ -159,7 +159,8 @@ export class SessionIndex {
         names.add(f.file);
         let st;
         try {
-          st = await fs.stat(f.file);
+          st = await fs.lstat(f.file);
+          if (!st.isFile()) throw new Error("not a regular file"); // R381: what is stored of it is of another file
         } catch {
           skipped++; // the row stays
           continue;
