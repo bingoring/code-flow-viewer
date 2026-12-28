@@ -214,12 +214,13 @@ HTTP 송신의 메서드와 경로가 다른 줄에 있으면, 경로가 든 가
 - 보내는 쪽에서 `GET`은 메서드를 찾지 않으므로, 메서드를 알 수 없는 송신 줄(`fetch("/orders", options)`)은 다른 메서드로 보내는 것이어도 통과한다. 다른 메서드로 보내는 것이 분명한 줄은 JS·TS에서 통과하지 않는다(R-1). 경로가 매개변수로 끝나는 송신은 마지막 정적 조각과 메서드 이름이 들어 있는 줄이면 다른 경로의 송신(`DELETE /api/orders/:id`와 `` api.delete(`/admin/orders/${id}`) ``)이거나 송신이 아니어도(`` cache.delete(`/orders/${id}`) ``) 통과한다. `GET`은 화면을 옮기는 줄(`` router.push(`/orders/${id}`) ``)과도 구별하지 못한다.
 - 라우터의 뿌리에 등록한 엔드포인트(`router.get('/')`, `@Get()`)는 접두어를 모르므로, 매개변수가 없는 다른 경로를 적어도 통과한다. `pages/api/` 파일은 GET을 늘 인정한다.
 - 이름만으로 보내기처럼 보이는 호출은 보내지 않아도 통과한다(R-1). `sendEmail('paid', order)`, 이름 키가 든 객체를 받는 호출(`save({ type: 'paid' })`, `track({ event: 'paid' })`)이 그렇다. JS·TS가 아닌 언어의 보내기는 글로만 견주므로, 이름이 적히기만 한 줄도 통과한다.
-- 다른 함수에 맡긴 비교는 메서드나 이름을 가르는 조건으로 읽지 않는다(R-1). `if (isPost(req)) create(req); if (isGet(req)) list(req);`에서는 두 호출이 모두 `POST` 시작점의 것으로 통과한다. 같은 이름을 잠시 다른 값으로 바꿨다가 되돌리는 별명도 그렇다.
+- 다른 함수에 맡긴 비교는 메서드나 이름을 가르는 조건으로 읽지 않는다(R-1). `if (isPost(req)) create(req); if (isGet(req)) list(req);`에서는 두 호출이 모두 `POST` 시작점의 것으로 통과한다. 같은 이름을 잠시 다른 값으로 바꿨다가 되돌리는 별명도 그렇다. 이름 있는 요청의 `….method`를 함수에 넘기는 조건(`if (isWrite(request.raw.method)) return create(request);`)과, 호출로 등록한 액션 안에서 이름을 견주는 조건(`queue.process('paid', …)` 안의 `if (job.name === 'refunded') return refund(job);`)도 가르지 않는다.
+- 핸들러가 메서드 하나에만 쓰이면, 읽지 못한 메서드 조건이 돌아가며 끝날 때 그 아래의 호출을 인정한다(2-15). `app.get('/orders', …)` 안의 `if (isRead(req.method)) return list(req);` 아래에 `GET`으로는 실행되지 않는 `create(req)`를 적어 두었으면 통과한다.
 - 앞의 함수가 요청을 끝내거나 다음 라우트로 넘겨서(`next('route')`) 실행되지 않는 핸들러와 필터도 등록한 것으로 통과한다(R-1).
-- 데코레이터의 인자에 실패한 메시지를 보낼 큐처럼 다른 것을 가리키는 객체가 있으면(`@SqsConsumer({ queue: 'orders', deadLetter: { queue: 'paid' } })`) 그 이름의 시작점으로도 통과한다. 세미콜론이 없는 코드에서 조건문의 `}` 다음 줄이 `[`로 시작하면 다른 메서드의 가지에 있는 호출이 통과한다. 뒤 인자가 설정인 감싸개(`unlessElse(listOptions, options)`)는 앞 인자가 핸들러로 통과한다. 오류를 받는 함수의 이름으로 감싼 핸들러(`app.get('/orders', guard, catchErrors(list))`)는 `guard`가 핸들러로 통과하고 `list`가 「확인 안 됨」이 된다(R-1).
-- 이름이나 메서드의 글이 등록과 비슷한 자리에 있으면 등록이 아니어도 통과한다(R-1). `pages/api` 파일의 `log(req, 'POST')`, `{ POST: 'red' }`, 요청이 아닌 것을 가르는 `case 'POST':`는 `POST` 시작점으로, `{ type: 'paid', payload: task }`와 `jobQueue.add({ name: 'paid', data: job })`는 `paid` 시작점으로, `/orders/:id:cancel`은 `/orders/:id`로 통과한다. 두 겹 안의 메서드를 담은 변수(`const verb = request.raw.method`)나 함수로 감싼 머리(`switch (request.raw.method.toUpperCase())`)로 가른 다른 메서드의 호출, 글과 상수의 라벨을 섞어 쓴 `switch`의 `default`, Java의 `case "GET" ->`도 통과한다.
-- `pages/api` 파일의 함수 밖에 있는 `.post(…)`와 `.delete(…)`는 라우터의 것이 아니어도 그 메서드의 처리로 본다(R-1). `seen.delete('x')`나 `const warm = api.post('/warmup')`이 있으면 그 메서드의 시작점이 통과한다.
-- 받은 값의 변수 이름이 이벤트 이름과 같으면 그 값을 다른 곳으로 보내는 줄(`socket.on('paid', (paid) => {` 아래의 `queue.send(paid)`)이 그 이름의 보내기로 통과한다(R-1). 한 줄에 이름의 글이 함께 있으면 통과하지 않는다.
+- 마지막 인자가 오류를 받는 함수처럼 보이는 핸들러이거나(`app.post('/errors', guard, reportError)`) 객체에 담은 핸들러이면(`app.get('/orders', guard, { list })`), 앞의 `guard`가 핸들러로 통과한다(2-15에서 확인).
+- 이름이나 메서드의 글이 등록과 비슷한 자리에 있으면 등록이 아니어도 통과한다(R-1). `pages/api` 파일의 `log(req, 'POST')`, `{ POST: 'red' }`, 요청이 아닌 것을 가르는 `case 'POST':`는 `POST` 시작점으로, `{ type: 'paid', payload: task }`와 `jobQueue.add({ name: 'paid', data: job })`는 `paid` 시작점으로, `/orders/:id:cancel`은 `/orders/:id`로 통과한다.
+- `pages/api` 파일이 기본으로 내보내는 값의 인자에 HTTP 호출이 있으면(`export default withCache(api.post('/warmup'), handler)`) 그 메서드의 시작점이 통과한다(2-15). 라우터를 감싸 내보내는 것과 모양이 같다. 함수 안이나 세미콜론이 없는 줄 아래에서 감싼 라우터를 한 줄로 쓰면(`return withSession(nc().get((req, res) => list(req)).post((req, res) => create(req)));`) 다른 메서드의 호출이 통과한다.
+- 받은 값의 멤버 이름이 이벤트 이름과 같으면 그 값을 다른 곳으로 보내는 줄(`queue.send(msg.paid)`)이 그 이름의 보내기로 통과한다(R-1). 이름을 담은 상수(`Events.paid`)와 모양이 같다. 받은 값 자체(`(paid) => queue.send(paid)`)는 통과하지 않는다(2-15).
 - 어노테이션을 클래스에 붙인 이벤트 시작점(`@KafkaListener` 아래의 클래스)은 클래스 전체를 한 단계로 본다. 메시지를 받지 않는 메서드의 호출도 그 단계의 것으로 통과한다(R-1).
 - 에러 요청 근거는 경로만 비교하므로 메서드가 달라도 인정한다.
 - 주 경로가 있으면 주 경로로 도달하지 않는 단계는 확인 비율에 들지 않는다(§6.4). 그 수는 실행 경고와 흐름 화면 머리글의 「떨어진 단계 N개」에 나온다.
@@ -276,8 +277,15 @@ HTTP 송신의 메서드와 경로가 다른 줄에 있으면, 경로가 든 가
 - 이벤트와 액션의 보내기 가운데 이름이 보내는 자리에 있지 않은 것(R-1): 보낸다고 말하지 않는 함수(`tell('paid', order)`), 한 겹 감싼 이름(`dispatch(createAction('paid'))`), 변수나 상수에 담은 이름(`emit(PAID, order)`에서 이름의 글이 다른 줄에 있는 것), 이름에 빈칸이 든 이벤트(`'order paid'`, 위치자에도 적을 수 없다).
 - 무엇이 실행되는지 함께 적지 않은 등록(R-1): 핸들러를 다른 문장에서 정하는 `addJob('paid', options)`, 이름과 설정만 든 객체(`{ type: 'paid', retries: 3 }`).
 - 마지막 인자가 함수인지 읽지 못하는 등록의 핸들러(`app.get('/orders', guard, handlers[name])`), 읽지 못하는 조각이 든 경로(`/(login|signin)`, `/ab?cd`), 메서드나 이름을 견주는지 읽지 못하는 조건문 안의 호출(R-1).
-- 메서드를 인자로 넘긴 조건(`if (!ALLOWED.includes(req.method)) return;`) 아래의 모든 호출, 이름과 핸들러 사이에 여러 줄의 객체가 있는 항목(`meta: {` … `},` 뒤의 `component`), 앞 인자가 이름 하나인 감싸개(`validate(OrderDto, createOrder)`)의 핸들러, 받을 메서드를 변수나 옵션에 담은 `pages/api` 파일, 받는 쪽을 만드는 호출에 이름이 든 보내기(`topic('paid').publishMessage(o)`, `new Queue('paid').add(o)`), RTK Query의 `query: () => '/orders'`(R-1).
-- 요청이 아닌 `….method`를 열거형으로 가르는 `switch`(`switch (payment.method) { case PaymentMethod.CARD: …`, Java의 `switch (payment.getMethod())`) 안의 모든 호출, 컨테이너에서 꺼낸 핸들러(`handler: Container.get(create)`), 세미콜론이 없는 긴 핸들러에서 `cache.get(keyOf(req))`의 `keyOf`, 같은 줄에 이름의 글이 따로 있는 `bus.emit(Events.paid, { status: 'paid' })`(R-1).
+- 여러 메서드를 받는 핸들러(`app.all`, `pages/api`의 기본 핸들러)에서 다른 파일의 목록이나 함수에 메서드를 묻는 조건(`if (!ALLOWED.includes(req.method)) return;`) 아래의 모든 호출. 목록이 같은 파일에 글로 적혀 있거나 핸들러가 메서드 하나에만 쓰이면 인정한다(2-15).
+- 뒤의 인자가 오류를 받는 함수를 만드는 호출인 등록(`app.get('/orders', list, errorHandler(logger))`, `asyncHandler(list, handleErrors(log))`)의 `list`(2-15). 그 호출이 핸들러를 감싼 것인지 오류용인지 알 수 없다.
+- 함수 안에서 받거나 불러온 변수가 정말 이벤트 이름일 때의 보내기(`const paid = await nameOf(o); queue.send(paid);`)(2-15).
+- `pages/api` 파일 가운데 기본 내보내기 없이 `export const POST = handle(app)`만 있는 것과, 내보내는 함수의 본문에서만 라우터를 부르는 것(`export default (req, res) => router.run(req, res)`)(2-15).
+- 앞 인자가 이름 하나인 감싸개(`validate(OrderDto, createOrder)`)의 핸들러, 받을 메서드를 변수나 옵션에 담은 `pages/api` 파일, 받는 쪽을 만드는 호출에 이름이 든 보내기(`topic('paid').publishMessage(o)`, `new Queue('paid').add(o)`), RTK Query의 `query: () => '/orders'`(R-1).
+- 요청이 아닌 `method`를 열거형으로 견주는 `if`(`const { method } = req.body; if (method === PaymentMethod.CARD) …`) 안의 호출. `switch`로 가른 것은 인정한다(2-15).
+- 메서드를 상수로 견준 가지(`case Http.Post:`, `if (request.raw.method === METHOD_POST)`)의 호출과, 메서드를 알아볼 수 없는 라벨(`case CREATE_METHOD:`)이 있는 `switch`의 `default`(2-15).
+- 이름과 핸들러 사이에 여러 줄의 객체가 있는 항목 가운데, 핸들러를 다른 객체의 멤버나 감싼 호출로 적은 것(`{ id: 'paid', retry: {` 여러 줄 `}, run: handlers.paid }`, `run: wrap(onPaid)`)(2-15). 함수나 함수의 이름으로 적은 것과 화면의 `component`는 인정한다.
+- 컨테이너에서 꺼낸 핸들러(`handler: Container.get(create)`), 세미콜론이 없는 긴 핸들러에서 `cache.get(keyOf(req))`의 `keyOf`, 같은 줄에 이름의 글이 따로 있는 `bus.emit(Events.paid, { status: 'paid' })`(R-1).
 - Kotlin의 `when`을 시작점의 첫 줄로 적은 것, 앞의 호출이 한 줄 화살표 함수를 넘긴 이어 쓴 등록(`app.route('/a').get((req, res) => res.end())` 아래의 `.post(h)`)을 앞 호출의 줄부터 적은 것, 데코레이터나 어노테이션의 줄부터 적은 함수 단계(R-1).
 - 앞에 `/`가 없는 자식 라우트(`<Route path="orders">`), `component: () => import('./Orders')`와 `components`의 두 번째 화면, Express 4의 `/orders/:id?`에 적은 `GET /orders`, 메서드가 없는 `@RequestMapping("/orders")`(R-1).
 - 한 줄로 쓴 HTTP 송신 가운데 메서드를 변수로 넘기는 것(`fetch("/orders", { method })`)과, 메서드와 경로를 저마다 다른 변수에 담은 줄(`const method = "POST", path = "/orders"`)(R-1).

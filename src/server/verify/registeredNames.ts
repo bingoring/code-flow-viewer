@@ -190,14 +190,15 @@ export class RegisteredNames {
 
   /**
    * R418: whether the entries around the token at `i` say what runs for their name, or what is shown for it: `{ name: "paid", run }`.
-   * R512: also below the statement, behind other entries of the same object. What tells the name may stand above it then.
+   * R512: also below the statement, behind other entries of the same object. What tells the name may stand above it then, and
+   * what a key holds there has to be something that runs: `{ kind: "paid", meta: {`, …, `}, action: linkOf(card) }` is a value.
    */
   private isEntry(i: number): boolean {
     if (this.hasEntry(i)) return true;
     if (this.file === null || this.offset === null) return false;
     this.inFile ??= new RegisteredNames(new StatementReader({ scan: this.file, language: this.reader.language, offset: 0 }), this.file, this.kind);
     const at = i + this.offset;
-    return this.file.parent[at] !== -1 && this.inFile.hasEntry(at) && !this.inFile.isTold(at);
+    return this.file.parent[at] !== -1 && this.inFile.hasRunningEntry(at) && !this.inFile.isTold(at);
   }
 
   private hasEntry(i: number): boolean {
@@ -211,6 +212,33 @@ export class RegisteredNames {
       if (isMark(next, ":") || isMark(next, "=") ? this.holdsValue(j + 2) : next === undefined || isMark(next, "(") || isMark(next, ",") || next.kind === "close") return true;
     }
     return false;
+  }
+
+  /** The same for the bracket around the token at `i`, where only a key counts (`success: function (res) {` is none) that holds what runs. */
+  private hasRunningEntry(i: number): boolean {
+    const { reader } = this;
+    const { tokens, pair, parent } = reader.scan;
+    const open = parent[i]!;
+    for (let j = open + 1, isFirst = true; j < pair[open]!; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) {
+      if (isMark(tokens[j], ";")) return false;
+      if (isMark(tokens[j], ",")) isFirst = true;
+      else if (isFirst && !isMark(tokens[j], "*") && !["async", "suspend", "fun", "override"].some((w) => isWord(tokens[j], w) && isWord(tokens[j + 1]))) {
+        isFirst = false;
+        if (this.entries.has(tokens[j]!.text) && this.isRunningEntry(j)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** `run: pay,`, `run,`, `run(o) {`, and `component: Orders` for a screen. */
+  private isRunningEntry(key: number): boolean {
+    const { reader } = this;
+    const { tokens } = reader.scan;
+    const next = tokens[key + 1];
+    if (isMark(next, "(")) return methodBody(reader, key + 1) !== -1;
+    if (!isMark(next, ":") && !isMark(next, "=")) return (isMark(next, ",") || next?.kind === "close") && this.mayRun({ start: key, end: key + 1 });
+    if (this.kind === "screen") return this.holdsValue(key + 2);
+    return this.mayRun({ start: key + 2, end: afterValue(reader.scan, key + 2, reader.language) });
   }
 
   /** Whether the object at `open` is one that a framework reads from the file: `export const config = {`. */
@@ -231,16 +259,20 @@ export class RegisteredNames {
 
   /** R418: whether a call is given what runs for the name: a function, the name of one, or an object with a key for it. */
   private isGivenHandler(call: Call): boolean {
+    if (this.takesFunction(call.open) || this.takesHandler(call)) return true;
+    return argumentsOf(this.reader.scan, call.open).some((range) => this.mayRun(range));
+  }
+
+  /** Whether a value is a function, the name of one, or a method of `this`. */
+  private mayRun({ start, end }: { start: number; end: number }): boolean {
     const { scan, language } = this.reader;
     const { tokens } = scan;
-    if (this.takesFunction(call.open) || this.takesHandler(call)) return true;
-    return argumentsOf(scan, call.open).some(({ start, end }) => {
-      if (language === "java" || language === "kotlin") return tokens.slice(start, end).some((t, n, all) => isMark(t, "::") || (isMark(t, ":") && isMark(all[n + 1], ":")));
-      if (!isWord(tokens[start]) || /^\d/.test(tokens[start]!.text)) return false;
-      if (end === start + 1) return this.mayBeFunction(tokens[start]!.text, false);
-      if (!isWord(tokens[start], "this") || !isWord(tokens[start + 2])) return false;
-      return end === start + 3 ? this.mayBeFunction(tokens[start + 2]!.text, true) : isWord(tokens[start + 4], "bind");
-    });
+    if (functionAt(scan, start) !== null || (language === "kotlin" && isMark(tokens[start], "{"))) return true;
+    if (language === "java" || language === "kotlin") return tokens.slice(start, end).some((t, n, all) => isMark(t, "::") || (isMark(t, ":") && isMark(all[n + 1], ":")));
+    if (!isWord(tokens[start])) return false;
+    if (end === start + 1) return !/^(?:\d.*|undefined|null|true|false|this)$/.test(tokens[start]!.text) && this.mayBeFunction(tokens[start]!.text, false);
+    if (!isWord(tokens[start], "this") || !isWord(tokens[start + 2])) return false;
+    return end === start + 3 ? this.mayBeFunction(tokens[start + 2]!.text, true) : isWord(tokens[start + 4], "bind");
   }
 
   /** `queue("paid").process(run)`: a call behind it takes what runs for the name. */

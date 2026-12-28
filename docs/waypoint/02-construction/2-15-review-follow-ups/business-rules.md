@@ -149,6 +149,8 @@ updated: 2026-12-28
 
 - **R511:** 머리가 요청의 값이면(`request.raw.method`처럼 `req`, `request`, `ctx`, `context`에서 시작하고 `body`, `query`, `params`, `data`, `input`, `payload`를 거치지 않는 것) 낱말 라벨은 이름과 관계없이 메서드일 수 있는 것으로 둔다. 되찾는 것은 `switch`뿐이다. `if (method === PaymentMethod.CARD)`처럼 `if`로 견준 것은 지금처럼 「확인 안 됨」이다.
 - **R512:** 그 이름의 문장 안에서 핸들러 키를 찾지 못했을 때만 파일 전체에서 찾는다. 이때 다른 것을 설명하는 객체 안의 이름은 세지 않는다. 엔드포인트의 객체(`{ method, path, schema: {` 여러 줄 `}, handler }`)는 범위에 없어 그대로 두었다.
+- **R512(비교에서 찾아 좁힌 것):** 등록된 레포에서 전후를 견주다가 틀린 「확인됨」 두 모양을 찾았다. 하나는 요청의 옵션(`$.ajax({ type: "POST", data: {` 여러 줄 `}, success: function (r) {`)에서 `function`을 핸들러 키로 읽은 것이고, 하나는 화면에 줄 값(`{ kind: "notice", title, text, action: linkOf(card) }`)이다. 그래서 파일에서 찾은 것은 항목의 맨 앞에 있는 이름만 키로 보고, 값이 실행되는 것일 때만 인정한다. 함수, 이 파일에서 값으로 만들지 않은 이름, 이 클래스의 메서드(`this.onPaid`)다. 다른 객체의 멤버(`h.onPaid`), 호출의 결과(`wrap(onPaid)`), 삼항은 전처럼 「확인 안 됨」이다. 화면(`component: Orders`)은 R418대로 글이나 수가 아닌 값이면 된다. 한 줄로 적은 것은 R418의 남는 위험 그대로다.
+- **R512(함께 막힌 것):** 같은 판단을 이름을 등록할 수도 있는 호출의 인자에도 쓰므로, `true`, `null`, `undefined`만 받는 `jobRow("paid", "today", true)`는 더는 등록으로 보지 않는다. 전부터 있던 틀린 「확인됨」이다.
 
 ## §4. 서버
 
@@ -183,8 +185,8 @@ R515: 다음 네 모양을 읽는 시간이 크기에 비례한다(R366을 지�
 구현하며 재현 코드를 돌리다가 더 찾은 것이다. 모두 `30702b9`에서도 같다.
 
 - **이름 있는 요청의 `….method`를 넘기는 조건:** `if (isWrite(request.raw.method)) return create(request);`의 `create`가 `GET`에서 「확인됨」이 된다.
-- **함수 안이나 세미콜론 없는 줄 아래에 한 줄로 쓴 라우터:** `function build() { return withSession(nc().get(list).post(create)); }`에서 `create`가 `GET`의 것으로 「확인됨」이 된다.
-- **둘째 줄부터 적은 보내기의 콜백:** `socket.emit({` 다음 줄의 `name: 'paid',`에서 시작하면, 같은 객체의 콜백 때문에 받는 쪽으로 「확인됨」이 된다.
+- **함수 안이나 세미콜론 없는 줄 아래에서 감싼 라우터를 한 줄로 쓴 것:** `return withSession(nc().get((req, res) => list(req)).post((req, res) => create(req)));`에서 `create`가 `GET`의 것으로 「확인됨」이 된다.
+- **내보내는 값의 인자에 든 HTTP 호출:** `export default withCache(api.post('/warmup'), handler)`에서 `POST` 시작점이 「확인됨」이 된다.
 - **액션을 가르는 Java의 `switch`:** 시작점을 `case` 줄부터 적으면 그 가지의 호출이 「확인 안 됨」이 된다. `:`로 쓴 것도 같다.
 
 ## §7. 불변식

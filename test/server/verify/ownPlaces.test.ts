@@ -433,6 +433,9 @@ describe("what a name leads to (R406)", () => {
     ["action:paid", ["eventQueue.add('paid', { id }, { delay: 5 });"]],
     ["action:paid", ["const data = { id: 1 };", "jobQueue.add('paid', data);"]],
     ["action:paid", ["helpers.addJob('paid', { id });"]],
+    ["action:paid", ["jobRow('paid', 'today', true);"]],
+    ["action:paid", ["createJob('paid', null);"]],
+    ["action:paid", ["queueAll('paid', undefined, 2);"]],
     ["action:paid", ["agenda.schedule('in 1 hour', 'paid', { id });"]],
     ["action:paid", ["createTask('paid', { id });"]],
     ["action:paid", ["queueJob('paid', { id });"]],
@@ -527,6 +530,10 @@ describe("what runs for a name below other entries of its object (R512)", () => 
     ["what a route shows, from its bracket on", "screen:/orders", ["const routes = [", "  { path: '/orders', meta: {", "    title: 'x',", "    auth: true,", "  }, component: Orders },", "];"], 2],
     ["what a job runs", "action:paid", ["job({", "  id: 'paid',", ...META, "  run: async (p) => { await onPaid(p); },", "});"], 2],
     ["the handler of a table", "action:paid", ["export const jobs = [{", "  name: 'paid',", ...META, "  handler(p) { return onPaid(p); },", "}];"], 2],
+    ["what a job runs, by its name", "action:paid", ["job({", "  id: 'paid',", ...META, "  run: onPaid,", "});"], 2],
+    ["what a job runs, by a method", "action:paid", ["class Jobs {", "  start() {", "    job({", "      id: 'paid',", ...META, "      run: this.onPaid,", "    });", "  }", "  onPaid(p) {}", "}"], 4],
+    ["the name of what is run is the key", "action:paid", ["const run = (p) => onPaid(p);", "job({", "  id: 'paid',", ...META, "  run,", "});"], 3],
+    ["the handler of a table, with `async`", "action:paid", ["export const jobs = [{", "  name: 'paid',", ...META, "  async handler(p) { return onPaid(p); },", "}];"], 2],
   ])("is read: %s", async (_, start, lines, first) => {
     expect(await at(start, lines, first)).toBe(OK);
   });
@@ -538,6 +545,16 @@ describe("what runs for a name below other entries of its object (R512)", () => 
     ["what is sent", "action:paid", ["queue.add({", "  name: 'other',", "  payload: {", "    name: 'paid',", ...META, "    action: onPaid,", "  },", "});"], 4],
     ["what is told", "action:paid", ["socket.emit({", "  name: 'paid',", ...META, "  callback: onPaid,", "});"], 2],
     ["what is told in a function", "action:paid", ["const run = () => emitter.emit([{", "  name: 'paid',", ...META, "  callback: onPaid,", "}]);"], 2],
+    ["what runs for the answer to a request", "action:paid", ["$.ajax({", "  type: 'paid',", ...META, "  success: function (res) { show(res); },", "});"], 2],
+    ["what runs for the answer, by its name", "action:paid", ["$.ajax({", "  type: 'paid',", ...META, "  success: resolve,", "  error: callback,", "});"], 2],
+    ["what runs for the answer, by one of two names", "action:paid", ["$.ajax({", "  type: 'paid',", ...META, "  success: isNew ? handler : new job(x),", "});"], 2],
+    ["what a call gives", "action:paid", ["const cards = [{", "  kind: 'paid',", ...META, "  action: linkOf(card),", "}];"], 2],
+    ["what a call gives, or none", "action:paid", ["const cards = [{", "  kind: 'paid',", ...META, "  action: card.link ? linkOf(card) : undefined,", "}];"], 2],
+    ["what a member holds", "action:paid", ["const cards = [{", "  kind: 'paid',", ...META, "  action: card.action,", "}];"], 2],
+    ["none at all", "action:paid", ["const cards = [{", "  kind: 'paid',", ...META, "  action: undefined,", "}];"], 2],
+    ["an object", "action:paid", ["const cards = [{", "  kind: 'paid',", ...META, "  action: { open: linkOf },", "}];"], 2],
+    ["a value with the name of the key", "action:paid", ["const action = linkOf(card);", "const card = {", "  kind: 'paid',", ...META, "  action,", "};"], 3],
+    ["what it takes over from a table of handlers", "action:paid", ["const jobs = [{", "  name: 'paid',", ...META, "  ...handlers,", "}];"], 2],
   ])("is none: %s", async (_, start, lines, first) => {
     expect(await at(start, lines, first)).toBe(NOT);
   });
