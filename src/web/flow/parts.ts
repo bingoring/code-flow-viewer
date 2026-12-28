@@ -135,14 +135,14 @@ const yOfHead = (parts: LayoutPart[], index: number, zoom: number, { width }: Si
 
 /**
  * R443: the view that has `box` inside the margins and, where a button lies at an edge then, clear of that too (WCAG
- * 2.4.11). With the title of part `head` in view (-1 for none) it makes room for a button only as far as that title
- * stays below its place.
+ * 2.4.11). With the title of part `head` in view (-1 for none) it makes room for the button below only as far as that
+ * title stays below its place.
  */
 export function showClear(parts: LayoutPart[], box: Rect, now: Viewport, size: Size, head = -1): Viewport {
   const shown = revealViewport(box, now, size) ?? now;
   const { above, below } = edgeParts(parts, shown, size);
   const clear = revealViewport(box, shown, size, { top: above === null ? MARGIN : UNDER_BUTTON, bottom: below === null ? MARGIN : UNDER_BUTTON }) ?? shown;
-  if (head < 0) return clear;
+  if (head < 0 || clear.y >= shown.y) return clear;
   return { ...clear, y: Math.min(shown.y, Math.max(clear.y, yOfHead(parts, head, shown.zoom, size))) };
 }
 
@@ -156,7 +156,7 @@ export function headRect(parts: LayoutPart[], index: number, beside: Rect, zoom:
   return { x: beside.x, y, width: beside.width, height: part.y + PART_HEAD - y };
 }
 
-/** R443: the view that has the title of a part at the top, moved from there only as far as its first card needs. Without room for both the card wins. */
+/** R443: the view that has the title of a part at the top, moved from there only as far as its first card needs. Without room for both the card wins, and the button below may lie over some of it. */
 export function partView(parts: LayoutPart[], index: number, first: Rect, now: Viewport, size: Size): Viewport {
   const at = { ...now, y: yOfHead(parts, index, now.zoom, size) };
   return revealViewport(first, at, size) ?? at;

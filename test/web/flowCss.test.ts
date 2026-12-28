@@ -22,7 +22,7 @@ describe("R166: where the panel is and how large", () => {
     expect(css.match(/@container.*/g)).toEqual([`${WIDE} {`, "@container canvas (width < 640px) {", "@container panel (width < 30rem) {"]);
   });
 
-  it("R443: on a narrow diagram a button at its edge leaves the room to the name of the part, and still tells of further ones", () => {
+  it("R443: on a narrow diagram a button at its edge shows nothing but the name of the part", () => {
     expect(rule(".flow-canvas")).toContain("container: canvas / inline-size");
     expect(rule(".part-jump .part-note", "@container canvas (width < 640px)")).toEqual(["display: none"]);
   });

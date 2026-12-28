@@ -94,8 +94,8 @@ edgeParts(parts, viewport, size): { above: number | null; below: number | null }
 - `headRect(part, index, near, size, zoom): Rect`: 제목을 보이게 할 때 `revealViewport`에 넘길 상자다. 가로는 `near`(함께 볼 카드)의 것을 써서 옆으로 움직이지 않게 한다. 세로는 `part.y + (MARGIN - headRoom)/zoom`부터 제목 자리의 끝까지다. 이 상자가 위쪽 여백(`MARGIN`)에 닿으면 제목 자리가 `headRoom`에 놓인다.
 - `viewShowing(상자들, now, size, parts, head)`: 상자를 차례로 여백 안에 넣는다. `head`(묶음 번호)를 주면 마지막 상자 앞에 그 묶음의 `headRect`를 넣는다. 마지막 상자는 `showClear`로 옮긴다.
 - `firstView`: `startViewport` 뒤에 주로 볼 단계와 그 묶음의 번호로 같은 식을 쓴다. 묶음이 하나이면 지금처럼 단계만 본다.
-- `partView(part, index, firstBox, now, size)`: 세로는 `headRoom - part.y*zoom`, 배율은 그대로다. 그다음 첫 카드가 여백 24px 안에 들어오게 옮긴다. 낮은 화면에서 첫 카드가 제목보다 한참 아래에 있으면 제목이 밀려난다. 버튼의 자리는 비우지 않는다. 제목이 이미 자기 자리에 있어서, 비우면 제목이 잘리기 때문이다.
-- `showClear(parts, box, now, size, head)`: 상자를 여백 안으로 옮긴 뒤, 그 자리에서 버튼이 있는 가장자리(`edgeParts`)만 여백을 52px로 늘려 다시 옮긴다. 고른 것, 포커스한 것, 새 카드, 처음 화면의 주로 볼 단계에 쓴다. `head`가 있으면 두 번째 이동은 그 제목이 R442의 자리에 닿는 데서 멈춘다. 제목이 이미 그보다 위에 있으면 하지 않는다.
+- `partView(part, index, firstBox, now, size)`: 세로는 `headRoom - part.y*zoom`, 배율은 그대로다. 그다음 첫 카드가 여백 24px 안에 들어오게 옮긴다. 낮은 화면에서 첫 카드가 제목보다 한참 아래에 있으면 제목이 밀려난다. 버튼의 자리는 비우지 않는다. 제목이 자기 자리에 있거나 이미 밀려나 있어서, 비우면 제목이 더 밀려나기 때문이다. 그래서 낮고 좁은 화면에서는 아래 버튼이 첫 카드의 일부를 덮을 수 있다.
+- `showClear(parts, box, now, size, head)`: 상자를 여백 안으로 옮긴 뒤, 그 자리에서 버튼이 있는 가장자리(`edgeParts`)만 여백을 52px로 늘려 다시 옮긴다. 고른 것, 포커스한 것, 새 카드, 처음 화면의 주로 볼 단계에 쓴다. `head`가 있으면 위로 올리는 두 번째 이동은 그 제목이 R442의 자리에 닿는 데서 멈춘다. 제목이 이미 그보다 위에 있으면 하지 않는다. 위 버튼을 피해 내리는 이동은 제목을 밀어내지 않으므로 그대로 한다.
 - `useCamera`가 `showPart(index)`를 함께 돌려준다:
   1. `acted`를 켠다.
   2. `move(partView(…), 키보드로 눌렀는지)`로 옮긴다. 움직임 줄이기는 `move`가 본다.

@@ -251,6 +251,11 @@ describe("R443: what is shown keeps clear of the buttons at the edges", () => {
     expect(headAt(444, -192)).toEqual([8, 276]);
     expect(headAt(460, -208)).toEqual([-8, 276]);
   });
+
+  it("R443: it always makes room for the button above, which brings the title nearer to its place", () => {
+    const to = showClear(parts, mark(320), { x: 0, y: -330, zoom: 1 }, size, 1);
+    expect([320 + to.y, 200 + to.y]).toEqual([UNDER_BUTTON, UNDER_BUTTON - 120]);
+  });
 });
 
 describe("R439, R446: the words of a title", () => {
