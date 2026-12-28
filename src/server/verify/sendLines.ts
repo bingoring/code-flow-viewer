@@ -152,7 +152,12 @@ export function sendsOnLine(path: string, lines: string[], line: number, needles
   if (own === undefined || scan === null) return true;
   const { tokens } = scan;
   const at: number[] = [];
-  for (let i = firstTokenAt(tokens, line); tokens[i]?.line === line && at.length < MAX_PLACES; i++) if (tokens[i]!.kind === "string" ? stringHolds(wholeOf(tokens[i]!), own) : own.kind === "key" && isNameAt(scan, i, own.text)) at.push(i);
+  const collect = (isIt: (i: number) => boolean): void => {
+    for (let i = firstTokenAt(tokens, line); tokens[i]?.line === line && at.length < MAX_PLACES; i++) if (isIt(i)) at.push(i);
+  };
+  collect((i) => tokens[i]!.kind === "string" && stringHolds(wholeOf(tokens[i]!), own));
+  // Beside a text of the name, a word of it is what the code gives the data: `socket.on("paid", (paid) => queue.send(paid))`.
+  if (at.length === 0 && own.kind === "key") collect((i) => isNameAt(scan, i, own.text));
   const method = needles.find((n) => n.kind === "method")?.text.toUpperCase();
   return at.some((i) => {
     if (isOnlyNamed(scan, i)) return false;

@@ -95,6 +95,11 @@ describe("a line that sends an action (R414)", () => {
     ["a member in the data", "  bus.emit('changed', o.paid);"],
     ["an attribute", "  return <Tab name=\"paid\" />;"],
     ["a text", "  return <b>paid</b>;"],
+    ["a call that listens and passes on what it gets", "  socket.on('paid', (paid) => queue.send(paid));"],
+    ["a call that listens and passes on what it gets in a block", "  consumer.subscribe('paid', (paid) => { queue.push(paid); });"],
+    ["a condition of the same name in front of a call with the data", "  if (o.type === 'paid') queue.send(paid);"],
+    ["a case in front of a call with the data", "  switch (o.type) { case 'paid': return publish(paid); }"],
+    ["a log in front of a call with the data", "  logger.info('paid', paid); queue.send(paid);"],
   ])("%s is none", async (_, line) => {
     expect(await send("action:paid", [line])).toBe(NO);
   });
