@@ -206,26 +206,31 @@ describe("WorkspaceRegistry.scan when git fails (R-1)", () => {
     chmodSync(file, 0o755);
     return () => rmSync(file);
   }
-  async function withOwnerChoice() {
+  /** The owner chose a worktree of the api: outside the workspace unless a name in it is given, and on the history of `feature` or on its own. */
+  async function withOwnerChoice(opts: { inside?: string; ownHistory?: "a commit" | "no commit" } = {}) {
     const { reg, base } = setup();
     const root = dir(base, "ws");
     const shop = materializeShop(root, t.env);
-    const wt = join(s.realDir("cfv-reg-out-"), "api-wt");
+    const wt = opts.inside ? join(root, opts.inside) : join(s.realDir("cfv-reg-out-"), "api-wt");
     git(shop.api, "worktree", "add", wt, "-b", "feature");
+    if (opts.ownHistory) git(wt, "checkout", "-q", "--orphan", "pages");
+    if (opts.ownHistory === "a commit") git(wt, "-c", "user.name=n", "-c", "user.email=n@example.com", "commit", "-q", "--allow-empty", "-m", "pages");
     const id = okOf(await reg.register(root)).workspace.id;
     const api = () => reg.repos(id)!.find((r) => r.copies.some((c) => c.path === wt || c.path === shop.api));
     expect(reg.setDefaultCopy(id, api()!.key, wt, () => false)).toMatchObject({ ok: true });
     return { reg, id, shop, wt, api, before: (await reg.scan(id))!.repos };
   }
 
-  it.each([
+  const FAILURES = [
     ["the worktree list", "*worktree*list*", "api"],
     ["the remote", "*config*remote.origin.url*", "api"],
     ["the top level of the chosen copy", "*show-toplevel*", "wt"],
     ["the git folder of the chosen copy", "*git-common-dir*", "wt"],
     ["the git folder of the repo", "*git-common-dir*", "api"],
+    ["anything of the repo", "*", "api"],
     ["everything", "*", "all"],
-  ] as const)("R378: a rescan in which git cannot tell %s keeps the repo, its copies and the owner's choice", async (_, pattern, where) => {
+  ] as const;
+  it.each(FAILURES)("R378: a rescan in which git cannot tell %s keeps the repo, its copies and the owner's choice", async (_, pattern, where) => {
     const { reg, id, shop, wt, before } = await withOwnerChoice();
     const mend = breakGit(pattern, where === "all" ? "" : where === "wt" ? wt : shop.api);
     const failed = (await reg.scan(id))!;
@@ -234,6 +239,48 @@ describe("WorkspaceRegistry.scan when git fails (R-1)", () => {
     expect(failed.repos).toEqual(before);
     expect(reg.repos(id)).toEqual(before);
     expect((await reg.scan(id))!.repos).toEqual(before);
+  });
+
+  it.each<[string, Parameters<typeof withOwnerChoice>[0]]>([
+    ["outside the workspace", { ownHistory: "a commit" }],
+    ["outside the workspace, without a commit", { ownHistory: "no commit" }],
+    ["beside the repo", { ownHistory: "a commit", inside: "pages" }],
+    ["beside the repo, without a commit", { ownHistory: "no commit", inside: "pages" }],
+    ["beside the repo and found before it", { ownHistory: "a commit", inside: "a-pages" }],
+  ])("R378: so it does when the chosen copy is a worktree with a history of its own %s: only another key tells no other repo", async (_, opts) => {
+    const { reg, id, shop, wt, before } = await withOwnerChoice(opts);
+    expect(before.find((r) => r.defaultCopyPath === wt)).toMatchObject({ defaultCopyBy: "owner", copies: [{}, {}] });
+    for (const [what, pattern, where] of FAILURES) {
+      const mend = breakGit(pattern, where === "all" ? "" : where === "wt" ? wt : shop.api);
+      const failed = (await reg.scan(id))!;
+      mend();
+      expect([what, failed.repos]).toEqual([what, before]);
+      expect(reg.repos(id)).toEqual(before);
+    }
+    expect((await reg.scan(id))!.repos).toEqual(before);
+  });
+
+  it("R378: a copy whose folder is a link to another copy now is not kept", async () => {
+    const { reg, id, shop, wt, api } = await withOwnerChoice();
+    rmSync(wt, { recursive: true });
+    symlinkSync(shop.api, wt);
+    const mend = breakGit("*worktree*list*", shop.api);
+    await reg.scan(id);
+    mend();
+    expect(api()).toMatchObject({ defaultCopyPath: shop.api, defaultCopyBy: "auto", copies: [{ path: shop.api }] });
+  });
+
+  it("R378, R225: a server that stops does not wait for the git that is asked about the copies it keeps", async () => {
+    const { reg, shop, wt, id } = await withOwnerChoice();
+    const asked = join(t.home, "asked");
+    const real = execFileSync("/bin/sh", ["-c", "command -v git"], { env: t.env, encoding: "utf8" }).trim();
+    writeFileSync(join(t.fakeBin, "git"), `#!/bin/sh\ncase "$*" in *"-C ${shop.api} "*worktree*list*) exit 128;; *"-C ${wt} "*) echo x > "${asked}"; exec sleep 30;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+    const scan = reg.scan(id).catch((err: unknown) => err);
+    expect(await waitFor(() => existsSync(asked), 15_000, 20)).toBe(true);
+    const at = Date.now();
+    await reg.shutdown();
+    expect(await scan).toBeInstanceOf(RegistryStoppedError);
+    expect(Date.now() - at).toBeLessThan(3000);
   });
 
   it("R378: a copy whose folder is gone, or is another repo's now, is not kept", async () => {
@@ -254,19 +301,21 @@ describe("WorkspaceRegistry.scan when git fails (R-1)", () => {
     expect(repos.filter((r) => r.copies.some((c) => basename(c.path) === "moved"))).toHaveLength(1);
   });
 
-  it("R378: a copy outside the workspace whose folder is another repo's now is not kept beside one that could not be read", async () => {
+  it.each([
+    ["*show-toplevel*", "second"],
+    ["*worktree*list*", "api"],
+    ["*git-common-dir*", "wt"],
+  ] as const)("R378: a copy outside the workspace whose folder is another repo's now is not kept beside one that could not be read (%s of %s)", async (pattern, where) => {
     const { reg, id, shop, wt, api } = await withOwnerChoice();
     const second = join(wt, "..", "second");
     git(shop.api, "worktree", "add", second, "-b", "second");
     expect((await reg.scan(id))!.repos.find((r) => r.key === api()!.key)!.copies).toHaveLength(3);
     rmSync(wt, { recursive: true });
     makeGitRepo(wt, { "x.txt": "x" }, { env: t.env });
-    for (const [pattern, cwd] of [["*show-toplevel*", second], ["*worktree*list*", shop.api]] as const) {
-      const mend = breakGit(pattern, cwd);
-      await reg.scan(id);
-      mend();
-      expect(api()).toMatchObject({ defaultCopyPath: shop.api, defaultCopyBy: "auto", copies: [{ path: shop.api }, { path: second }] });
-    }
+    const mended = breakGit(pattern, { second, api: shop.api, wt }[where]);
+    await reg.scan(id);
+    mended();
+    expect(api()).toMatchObject({ defaultCopyPath: shop.api, defaultCopyBy: "auto", copies: [{ path: shop.api }, { path: second }] });
     // Without a commit it has no key, and is another repo all the same.
     rmSync(second, { recursive: true });
     mkdirSync(second);
