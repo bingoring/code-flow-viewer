@@ -33,8 +33,8 @@ import { loadFlowGraph } from "../store/mapStore";
 import { getWorkspace } from "../store/workspaceStore";
 import { untilAborted } from "../untilAborted";
 import { CodeReader } from "../verify/codeReader";
-import { checkStep } from "./check";
-import { copiesFor, sourcesNow, type ReadCopies } from "./copies";
+import { checkStep, type CheckContext } from "./check";
+import { copiesFor, sourcesNow, type ReadableRepo, type ReadCopies } from "./copies";
 import { writeInputs, writeSteps } from "./inputs";
 import { batchesOf, splitByFile } from "./pick";
 import { buildExplainPrompt, EXPLAINER_VERSION } from "./prompt";
@@ -56,10 +56,23 @@ export interface ExplainerDeps {
   claudeFallbacks?: string[];
   concurrency?: number;
   callMs?: number;
+  /** How often a call is tried at most; and what hears of every call as it came. Both for the calls of R491, which are counted. */
+  attempts?: number;
+  record?: (call: RecordedCall) => void;
   /** The model of a job that a button starts (R472). */
   settings: { model(): string | null };
   notify?: (e: ServerEvent, opts?: { terminal?: boolean }) => void;
   log?: (line: string) => void;
+}
+
+export interface RecordedCall {
+  runId: string;
+  batch: number;
+  /** The steps it was asked about, in the order of their numbers. */
+  nodeIds: number[];
+  model: string | null;
+  version: string;
+  outcome: AnalyzerOutcome;
 }
 
 export type EstimateExplainResult = { ok: true; estimate: ExplainEstimate } | { ok: false; error: "flow_not_found" | "server_stopping" };
@@ -271,22 +284,13 @@ export class Explainer {
       try {
         await writeSteps(held.dir, k, steps);
         const out = await call(buildExplainPrompt(held.dir, k, steps.length), stop);
+        this.attempt("raw answer", () => this.deps.record?.({ runId, batch: k, nodeIds: steps.map((s) => s.nodeId), model, version: EXPLAINER_VERSION, outcome: out }));
         const answer = out.ok ? answersTo(steps, out.structuredOutput) : ({ ok: false, code: out.failure, detail: out.detail } as const);
         this.attempt("call record", () =>
           insertCall(db, { runId, kind: "explain", batchIndex: k, outcome: answer.ok ? "ok" : answer.code, durationMs: out.durationMs, finishedAt: new Date().toISOString(), model }),
         );
         if (!answer.ok) return answer;
-        // R459: a reader of its own for each answer, so that it sees the files as they are after the call.
-        const reader = new CodeReader(new Map(copies.repos.map((r) => [r.repoKey, r.copyPath])));
-        const context = { repos: copies.repos, reader, known: knownHashes(db, runId) };
-        const explained: ExplainedStep[] = [];
-        const changed: SkippedStep[] = [];
-        for (const { step, answer: given } of answer.steps) {
-          const checked = await checkStep(step, given, context);
-          if (checked === null) changed.push({ nodeId: step.nodeId, reason: "file_changed" });
-          else explained.push(checked);
-        }
-        saveExplained(db, runId, { steps: explained, skipped: changed, version: EXPLAINER_VERSION, at: new Date().toISOString() });
+        await storeAnswers(db, runId, answer.steps, copies.repos);
         this.emit(run);
         return { ok: true };
       } catch (e) {
@@ -294,7 +298,7 @@ export class Explainer {
         return { ok: false, code: "process_exit", detail: `설명을 준비하거나 저장하지 못했습니다(${errorCodeOf(e)}).` };
       }
     };
-    return runBatches({ todo: [...batches.keys()], concurrency: this.concurrency, signal, attempt });
+    return runBatches({ todo: [...batches.keys()], concurrency: this.concurrency, signal, attempt, attempts: this.deps.attempts });
   }
 
   private readonly log = (line: string): void => this.deps.log?.(line);
@@ -317,8 +321,28 @@ export class Explainer {
   }
 }
 
+interface GivenAnswer {
+  step: CodeStep;
+  answer: StepAnswer;
+}
+
+/** R459, R467: stores what is right of the answers of one call. */
+export async function storeAnswers(db: DatabaseSync, runId: string, given: GivenAnswer[], repos: ReadableRepo[], onDrop?: CheckContext["onDrop"]): Promise<void> {
+  // R459: a reader of its own for each call, so that it sees the files as they are after it.
+  const reader = new CodeReader(new Map(repos.map((r) => [r.repoKey, r.copyPath])));
+  const context: CheckContext = { repos, reader, known: knownHashes(db, runId), onDrop };
+  const explained: ExplainedStep[] = [];
+  const changed: SkippedStep[] = [];
+  for (const { step, answer } of given) {
+    const checked = await checkStep(step, answer, context);
+    if (checked === null) changed.push({ nodeId: step.nodeId, reason: "file_changed" });
+    else explained.push(checked);
+  }
+  saveExplained(db, runId, { steps: explained, skipped: changed, version: EXPLAINER_VERSION, at: new Date().toISOString() });
+}
+
 /** R467: the answers on the steps that were asked for. A number that comes twice says nothing certain about either. */
-function answersTo(steps: CodeStep[], raw: unknown): { ok: true; steps: { step: CodeStep; answer: StepAnswer }[] } | { ok: false; code: FailureCode; detail: string } {
+export function answersTo(steps: CodeStep[], raw: unknown): { ok: true; steps: GivenAnswer[] } | { ok: false; code: FailureCode; detail: string } {
   const wrong = (detail: string) => ({ ok: false, code: "schema_mismatch", detail }) as const;
   const parsed = parseExplainOutput(raw);
   if (!parsed.ok) return wrong(`응답이 스키마와 맞지 않습니다: ${parsed.error}`);

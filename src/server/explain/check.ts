@@ -10,12 +10,17 @@ import type { FileStateRow } from "../verify/types";
 // R459~R463: what the app can say about an explanation without understanding it: that its lines, names and places are in
 // the code. A text that fails is left out whole, never cut.
 
+/** Why a text or an item is left out. */
+export type DropReason = "shape" | "place" | "length" | "name" | "line" | "too_many";
+
 export interface CheckContext {
   /** The repos the analyzer could read, by the folder it read them in. */
   repos: { repoKey: string; copyPath: string }[];
   /** A reader of those folders that was made after the answer had come. */
   reader: CodeReader;
   known: KnownHash;
+  /** Hears of everything that is left out, except what had no right shape to begin with. */
+  onDrop?: (reason: DropReason, what: string) => void;
 }
 
 type Lines = readonly string[];
@@ -56,22 +61,29 @@ function namesAreIn(text: string, code: string): boolean {
 const fileStateOf = (reader: CodeReader, repoKey: string, path: string): FileStateRow | undefined => reader.fileStates().find((f) => f.repoKey === repoKey && f.path === path);
 
 /** null: the file of the step is not as the run read it, so the answer is on other code (R459). */
-export async function checkStep(step: CodeStep, answer: StepAnswer, { repos, reader, known }: CheckContext): Promise<ExplainedStep | null> {
+export async function checkStep(step: CodeStep, answer: StepAnswer, { repos, reader, known, onDrop }: CheckContext): Promise<ExplainedStep | null> {
   const lines = linesOf(await reader.read(step.repoKey, step.path));
   const stepPath = stripDot(step.path);
   if (fileStateOf(reader, step.repoKey, stepPath)?.blobSha1 !== step.blobSha1) return null;
   const own = evenly(rangeOf(lines, step.lineStart, step.lineEnd));
 
   let dropped = answer.leftOut;
-  const keep = <T>(items: T[], isRight: (item: T) => boolean): T[] => {
-    const kept = items.filter(isRight);
-    dropped += items.length - kept.length;
-    return kept;
+  const drop = (reason: DropReason, what: unknown): void => {
+    dropped++;
+    onDrop?.(reason, typeof what === "string" ? what : JSON.stringify(what));
   };
+  /** `wrong` says why an item cannot stay, or null. */
+  const keep = <T>(items: T[], wrong: (item: T) => DropReason | null): T[] =>
+    items.filter((item) => {
+      const why = wrong(item);
+      if (why !== null) drop(why, item);
+      return why === null;
+    });
   const atMost = <T>(items: T[], max: number): T[] => {
-    dropped += Math.max(0, items.length - max);
+    for (const item of items.slice(max)) drop("too_many", item);
     return items.slice(0, max);
   };
+  const wrongText = (text: string, max: number, code: string): DropReason | null => (lengthOf(text) > max ? "length" : namesAreIn(text, code) ? null : "name");
 
   // R460: the places of the other code, then its texts: these can name the code of each other.
   const places = new Set<string>();
@@ -96,34 +108,34 @@ export async function checkStep(step: CodeStep, answer: StepAnswer, { repos, rea
   const found: NonNullable<Awaited<ReturnType<typeof place>>>[] = [];
   for (const s of answer.sources) {
     const at = await place(s);
-    if (at === null) dropped++;
+    if (at === null) drop("place", s);
     else found.push(at);
   }
   const codeWith = (sources: typeof found): string => [own, ...sources.map((s) => s.code)].join("\n");
   const allCode = codeWith(found);
   const sources = atMost(
-    keep(found, ({ source }) => lengthOf(source.text) <= EXPLAIN_LIMITS.sourceText && namesAreIn(source.text, allCode)),
+    keep(found, ({ source }) => wrongText(source.text, EXPLAIN_LIMITS.sourceText, allCode)),
     EXPLAIN_LIMITS.sources,
   );
 
   // R461, R462: what is left is all the code that the texts on the step can name.
   const code = codeWith(sources);
-  const isHowRight = answer.how === null || (lengthOf(answer.how) <= EXPLAIN_LIMITS.how && namesAreIn(answer.how, code));
-  if (!isHowRight) dropped++;
+  const wrongHow = answer.how === null ? null : wrongText(answer.how, EXPLAIN_LIMITS.how, code);
+  if (wrongHow !== null) drop(wrongHow, answer.how);
   const noted = new Set<number>();
-  const isRightNote = ({ line, text }: LineText): boolean => {
-    if (line < step.lineStart || line > step.lineEnd || (lines[line - 1] ?? "").trim() === "") return false;
-    if (lengthOf(text) > EXPLAIN_LIMITS.noteText || !namesAreIn(text, code) || noted.has(line)) return false;
-    noted.add(line);
-    return true;
+  const wrongNote = ({ line, text }: LineText): DropReason | null => {
+    if (line < step.lineStart || line > step.lineEnd || (lines[line - 1] ?? "").trim() === "" || noted.has(line)) return "line";
+    const why = wrongText(text, EXPLAIN_LIMITS.noteText, code);
+    if (why === null) noted.add(line);
+    return why;
   };
-  const notes = atMost(keep(answer.notes, isRightNote), EXPLAIN_LIMITS.notes).sort((a, b) => a.line - b.line);
-  const missing = atMost(keep(answer.missing, (m) => lengthOf(m) <= EXPLAIN_LIMITS.missingText), EXPLAIN_LIMITS.missing);
+  const notes = atMost(keep(answer.notes, wrongNote), EXPLAIN_LIMITS.notes).sort((a, b) => a.line - b.line);
+  const missing = atMost(keep(answer.missing, (m) => (lengthOf(m) > EXPLAIN_LIMITS.missingText ? "length" : null)), EXPLAIN_LIMITS.missing);
 
   const files = new Map(sources.map(({ file }) => [JSON.stringify([file.repoKey, file.path]), file]));
   return {
     nodeId: step.nodeId,
-    explanation: { how: isHowRight ? answer.how : null, notes, sources: sources.map((s) => s.source), missing },
+    explanation: { how: wrongHow === null ? answer.how : null, notes, sources: sources.map((s) => s.source), missing },
     dropped,
     sourceFiles: [...files.values()],
   };
