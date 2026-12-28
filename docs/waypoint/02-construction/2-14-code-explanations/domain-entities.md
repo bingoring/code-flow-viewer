@@ -8,7 +8,7 @@
 export const EXPLAIN_LIMITS = {
   how: 240,
   notes: 12,   noteText: 120,
-  sources: 6,  sourceText: 120,
+  sources: 6,  sourceName: 80,  sourceText: 120,
   missing: 4,  missingText: 60,
 } as const;
 
@@ -113,7 +113,7 @@ export interface StartExplanationsResponse { runId: string }
 StatusResponse.activeRun += { kind: "analysis" | "explain" }
 // 409 analysis_running의 본문 += { activeKind: "analysis" | "explain" | null }   시작하는 중이면 null
 AnalysisRunDetail += { explain: RunExplaining | null }
-// RunExplaining = { status: ExplainStatus; done: number; total: number; failureCode: FailureCode | null }
+// RunExplaining = { status: ExplainStatus; done: number; total: number; failureCode: FailureCode | null; failureDetail: string | null }
 ```
 
 - `skipped`에는 마지막 작업이 적은 단계 가운데 설명 행이 없는 것만 센다. 작업이 없던 흐름에서는 0이다.
