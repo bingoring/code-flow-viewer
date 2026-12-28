@@ -11,6 +11,7 @@ import { allowlistedEnv } from "../../src/server/env";
 import type { DropReason } from "../../src/server/explain/check";
 import { copiesFor } from "../../src/server/explain/copies";
 import { answersTo, Explainer, storeAnswers, type RecordedCall } from "../../src/server/explain/explainer";
+import { EXPLAINER_VERSION } from "../../src/server/explain/prompt";
 import { holdInstance } from "../../src/server/lifecycle/instanceLock";
 import { migrate, openDatabase } from "../../src/server/store/db";
 import { codeSteps, getExplainJob, runOfFlow } from "../../src/server/store/explainStore";
@@ -148,7 +149,7 @@ async function callClaude(db: DatabaseSync, d: DataDir, maxCalls: number, o: Exp
   return job?.status === "done" ? 0 : 1;
 }
 
-/** R491: the answers that were kept go through the check as it is now. The newest answer on a step counts. */
+/** R491: the kept answers to the prompt as it is now go through the check as it is now. The newest answer on a step counts. */
 async function recheck(db: DatabaseSync, d: DataDir, { args: { flow }, env, print }: ExplainOptions): Promise<number> {
   const run = runOfFlow(db, flow);
   const workspace = run && getWorkspace(db, run.workspaceId);
@@ -156,9 +157,9 @@ async function recheck(db: DatabaseSync, d: DataDir, { args: { flow }, env, prin
     print(`흐름 ${flow}번이 없습니다.`);
     return 1;
   }
-  const kept = recordedCalls(d).filter((c) => c.runId === run.runId && c.outcome.ok);
+  const kept = recordedCalls(d).filter((c) => c.runId === run.runId && c.version === EXPLAINER_VERSION && c.outcome.ok);
   if (kept.length === 0) {
-    print("남겨 둔 답이 없습니다.");
+    print("이 지시문으로 받아 남겨 둔 답이 없습니다.");
     return 1;
   }
   const stepOf = new Map(codeSteps(db, run.runId, null).map((s) => [s.nodeId, s]));

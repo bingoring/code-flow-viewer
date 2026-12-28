@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseArgs, runExplain, type Args } from "../../scripts/explain/main";
+import { EXPLAINER_VERSION } from "../../src/server/explain/prompt";
 import { holdInstance } from "../../src/server/lifecycle/instanceLock";
 import { getExplainJob, listExplanations } from "../../src/server/store/explainStore";
 import { edit, LIBRARY_STEPS, makeLibrary, RUN_ID } from "../helpers/explainBench";
@@ -99,6 +100,15 @@ describe("runExplain", () => {
     expect(b.lines).toEqual(["버린 글: 없음"]);
     expect(getExplainJob(b.x.db, RUN_ID)!.completedCalls).toBe(1);
     expect(LIBRARY_STEPS.filter((n) => b.explained(n.name)).length).toBe(6);
+  });
+
+  it("leaves the answers to an earlier prompt alone", async () => {
+    const b = setup({ explanations: { dueDate: { how: GOOD } } });
+    await b.run({ kind: "call", maxCalls: 1 });
+    const file = join(b.raw, "0001.json");
+    writeFileSync(file, readFileSync(file, "utf8").replace(`"version": "${EXPLAINER_VERSION}"`, '"version": "earlier"').replace(GOOD, "앞의 지시문이 받은 글"));
+    expect([await b.run({ kind: "recheck" }), b.lines]).toEqual([1, ["이 지시문으로 받아 남겨 둔 답이 없습니다."]]);
+    expect(b.explained("dueDate")!.how).toBe(GOOD);
   });
 
   it("refuses the data folder in use, one that a server holds, one without a database, and a flow that is not there", async () => {
