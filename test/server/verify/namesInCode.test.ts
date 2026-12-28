@@ -32,6 +32,19 @@ describe("the name of an event, an action or a job (R357)", () => {
     ["worker.on(\"it's paid.late\", refund);", "paid"],
     ["worker.on(Events.order.paid.failed, refund);", "order.paid"],
     ["worker.on('결제취소', refund);", "결제"],
+    ["worker.on('order paid', refund);", "paid"],
+    ["worker.on('paid order', refund);", "paid"],
+    ["worker.on('order  paid', refund);", "paid"],
+    ["worker.on('order|paid', refund);", "paid"],
+    ["worker.on('order+paid', refund);", "paid"],
+    ["worker.on('order>paid', refund);", "paid"],
+    ["worker.on('!paid', refund);", "paid"],
+    ["worker.on('paid*', refund);", "paid"],
+    ["worker.on('~paid', refund);", "paid"],
+    ["worker.on('status=paid', refund);", "paid"],
+    ["worker.on('App\\\\Events\\\\paid', refund);", "paid"],
+    ["get('/api?action=paid&x=1');", "paid"],
+    ["const NAMES = 'paid refunded';", "refunded"],
   ])("%s does not name %s", (line, name) => {
     expect(["action:", "socket:", "cron:"].map((p, i) => holds(line, (["queue_action", "socket_event", "cron"] as const)[i]!, p + name))).toEqual([false, false, false]);
   });
@@ -46,8 +59,9 @@ describe("the name of an event, an action or a job (R357)", () => {
     ["queues.paid.process(onPaid);", "paid"],
     ["if (action === \"paid\") return onPaid(m);", "paid"],
     ["worker.on(['paid', 'refunded'], onPaid);", "paid"],
-    ["get('/api?action=paid&x=1');", "paid"],
-    ["const NAMES = 'paid refunded';", "refunded"],
+    ["worker.on('paid, refunded', onPaid);", "refunded"],
+    ["worker.on(' paid ,refunded', onPaid);", "paid"],
+    ["send('{ \"type\": \"paid\" }');", "paid"],
     ["worker.on('결제', refund);", "결제"],
     ["// don't: worker.on('order.paid', onPaid);", "order.paid"],
   ])("%s names %s", (line, name) => {

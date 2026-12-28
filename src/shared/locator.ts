@@ -247,7 +247,7 @@ const IDENT = /[\p{L}\p{N}_$]/u;
 /** What may stand behind a path; anything else is more of it. */
 const AFTER_PATH = /[\s"'`?#),;<>}\]|&]/;
 /** Signs that join the words of one name in a text: `order.paid`, `order:paid`, `refund-requested`, `@shop/paid`. */
-const JOINS = /[.\-:/@#]/;
+const JOINS = /[.\-:/@#|+>!*~=\\]/;
 /** Behind a method in a text: its end, more methods, or an address: `"GET, POST"`, `"GET /orders"`. */
 const AFTER_METHOD = /^\s*(?:$|["'`,|]|(?:get|post|put|patch|delete|head|options)\b)|^(?:\s+|:)(?:\/|\{|\$\{|\*|https?:)/i;
 const ONLY_METHODS = /^\s*(?:(?:get|post|put|patch|delete|head|options)[\s,|]+)*$/i;
@@ -299,6 +299,13 @@ function isInQuery(text: string, i: number, quote: number): boolean {
   return front.includes("#") || /[?&].*=/s.test(front) || (quote !== -1 && QUERY_IN_FRONT.test(text.slice(Math.max(0, quote - MAX_FRONT), quote)));
 }
 
+/** Whether a space joins the text in front of `i`, or behind it (`step` 1), to another word of a string: `"order paid"`, but not `"paid, refunded"`. */
+function isJoinedBySpace(text: string, i: number, step: 1 | -1, quote: number): boolean {
+  let j = i;
+  while (text.charAt(j) === " " || text.charAt(j) === "\t") j += step;
+  return j !== i && j !== quote && (IDENT.test(text.charAt(j)) || JOINS.test(text.charAt(j)));
+}
+
 /** R357: whether the text at `i` is the needle, and no part of something longer. */
 function standsAlone(text: string, i: number, n: Needle, quotes: Quotes): boolean {
   const end = i + n.text.length;
@@ -314,7 +321,7 @@ function standsAlone(text: string, i: number, n: Needle, quotes: Quotes): boolea
     if (prev === "-" || next === "-") return false;
     return quote === -1 || (ONLY_METHODS.test(text.slice(quote + 1, i)) && AFTER_METHOD.test(text.slice(end, end + 20)));
   }
-  if (quote !== -1) return !JOINS.test(prev) && !JOINS.test(next) && !isInserted;
+  if (quote !== -1) return !JOINS.test(prev) && !JOINS.test(next) && !isInserted && !isJoinedBySpace(text, i - 1, -1, quote) && !isJoinedBySpace(text, end, 1, quote);
   if (/[\-/@#]/.test(prev) || /[\-/@#]/.test(next)) return false;
   // `Actions.paid` and `queues.paid.process(run)`, but not `Actions.paid.late`.
   return next !== "." || /^\.[\p{L}\p{N}_$]+\s*\(/u.test(text.slice(end, end + 100));
