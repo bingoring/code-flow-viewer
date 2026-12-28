@@ -19,7 +19,7 @@ updated: 2026-12-28
   1. 그 파일이 그 이름을 인자가 넷인 함수로 정의하면 오류용이다(R402 그대로).
   2. 함수일 수 있는 값(이름, 화살표 함수, 호출)을 받지 않으면 오류용이다(`errorHandler()`, `errorHandler({ log: true })`).
   3. 함수일 수 있는 값을 받고 이름이 `catch`로 시작하면 감싸개다. 안쪽의 값이 핸들러다(R415).
-  4. 그 밖에는 오류용인지 감싸개인지 알 수 없다. 그 등록의 어떤 인자도 핸들러나 필터로 인정하지 않는다.
+  4. 그 밖에는 오류용인지 감싸개인지 알 수 없다. 어느 쪽으로 읽어도 같은 것만 인정한다. 핸들러는 정하지 않고, 필터는 바로 앞의 인자를 뺀 나머지만 인정한다.
 - **방향:** `HandedOver.isForErrors`가 「오류용, 아님, 모름」 셋으로 답하고, `handlerAmong`은 「모름」이 있으면 아무것도 고르지 않는다. 인자가 하나뿐인 등록(`app.get("/orders", handleErrors(list))`)은 지금처럼 그 값을 읽는다.
 - **바꾸는 규칙:** R402, R415
 
@@ -31,6 +31,7 @@ updated: 2026-12-28
 | `app.get("/orders", catchErrors(list))` | `list` | ✅ | ✅ |
 | `app.get("/orders", list, errorHandler)`, `errorHandler()`, `errorHandler({ log: true })` | `list` | ✅ | ✅ |
 | `app.get("/orders", list, errorHandler(logger))` | `list` | ✅ | ➖ (잃음. Q2) |
+| `app.get("/orders", requireUser, list, errorHandler(logger))` | `requireUser`(필터로) | ✅ | ✅ |
 
 - **고치지 않는 이웃:** `app.post("/errors", guard, reportError)`와 `app.get("/orders", guard, { list })`의 `guard`는 지금처럼 핸들러로 통과한다. 이번 범위에 없고 §5.7에 적는다.
 
@@ -45,7 +46,7 @@ updated: 2026-12-28
 | 모양 (`paid`의 보내기) | 지금 | 뒤 |
 |---|---|---|
 | `socket.on("paid", (paid) => {` 다음 줄의 `queue.send(paid);` | ❌ | ➖ |
-| `socket.on(Events.paid, (paid) => queue.send(paid));` | ❌ | ➖ |
+| `socket.on(Events.paid, (paid) => queue.send(paid));` | ❌ | ➖ (`Events.paid`는 보내는 자리가 아니어서 지금도 세지 않는다) |
 | `({ paid }) => {` 다음 줄의 `queue.send(paid);` | ❌ | ➖ |
 | `(paid) => {` 다음 줄의 `paid.push(o);` | ❌ | ➖ |
 | 함수 안의 `const paid = await load(o);` 다음 줄의 `queue.send(paid);` | ❌ | ➖ (정말 이름이어도 잃음. Q2) |
@@ -89,7 +90,7 @@ updated: 2026-12-28
 | R505 | ① 데코레이터의 인자에서도, 다른 것을 설명하는 객체 안의 이름은 등록이 아니다(V1-3). ② 감싼 호출에서 이름만 보고 함수가 아니라고 뺀 인자가 있고 남은 하나도 설정처럼 보이는 이름이면, 어느 것도 핸들러로 정하지 않는다(V2-2) | `registeredNames.ts` `isGiven`, `handedOver.ts` `wrappedIn` | `@SqsConsumer({ queue: 'orders', deadLetter: { queue: 'paid' } })`의 `paid`, `unlessElse(listOptions, options)`의 `listOptions` | `@Processor({ name: 'paid' })`, `asyncHandler(listOptions)`, `asyncHandler(list, options)` | R415, R418 |
 | R506 | 조건문, 반복문, `else`, `try`, `catch`, `finally`, `switch`, 함수 선언의 블록을 닫는 `}` 다음 줄은 늘 새 문장이다. 찾는 이름이 없는 조건에서 견주는 방향이 서로 섞이면 읽지 못한 조건으로 둔다(V3-3) | `statements.ts`, `conditions.ts` `truthOf` | 세미콜론 없이 `}` 다음 줄에 쓴 `['POST', 'DELETE'].includes(req.method) && create(req)`의 `create`(`GET`에서) | 객체 리터럴이나 함수 식의 `}` 뒤에 이어 쓴 멤버와 호출 | R398, R416 |
 | R507 | 함수 안인지 볼 때 호출의 타입 인자(`unwrap<Order, ApiError>(`)를 괄호처럼 건너뛴다(F-1) | `fileMethods.ts` `standsInFunction` | `pages/api` 파일의 `const save = async (o) => unwrap<Order, ApiError>(await api.post('/audit', o));`(`POST` 시작점) | 함수 밖의 `nc<Req, Res>().post(create)` | R419 |
-| R508 | `pages/api` 파일의 함수 밖에 있는 `.post(…)`와 `allow(['POST'], …)`는, 파일이 내보내는 값에 들어 있거나 그 사슬의 첫 이름이 내보내는 값에 쓰일 때만 메서드의 처리로 센다(F-2). 이름은 `const`로 이어진 것(`router` → `wrapped` → `export default wrapped`)까지 따라가고, 내보내는 함수의 본문과 매개변수에 있는 이름은 세지 않는다 | `fileMethods.ts` `takesMethod` | `seen.delete('x')`, `global.cache?.delete('orders')`, `const warm = api.post('/warmup')`, `function warm(client = api.post('/warm'))`, 세미콜론 없는 파일의 `request('POST', UP)` | `export default nc().get(list).post(create)`, `handler.post(create); export default handler`, `export default withSession(router)`, `module.exports = nc().post(create)`, `const app = new Hono(); app.post('/', create); export const POST = handle(app)` | R419 |
+| R508 | `pages/api` 파일의 함수 밖에 있는 `.post(…)`와 `allow(['POST'], …)`는, 파일이 내보내는 값에 들어 있거나 그 사슬의 첫 이름이 내보내는 값에 쓰일 때만 메서드의 처리로 센다(F-2). 이름은 `const`로 이어진 것(`router` → `wrapped` → `export default wrapped`)까지 따라가고, 내보내는 함수의 본문과 매개변수에 있는 이름은 세지 않는다 | `fileMethods.ts` `takesMethod` | `seen.delete('x')`, `global.cache?.delete('orders')`, `const warm = api.post('/warmup')`, `function warm(client = api.post('/warm'))`, `const warm = request('POST', UP)` | `export default nc().get(list).post(create)`, `handler.post(create); export default handler`, `export default withSession(router)`, `module.exports = nc().post(create)`, `const app = new Hono(); app.post('/', create); export default handle(app)` | R419 |
 | R509 | 메서드를 묻는 `switch`에 메서드를 알아볼 수 없는 라벨(`case CREATE_METHOD:`)이 있고 찾는 메서드의 라벨이 없으면, `default`도 그 메서드의 것으로 인정하지 않는다(F-3). 캐스트는 R503이 뗀다 | `otherMethods.ts` `readSwitch`, `switchAsks` | `case 'GET':`, `case CREATE_METHOD:`, `default: audit(req)`에서 `POST`의 `audit`. `switch (req.method)`와 `switch (req.method as HttpMethod)` 모두 | 라벨이 모두 글일 때의 `default`, `case Http.Post:`가 있을 때 `GET`의 `default` | R416 |
 
 ## §3. 잃은 맞는 「확인됨」
@@ -98,8 +99,12 @@ updated: 2026-12-28
 
 - **규칙:** 메서드를 묻지만 읽지 못하는 조건은 지금처럼 그 조건이 정하는 것을 모두 인정하지 않는다. 다음 둘만 예외다.
   1. **같은 파일의 목록:** `const`로 한 번 선언하고 글만 든 목록(`[…]`, `new Set([…])`, `as const`나 `Object.freeze`를 붙인 것)에 `includes`나 `has`로 묻는 조건은, 목록에 그 메서드가 있는지로 읽는다. 목록에 펼침(`...`)이나 글이 아닌 값이 있거나, 파일이 그 목록을 고치면(`push`, `add`, `delete`, 대입) 읽지 않는다. 이름은 그 자리에서 가리키는 변수로 찾는다(R346).
-  2. **메서드 하나로 등록한 시작점:** 시작점이 찾는 메서드 하나로만 등록되었으면(`app.get(…)`, `@Get()`, `method: "GET"`, `export function GET`), 읽지 못한 조건은 메서드를 가르지 않는 것으로 본다. 읽을 수 있는 조건(`req.method === "POST"`)은 지금처럼 읽는다.
-- **방향:** `tokensOfOthers`는 지금 메서드의 이름만 받는다. 시작점의 줄에서 첫 함수의 본문이 시작하기 전까지를 읽어, 등록하는 자리에 있는 메서드가 찾는 것 하나뿐인지 그 안에서 정한다. `.all`, `.on([…])`, 메서드가 여럿인 목록, 메서드가 없는 등록은 하나로 보지 않는다.
+  2. **메서드 하나에만 쓰이는 핸들러:** 읽지 못한 조건이 돌아가거나 던지며 끝나면, 그 **아래**의 코드는 인정한다. 조건의 갈래 **안**은 지금처럼 인정하지 않는다. 핸들러가 메서드 하나에만 쓰인다는 것은 다음을 모두 만족하는 것이다.
+     - 등록하는 자리에 있는 메서드가 찾는 것 하나뿐이다(`app.get(…)`, `@Get()`, `method: "GET"`, `export function GET`). `.all`, `.on([…])`, 메서드가 여럿인 목록, 메서드가 다른 데코레이터 둘, 메서드가 없는 등록은 하나로 보지 않는다.
+     - 함수가 그 자리에 바로 적혀 있다. 이름으로 넘긴 함수의 본문은 지금도 시작점의 것으로 읽지 않는다.
+     - 이름이 있는 함수(`export function GET`, 데코레이터가 붙은 메서드)는 그 이름이 파일의 다른 곳에 나오지 않는다. `export { GET as POST }`나 `this.handle(req)`가 있으면 하나로 보지 않는다.
+- **방향:** `tokensOfOthers`는 지금 메서드의 이름만 받는다. 시작점의 줄에서 첫 함수의 본문이 시작하기 전까지를 읽어, 위의 조건을 그 안에서 정한다. 알 수 없으면 하나로 보지 않는다.
+- **대가:** 메서드 하나에만 쓰이는 핸들러에 그 메서드로는 실행되지 않는 코드가 있으면 「확인됨」이 될 수 있다. 예를 들어 `app.get(…)` 안의 `if (isRead(req.method)) return list(req);` 아래에 `create(req)`가 있는 경우다. 어차피 실행될 수 없는 코드라서 일부러 쓰는 일은 드물다고 본다(추론). §5.7에 적는다.
 - **바꾸는 규칙:** R416
 
 | 모양 | 시작점 | 지금 | 뒤 |
@@ -109,6 +114,10 @@ updated: 2026-12-28
 | 같음, 그 아래의 `create` | `GET`, `app.all` | ➖ | ➖ |
 | `if (!(await authorize(req.user, req.method))) return …;` 아래의 호출 | `app.post`, `export function GET` | ➖ | ✅ |
 | `if (!csrf.verify(req.method, req.headers)) return …;` 아래의 호출 | `app.post` | ➖ | ✅ |
+| `if (isWrite(req.method)) return create(req);`의 `create`(갈래 안) | `app.get` | ➖ | ➖ |
+| 같음, 그 아래의 `list` | `app.get` | ➖ | ✅ |
+| 같은 조건의 `create`와 `list`, `export { GET as POST }`가 있는 `export function GET` | `GET` | ➖ | ➖ |
+| 같은 조건의 `create`와 `list`, `@Get()`과 `@Post()`가 함께 붙은 메서드 | `GET` | ➖ | ➖ |
 | 다른 파일의 `ALLOWED`나 `WRITES`, `isWrite(req.method)`, `authorize(req.user, req.method)` 아래의 모든 호출 | `app.all`, `pages/api`의 기본 핸들러 | ➖ | ➖ (Q1) |
 
 ### R511, R512
@@ -139,7 +148,14 @@ R515: 다음 네 모양을 읽는 시간이 크기에 비례한다(R366을 지�
 | V3-5 | JSX 요소가 수천 개 이어진 파일 | `=`마다 값의 끝을 끝까지 찾은 뒤에 길이를 본다 | 값의 끝을 찾을 때 읽는 토막 수에 한도를 둔다. 넘으면 지금처럼 읽지 않는다 |
 | F-5 | `.put(…)`이 수천 겹으로 겹친 파일 | 바깥 괄호를 끝까지 두 번 걷는다 | 깊이에 한도를 둔다. 넘으면 라우터의 호출로 보지 않는다 |
 
-## §6. 불변식
+## §6. 고치지 않는 이웃
+
+계획하며 지어낸 코드를 돌리다가 찾았고, 범위에 없어 고치지 않는다. §5.7에 적는다.
+
+- **다른 이름을 견주는 조건의 안쪽:** `queue.process("paid", async (job) => {` 안에서 다른 이름의 목록(`!HANDLED.includes(job.name)`)으로 먼저 거르면, 그 아래의 `if (job.name === "refunded") return refund(job);`에 있는 `refund`가 `paid`의 것으로 「확인됨」이 된다. R-1 전부터 그랬다. R510의 1이 이 모양에도 닿는지는 구현하며 확인하고, 닿지 않으면 후속으로 남긴다.
+- R501과 R502에 적은 이웃 세 모양.
+
+## §7. 불변식
 
 - 고친 뒤에 새로 「확인됨」이 되는 것은 R501의 3, R503, R510, R511, R512의 모양뿐이다. 그 밖에 새로 「확인됨」이 된 것이 비교에서 나오면 결함으로 본다.
 - 읽지 못하는 모양은 「확인 안 됨」으로 둔다.
