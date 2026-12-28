@@ -207,24 +207,165 @@ describe("a handler of several methods (R399)", () => {
   });
 });
 
+/** The calls of `GET` and those of `POST` in the handler of a route for all methods. */
+async function calledByMethod(body: string[], above: string[] = []): Promise<{ GET: string[]; POST: string[] }> {
+  const lines = [...above, "app.all('/orders', (request, reply) => {", ...body.map((l) => `  ${l}`), "});"];
+  const called = (method: string): Promise<string[]> => calledFrom("endpoint", `${method} /orders`, "src/a.ts", lines, above.length + 1);
+  return { GET: await called("GET"), POST: await called("POST") };
+}
+
+describe("a method that is changed or cast before it is asked for (R503)", () => {
+  const inSwitch = (head: string, ...above: string[]): string[] => [...above, `switch (${head}) {`, "  case 'POST':", "    return create(request);", "  default:", "    return list(request);", "}"];
+  const inIf = (value: string, ...above: string[]): string[] => [...above, `if (${value} === 'POST') return create(request);`, "list(request);"];
+
+  it.each<[string, string[]]>([
+    ["`switch` of upper case", inSwitch("request.raw.method.toUpperCase()")],
+    ["`switch` of what may be missing", inSwitch("request.method?.toUpperCase()")],
+    ["`switch` of a text", inSwitch("String(request.raw.method)")],
+    ["`switch` of a cast", inSwitch("request.raw.method as string")],
+    ["`switch` of a cast that is not", inSwitch("request.raw.method satisfies HttpMethod")],
+    ["`switch` of a cast to a list of types", inSwitch("request.method as 'GET' | 'POST'")],
+    ["`switch` of all of them", inSwitch("String((request.raw.method as string).trim()).toUpperCase()")],
+    ["`switch` of what is there", inSwitch("request.raw.method!")],
+    ["`switch` of a variable", inSwitch("verb", "const verb = request.raw.method;")],
+    ["`switch` of a variable that is changed", inSwitch("verb", "const verb: string = request.raw.method.toUpperCase();")],
+    ["`switch` of a variable that is taken out", inSwitch("verb", "const { method: verb } = request.raw;")],
+    ["`if` of upper case", inIf("request.method.toUpperCase()")],
+    ["`if` of upper case of any owner", inIf("request.raw.method.toUpperCase()")],
+    ["`if` of a cast", inIf("(request.method as string)")],
+    ["`if` of a text", inIf("String(request.method)")],
+    ["`if` of what is there", inIf("request.method!")],
+    ["`if` of a variable", inIf("verb", "const verb = request.raw.method;")],
+    ["`if` of a variable of a variable", inIf("kind", "const verb = request.raw.method;", "const kind = verb.toUpperCase();")],
+    ["`if` with the sides turned round", ["if ('POST' === request.method.toUpperCase()) return create(request);", "list(request);"]],
+    ["`if` in lower case", ["if (request.method.toLowerCase() === 'post') return create(request);", "list(request);"]],
+    ["a list", ["if (['POST', 'PUT'].includes(request.method.toUpperCase())) return create(request);", "list(request);"]],
+    ["a choice", ["return request.method.toUpperCase() === 'POST' ? create(request) : list(request);"]],
+  ])("is read: %s", async (_, body) => {
+    expect(await calledByMethod(body)).toEqual({ GET: ["list"], POST: ["create"] });
+  });
+
+  it.each<[string, string[]]>([
+    ["the method of a payment", ["switch (payment.method) {", "  case 'card':", "    charge(request);", "    break;", "  default:", "    refund(request);", "}"]],
+    ["the method of a payment that is changed", ["switch (payment.method.toLowerCase()) {", "  case 'card':", "    charge(request);", "    break;", "  default:", "    refund(request);", "}"]],
+    ["the method of a payment in a variable", ["const kind = payment.method;", "if (kind === 'card') charge(request);", "else refund(request);"]],
+    ["whether a payment has a method", ["const kind = payment.method;", "if (!kind) charge(request);", "else refund(request);"]],
+    ["a type with that name", ["switch (request.body.kind as Method) {", "  case 'card':", "    charge(request);", "    break;", "  default:", "    refund(request);", "}"]],
+    ["a type with that name in a condition", ["if (isCard(request.body.kind as Payment.Method)) charge(request);", "else refund(request);"]],
+  ])("is none: %s", async (_, body) => {
+    expect(await calledByMethod(body)).toEqual({ GET: ["charge", "refund"], POST: ["charge", "refund"] });
+  });
+
+  it.each<[string, string[]]>([
+    ["what is compared with it", ["const isPost = request.raw.method === 'POST';", "if (isPost) create(request);", "else list(request);"]],
+    ["a constant with the name of one", ["if (request.raw.method === HttpMethod.POST) create(request);", "else list(request);"]],
+    ["a constant beside a variable", ["const verb = request.raw.method;", "if (verb === METHOD_POST) create(request);", "else list(request);"]],
+    ["one of two", ["const verb = request.raw.method;", "if (verb === (request.ok ? 'POST' : 'PUT')) create(request);", "else list(request);"]],
+  ])("of any owner may say what is not read: %s", async (_, body) => {
+    expect((await calledByMethod(body)).GET).toEqual([]);
+  });
+
+  it("is asked for in many brackets", async () => {
+    const head = `${"(".repeat(300)}request.raw.method${")".repeat(300)}`;
+    const start = performance.now();
+    await calledByMethod(inSwitch(head));
+    expect(performance.now() - start).toBeLessThan(2_000);
+  });
+});
+
+describe("the labels of a `switch`", () => {
+  const JAVA = ["class Orders {", "  @RequestMapping(value = \"/orders\", method = { RequestMethod.GET, RequestMethod.POST })", "  void orders(HttpServletRequest request) {"];
+  /** The calls of the methods of a Java handler for both of them. */
+  async function calledInJava(...body: string[]): Promise<string[][]> {
+    const lines = [...JAVA, ...body.map((l) => `    ${l}`), "  }", "}"];
+    const repo = codeRepo(s, { "src/Orders.java": lines, "src/Shop.java": ["class Shop {", ...FNS.map((n) => `  static void ${n}(Object o) {}`), "}"] });
+    const out: string[][] = [];
+    for (const method of ["GET", "POST"]) {
+      const start = await repo.node("endpoint", `${method} /orders`, `src/Orders.java:2-${lines.length - 1}`);
+      expect.soft(start.verdict).toEqual({ confirmed: true });
+      const called: string[] = [];
+      for (const [i, name] of FNS.entries()) {
+        const to = await repo.node("function", `src/Shop.java#${name}`, `src/Shop.java:${i + 2}`);
+        const said = await Promise.all(lines.map((_, j) => repo.link("call", start, to, `src/Orders.java:${j + 1}`)));
+        if (said.includes(OK)) called.push(name);
+      }
+      out.push(called);
+    }
+    return out;
+  }
+
+  it("end at an arrow in Java (R504)", async () => {
+    expect(await calledInJava("switch (request.getMethod()) {", "  case \"GET\" -> list(request);", "  case \"POST\" -> create(request);", "  default -> audit(request);", "}")).toEqual([["list"], ["create"]]);
+    expect(await calledInJava("switch (request.getMethod()) {", "  case \"GET\", \"HEAD\" -> {", "    list(request);", "  }", "  case \"PUT\", \"PATCH\" -> create(request);", "  default -> audit(request);", "}")).toEqual([["list"], ["audit"]]);
+    expect(await calledInJava("return switch (request.getMethod()) {", "  case \"POST\" -> create(request);", "  default -> throw new IllegalStateException(purge(request));", "};")).toEqual([["purge"], ["create"]]);
+  });
+
+  it("end at a colon in Java, also with an arrow below (R504)", async () => {
+    expect(await calledInJava("switch (request.getMethod()) {", "  case \"GET\":", "    items.forEach(x -> list(x));", "    break;", "  case \"POST\":", "    create(request);", "    break;", "  default:", "    audit(request);", "}")).toEqual([["list"], ["create"]]);
+  });
+
+  it("end at an arrow for an action (R504)", async () => {
+    const lines = ["class Orders {", "  void run(Message m) {", "    switch (m.action()) {", "      case \"paid\" -> {", "        charge(m);", "      }", "      case \"shipped\" -> {", "        ship(m);", "      }", "      default -> audit(m);", "    }", "  }", "}"];
+    const repo = codeRepo(s, { "src/Orders.java": lines, "src/Shop.java": ["class Shop {", ...FNS.map((n) => `  static void ${n}(Object o) {}`), "}"] });
+    const start = await repo.node("queue_action", "action:paid", "src/Orders.java:4-11");
+    const called: boolean[] = [];
+    for (const [name, line] of [["charge", 5], ["ship", 8], ["audit", 10]] as const) called.push((await repo.link("call", start, await repo.node("function", `src/Shop.java#${name}`, `src/Shop.java:${FNS.indexOf(name) + 2}`), `src/Orders.java:${line}`)) === OK);
+    expect(called).toEqual([true, false, false]);
+  });
+
+  const withLabel = (label: string, head = "request.method", ...behind: string[]): string[] => [`switch (${head}) {`, "  case 'GET':", "    list(request);", "    break;", `  case ${label}:`, "    create(request);", "    return;", "  default:", "    audit(request);", "}", ...behind];
+
+  it.each(["request.method", "request.method as HttpMethod", "request.raw.method"])("that are no method may be any of them: `switch (%s)` (R509)", async (head) => {
+    expect(await calledByMethod(withLabel("CREATE_METHOD", head, "purge(request);"))).toEqual({ GET: ["list", "purge"], POST: [] });
+  });
+
+  it("that name a method are of no other one (R509)", async () => {
+    expect(await calledByMethod(withLabel("Http.Put", "request.method", "purge(request);"))).toEqual({ GET: ["list", "purge"], POST: ["audit", "purge"] });
+    expect(await calledByMethod(withLabel("'PUT'"))).toEqual({ GET: ["list"], POST: ["audit"] });
+    expect(await calledByMethod(withLabel("Method.POST"))).toEqual({ GET: ["list"], POST: ["create"] });
+    // Whether `Http.Post` is the method is not known for sure.
+    expect(await calledByMethod(withLabel("Http.Post"))).toEqual({ GET: ["list"], POST: [] });
+  });
+
+  it.each<[string, string[]]>([
+    ["members", ["switch (payment.method) {", "  case PaymentMethod.CARD:", "    charge(request);", "    break;", "  default:", "    refund(request);", "}", "audit(request);"]],
+    ["words", ["switch (order.payment.method) {", "  case CARD:", "    charge(request);", "    break;", "  case CASH:", "    refund(request);", "    break;", "}", "audit(request);"]],
+    ["words for what a request holds", ["switch (request.body.method) {", "  case CARD:", "    charge(request);", "    break;", "  default:", "    refund(request);", "}", "audit(request);"]],
+  ])("of a payment part no methods: %s (R511)", async (_, body) => {
+    expect(await calledByMethod(body)).toEqual({ GET: ["charge", "refund", "audit"], POST: ["charge", "refund", "audit"] });
+  });
+
+  it("of a payment part no methods in Java (R511)", async () => {
+    expect(await calledInJava("switch (payment.getMethod()) {", "  case CARD -> charge(request);", "  case CASH -> refund(request);", "}")).toEqual([["charge", "refund"], ["charge", "refund"]]);
+  });
+
+  it.each<[string, string[]]>([
+    ["constants with the name of one", ["switch (request.raw.method) {", "  case METHOD_GET:", "    list(request);", "    break;", "  case METHOD_POST:", "    create(request);", "    break;", "}", "audit(request);"]],
+    ["members with the name of one", ["switch (call.method) {", "  case HttpGet:", "    list(request);", "    break;", "  default:", "    create(request);", "}", "audit(request);"]],
+    ["other constants, for a request", ["switch (request.raw.method) {", "  case READ:", "    list(request);", "    break;", "  default:", "    create(request);", "}", "audit(request);"]],
+  ])("may part them: %s (R511)", async (_, body) => {
+    expect(await calledByMethod(body)).toEqual({ GET: ["audit"], POST: ["audit"] });
+  });
+});
+
 describe("a condition that is not read (R416)", () => {
   const inHandler = (...body: string[]): string[] => ["export default async function handler(req, res) {", ...body.map((l) => `  ${l}`), "}"];
   const inConsumer = (...body: string[]): string[] => ["function consume(msg) {", ...body.map((l) => `  ${l}`), "}"];
 
   it.each<[string, string[], string[]]>([
-    ["what it changes first", inHandler("if (req.method.toUpperCase() === 'POST') {", "  create(req);", "}", "list(req);"), ["list"]],
-    ["what it changes first, and leaves", inHandler("if (req.method.toUpperCase() === 'POST') return create(req);", "list(req);"), []],
-    ["both branches", inHandler("if (req.method?.toLowerCase() === 'post') {", "  create(req);", "} else {", "  list(req);", "}", "audit(req);"), ["audit"]],
+    ["what it changes first", inHandler("if (nameOf(req.method) === 'POST') {", "  create(req);", "}", "list(req);"), ["list"]],
+    ["what it changes first, and leaves", inHandler("if (nameOf(req.method) === 'POST') return create(req);", "list(req);"), []],
+    ["both branches", inHandler("if (nameOf(req.method) === 'post') {", "  create(req);", "} else {", "  list(req);", "}", "audit(req);"), ["audit"]],
     ["a constant", inHandler("audit(req);", "if (req.method === POST) return create(req);", "list(req);"), ["audit"]],
     ["a list with a name", inHandler("if (WRITES.has(req.method)) create(req);", "else list(req);"), []],
     ["a comparison with a name", inHandler("const isPost = req.method === 'POST';", "if (isPost) create(req);", "list(req);"), ["list"]],
     ["a comparison with a name, turned round", inHandler("const isPost = req.method === 'POST';", "if (!isPost) return list(req);", "create(req);"), []],
     ["a choice", inHandler("const isPost = req.method === 'POST';", "return isPost ? create(req) : list(req);"), []],
     ["a choice by a function", inHandler("audit(req);", "return isWrite(req.method) ? create(req) : list(req);"), ["audit"]],
-    ["`&&` and `||`", inHandler("req.method.toUpperCase() === 'POST' && create(req);", "WRITES.has(req.method) || purge(req);", "list(req);"), ["list"]],
-    ["`switch`", inHandler("switch (req.method.toUpperCase()) {", "  case 'POST':", "    create(req);", "    break;", "  default:", "    list(req);", "}", "audit(req);"), ["audit"]],
+    ["`&&` and `||`", inHandler("nameOf(req.method) === 'POST' && create(req);", "WRITES.has(req.method) || purge(req);", "list(req);"), ["list"]],
+    ["`switch`", inHandler("switch (nameOf(req.method)) {", "  case 'POST':", "    create(req);", "    break;", "  default:", "    list(req);", "}", "audit(req);"), ["audit"]],
     ["`switch` with the conditions in it", inHandler("switch (true) {", "  case req.method === 'POST':", "    create(req);", "    break;", "  default:", "    list(req);", "}", "audit(req);"), ["audit"]],
-    ["one of two things", inHandler("if (req.ok || req.method.toUpperCase() === 'POST') create(req);", "list(req);"), ["list"]],
+    ["one of two things", inHandler("if (req.ok || nameOf(req.method) === 'POST') create(req);", "list(req);"), ["list"]],
   ])("of a method: %s", async (_, lines, calls) => {
     expect(await calledFrom("endpoint", "GET /api/orders", "pages/api/orders.ts", lines, 1)).toEqual(calls);
   });

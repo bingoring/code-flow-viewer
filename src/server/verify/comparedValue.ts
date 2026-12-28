@@ -1,6 +1,8 @@
 import { METHODS } from "../../shared/locator";
 import { isMark, isWord, type Language, type Scan, type Token } from "./codeScan";
 import { asksList, chainTo, headOf, knownFrom, subjectOf, textBetween, type Known } from "./conditions";
+import { firstOf } from "./statements";
+import { wordsOf } from "./sendCalls";
 import { afterValue } from "./statementReader";
 import { isDot } from "./useOrder";
 
@@ -21,18 +23,67 @@ const IS_BARE = /^(?:http)?method$/i;
 const SAYS_WHETHER = /^(?:is|has|can|should|needs?|was)[A-Z_]/;
 /** The most tokens of a value that are read for a name. */
 const MAX_VALUE = 200;
+/** The most members of a type that are read. */
+const MAX_MEMBERS = 20;
 
 const withoutCall = (text: string): string => text.replace(/ \( \)$/, "");
-/** Whether a text is the method of something, which a request can be under any name: `request.raw.method`, `payment.method`. */
-export const isSomeMethod = (text: string): boolean => IS_METHOD.test(withoutCall(text));
 const lastOf = (text: string): string => text.slice(text.lastIndexOf(" ") + 1);
 
-/** A name that a file gives the value, or in `isAbout` something that it says of it. */
+/** Calls that only change how a text is written. */
+const CHANGES = / \. (?:toUpperCase|toLowerCase|trim) \( \)$/;
+
+/**
+ * R503: the value that a text reads, without what casts it, waits for it or changes how it is written: `req . method` for
+ * `String((await req.method) as string).toUpperCase()`.
+ */
+function plainValue(text: string): string {
+  let words = text.split(" ");
+  // A longer one is none that is read.
+  if (words.length > MAX_VALUE) return text;
+  for (let before = Infinity; words.length < before; ) {
+    before = words.length;
+    words = words.join(" ").replace(CHANGES, "").split(" ");
+    if (words[0] === "await") words.shift();
+    let depth = 0;
+    /** Where the bracket ends that the text begins with. */
+    let end = -1;
+    for (const [i, word] of words.entries()) {
+      if (word === "(" || word === "[" || word === "{") depth++;
+      else if ((word === ")" || word === "]" || word === "}") && --depth === 0 && end === -1) end = i;
+      if (depth > 0 || i === 0 || (word !== "as" && word !== "satisfies")) continue;
+      words = words.slice(0, i);
+      break;
+    }
+    const open = words[0] === "String" && words[1] === "(" ? 1 : words[0] === "(" ? 0 : -1;
+    if (open !== -1 && end === words.length - 1 && end > open + 1) words = words.slice(open + 1, -1);
+  }
+  return withoutCall(words.join(" "));
+}
+
+/** Whether a word of a constant is the name of a method, or of the one that is given: `METHOD_POST`, `HttpPost`, `Post`. */
+export const namesMethod = (name: string, method?: string): boolean => wordsOf(name).some((w) => (method === undefined ? METHODS.has(w.toUpperCase()) : w.toUpperCase() === method));
+
+/** What a name holds: the value itself, one that may be it (`request.raw.method`, R503), or something that it says of it. */
+type Held = "same" | "maybe" | "about";
+
+/** A name that a file gives one of these. */
 interface Given {
   name: string;
-  isAbout: boolean;
+  as: Held;
   /** The bracket of the block that it stands in. */
   block: number;
+}
+
+/** What is asked of the names of a file. */
+interface Asked {
+  /** Stands for it. */
+  key: string;
+  /** The text of a value without what does not count. */
+  plain: (text: string) => string;
+  /** What such a text is. */
+  heldIn: (plain: string) => "same" | "maybe" | null;
+  /** Whether a token names one: beside it, what may be the value is it. */
+  isNamed?: (t: Token) => boolean;
 }
 
 /** The names of a file by the value that they are for. */
@@ -56,51 +107,61 @@ function saysOf({ tokens, pair, parent }: Scan, { start, end }: Range, name: str
 
 /**
  * The names that hold the value: `const verb = req.method`, `const { method: verb } = req`, and those that say something
- * of it: `const isPost = req.method === "POST"`. `isValue` takes the text of a value, and `key` stands for what it asks.
+ * of it: `const isPost = req.method === "POST"`.
  */
-function givenIn(scan: Scan, language: Language, key: string, isValue: (text: string) => boolean): Given[] {
+function givenIn(scan: Scan, language: Language, { key, plain, heldIn, isNamed }: Asked): Given[] {
   const known = files.get(scan) ?? new Map<string, Given[]>();
   files.set(scan, known);
   const before = known.get(key);
   if (before !== undefined) return before;
   const { tokens, pair, parent } = scan;
   const out: Given[] = [];
-  const same = new Set<string>();
-  const about = new Set<string>();
-  const add = (name: string, isAbout: boolean, i: number): void => {
-    (isAbout ? about : same).add(name);
-    out.push({ name, isAbout, block: parent[i]! });
+  const names: Record<Held, Set<string>> = { same: new Set(), maybe: new Set(), about: new Set() };
+  const add = (name: string, as: Held, i: number): void => {
+    names[as].add(name);
+    out.push({ name, as, block: parent[i]! });
   };
-  const isIt = (text: string): boolean => same.has(text) || isValue(text);
-  const isSaid = (i: number): boolean => tokens[i]!.kind === "word" && (isIt(chainTo(scan, i)) || (!isDot(tokens[i - 1]) && about.has(tokens[i]!.text)));
+  const held = (text: string): "same" | "maybe" | null => {
+    const value = plain(text);
+    return names.same.has(value) ? "same" : (heldIn(value) ?? (names.maybe.has(value) ? "maybe" : null));
+  };
   for (let i = 1; i < tokens.length; i++) {
     if (!isMark(tokens[i], "=") || isMark(tokens[i + 1], "{")) continue;
     const start = isWord(tokens[i + 1], "await") ? i + 2 : i + 1;
     const end = afterValue(scan, start, language);
     if (end <= start || end - start > MAX_VALUE) continue;
-    const text = withoutCall(textBetween(tokens, start, end - 1));
+    const text = textBetween(tokens, start, end - 1);
     if (isMark(tokens[i - 1], "}")) {
-      for (let j = pair[i - 1]! + 1; j < i - 1; j++) if (isMark(tokens[j + 1], ":") && isWord(tokens[j + 2]) && isIt(`${text} . ${tokens[j]!.text}`)) add(tokens[j + 2]!.text, false, i);
+      for (let j = pair[i - 1]! + 1; j < i - 1; j++) {
+        const as = isMark(tokens[j + 1], ":") && isWord(tokens[j + 2]) ? held(`${withoutCall(text)} . ${tokens[j]!.text}`) : null;
+        if (as !== null) add(tokens[j + 2]!.text, as, i);
+      }
       continue;
     }
     const name = nameBefore(scan, i);
     if (!isWord(name)) continue;
-    if (isIt(text)) add(name!.text, false, i);
-    else if (saysOf(scan, { start, end }, name!.text, isSaid)) add(name!.text, true, i);
+    const as = held(text);
+    const isSaid = (j: number): boolean => {
+      if (tokens[j]!.kind !== "word") return false;
+      const said = held(chainTo(scan, j));
+      return said === "same" || (said === "maybe" && isNamed !== undefined && tokens.slice(start, end).some(isNamed)) || (!isDot(tokens[j - 1]) && names.about.has(tokens[j]!.text));
+    };
+    if (as !== null) add(name!.text, as, i);
+    else if (saysOf(scan, { start, end }, name!.text, isSaid)) add(name!.text, "about", i);
   }
   known.set(key, out);
   return out;
 }
 
-/** What a name is at a token: the value itself, or something about it. A name counts in the block that gives it. */
-type Names = (name: string, at: number) => "same" | "about" | null;
+/** What a name is at a token. A name counts in the block that gives it. */
+type Names = (name: string, at: number) => Held | null;
 
 function namesFrom({ parent }: Scan, given: Given[]): Names {
-  const byName = new Map<string, Map<number, "same" | "about">>();
-  for (const { name, isAbout, block } of given) {
-    const blocks = byName.get(name) ?? new Map<number, "same" | "about">();
+  const byName = new Map<string, Map<number, Held>>();
+  for (const { name, as, block } of given) {
+    const blocks = byName.get(name) ?? new Map<number, Held>();
     byName.set(name, blocks);
-    if (!isAbout || !blocks.has(block)) blocks.set(block, isAbout ? "about" : "same");
+    if (as === "same" || !blocks.has(block) || (as === "about" && blocks.get(block) === "maybe")) blocks.set(block, as);
   }
   return (name, at) => {
     const blocks = byName.get(name);
@@ -115,31 +176,44 @@ function namesFrom({ parent }: Scan, given: Given[]): Names {
 export function knownMethod(scan: Scan, language: Language, method: string): Known {
   const { tokens } = scan;
   const isRequest = (text: string): boolean => IS_OF_REQUEST.test(text) || IS_BARE.test(text);
-  const names = namesFrom(scan, givenIn(scan, language, "method", isRequest));
-  const isNamed = (i: number): boolean => tokens[i]!.kind === "string" && METHODS.has(tokens[i]!.text.toUpperCase());
+  const heldIn = (plain: string): "same" | "maybe" | null => (isRequest(plain) ? "same" : IS_METHOD.test(plain) ? "maybe" : null);
+  /** `"POST"`, `Method.POST`, `METHOD_POST` */
+  const isMethodName = (t: Token): boolean => (t.kind === "string" ? METHODS.has(t.text.toUpperCase()) : t.kind === "word" && /^[A-Z]/.test(t.text) && namesMethod(t.text));
+  const names = namesFrom(scan, givenIn(scan, language, { key: "method", plain: plainValue, heldIn, isNamed: isMethodName }));
+  /** What a text at a token is: the method, or that of something which may be the request. */
+  const heldAt = (text: string, at: number): Held | null => {
+    const plain = plainValue(text);
+    return names(plain, at) ?? heldIn(plain);
+  };
+  const isNamed = (i: number): boolean => tokens[i]!.kind === "string" && isMethodName(tokens[i]!);
+  const isType = (i: number): boolean => {
+    const before = tokens[firstOf(scan, i, MAX_MEMBERS) - 1];
+    return isWord(before, "as") || isWord(before, "satisfies");
+  };
   const saysAt = (i: number): "value" | "name" | "member" | null => {
     const t = tokens[i]!;
     if (t.kind !== "word") return null;
     const named = isDot(tokens[i - 1]) ? null : names(t.text, i);
-    if (named !== null) return named === "about" ? "value" : "name";
-    if (!/method$/i.test(t.text)) return null;
+    if (named !== null) return named === "about" ? "value" : named === "same" ? "name" : "member";
+    if (!/method$/i.test(t.text) || isType(i)) return null;
     const text = chainTo(scan, i);
     return IS_OF_REQUEST.test(text) ? "value" : IS_BARE.test(text) ? "name" : IS_METHOD.test(text) ? "member" : null;
   };
   return {
     asks: (i) => {
-      const subject = isNamed(i) ? withoutCall(subjectOf(scan, i) ?? "") : "";
-      return names(subject, i) === "same" || IS_METHOD.test(subject);
+      const held = isNamed(i) ? heldAt(subjectOf(scan, i, true) ?? "", i) : null;
+      return held === "same" || held === "maybe";
     },
     is: (i) => tokens[i]!.text.toUpperCase() === method,
     isOwn: (i) => isWord(tokens[i], method),
-    isValue: (text, at) => names(withoutCall(text), at) === "same" || isRequest(withoutCall(text)),
+    isValue: (text, at) => heldAt(text, at) === "same",
+    mayBe: (text, at) => heldAt(text, at) === "maybe",
     says: (start, end) => {
       let [hasText, hasMethod] = [false, false];
       const found = new Set<string | null>();
       for (let i = start; i < end; i++) {
         hasText ||= tokens[i]!.kind === "string";
-        hasMethod ||= isNamed(i);
+        hasMethod ||= isMethodName(tokens[i]!);
         found.add(saysAt(i));
       }
       // `method === "card"` and `payment.method` are those of something else.
@@ -160,7 +234,7 @@ export function knownName(scan: Scan, language: Language, at: number[], isName: 
   // `action` out of `msg.action`
   const isSame = (a: string, b: string): boolean => a === b || (lastOf(a) === lastOf(b) && a.includes(" ") !== b.includes(" ") && /[\w$]$/.test(a));
   const isIt = (text: string): boolean => [...own].some((s) => isSame(s, withoutCall(text)));
-  const names = namesFrom(scan, givenIn(scan, language, [...own].sort().join("\n"), isIt));
+  const names = namesFrom(scan, givenIn(scan, language, { key: [...own].sort().join("\n"), plain: withoutCall, heldIn: (text) => (isIt(text) ? "same" : null) }));
   const words = new Set([...own].map(lastOf));
   const isValue = (text: string, i: number): boolean => names(withoutCall(text), i) === "same" || isIt(text);
   return {

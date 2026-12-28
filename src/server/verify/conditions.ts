@@ -43,11 +43,16 @@ export function headOf({ tokens, pair, parent }: Scan, i: number): string | null
   return isWord(tokens[label], "case") ? textBetween(tokens, pair[close]! + 1, close - 1) : null;
 }
 
-/** What the text at `i` is compared with: `x . action` for `x.action === "paid"`; null when it is not compared for the same value, or that is not read. */
-export function subjectOf(scan: Scan, i: number): string | null {
+/**
+ * What the text at `i` is compared with: `x . action` for `x.action === "paid"`; null when it is not compared for the same value,
+ * or that is not read. R503: with `isWhole` also a value that ends with a bracket or a `!`: `x.method.toUpperCase() === "POST"`.
+ */
+export function subjectOf(scan: Scan, i: number, isWhole = false): string | null {
   const { tokens, pair, parent } = scan;
   const around = (at: number): string => {
-    const { first, last } = valueAround(scan, at);
+    let end = isWhole && isMark(tokens[at], "!") && at > 0 ? at - 1 : at;
+    if (isWhole && tokens[end]!.kind === "close" && pair[end] !== -1) end = pair[end]!;
+    const { first, last } = valueAround(scan, end);
     return textBetween(tokens, first, last);
   };
   const inside = (open: number): string => textBetween(tokens, open + 1, pair[open]! - 1);
@@ -74,6 +79,8 @@ export interface Known {
   isOwn?: (i: number) => boolean;
   /** R416: whether a text at a token is that of the value by itself. */
   isValue?: (text: string, at: number) => boolean;
+  /** R503: whether it may be that of the value: the method of something that is not known to be the request. */
+  mayBe?: (text: string, at: number) => boolean;
   /** R416: whether the tokens between `start` and `end` say something of the value. */
   says?: (start: number, end: number) => boolean;
 }

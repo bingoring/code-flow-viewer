@@ -1,6 +1,6 @@
 import { METHODS } from "../../shared/locator";
 import { firstTokenAt, isMark, isWord, languageOf, scanFile, type Language, type Scan, type Token } from "./codeScan";
-import { isSomeMethod, knownMethod, knownName } from "./comparedValue";
+import { knownMethod, knownName, namesMethod } from "./comparedValue";
 import { afterWhole, partsBy, textBetween, truthOf, type Known, type Truth } from "./conditions";
 import { standsInFunction } from "./fileMethods";
 import { functionAt, methodEnd } from "./functionAt";
@@ -20,6 +20,9 @@ interface Range {
 
 /** The most brackets around a comparison that belong to its condition. With more of them, nothing around it is known to run for one method. */
 const MAX_GROUPS = 10;
+
+/** R511: a value that a request holds, but not in what it brings: `request.raw.method`, not `request.body.method`. */
+const OF_REQUEST = /(?:^| )_?(?:req|request|ctx|context)(?: \. (?!body|query|params|data|input|payload)\w+)* \. \w*method\b/i;
 
 class OtherRuns {
   readonly out: Range[] = [];
@@ -113,53 +116,85 @@ class OtherRuns {
       if (asks === "unread") this.add(body + 1, close);
       return;
     }
-    const isCase = (j: number): boolean => isWord(tokens[j], "case") || (isWord(tokens[j], "default") && isMark(tokens[j + 1], ":"));
     /** The groups of labels, with what stands below them. */
-    const groups: { isOwn: boolean; hasDefault: boolean; start: number; end: number }[] = [];
+    const groups: { isOwn: boolean; hasDefault: boolean; isOpen: boolean; start: number; end: number }[] = [];
     for (let j = body + 1; j < close; ) {
-      if (!isCase(j)) {
+      if (!this.isLabel(j)) {
         j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
         continue;
       }
-      const group = { isOwn: false, hasDefault: false, start: j, end: close };
-      while (j < close && isCase(j)) {
+      const group = { isOwn: false, hasDefault: false, isOpen: false, start: j, end: close };
+      while (j < close && this.isLabel(j)) {
+        const end = this.labelEnd(j, close);
         if (isWord(tokens[j], "default")) group.hasDefault = true;
-        while (j < close && !isMark(tokens[j], ":")) {
-          if (this.known.isOwn?.(j) === true || (tokens[j]!.kind === "string" && this.method === tokens[j]!.text.toUpperCase())) group.isOwn = true;
-          j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
-        }
-        j++;
+        else for (const part of partsBy(scan, j + 1, end, ",")) group.isOpen ||= this.isOpenLabel(tokens.slice(part.start, part.end));
+        for (; j < end; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) if (this.known.isOwn?.(j) === true || (tokens[j]!.kind === "string" && this.method === tokens[j]!.text.toUpperCase())) group.isOwn = true;
+        j = end + 1;
+        // R504: what stands behind an arrow is of that label only.
+        if (isMark(tokens[end], "->")) break;
       }
       group.start = Math.min(j, close);
-      while (j < close && !isCase(j)) j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
+      while (j < close && !this.isLabel(j)) j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
       group.end = j;
       groups.push(group);
     }
     const isNamed = groups.some((g) => g.isOwn);
+    // R509: a label that is not read may be the method, and then its group runs and not the `default`.
+    const isOpen = !isNamed && groups.some((g) => g.isOpen);
     for (const g of groups) {
-      if (isNamed ? !g.isOwn : !g.hasDefault) this.add(g.start, g.end);
-      else if (this.leaves(g.start, g.end)) this.add(close + 1, this.blockEnd(open));
+      const mayRun = isNamed ? g.isOwn : g.hasDefault || (isOpen && g.isOpen);
+      if (!mayRun || isOpen) this.add(g.start, g.end);
+      if (mayRun && this.leaves(g.start, g.end)) this.add(close + 1, this.blockEnd(open));
     }
+  }
+
+  /** Whether a label begins at `j`: `case "GET":`, `default:`, and in other languages than JS `case "GET" ->` (R504). */
+  private isLabel(j: number): boolean {
+    const { tokens } = this.scan;
+    return isWord(tokens[j], "case") || (isWord(tokens[j], "default") && this.endsLabel(j + 1));
+  }
+
+  private endsLabel(j: number): boolean {
+    const { tokens } = this.scan;
+    return isMark(tokens[j], ":") || (this.language !== "js" && isMark(tokens[j], "->"));
+  }
+
+  /** The index of the sign that ends the label at `start`, or `end` when none does. */
+  private labelEnd(start: number, end: number): number {
+    const { tokens, pair } = this.scan;
+    let j = start;
+    while (j < end && !this.endsLabel(j)) j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
+    return Math.min(j, end);
+  }
+
+  /** R509: whether a label may be the method, as it is made of words that name no other one: `CREATE_METHOD`, not `Http.Put`. */
+  private isOpenLabel(label: Token[]): boolean {
+    const words = label.filter((t) => t.kind === "word");
+    if (this.method === null || label.length === 0 || label.some((t) => t.kind === "string")) return false;
+    const named = words.filter((t) => namesMethod(t.text));
+    return named.length === 0 || named.some((t) => namesMethod(t.text, this.method!));
   }
 
   /**
    * R416: whether a `switch` asks for the value, and `unread` when it or a label of it asks for something about the value:
    * `switch (true) { case isPost: … }`. The method of something is that of a request where a label is one, and may be it
-   * where a label is no text: `switch (request.raw.method) { case METHOD_GET: … }`.
+   * where a label is no text: `switch (request.raw.method) { case METHOD_GET: … }`. R511: that of a payment is none.
    */
   private switchAsks(open: number, body: number): Truth {
     const { tokens, pair } = this.scan;
     const head = textBetween(tokens, open + 1, body - 2);
     if (this.known.isValue?.(head, open) === true) return true;
-    const isMethod = this.method !== null && isSomeMethod(head);
+    const mayBe = this.known.mayBe?.(head, open) === true;
+    const isRequest = OF_REQUEST.test(head);
+    const close = pair[body]!;
     let isUnread = this.known.says?.(open + 1, body - 1) === true;
-    for (let j = body + 1; j < pair[body]!; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) {
+    for (let j = body + 1; j < close; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) {
       if (!isWord(tokens[j], "case")) continue;
       const from = j;
-      while (j < pair[body]! && !isMark(tokens[j], ":")) j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
+      j = this.labelEnd(j, close);
       const label = tokens.slice(from + 1, j);
-      if (isMethod && label.some((t) => METHODS.has(t.kind === "string" ? t.text.toUpperCase() : t.text))) return true;
-      isUnread ||= this.known.says?.(from + 1, j) === true || (isMethod && label.some((t) => t.kind === "word"));
+      if (mayBe && label.some((t) => METHODS.has(t.kind === "string" ? t.text.toUpperCase() : t.text))) return true;
+      isUnread ||= this.known.says?.(from + 1, j) === true || (mayBe && label.some((t) => t.kind === "word" && (isRequest || namesMethod(t.text))));
     }
     return isUnread ? "unread" : false;
   }
