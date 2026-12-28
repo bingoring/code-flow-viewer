@@ -8,6 +8,7 @@ import { scratch } from "../helpers/scratch";
 import { runShop, type AnalysisRun, type ShopRun } from "../helpers/shopRun";
 import { EXPLAIN_LIMITS } from "../../src/shared/explainSchema";
 import { computeStepVerdicts } from "../../src/shared/flowVerdicts";
+import { buildFlowModel, layoutOf } from "../../src/web/flow/model";
 import type { CodeSnippetResponse, CodeStatusResponse, FlowExplanationsResponse, FlowGraphResponse, FlowGraphStep, FlowListResponse, SessionViewResponse } from "../../src/shared/api";
 
 // The APIs of the flow screen (2-5) on whole analyses, and the states of `pnpm demo` that the browser checks rely on.
@@ -295,6 +296,11 @@ describe("demo parts", () => {
       ["daily", "filters", "find", "requireAdmin", "requireUser"],
     ]);
     expect(run().analysis.warnings).toEqual([]);
+  });
+
+  it("R448: the screen shows them as two parts, each with its title", () => {
+    const layout = layoutOf(buildFlowModel(run().graph.flow, null), { openGroups: new Set(), showOther: false, showDetached: false });
+    expect(layout.parts.map((p) => p.title)).toEqual([{ name: "매일 새벽 예약 실행", kind: null, more: 0 }, { name: "GET /reports/daily/:day", kind: "endpoint", more: 0 }]);
   });
 
   it("R448: the parts are in two repos, and the second one has the only unconfirmed link: its filter is taken by the router's other name", () => {

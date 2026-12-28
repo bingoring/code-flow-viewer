@@ -4,7 +4,7 @@ import type { Trigger } from "../../src/shared/api";
 import { CARD_H, COL_W, LANE_GAP, LANE_TOP, layoutFlow, markPoint, OUTSIDE_LANE, type FlowLayout } from "../../src/web/flow/layout";
 import { buildFlowModel, layoutOf, triggerWire, visibleFlow, type FlowModel } from "../../src/web/flow/model";
 import { MARGIN, revealViewport } from "../../src/web/flow/camera";
-import { cardsInOrder, edgeParts, headRect, headRoom, PART_GAP, PART_HEAD, partIntro, partView, titleHeight, titleText } from "../../src/web/flow/parts";
+import { broughtIn, cardsInOrder, edgeParts, headRect, headRoom, PART_GAP, PART_HEAD, partIntro, partView, showClear, titleHeight, titleText, UNDER_BUTTON } from "../../src/web/flow/parts";
 import { child, entry, flowGraph, group, link, shopGraph, step, type FlowParts } from "../helpers/flowGraph";
 
 const NONE = new Set<number>();
@@ -32,11 +32,12 @@ describe("R431, R433: what makes up a part", () => {
     for (const l of [link(4, 2), link(2, 3, "string_missing"), link(3, 2, null, "boundary")]) expect(laidOut({ ...TWO, links: [...TWO.links!, l] }).parts, `${l.fromStepId}>${l.toStepId}`).toEqual([]);
   });
 
-  it("R431: a group is in the part of its owner, also when only a child of it is an entry", () => {
-    const flow = { steps: [step(1), group(2, 1), child(3, 2, 0), step(4), step(5)], links: [link(3, 5)], entries: [entry(3, "other"), entry(4, "other")] };
-    const [first, second] = laidOut(flow).parts;
-    expect([first!.cards.toSorted(), first!.title!.name]).toEqual([[1, 2, 5], "f3"]);
-    expect([second!.cards, second!.title!.name]).toEqual([[4], "f4"]);
+  it("R431, R438: a group is in the part of its owner, also when only a child of it is an entry, and the part begins with that group", () => {
+    const flow = (trigger?: Trigger): FlowParts => ({ steps: [step(1), group(2, 1), child(3, 2, 0), step(4), step(5)], links: [link(3, 5)], entries: [entry(3, "other", trigger), entry(4, "other")] });
+    // The visit order has the step after the child first.
+    expect(modelOf(flow()).cards.map((c) => c.id)).toEqual([5, 4, 1, 2]);
+    expect(summary(laidOut(flow()))).toEqual([[[2, 5, 1], "f3", "card:2"], [[4], "f4", "card:4"]]);
+    expect(summary(laidOut(flow(nightly)))).toEqual([[[2, 5, 1], "매일 새벽 예약 실행", "trigger:3"], [[4], "f4", "card:4"]]);
   });
 
   it("R431, R432: a path that shares a step with another is in the same part, and its entry counts in the title", () => {
@@ -170,6 +171,44 @@ describe("R435~R437: the parts below one another", () => {
   });
 });
 
+describe("R435: steps that no entry leads to and that lead into two parts", () => {
+  it("R435: they make one part of the two, so the cards of the main path may move then", () => {
+    const model = modelOf({
+      steps: [step(1, "a"), step(2, "b"), step(3, "a"), step(4, "a"), step(9, "c")],
+      links: [link(1, 2), link(3, 4), link(9, 2), link(9, 4)],
+      entries: [entry(1, "main"), entry(3, "other")],
+    });
+    const layouts = SETTINGS.map((show) => layoutOf(model, show));
+    expect(layouts.map((l) => l.parts.length)).toEqual([0, 2, 0, 0]);
+    expect(layouts.map((l) => l.boxes.get(2)!.y === layouts[0]!.boxes.get(2)!.y)).toEqual([true, true, true, false]);
+  });
+});
+
+describe("R445: what a toggle has brought in", () => {
+  // 1 > 2 is the main path. 3 leads into it, 5 > 6 is a part of its own, and nothing leads to 9.
+  const model = modelOf({
+    steps: [step(1), step(2), step(3), step(5), step(6), step(9)],
+    links: [link(1, 2), link(3, 2), link(5, 6)],
+    entries: [entry(1, "main"), entry(3, "other"), entry(5, "other")],
+  });
+  const [none, other, detached, both] = SETTINGS.map((show) => layoutOf(model, show));
+
+  it("R445: the first card of the new part with its title, also when another new card comes before it", () => {
+    expect(other!.parts.map((p) => p.cards)).toEqual([[1, 2, 3], [5, 6]]);
+    expect(broughtIn(model, other!, none!)).toEqual({ cardId: 5, part: 1 });
+    expect(broughtIn(model, detached!, none!)).toEqual({ cardId: 9, part: 1 });
+    expect(broughtIn(model, both!, other!)).toEqual({ cardId: 9, part: 2 });
+  });
+
+  it("R445: without a new part the first new card, and nothing when no card is new", () => {
+    const joined = modelOf({ steps: [step(1), step(2), step(3)], links: [link(1, 2), link(3, 2)], entries: [entry(1, "main"), entry(3, "other")] });
+    const [closed, open] = [false, true].map((showOther) => layoutOf(joined, { ...CLOSED, showOther }));
+    expect(broughtIn(joined, open!, closed!)).toEqual({ cardId: 3, part: -1 });
+    expect(broughtIn(joined, closed!, open!)).toBeNull();
+    expect(broughtIn(model, other!, both!)).toBeNull();
+  });
+});
+
 describe("R438: the order of the cards", () => {
   it("R438: part by part, and in a flow in one piece the drawn cards in visit order", () => {
     const flow = { steps: [step(1), step(2), step(3), step(4)], links: [link(1, 4), link(3, 4)], entries: [entry(1, "other"), entry(2, "other"), entry(3, "other")] };
@@ -177,6 +216,25 @@ describe("R438: the order of the cards", () => {
     expect(cardsInOrder(model, layoutOf(model, CLOSED)).map((c) => c.id)).toEqual([1, 4, 3, 2]);
     const shop = buildFlowModel(shopGraph(), null);
     expect(cardsInOrder(shop, layoutOf(shop, CLOSED)).map((c) => c.id)).toEqual([1, 2, 3, 4, 8, 9, 10, 11, 12, 13]);
+  });
+});
+
+describe("R443: what is shown keeps clear of the buttons at the edges", () => {
+  // Titles at -48, 200 and 500, and a "?" of 24px.
+  const parts = [-48, 200, 500].map((y, i) => ({ y, cards: [i + 1], title: null, first: `card:${i + 1}` }));
+  const size = { width: 1440, height: 300 };
+  const mark = (y: number) => ({ x: 100, y, width: 24, height: 24 });
+  const topOf = (y: number, now: number, of = parts) => y + showClear(of, mark(y), { x: 0, y: now, zoom: 1 }, size).y;
+
+  it("R443: at the lower and at the upper edge, where there is a button", () => {
+    expect(topOf(320, 0)).toBe(size.height - UNDER_BUTTON - 24);
+    expect(topOf(320, -330)).toBe(UNDER_BUTTON);
+  });
+
+  it("R443: without a button at that edge, and in a flow in one piece, the margin is enough", () => {
+    expect(topOf(20, -330)).toBe(MARGIN);
+    expect(topOf(900, 0)).toBe(size.height - MARGIN - 24);
+    expect([topOf(320, 0, []), topOf(320, -330, [])]).toEqual([size.height - MARGIN - 24, MARGIN]);
   });
 });
 
@@ -215,6 +273,18 @@ describe("R442, R443: the parts out of sight", () => {
     expect(at(-5000)).toEqual({ above: 1, below: null });
   });
 
+  it("R443: above: no button to a part whose own title is at its place or below it, and one to a part whose title is over it", () => {
+    // At 30% a part is so low that the title below it is near the top as well.
+    const narrow = { width: 390, height: 400 };
+    const near = [-48, 164, 376].map((y, i) => ({ ...parts[i]!, y }));
+    const above = (y: number, size: { width: number; height: number }) => edgeParts(near, { x: 0, y, zoom: 0.3 }, size).above;
+    // The title of the first part 8px from the top, then 1px higher.
+    expect([above(36, narrow), above(35, narrow), above(36, wide)]).toEqual([null, 0, null]);
+    // The one of the second part at its place, and higher, where the title below it has come near as well.
+    const second = (to: number) => to + titleHeight(0.3) - (164 + PART_HEAD) * 0.3;
+    expect([above(second(52), narrow), above(second(20), narrow), above(second(8), wide)]).toEqual([0, 1, 0]);
+  });
+
   it("R443: a canvas without a size has no buttons", () => {
     expect([at(56, 1, { width: 0, height: 400 }), at(56, 1, { width: 1440, height: 0 })]).toEqual([{ above: null, below: null }, { above: null, below: null }]);
   });
@@ -233,6 +303,15 @@ describe("R442, R443: the parts out of sight", () => {
       expect((parts[2]!.y + PART_HEAD) * zoom + to.y - titleHeight(zoom)).toBeCloseTo(headRoom(2, width), 9);
       expect([to.zoom, to.x]).toEqual([zoom, revealViewport(box, { ...now, y: to.y }, size)?.x ?? 24]);
       expect(edgeParts(parts, to, size)).toEqual({ above: 1, below: null });
+    });
+
+    it(`R443: at ${width}px and ${zoom * 100}% a canvas too low for the title and the first card shows the card`, () => {
+      // A lane of triggers of other entries lies above the card, so it is far below the title.
+      const size = { width, height: 200 };
+      const box = { x: 0, y: 700, width: 184, height: 64 };
+      const to = partView(parts, 2, box, { x: 24, y: 24, zoom }, size);
+      const [top, bottom] = [box.y * zoom + to.y, (box.y + box.height) * zoom + to.y];
+      expect([top >= MARGIN - 1e-9, bottom <= size.height - MARGIN + 1e-9]).toEqual([true, true]);
     });
 
     it(`R441, R445: at ${width}px and ${zoom * 100}% the box of a title brings it to its place and moves nothing sideways that the card does not`, () => {

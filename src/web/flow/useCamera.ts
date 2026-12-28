@@ -3,9 +3,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEv
 import { useReactFlow } from "@xyflow/react";
 import { isInView, revealViewport, startViewport, type Rect, type Size, type Viewport } from "./camera";
 import type { Selection } from "./FlowScreen";
-import { childBox, MARK_SIZE, markPoint, wireIdOf, type Box, type FlowLayout } from "./layout";
+import { childBox, MARK_SIZE, markPoint, wireIdOf, type Box, type FlowLayout, type LayoutPart } from "./layout";
 import type { FlowModel } from "./model";
-import { cardsInOrder, headRect, partView } from "./parts";
+import { broughtIn, cardsInOrder, headRect, partView, showClear } from "./parts";
 
 /** What is drawn. */
 export interface Scene {
@@ -49,15 +49,19 @@ function mainStep(scene: Scene): { card: Box; step: Rect; part: number } {
   return { card: layout.boxes.get(card.id)!, step: selectionBox({ kind: "step", stepId: step.id }, scene)!, part: layout.parts.findIndex((p) => p.cards.includes(card.id)) };
 }
 
-/** The view after each of the boxes has come inside the margins, one after the other: without room for all the last one is. */
-const showing = (boxes: Rect[], now: Viewport, size: Size): Viewport => boxes.reduce((view, box) => revealViewport(box, view, size) ?? view, now);
+/**
+ * The view after each of the boxes has come inside the margins, one after the other: without room for all the last one
+ * is. That one also keeps clear of the buttons that go to other parts (2-13 R443).
+ */
+const showing = (boxes: Rect[], now: Viewport, size: Size, parts: LayoutPart[]): Viewport =>
+  boxes.reduce((view, box, i) => (i === boxes.length - 1 ? showClear(parts, box, view, size) : (revealViewport(box, view, size) ?? view)), now);
 
 /** R163, R441: where a flow opens: its main step inside the margins, with the title of its part if there is one and room for it. */
 export function firstView(scene: Scene, size: Size): Viewport {
   const { card, step, part } = mainStep(scene);
   const { bounds, parts } = scene.layout;
   const start = startViewport(bounds, card, size, parts.length > 0);
-  return showing([...(part < 0 ? [] : [headRect(parts, part, step, start.zoom, size)]), step], start, size);
+  return showing([...(part < 0 ? [] : [headRect(parts, part, step, start.zoom, size)]), step], start, size, parts);
 }
 
 const isEmpty = (size: Size): boolean => size.width === 0 || size.height === 0;
@@ -67,8 +71,8 @@ const isEmpty = (size: Size): boolean => size.width === 0 || size.height === 0;
  * right now this is `now` and not "no move": a slide to somewhere else may be running, and it has to stop here before it
  * carries them out. Null for a canvas without a size.
  */
-export function viewShowing(boxes: Rect[], now: Viewport, size: Size): Viewport | null {
-  return isEmpty(size) ? null : showing(boxes, now, size);
+export function viewShowing(boxes: Rect[], now: Viewport, size: Size, parts: LayoutPart[] = []): Viewport | null {
+  return isEmpty(size) ? null : showing(boxes, now, size, parts);
 }
 
 /** What decides about the view when the canvas gets another size. */
@@ -95,7 +99,7 @@ export function viewAfterResize({ scene, selection, focusKey, acted, now }: Look
   if (!target) return null;
   const isCardInView = (): boolean => [...scene.layout.boxes.values()].some((b) => isInView(b, now, size));
   const box = selectionBox(target, scene) ?? (isCardInView() ? null : mainStep(scene).step);
-  return box && viewShowing([box], now, size);
+  return box && viewShowing([box], now, size, scene.layout.parts);
 }
 
 const sizeOf = (el: HTMLElement): Size => ({ width: el.clientWidth, height: el.clientHeight });
@@ -130,7 +134,7 @@ export function useCamera(canvas: RefObject<HTMLDivElement | null>, scene: Scene
   const reveal = (targets: (Rect | null)[], instantly: boolean): void => {
     const boxes = targets.filter((t) => t !== null);
     const now = flow.getViewport();
-    const to = boxes.length === 0 ? null : viewShowing(boxes, now, sizeOf(canvas.current!));
+    const to = boxes.length === 0 ? null : viewShowing(boxes, now, sizeOf(canvas.current!), layout.parts);
     if (to) move(to, instantly || to === now);
   };
 
@@ -138,15 +142,14 @@ export function useCamera(canvas: RefObject<HTMLDivElement | null>, scene: Scene
   useEffect(() => {
     const before = last.current;
     last.current = { selection, box, layout, openGroups };
-    const shown = model.cards.find((c) => layout.boxes.has(c.id) && !before.layout.boxes.has(c.id));
+    const shown = broughtIn(model, layout, before.layout);
     if (selection !== before.selection || openGroups !== before.openGroups || shown) acted.current = true;
     const byKeyboard = isByKeyboard();
     if (selection !== before.selection) reveal([box], byKeyboard);
     // The new cards move others: what is selected stays inside too if there is room.
     else if (shown) {
-      const card = layout.boxes.get(shown.id)!;
-      const part = layout.parts.findIndex((p) => p.cards[0] === shown.id);
-      const title = part < 0 ? null : headRect(layout.parts, part, card, flow.getViewport().zoom, sizeOf(canvas.current!)); // R445
+      const card = layout.boxes.get(shown.cardId)!;
+      const title = shown.part < 0 ? null : headRect(layout.parts, shown.part, card, flow.getViewport().zoom, sizeOf(canvas.current!)); // R445
       reveal([box, title, card], byKeyboard);
     }
     else if (!isSameBox(box, before.box)) reveal([box], byKeyboard);

@@ -15,7 +15,7 @@ export function PartTitle({ title }: { title: LayoutPart["title"] }) {
       <span className="part-note">{TITLE_START}</span>
       <span className={title.kind ? "part-name is-code" : "part-name"}>{title.name}</span>
       {title.kind && <span className="part-note">{NODE_KIND_LABELS[title.kind]}</span>}
-      {title.more > 0 && <span className="part-note">{moreEntries(title.more)}</span>}
+      {title.more > 0 && <span className="part-note is-more">{moreEntries(title.more)}</span>}
     </>
   );
 }
@@ -53,15 +53,30 @@ export function PartJumps({ parts, canvas, onShow }: PartJumpsProps) {
   return <JumpButtons parts={parts} {...edgeParts(parts, viewport, size)} onShow={onShow} />;
 }
 
-export function JumpButtons({ parts, above, below, onShow }: { parts: LayoutPart[]; above: number | null; below: number | null; onShow: PartJumpsProps["onShow"] }) {
-  /** The button with the focus and the part it leads to. It stays when the view has moved so that nobody needs it: the focus would be lost with it. */
-  const [focused, setFocused] = useState<{ side: keyof typeof SIDES; index: number } | null>(null);
-  const now = focused && { above, below }[focused.side];
-  if (focused && now !== null && now !== focused.index) setFocused({ ...focused, index: now });
-  return (["above", "below"] as const).map((side) => {
-    const index = { above, below }[side] ?? (focused?.side === side ? focused.index : null);
-    const part = index === null ? undefined : parts[index];
-    if (index === null || !part) return null;
+type Side = keyof typeof SIDES;
+type Edges = Record<Side, number | null>;
+/** A button and the part it leads to. */
+interface Jump {
+  side: Side;
+  index: number;
+}
+
+/** R444: the buttons to draw, the one above first. The one with the focus stays when the view has moved so that nobody needs it: the focus would be lost with it. */
+export function jumpsOf(edges: Edges, focused: Jump | null, count: number): Jump[] {
+  return (["above", "below"] as const).flatMap((side) => {
+    const index = edges[side] ?? (focused?.side === side ? focused.index : null);
+    return index === null || index >= count ? [] : [{ side, index }];
+  });
+}
+
+export function JumpButtons({ parts, above, below, onShow }: { parts: LayoutPart[]; onShow: PartJumpsProps["onShow"] } & Edges) {
+  /** The button with the focus and the part it led to last. */
+  const [focused, setFocused] = useState<Jump | null>(null);
+  const jumps = jumpsOf({ above, below }, focused, parts.length);
+  const now = jumps.find((j) => j.side === focused?.side);
+  if (focused && now && now.index !== focused.index) setFocused(now);
+  return jumps.map(({ side, index }) => {
+    const part = parts[index]!;
     const name = SIDES[side] + titleText(part.title);
     return (
       <button key={side} type="button" className={`flow-button part-jump is-${side}`} aria-label={name} title={name} onClick={() => onShow(index)} onFocus={() => setFocused({ side, index })} onBlur={() => setFocused(null)}>

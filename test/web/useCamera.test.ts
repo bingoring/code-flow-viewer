@@ -113,6 +113,21 @@ describe("R441: the first view of a flow of several parts", () => {
   });
 });
 
+describe("R443: a flow of several parts after the canvas got another size", () => {
+  it("R443: the focused card keeps clear of the button at the lower edge, which leads to the next part", () => {
+    const steps = [1, 2, 11, 12].map((id) => step(id, id > 10 ? "b" : `a${id}`));
+    const model = buildFlowModel(flowGraph({ steps, links: [link(1, 2), link(11, 12)], entries: [entry(1, "other"), entry(11, "other")] }), null);
+    const openGroups = new Set<number>();
+    const layout = layoutOf(model, { openGroups, showOther: false, showDetached: false });
+    const card = layout.boxes.get(2)!;
+    const low = { width: 960, height: 200 };
+    const now = { x: 24, y: 36, zoom: 1 };
+    expect(card.y + card.height + now.y).toBeGreaterThan(low.height);
+    const to = viewAfterResize({ scene: { model, layout, openGroups }, selection: null, focusKey: "card:2", acted: true, now }, low)!;
+    expect(card.y + card.height + to.y).toBe(low.height - 52);
+  });
+});
+
 describe("R163: showing a box while the view may be sliding", () => {
   const box = { x: 0, y: 0, width: 184, height: 64 };
 

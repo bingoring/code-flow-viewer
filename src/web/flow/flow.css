@@ -388,6 +388,7 @@
 
 /* `clip`, not `hidden`: a focused card must not make the browser scroll the canvas, the camera moves it (R163). */
 .flow-canvas {
+  container: canvas / inline-size;
   position: relative;
   overflow: clip;
   line-height: 1.4;
@@ -513,6 +514,13 @@
 .part-jump .part-name {
   font-size: 0.8125rem;
   font-weight: 600;
+}
+
+/* The name is what tells the parts apart, so on a narrow canvas it gets the room of the words around it. */
+@container canvas (width < 640px) {
+  .part-jump .part-note:not(.is-more) {
+    display: none;
+  }
 }
 
 /* Cards. The border is drawn over the box, not as part of it: the child lines are placed from the edge of the card (childBox). */

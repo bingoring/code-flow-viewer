@@ -56,16 +56,21 @@ export function layoutParts(parts: ViewPart[], gaps: Gaps): FlowLayout {
   return { ...all, bounds: { x: left, y: -PART_HEAD, width: right - left, height: y - PART_GAP + PART_HEAD } };
 }
 
-function partAt(y: number, { cards, wires }: LayoutInput, entries: FlowEntry[]): LayoutPart {
+/**
+ * R438, R446: a part begins with its first entry. That is the first card in visit order too, except for a child step
+ * that is an entry: its group is visited after the steps it leads to.
+ */
+function partAt(y: number, { cards }: LayoutInput, entries: FlowEntry[]): LayoutPart {
   const steps = cards.filter((c) => c.lane !== OUTSIDE_LANE).map((c) => c.id);
-  const trigger = wires.find((w) => w.outside && w.to === steps[0]);
   const [first, ...others] = entries;
+  if (!first) return { y, cards: steps, title: null, first: `card:${steps[0]}` };
+  // The card of a trigger has the id of its step with a minus (2-9 R281).
+  const hasTrigger = cards.some((c) => c.id === -first.stepId);
   return {
     y,
-    cards: steps,
-    title: first ? { ...first.title, more: others.length } : null,
-    // The card of a trigger has the id of its step with a minus (2-9 R281).
-    first: trigger ? `trigger:${-trigger.from}` : `card:${steps[0]}`,
+    cards: [first.cardId, ...steps.filter((id) => id !== first.cardId)],
+    title: { ...first.title, more: others.length },
+    first: hasTrigger ? `trigger:${first.stepId}` : `card:${first.cardId}`,
   };
 }
 
@@ -102,21 +107,37 @@ const titleTop = (part: LayoutPart, zoom: number): number => (part.y + PART_HEAD
 
 /** Below this width the button at the upper edge lies over the start of a title that is at the top (R442). */
 const NARROW = 640;
-const UNDER_BUTTON = 52;
+export const UNDER_BUTTON = 52;
 /** R442: the free room above the title of a part that the view goes to. The first part has no button above it. */
 export const headRoom = (index: number, width: number): number => (index > 0 && width < NARROW ? UNDER_BUTTON : HEAD_MARGIN);
 
 /** How much of the canvas a title needs at its lower and upper edge to be seen. */
 const SEEN_BELOW = 40;
 const SEEN_ABOVE = 32;
+/** A title that was just brought to its place may be this many px above it. */
+const ROUNDING = 0.5;
 
-/** R443: the nearest parts whose titles are out of sight below and above, each null when there is none. */
+/**
+ * R443: the nearest parts whose titles are out of sight below and above, each null when there is none. The part whose
+ * steps are at the top has none, wherever its title is. Above, a title that is at its place (R442) or lower is in sight:
+ * up there the button would lie over it.
+ */
 export function edgeParts(parts: LayoutPart[], { y, zoom }: Viewport, { width, height }: Size): { above: number | null; below: number | null } {
   if (width === 0 || height === 0) return { above: null, below: null };
   const top = (p: LayoutPart): number => titleTop(p, zoom) + y;
   const below = parts.findIndex((p) => top(p) > height - SEEN_BELOW);
-  const above = parts.findLastIndex((_, i) => i + 1 < parts.length && top(parts[i + 1]!) < headRoom(i + 1, width) + SEEN_ABOVE);
+  const above = parts.findLastIndex((p, i) => i + 1 < parts.length && top(p) < headRoom(i, width) - ROUNDING && top(parts[i + 1]!) < headRoom(i + 1, width) + SEEN_ABOVE);
   return { above: above < 0 ? null : above, below: below < 0 ? null : below };
+}
+
+/**
+ * R443: the view that has `box` inside the margins and, where a button lies at an edge then, clear of that too (WCAG
+ * 2.4.11). `top` is the room below the upper button.
+ */
+export function showClear(parts: LayoutPart[], box: Rect, now: Viewport, size: Size, top = UNDER_BUTTON): Viewport {
+  const shown = revealViewport(box, now, size) ?? now;
+  const { above, below } = edgeParts(parts, shown, size);
+  return revealViewport(box, shown, size, { top: above === null ? MARGIN : top, bottom: below === null ? MARGIN : UNDER_BUTTON }) ?? shown;
 }
 
 /**
@@ -129,8 +150,20 @@ export function headRect(parts: LayoutPart[], index: number, beside: Rect, zoom:
   return { x: beside.x, y, width: beside.width, height: part.y + PART_HEAD - y };
 }
 
-/** R443: the view that has the title of a part at the top, moved sideways only as far as its first card needs. */
+/** R443: the view that has the title of a part at the top, moved from there only as far as its first card needs. Without room for both the card wins. */
 export function partView(parts: LayoutPart[], index: number, first: Rect, now: Viewport, size: Size): Viewport {
   const at = { ...now, y: headRoom(index, size.width) - titleTop(parts[index]!, now.zoom) };
-  return { ...at, x: (revealViewport(first, at, size) ?? at).x };
+  // The title has its place below the upper button already (R442), and the card lies under it.
+  return showClear(parts, first, at, size, MARGIN);
+}
+
+/**
+ * R445: which of the cards that a toggle has brought in to show, and the part whose title comes with it (-1 for none):
+ * the first card of the first new part, else the first new card. Null when there is no new card.
+ */
+export function broughtIn(model: FlowModel, layout: FlowLayout, before: FlowLayout): { cardId: number; part: number } | null {
+  const isNew = (id: number): boolean => layout.boxes.has(id) && !before.boxes.has(id);
+  const part = layout.parts.findIndex((p) => isNew(p.cards[0]!));
+  const cardId = layout.parts[part]?.cards[0] ?? model.cards.find((c) => isNew(c.id))?.id;
+  return cardId === undefined ? null : { cardId, part };
 }

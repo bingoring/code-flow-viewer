@@ -57,14 +57,20 @@ function shiftOf(from: number, to: number, low: number, high: number): number {
   return Math.abs(shift) < EPSILON ? 0 : shift;
 }
 
+/** Room kept above and below what the camera shows. */
+export interface Room {
+  top: number;
+  bottom: number;
+}
+
 /**
  * R163: the viewport that brings `box` (a card, a child line or a "?") inside the margins, moved by just as much as
  * needed; null when it is inside already. The zoom stays.
  */
-export function revealViewport(box: Rect, viewport: Viewport, size: Size): Viewport | null {
+export function revealViewport(box: Rect, viewport: Viewport, size: Size, { top, bottom }: Room = { top: MARGIN, bottom: MARGIN }): Viewport | null {
   const { x, y, zoom } = viewport;
   const dx = shiftOf(box.x * zoom + x, (box.x + box.width) * zoom + x, MARGIN, size.width - MARGIN_RIGHT);
-  const dy = shiftOf(box.y * zoom + y, (box.y + box.height) * zoom + y, MARGIN, size.height - MARGIN);
+  const dy = shiftOf(box.y * zoom + y, (box.y + box.height) * zoom + y, top, size.height - bottom);
   return dx === 0 && dy === 0 ? null : { x: x + dx, y: y + dy, zoom };
 }
 
