@@ -176,6 +176,44 @@ describe("R89, R411 (R-1): a temporary copy", () => {
     expect(contentsOf(from)).toBe(before);
   });
 
+  /** Commits `files` on a new branch "side" without writing them to the disk, which may not take all of their names. */
+  function commitAsNamed({ env, base, repo }: { env: NodeJS.ProcessEnv; base: string; repo: string }, files: [string, string][]): string {
+    for (const [name, text] of files) {
+      writeFileSync(join(base, "blob"), text);
+      const blob = git(repo, env, "hash-object", "-w", "--no-filters", join(base, "blob")).trim();
+      git(repo, env, "-c", "core.ignorecase=false", "-c", "core.precomposeunicode=false", "update-index", "--add", "--cacheinfo", `100644,${blob},${name}`);
+    }
+    const commit = git(repo, env, "-c", "user.name=n", "-c", "user.email=n@example.com", "commit-tree", git(repo, env, "write-tree").trim(), "-p", "main", "-m", "side").trim();
+    git(repo, env, "branch", "side", commit);
+    return commit;
+  }
+
+  it.each<[string, string, string]>([
+    ["two files whose names differ in case", "src/Orders.ts", "src/orders.ts"],
+    ["two files whose names are the same in another form of Unicode", "src/가.ts".normalize("NFC"), "src/가.ts".normalize("NFD")],
+    ["a file and a folder whose names differ in case", "src/basket", "src/Basket/a.ts"],
+  ])("of a commit with %s, it is a failure on a disk that takes them for one", async (_, first, second) => {
+    const x = setup();
+    const commit = commitAsNamed(x, [[first, "export function createOrder() {}\n"], [second, "export function cancelOrder() {}\n"]]);
+    const nameIn = (path: string): string => join(x.base, path.split("/")[1]!);
+    writeFileSync(nameIn(first), "");
+    const same = existsSync(nameIn(second));
+    expect(await makeTempCopy(x.repo, join(x.base, "copy"), "side", x.env)).toBe(same ? null : commit);
+  });
+
+  it("has files whose line ends are not as .gitattributes wants them, and a submodule as an empty folder", async () => {
+    const x = setup();
+    const commit = commitAsNamed(x, [[".gitattributes", "*.bat text eol=crlf\n"], ["run.bat", "a\r\nb\r\n"], ["한글 이름.txt", "x"]]);
+    const sub = git(x.repo, x.env, "rev-parse", "main").trim();
+    git(x.repo, x.env, "update-index", "--add", "--cacheinfo", `160000,${sub},lib/sub`);
+    const tree = git(x.repo, x.env, "write-tree").trim();
+    const withSub = git(x.repo, x.env, "-c", "user.name=n", "-c", "user.email=n@example.com", "commit-tree", tree, "-p", commit, "-m", "sub").trim();
+    git(x.repo, x.env, "branch", "-f", "side", withSub);
+    const dir = join(x.base, "copy");
+    expect(await makeTempCopy(x.repo, dir, "side", x.env)).toBe(withSub);
+    expect([readFileSync(join(dir, "run.bat"), "utf8"), readdirSync(join(dir, "lib", "sub"))]).toEqual(["a\r\nb\r\n", []]);
+  });
+
   it("in a folder that lies in another repo, it is its own: neither that repo nor its settings have a part in it", async () => {
     const { env, base, repo } = setup();
     const outer = join(base, "outer");

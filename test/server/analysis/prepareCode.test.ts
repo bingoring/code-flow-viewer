@@ -307,7 +307,7 @@ describe("prepareCode", () => {
     expect(p.addDirs).toEqual([wtDir]);
     expect(readFileSync(join(wtDir, API_FILE), "utf8")).toBe(text);
     const api = p.codeState.repos.find((r) => r.repoKey === x.repos[1]!.key)!;
-    expect(api).toMatchObject({ copyPath: wtDir, baseCopyPath: x.shop.api, usedTempWorktree: true, targetBranch: "feature", branch: null });
+    expect(api).toMatchObject({ copyPath: wtDir, baseCopyPath: x.shop.api, usedTempWorktree: true, targetBranch: "feature", branch: null, dirty: false });
     expect(p.repoCopies.find((r) => r.repoKey === x.repos[1]!.key)).toMatchObject({ copyPath: wtDir, baseCopyPath: x.shop.api, usedTempWorktree: true });
     expect(p.codeState.missingEditFiles).toEqual([]);
   });

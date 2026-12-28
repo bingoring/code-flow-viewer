@@ -84,6 +84,7 @@ function execGit(
 interface GitOptions {
   env: NodeJS.ProcessEnv;
   timeoutMs?: number;
+  maxBuffer?: number;
   signal?: AbortSignal;
 }
 

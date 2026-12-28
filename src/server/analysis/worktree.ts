@@ -82,7 +82,28 @@ export async function makeTempCopy(repoPath: string, dir: string, branch: string
   }
   // Without --force it answers 0 also when files could not be written, as in a clone that has not got all of them.
   const written = await runGitInOwnRepo(dir, ["checkout", "--quiet", "--force", "--detach", commit, "--"], opts);
-  return written.ok ? commit : null;
+  return written.ok && (await hasEveryFile(dir, opts)) ? commit : null;
+}
+
+/** The most bytes of the list of all files of a commit. */
+const MAX_LIST_BYTES = 256 * 1024 * 1024;
+
+/**
+ * Whether the copy has as many files as its commit. A disk that takes `A.ts` and `a.ts` for one name keeps only the one that
+ * was written last, and git answers 0. `git status` does not tell it apart from a file whose line ends are not as
+ * `.gitattributes` wants them.
+ */
+async function hasEveryFile(dir: string, opts: { env: NodeJS.ProcessEnv; signal?: AbortSignal }): Promise<boolean> {
+  const listed = await runGitInOwnRepo(dir, ["ls-files", "--stage", "-z"], { ...opts, maxBuffer: MAX_LIST_BYTES });
+  if (!listed.ok) return false;
+  const files = listed.stdout.split("\0").filter((l) => l !== "" && !l.startsWith("160000 ")).length; // a submodule is an empty folder
+  const count = async (at: string): Promise<number> => {
+    let n = 0;
+    if (opts.signal?.aborted) return NaN;
+    for (const e of await readdir(at, { withFileTypes: true })) if (at !== dir || e.name !== ".git") n += e.isDirectory() ? await count(join(at, e.name)) : 1;
+    return n;
+  };
+  return (await count(dir).catch(() => NaN)) === files;
 }
 
 /** Like rm -rf, but an abort ends it between two files (R387): a copy can have hundreds of thousands. Rejects when something cannot be removed. */
