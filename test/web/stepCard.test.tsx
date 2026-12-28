@@ -91,6 +91,12 @@ describe("R165: names and states", () => {
     expect(button(draw(card({ mark: "detached", stale: "missing" })), "card:1").label).toBe("함수 OrderService.pay, example-api, 떨어진 단계, 분석기가 채운 단계, 지금 파일 없음");
   });
 
+  it("R446 (2-13): the first card of a part begins its name with the words about the part, and nothing else of it changes", () => {
+    const plain = draw(card());
+    const first = renderToStaticMarkup(<StepCard card={card()} intro="GET /a에서 시작하는 묶음, " open={false} selectedStepId={null} repoName={repoName} onSelect={NONE} onToggle={NONE} />);
+    expect(first).toBe(plain.replace('aria-label="', 'aria-label="GET /a에서 시작하는 묶음, '));
+  });
+
   it("R165: a group is named with its kind and the number of its steps", () => {
     const html = draw(filters({ mark: "unconfirmed" }));
     expect(textOf(button(html, "card:4").content)).toBe("묶음 확인 안 됨 필터 2개");

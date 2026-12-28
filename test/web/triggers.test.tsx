@@ -95,6 +95,8 @@ describe("R282: the card and the line of a trigger", () => {
     const html = renderToStaticMarkup(<TriggerCard trigger={model.triggers[0]!} selected={false} onSelect={() => {}} />);
     expect(textOf(html)).toBe("외부 트리거 매일 새벽 예약 실행");
     expect(html).toContain('aria-label="외부 트리거 매일 새벽 예약 실행, 코드 밖, 확인할 수 없음"');
+    const first = renderToStaticMarkup(<TriggerCard trigger={model.triggers[0]!} intro="매일 새벽 예약 실행에서 시작하는 묶음, " selected={false} onSelect={() => {}} />);
+    expect(first).toBe(html.replace('aria-label="', 'aria-label="매일 새벽 예약 실행에서 시작하는 묶음, ')); // 2-13 R446
     expect(html).toContain('class="card is-outside"');
     expect(html).toContain('data-key="trigger:1" ');
     expect(html).toContain('aria-pressed="false"');

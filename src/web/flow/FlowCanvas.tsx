@@ -198,7 +198,7 @@ function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect
                     <WireMark key={wire.id} wire={wire} at={at} name={name} selected={wire.id === selectedWireId} onSelect={(wireId, key) => onSelect({ kind: "wire", wireId }, key)} />
                   ))}
                 </ViewportPortal>
-                <ZoomButtons bounds={layout.bounds} onZoom={onUserMove} />
+                <ZoomButtons layout={layout} onZoom={onUserMove} />
               </ReactFlow>
             </Tones>
           </SelectedWire>
@@ -228,10 +228,10 @@ function Lanes({ layout: { lanes, parts }, repoName }: { layout: FlowLayout; rep
   );
 }
 
-/** R163. The whole flow keeps the same margins as the first view. */
-function ZoomButtons({ bounds, onZoom }: { bounds: FlowLayout["bounds"]; onZoom: (e: object) => void }) {
+/** R163. The whole flow keeps the same margins as the first view, and more above a title, which grows upwards at a low zoom (2-13 R440). */
+function ZoomButtons({ layout: { bounds, parts }, onZoom }: { layout: FlowLayout; onZoom: (e: object) => void }) {
   const { zoomIn, zoomOut, fitBounds } = useReactFlow();
-  const fit = () => fitBounds(bounds, { padding: { left: `${MARGIN}px`, right: `${MARGIN_RIGHT}px`, y: `${MARGIN / 2}px` } });
+  const fit = () => fitBounds(bounds, { padding: { left: `${MARGIN}px`, right: `${MARGIN_RIGHT}px`, top: `${parts.length > 0 ? MARGIN : MARGIN / 2}px`, bottom: `${MARGIN / 2}px` } });
   return (
     <div className="zoom-buttons" role="group" aria-label="흐름도 보기 조절" onClick={onZoom}>
       <button type="button" className="zoom-button" aria-label="확대" onClick={() => void zoomIn()}><Icon name="plus" /></button>
