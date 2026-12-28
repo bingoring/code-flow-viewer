@@ -41,12 +41,15 @@ import { SessionDay } from "./SessionDay";
 import { SessionFilters, type SessionFilter } from "./SessionFilters";
 import { sessionHeadingId, SessionRow } from "./SessionRow";
 import { StartOfScreen, useStartOfScreen } from "./StartConfirm";
-import { confirmKeyOf, confirmSlotReducer, NO_CONFIRM, openConfirmOf } from "./startConfirmState";
+import { confirmKeyOf, confirmSlotReducer, NO_CONFIRM, openConfirmOf, pagesAfterFilter } from "./startConfirmState";
 import { listMemory, useListPlace } from "./useListPlace";
 
 export type { SessionFilter } from "./SessionFilters";
 
 const ALL: SessionListScope = { all: true };
+
+const sessionsOf = (load: ListLoad, held: HeldRow | null) =>
+  mergeSessions((load.kind === "ok" ? load.parts : []).flatMap((p) => (p.data ? [{ workspace: p.workspace, ...p.data }] : [])), held);
 
 export function SessionListScreen() {
   const [load, setLoad] = useState<ListLoad>({ kind: "loading" });
@@ -138,10 +141,11 @@ export function SessionListScreen() {
   // nearest heading still drawn: the confirm's h4, the row's h3, the day's h2, else the h1 (SESSION_AROUND).
   useLayoutEffect(() => keeper.check());
 
+  const pagesOf = (f: SessionFilter) => pagesAfterFilter(confirm, filterSessions(sessionsOf(load, confirm.held).items, f));
   const on: SessionListViewProps["on"] = {
     filter: (f) => {
       setFilter(f);
-      setPages(1);
+      setPages(pagesOf(f));
       // R187, R195: a confirm that does not send closes, so its row cannot come back later with it open.
       dispatchConfirm({ type: "filter" });
     },
@@ -152,7 +156,7 @@ export function SessionListScreen() {
     reload: readAll,
     clearQuery: () => {
       setFilter((f) => ({ ...f, query: "" }));
-      setPages(1);
+      setPages(pagesOf({ ...filter, query: "" }));
       dispatchConfirm({ type: "filter" });
       query.current?.focus();
     },
@@ -256,7 +260,7 @@ export function SessionListView(props: SessionListViewProps) {
   const { load, activeRun, judgeKey, filter, pages, openConfirm, confirmTakesFocus = false, confirmSending = false, heldRow, openFlows, now, timeZone, headingRef, queryRef, onFocus, onBlur, on } = props;
   const parts = load.kind === "ok" ? load.parts : [];
   const workspaces = parts.map((p) => p.workspace);
-  const { items, skippedFiles } = mergeSessions(parts.flatMap((p) => (p.data ? [{ workspace: p.workspace, ...p.data }] : [])), heldRow);
+  const { items, skippedFiles } = sessionsOf(load, heldRow);
   const failedParts = parts.filter((p) => p.data === null);
 
   // A chosen workspace that is gone counts as none.

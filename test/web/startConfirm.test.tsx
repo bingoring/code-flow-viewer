@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AnalysisEstimate, AnalyzerLogin, ResumePreview } from "../../src/shared/api";
-import type { Blocker } from "../../src/web/sessions/model";
+import { mergeSessions, rowKeyOf, type Blocker } from "../../src/web/sessions/model";
 import { keptAfterBlur } from "../../src/web/focusKeeper";
 import { isComposingKey } from "../../src/web/keys";
 import { StartConfirm, StartConfirmView, StartOfScreen, type StartConfirmProps } from "../../src/web/sessions/StartConfirm";
@@ -19,6 +19,7 @@ import {
   NO_CONFIRM,
   openConfirmOf,
   openingState,
+  pagesAfterFilter,
   previewActionOf,
   readPathOf,
   resumeRequestOf,
@@ -37,6 +38,7 @@ import {
 } from "../../src/web/sessions/startConfirmState";
 import { elementsOf } from "../helpers/elements";
 import { textOf } from "../helpers/html";
+import { session, SHOP } from "./sessionFixtures";
 
 const SESSION = "5e550000-0000-4000-8000-000000000001";
 const RUN = "a0a00000-0000-4000-8000-000000000007";
@@ -454,6 +456,20 @@ describe("R195-R198: drawing the start confirm", () => {
 });
 
 describe("R391: a start whose confirm goes and comes back while it is on its way", () => {
+  it("R188, R430: a change of the filters goes back to the first page, but shows the row whose start is sent or whose answer waits", () => {
+    const items = mergeSessions([{ workspace: SHOP, sessions: { sessions: Array.from({ length: 120 }, (_, i) => session(i + 1)), skippedFiles: 0 }, analyses: [] }]).items;
+    const held = { row: rowKeyOf(items[55]!), at: null };
+    const opened = confirmSlotReducer(NO_CONFIRM, { type: "toggle", key: confirmKeyOf(held.row, null), open: true, held });
+    const sending = confirmSlotReducer(opened, { type: "busy", key: opened.key!, busy: true, unseen: false });
+    const [seen, unseen] = [false, true].map((u) => confirmSlotReducer(sending, { type: "busy", key: opened.key!, busy: false, unseen: u }));
+    // Also when the row was found by its words on the first page: without them it is on the second.
+    expect([NO_CONFIRM, opened, sending, seen!, unseen!].map((slot) => pagesAfterFilter(slot, items))).toEqual([1, 1, 2, 1, 2]);
+    const others = items.filter((i) => i !== items[55]);
+    expect([49, 50, 99, 100].map((before) => pagesAfterFilter(sending, [...others.slice(0, before), items[55]!]))).toEqual([1, 2, 2, 3]);
+    // Not among what the filters leave.
+    expect([others, []].map((left) => pagesAfterFilter(sending, left))).toEqual([1, 1]);
+  });
+
   const started = sentActionOf({ ok: true, status: 202, value: { analysis: { id: RUN } } as never });
   const failed = sentActionOf({ ok: false, status: 500, body: null });
   const OF = readPathOf(1, SESSION, null);

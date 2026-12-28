@@ -14,7 +14,7 @@ import type {
 } from "../../shared/api";
 import { isNoSession, type HttpResult } from "../api";
 import { isComposingKey, type ComposingKey } from "../keys";
-import type { Blocker, HeldRow } from "./model";
+import { PAGE_SIZE, rowKeyOf, type Blocker, type HeldRow, type SessionItem } from "./model";
 
 export interface EstimateView {
   kind: "start";
@@ -338,6 +338,16 @@ export function confirmSlotReducer(slot: ConfirmSlot, action: ConfirmSlotAction)
     case "filter":
       return slot.sending || slot.unseen ? (slot.takeFocus ? { ...slot, takeFocus: false } : slot) : slot.key === null ? slot : NO_CONFIRM;
   }
+}
+
+/**
+ * R188, R430: how many pages a change of the filters shows: the first one again. While the open confirm sends or has an answer
+ * to say, all of them up to its row: on a later page it would not come back with the filters. `filtered`: what they leave.
+ */
+export function pagesAfterFilter(slot: ConfirmSlot, filtered: SessionItem[]): number {
+  if (!slot.sending && !slot.unseen) return 1;
+  const at = filtered.findIndex((item) => rowKeyOf(item) === slot.held?.row);
+  return Math.max(1, Math.ceil((at + 1) / PAGE_SIZE));
 }
 
 /** R197: the estimate is to be read (on opening, after a block, on 「예상 다시 계산」, on a settings event), once for each such state. */
