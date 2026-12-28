@@ -31,6 +31,20 @@ describe("the methods of a file below pages/api (R419)", () => {
     ["POST", ["const search = {", "  async run(q: string): Promise<Order[]> {", "    return api.post('/search', q);", "  },", "};", "export default (req, res) => search.run(req.query.q);"]],
     ["POST", ["class Search {", "  first = api.post('/search');", "  get all(): Order[] { return api.post('/search'); }", "}", "export default (req, res) => new Search().all;"]],
     ["POST", ["const isOrder = (o: any): o is Order => api.post('/check', o);", "export default (req, res) => res.json(isOrder(req.query));"]],
+    // R507: what stands in the types of a call is no argument.
+    ["POST", ["const save = async (o) => unwrap<Order, ApiError>(await api.post('/audit', o));", "export default (req, res) => save(req.body);"]],
+    ["POST", ["const save = async (o) => unwrap<Order, Map<string, ApiError>>(wrap<A, B>(await api.post('/audit', o)));", "export default nc().get(save);"]],
+    // R508: outside of every function only what the file exports handles a request.
+    ["DELETE", ["const seen = new Map();", "seen.delete('x');", "export default (req, res) => res.json([...seen]);"]],
+    ["DELETE", ["global.cache?.delete('orders');", HANDLER, "  res.end();", "}"]],
+    ["POST", ["const warm = api.post('/warmup');", HANDLER, "  await warm;", "}"]],
+    ["POST", ["function warm(client = api.post('/warm')) {}", HANDLER, "  warm();", "}"]],
+    ["POST", ["const warm = request('POST', UP);", HANDLER, "  await warm;", "}"]],
+    ["POST", ["const warm = api.post('/warmup')", "export default async (req, res) => res.json(await warm)"]],
+    ["POST", ["const warm = api.post('/warmup');", "export default withAuth(async function handler(req, res, api = warm) {", "  res.json(await warm);", "});"]],
+    ["POST", ["const warm = api.post('/warmup');", "export default handlers({ GET: async (req, res) => res.json(await warm), async HEAD(req, res) { await warm; } });"]],
+    ["POST", ["const warm = api.post('/warmup');", "export const other = warm;", "export default nc().get(list);"]],
+    ["POST", ["const mock = nc().post(create);", "export default nc().get(list);"]],
   ])("does not handle %s in %j", async (method, lines) => {
     expect(await step("pages/api/orders.ts", method, lines)).toBe(NOT);
   });
@@ -55,6 +69,18 @@ describe("the methods of a file below pages/api (R419)", () => {
     ["POST", ["const log = (o: Order): void => {}", "export default withSession(", "  nc()", "    .get(list)", "    .post(create)", ")"]],
     ["POST", ["export default isTest() ? mock() : { orders: nc().get(list).post(create) };"]],
     ["POST", ["export default nc({ onError(e: Error, req, res): void { res.end(); } }).get(list).post(create);"]],
+    ["POST", ["export default nc<Req, Res>().post(create);"]],
+    ["POST", ["export default nc<Req, Res>({ onError }).get<Q, B>(list).post<Q, B>(create);"]],
+    ["POST", ["const handler = nc();", "handler.get(list);", "handler.post(create);", "export default handler;"]],
+    ["POST", ["const router = nc().post(create);", "const wrapped = withSession(router);", "export default wrapped;"]],
+    ["POST", ["const router: Router = nc().post(create)", "export { router as default }"]],
+    ["POST", ["module.exports = nc().post(create);"]],
+    ["POST", ["const router = nc().post(create);", "module.exports.default = router;"]],
+    ["POST", ["const app = new Hono();", "app.post('/', create);", "export default handle(app);"]],
+    ["POST", ["const app = new Hono().basePath('/api')", "app.route('/orders').post(create)", "export default handle(app)"]],
+    ["POST", ["const router = createRouter();", "router.use(auth).post(create);", "export default router.handler({ onError: (e, req, res) => res.end() });"]],
+    ["POST", ["const guard = allow(['POST'], create);", "export default guard as NextApiHandler;"]],
+    ["POST", ["let handler;", "handler = nc().post(create);", "export default handler;"]],
   ])("handles %s in %j", async (method, lines) => {
     expect(await step("pages/api/orders.ts", method, lines)).toBe(OK);
   });

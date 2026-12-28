@@ -382,6 +382,10 @@ describe("what a name leads to (R406)", () => {
     ["action:paid", ["{ name: 'created', next: 'paid', run: onOther },"]],
     ["action:paid", ["{ name: 'created', emits: ['paid'], run: onOther },"]],
     ["action:paid", ["worker.on('created', onOther, { deadLetter: 'paid' });"]],
+    // R505: also in an annotation.
+    ["action:paid", ["class Orders {", "  @SqsConsumer({ queue: 'orders', deadLetter: { queue: 'paid' } })", "  async run(m) { await onOther(m); }", "}"]],
+    ["action:paid", ["class Orders {", "  @Processor({ name: 'orders', onSuccess: { queue: 'paid' } })", "  async run(m) { await onOther(m); }", "}"]],
+    ["action:paid", ["class Orders {", "  @SubscribeMessage('join', { emits: { event: 'paid' } })", "  async run(m) { await onOther(m); }", "}"]],
     ["action:paid", ["{ name: 'created', onSuccess: { type: 'paid' }, run: onOther },"]],
     ["action:paid", ["const labels = { paid: 'Paid', refunded: 'Refunded' };"]],
     ["screen:/orders", ["{ path: '/checkout', component: Checkout, meta: { back: '/orders' } },"]],
@@ -511,6 +515,38 @@ describe("what a name leads to (R406)", () => {
     const { handler } = claim("action:paid", ["export default onPaid;", "export const undo = onRefunded;"], "src/actions/paid.ts");
     expect([await handler("onPaid"), await handler("onRefunded")]).not.toEqual([OK, OK]);
     expect(await handler("onRefunded")).not.toBe(OK);
+  });
+});
+
+describe("what runs for a name below other entries of its object (R512)", () => {
+  const META = ["  meta: {", "    title: 'x',", "    auth: true,", "    level: 1,", "    size: 2,", "  },"];
+  const at = (start: string, lines: string[], first: number) => claim(start, lines, "src/a.ts", first).step();
+
+  it.each<[string, string, string[], number]>([
+    ["what a route shows", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  component: Orders,", "}];"], 2],
+    ["what a route shows, from its bracket on", "screen:/orders", ["const routes = [", "  { path: '/orders', meta: {", "    title: 'x',", "    auth: true,", "  }, component: Orders },", "];"], 2],
+    ["what a job runs", "action:paid", ["job({", "  id: 'paid',", ...META, "  run: async (p) => { await onPaid(p); },", "});"], 2],
+    ["the handler of a table", "action:paid", ["export const jobs = [{", "  name: 'paid',", ...META, "  handler(p) { return onPaid(p); },", "}];"], 2],
+  ])("is read: %s", async (_, start, lines, first) => {
+    expect(await at(start, lines, first)).toBe(OK);
+  });
+
+  it.each<[string, string, string[], number]>([
+    ["what only an entry of it shows", "screen:/orders", ["const routes = [{", "  path: '/orders',", "  meta: {", "    title: 'x',", "    component: Orders,", "  },", "}];"], 2],
+    ["what the next one shows", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "}, {", "  path: '/checkout',", "  component: Checkout,", "}];"], 2],
+    ["what is no more than a text", "action:paid", ["const jobs = [{", "  name: 'paid',", ...META, "  action: 'none',", "}];"], 2],
+    ["what is sent", "action:paid", ["queue.add({", "  name: 'other',", "  payload: {", "    name: 'paid',", ...META, "    action: onPaid,", "  },", "});"], 4],
+    ["what is told", "action:paid", ["socket.emit({", "  name: 'paid',", ...META, "  callback: onPaid,", "});"], 2],
+    ["what is told in a function", "action:paid", ["const run = () => emitter.emit([{", "  name: 'paid',", ...META, "  callback: onPaid,", "}]);"], 2],
+  ])("is none: %s", async (_, start, lines, first) => {
+    expect(await at(start, lines, first)).toBe(NOT);
+  });
+
+  it("is read in time in an object with many names", async () => {
+    const lines = ["const jobs = {", ...Array.from({ length: 3_000 }, () => "  name: 'paid', meta: {},"), "};"];
+    const start = performance.now();
+    await at("action:paid", lines, 2);
+    expect(performance.now() - start).toBeLessThan(1_000);
   });
 });
 

@@ -148,7 +148,8 @@ export function truthOf(scan: Scan, from: number, to: number, known: Known, dept
   const own = asked.filter((i) => known.is(i));
   const holds = (own.length > 0 ? own : asked).map((i) => holdsFor(scan, i, parent[start]!));
   if (own.length > 0) return holds.includes(true);
-  return holds.every((h) => h === holds[0]) ? !holds[0] : null;
+  // R506: other texts that are asked for in two ways.
+  return holds.every((h) => h === holds[0]) ? !holds[0] : "unread";
 }
 
 /** Whether a condition holds that says something of the value without a text: `!x.action`, `x.action === ACTIONS.paid`. */

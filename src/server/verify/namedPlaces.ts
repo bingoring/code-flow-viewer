@@ -23,8 +23,11 @@ function isInAnother(reader: StatementReader, i: number): boolean {
   return around.some(({ call, isInFunction }) => isInFunction && names(call) && (registers(reader.nameOf(call)) || METHODS.has(reader.nameOf(call).toUpperCase()))) && conditionUnit(reader, i) === undefined;
 }
 
-/** The places that register the name, those that say just that and the outer ones first; none when there are too many. `file` are the tokens of the whole file. */
-export function namedPlaces(reader: StatementReader, kind: NodeKind, name: Needle, route: string | null, file: Scan | null, isCode: (t: Token) => boolean): Place[] {
+/**
+ * The places that register the name, those that say just that and the outer ones first; none when there are too many. `file` are
+ * the tokens of the whole file, in which those of the statement begin at `offset`.
+ */
+export function namedPlaces(reader: StatementReader, kind: NodeKind, name: Needle, route: string | null, file: Scan | null, offset: number | null, isCode: (t: Token) => boolean): Place[] {
   const { tokens, parent } = reader.scan;
   const depthOf = (i: number): number => {
     let depth = 0;
@@ -38,7 +41,7 @@ export function namedPlaces(reader: StatementReader, kind: NodeKind, name: Needl
   const at = tokens.flatMap((t, i) => (isCode(t) && isIt(t) ? [i] : []));
   if (at.length > MAX_PLACES) return [];
   const rankOf = (t: Token): number => (route === null ? (wholeOf(t) === name.text ? 0 : 1) : fits(wholeOf(t), route));
-  const names = new RegisteredNames(reader, file, kind === "screen" ? "screen" : "name");
+  const names = new RegisteredNames(reader, file, kind === "screen" ? "screen" : "name", offset);
   return at
     .filter((i) => names.isAt(i) && (kind === "screen" || !isInAnother(reader, i)))
     .map((i): Place => {

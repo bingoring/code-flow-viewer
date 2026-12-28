@@ -348,6 +348,36 @@ describe("the labels of a `switch`", () => {
   });
 });
 
+describe("a line below the block of a statement (R506)", () => {
+  const BEHIND = "['POST', 'DELETE'].includes(request.method) && create(request)";
+
+  it.each<[string, string[]]>([
+    ["`if`", ["if (!['GET', 'POST'].includes(request.method)) {", "  return reply.end()", "}"]],
+    ["`else`", ["if (request.ok) {", "  audit(request)", "} else {", "  audit(request)", "}"]],
+    ["a loop", ["for (const id of request.ids) {", "  audit(id)", "}"]],
+    ["`while`", ["while (request.next()) {", "  audit(request)", "}"]],
+    ["`catch`", ["try {", "  audit(request)", "} catch {", "  reply.end()", "}"]],
+    ["`catch` with an error", ["try {", "  audit(request)", "} catch (e) {", "  reply.end()", "}"]],
+    ["`finally`", ["try {", "  audit(request)", "} finally {", "  reply.end()", "}"]],
+    ["`switch`", ["switch (request.kind) {", "  case 'a':", "    audit(request)", "}"]],
+    ["a function", ["audit(request)", "function end() {", "  reply.end()", "}"]],
+    ["a function that waits", ["audit(request)", "async function end(a: string): Promise<void> {", "  reply.end()", "}"]],
+  ])("is another statement: %s", async (_, above) => {
+    const { GET, POST } = await calledByMethod([...above, BEHIND, "list(request)"]);
+    expect([GET.includes("create"), GET.includes("list"), POST.includes("create"), POST.includes("list")]).toEqual([false, true, true, true]);
+  });
+
+  it("is not where the block is one of a value", async () => {
+    // `{ … }['a']` and `function () { … }(a)` are read on by JS.
+    const { GET } = await calledByMethod(["const run = function () {", "  return list", "}", "(request.method === 'POST' ? create : list)(request)"]);
+    expect(GET).toEqual(["list"]);
+  });
+
+  it("asks of two things in two ways", async () => {
+    expect((await calledByMethod(["if (['PUT'].includes(request.method) !== ('POST' !== request.method)) return create(request);", "audit(request);"])).GET).toEqual([]);
+  });
+});
+
 describe("a condition that is not read (R416)", () => {
   const inHandler = (...body: string[]): string[] => ["export default async function handler(req, res) {", ...body.map((l) => `  ${l}`), "}"];
   const inConsumer = (...body: string[]): string[] => ["function consume(msg) {", ...body.map((l) => `  ${l}`), "}"];
@@ -422,12 +452,12 @@ describe("a condition that is not read (R416)", () => {
     ["a call that a call gives", "export default compose(auth)(", ");"],
     ["brackets", "export default (", ");"],
     ["two calls, below another argument", "export default withLog('orders', withSession(", "));"],
-    ["a name", "const handler = withAuth(", ");"],
+    ["a name", "const handler = withAuth(", ");\nexport default handler;"],
     ["an object", "export default { config, handler:", "};"],
     ["`module.exports`, below a function without `;`", "const noop = () => {}\nmodule.exports = wrap(", ")"],
   ])("so does one in %s", async (_, head, end) => {
     const own = [["get", "list"], ["post", "create"], ["delete", "purge"]].flatMap(([method, name]) => [`    .${method}(async (req, res) => {`, `      ${name}(req);`, "    })"]);
-    const lines = [...head.split("\n"), "  nc()", ...own, end];
+    const lines = [...head.split("\n"), "  nc()", ...own, ...end.split("\n")];
     const first = lines.indexOf("  nc()");
     for (const [method, name] of [["GET", "list"], ["POST", "create"], ["DELETE", "purge"]] as const) expect.soft([method, await calledFrom("endpoint", `${method} /api/orders`, "pages/api/orders.ts", lines, first)]).toEqual([method, [name]]);
   });

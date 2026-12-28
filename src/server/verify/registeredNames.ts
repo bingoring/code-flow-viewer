@@ -4,7 +4,7 @@ import { functionOf } from "./functions";
 import { HANDLER_KEYS } from "./handedOver";
 import { arrowBehind, chainStart, conditionUnit, elementAround, isChoice, isClassBody, isInCase, methodBody } from "./ownUnits";
 import { madeIn, wordsOf } from "./scopes";
-import { afterValue, holdsOnlyTexts, type Call, type StatementReader } from "./statementReader";
+import { afterValue, holdsOnlyTexts, StatementReader, type Call } from "./statementReader";
 import { holdsFor } from "./statements";
 import { isDot } from "./useOrder";
 
@@ -84,11 +84,15 @@ export class RegisteredNames {
   private readonly annotations: RegExp;
   /** The keys that say that an object registers its name. */
   private readonly entries: Set<string>;
+  /** The same for the whole file; undefined until it is asked for. */
+  private inFile: RegisteredNames | undefined;
 
+  /** `offset` is the index of the first token of the statement in the tokens of the file; null when it is not known. */
   constructor(
     private readonly reader: StatementReader,
     private readonly file: Scan | null,
     private readonly kind: Kind,
+    private readonly offset: number | null = null,
   ) {
     this.entries = kind === "screen" ? ROUTE_ENTRIES : kind === "name" ? RUNS : HANDLER_KEYS;
     this.keys = KEYS[kind];
@@ -184,8 +188,19 @@ export class RegisteredNames {
     return false;
   }
 
-  /** R418: whether the entries around the token at `i` say what runs for their name, or what is shown for it: `{ name: "paid", run }`. */
+  /**
+   * R418: whether the entries around the token at `i` say what runs for their name, or what is shown for it: `{ name: "paid", run }`.
+   * R512: also below the statement, behind other entries of the same object. What tells the name may stand above it then.
+   */
   private isEntry(i: number): boolean {
+    if (this.hasEntry(i)) return true;
+    if (this.file === null || this.offset === null) return false;
+    this.inFile ??= new RegisteredNames(new StatementReader({ scan: this.file, language: this.reader.language, offset: 0 }), this.file, this.kind);
+    const at = i + this.offset;
+    return this.file.parent[at] !== -1 && this.inFile.hasEntry(at) && !this.inFile.isTold(at);
+  }
+
+  private hasEntry(i: number): boolean {
     const { tokens, pair, parent } = this.reader.scan;
     const open = parent[i]!;
     let start = open + 1;
@@ -316,7 +331,8 @@ export class RegisteredNames {
         const call = reader.callOf(open);
         if (call !== undefined) {
           const name = reader.nameOf(call);
-          if (reader.isDecorator(call)) return this.annotations.test(name);
+          // R505: `@SqsConsumer({ queue: "orders", deadLetter: { queue: "paid" } })`
+          if (reader.isDecorator(call)) return this.annotations.test(name) && !this.isTold(i);
           const isRegistering = this.calls.test(name) && (this.kind !== "name" || !MAY_SEND.test(name));
           if (isKeyed) return (isEntry || isRegistering || this.isGivenHandler(call)) && !this.isTold(i);
           return isRegistering || TABLES.test(name) || this.putsInto(call.name) || (this.calls.test(name) && (this.isGivenHandler(call) || this.isRunBehind(call)));
