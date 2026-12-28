@@ -1,5 +1,5 @@
 import { isMark, isWord, type Language, type Scan, type Token } from "./codeScan";
-import { afterStatement, holdsFor, valueAround } from "./statements";
+import { afterStatement, firstOf, holdsFor, valueAround } from "./statements";
 import { isDot } from "./useOrder";
 
 // R399 (R-1): what a condition says of a value of which it is known what it is: `x.action === "cancel"` does not hold for `paid`.
@@ -19,11 +19,29 @@ const ASKS_PART = new Map<string, (value: string, part: string) => boolean>([
 /** The most brackets of a list: `new Set(["paid"]).has(a)`. */
 const MAX_LISTS = 3;
 
-const textBetween = (tokens: Token[], first: number, last: number): string => tokens.slice(first, last + 1).filter((t) => !isMark(t, "!")).map((t) => (t.text === "?." ? "." : t.text)).join(" ");
+export const textBetween = (tokens: Token[], first: number, last: number): string => tokens.slice(first, last + 1).filter((t) => !isMark(t, "!")).map((t) => (t.text === "?." ? "." : t.text)).join(" ");
 
 /** The name of the method whose arguments are in the bracket at `open`; "" when there is none. */
 const nameInFront = ({ tokens }: Scan, open: number): string => (open > 2 && isMark(tokens[open], "(") && isDot(tokens[open - 2]) ? tokens[open - 1]!.text : "");
 const inFront = (scan: Scan, open: number): string => textBetween(scan.tokens, valueAround(scan, open - 3).first, open - 3);
+
+/** The most members of a value that are read for its name. */
+const MAX_MEMBERS = 20;
+
+/** The value up to the name at `i`: `req . method` for the last word of it. */
+export const chainTo = (scan: Scan, i: number): string => textBetween(scan.tokens, Math.max(0, firstOf(scan, i, MAX_MEMBERS)), i);
+
+/** Whether the bracket at `open` is that of a question to a list: `WRITES.has(`. */
+export const asksList = (tokens: Token[], open: number): boolean => open > 1 && isMark(tokens[open], "(") && isDot(tokens[open - 2]) && ASKS_LIST.test(tokens[open - 1]!.text);
+
+/** What the `switch` around the label at `i` asks for: `x . action` for `case "paid":`; null for none. */
+export function headOf({ tokens, pair, parent }: Scan, i: number): string | null {
+  const close = parent[i]! - 1;
+  if (close < 0 || !isMark(tokens[close + 1], "{") || !isMark(tokens[close], ")") || !isWord(tokens[pair[close]! - 1], "switch")) return null;
+  let label = i - 1;
+  while (label > close && !isWord(tokens[label], "case") && ![":", ";", "->"].some((m) => isMark(tokens[label], m))) label--;
+  return isWord(tokens[label], "case") ? textBetween(tokens, pair[close]! + 1, close - 1) : null;
+}
 
 /** What the text at `i` is compared with: `x . action` for `x.action === "paid"`; null when it is not compared for the same value, or that is not read. */
 export function subjectOf(scan: Scan, i: number): string | null {
@@ -52,21 +70,31 @@ export function subjectOf(scan: Scan, i: number): string | null {
 export interface Known {
   asks: (i: number) => boolean;
   is: (i: number) => boolean;
+  /** R416: whether a token is the name that is known, in whatever way it is written. */
+  isOwn?: (i: number) => boolean;
+  /** R416: whether a text at a token is that of the value by itself. */
+  isValue?: (text: string, at: number) => boolean;
+  /** R416: whether the tokens between `start` and `end` say something of the value. */
+  says?: (start: number, end: number) => boolean;
 }
 
-/** That the values which the texts at `at` are compared with are those texts. */
-export function knownFrom(scan: Scan, at: number[]): Known {
+/** Whether a condition holds: null when it says nothing of the value, and `unread` when it does and that is not read. */
+export type Truth = boolean | null | "unread";
+
+/** That the values which the texts at `at` are compared with, or that a `switch` around them asks for, are those texts. `isValue` tells which other values are the same. */
+export function knownFrom(scan: Scan, at: number[], isValue: (text: string, at: number) => boolean = () => false): Known {
   const { tokens, parent } = scan;
   const values = new Map<string, Set<string>>();
   const asksPart = (i: number): ((value: string, part: string) => boolean) | undefined => (tokens[i]!.kind === "string" ? ASKS_PART.get(nameInFront(scan, parent[i]!)) : undefined);
   const partOf = (i: number): string | null => (asksPart(i) === undefined ? null : inFront(scan, parent[i]!));
   for (const i of at) {
-    const subject = subjectOf(scan, i) ?? partOf(i);
+    const subject = subjectOf(scan, i) ?? partOf(i) ?? headOf(scan, i);
     if (subject !== null) values.set(subject, (values.get(subject) ?? new Set()).add(tokens[i]!.text));
   }
-  const valueAt = (subject: string | null): Set<string> | undefined => (subject === null ? undefined : values.get(subject));
-  const holdsPart = (i: number): boolean => [...(valueAt(partOf(i)) ?? [])].some((v) => asksPart(i)!(v, tokens[i]!.text));
-  return { asks: (i) => valueAt(subjectOf(scan, i) ?? partOf(i)) !== undefined, is: (i) => valueAt(subjectOf(scan, i))?.has(tokens[i]!.text) === true || holdsPart(i) };
+  const all = new Set([...values.values()].flatMap((v) => [...v]));
+  const valueAt = (subject: string | null, i: number): Set<string> | undefined => (subject === null ? undefined : (values.get(subject) ?? (isValue(subject, i) ? all : undefined)));
+  const holdsPart = (i: number): boolean => [...(valueAt(partOf(i), i) ?? [])].some((v) => asksPart(i)!(v, tokens[i]!.text));
+  return { asks: (i) => valueAt(subjectOf(scan, i) ?? partOf(i), i) !== undefined, is: (i) => valueAt(subjectOf(scan, i), i)?.has(tokens[i]!.text) === true || holdsPart(i) };
 }
 
 /** The parts between `start` and `end` that a sign outside of brackets parts. */
@@ -84,31 +112,47 @@ export function partsBy({ tokens, pair }: Scan, start: number, end: number, sign
 /** The most brackets of a condition that are read. */
 const MAX_DEPTH = 20;
 
-/** Whether the condition between `from` and `to` holds; null when that is not known. */
-export function truthOf(scan: Scan, from: number, to: number, known: Known, depth = 0): boolean | null {
+/** Whether the condition between `from` and `to` holds. */
+export function truthOf(scan: Scan, from: number, to: number, known: Known, depth = 0): Truth {
   const { tokens, pair, parent } = scan;
   let [start, end] = [from, to];
   const isWhole = (open: number): boolean => isMark(tokens[open], "(") && pair[open] === end - 1;
   while (isWhole(start)) [start, end] = [start + 1, end - 1];
-  if (start >= end || depth > MAX_DEPTH) return null;
+  if (start >= end) return null;
+  const unread = (): Truth => (known.says?.(start, end) === true ? "unread" : null);
+  if (depth > MAX_DEPTH) return unread();
   if (isMark(tokens[start], "!") && isWhole(start + 1)) {
     const truth = truthOf(scan, start + 2, end - 1, known, depth + 1);
-    return truth === null ? null : !truth;
+    return typeof truth === "boolean" ? !truth : truth;
   }
-  if (partsBy(scan, start, end, "?").length > 1 || partsBy(scan, start, end, "??").length > 1) return null;
+  if (partsBy(scan, start, end, "?").length > 1 || partsBy(scan, start, end, "??").length > 1) return unread();
   for (const [sign, decides] of [["||", true], ["&&", false]] as const) {
     const parts = partsBy(scan, start, end, sign);
     if (parts.length === 1) continue;
     const truths = parts.map((p) => truthOf(scan, p.start, p.end, known, depth + 1));
-    return truths.includes(decides) ? decides : truths.includes(null) ? null : !decides;
+    if (truths.includes(decides)) return decides;
+    return truths.includes("unread") ? "unread" : truths.includes(null) ? null : !decides;
   }
+  // Which kind of value it is says nothing of its name.
+  if (tokens.slice(start, end).some((t) => isWord(t, "typeof"))) return null;
   const asked: number[] = [];
   for (let i = start; i < end; i++) if (tokens[i]!.kind === "string" && known.asks(i)) asked.push(i);
-  if (asked.length === 0) return null;
+  if (asked.length === 0) return known.says?.(start, end) === true ? ofValue(scan, start, end, known) : null;
   const own = asked.filter((i) => known.is(i));
   const holds = (own.length > 0 ? own : asked).map((i) => holdsFor(scan, i, parent[start]!));
   if (own.length > 0) return holds.includes(true);
   return holds.every((h) => h === holds[0]) ? !holds[0] : null;
+}
+
+/** Whether a condition holds that says something of the value without a text: `!x.action`, `x.action === ACTIONS.paid`. */
+function ofValue(scan: Scan, start: number, end: number, known: Known): Truth {
+  const { tokens, parent } = scan;
+  let first = start;
+  while (isMark(tokens[first], "!")) first++;
+  if (known.isValue?.(textBetween(tokens, first, end - 1), first) === true) return (first - start) % 2 === 0;
+  const own: number[] = [];
+  for (let i = first; i < end; i++) if (known.isOwn?.(i) === true) own.push(i);
+  return own.length === 0 ? "unread" : own.some((i) => holdsFor(scan, i, parent[start]!));
 }
 
 /** The index behind an `if` with all of its branches, or behind another statement. */
@@ -131,7 +175,7 @@ export function behindElse(scan: Scan, at: number, language: Language, known: Kn
     const close = pair[i + 1]!;
     const after = afterStatement(scan, close + 1, language);
     const truth = truthOf(scan, i + 2, close, known);
-    if (truth !== false) return { start: truth === null ? i : close + 1, end: after };
+    if (truth !== false) return { start: truth === true ? close + 1 : i, end: after };
     if (!isWord(tokens[after], "else")) return { start: after, end: after };
     i = after + 1;
   }

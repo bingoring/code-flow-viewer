@@ -50,7 +50,7 @@ describe("a condition for other names (R399)", () => {
     ["`else if` asks for the beginning of another name", ["if (x.action !== 'paid') {", "  ship(x);", "} else if (x.action.startsWith('order.')) {", "  refund(x);", "} else {", "  charge(x);", "}"], ["charge"]],
     ["`else if` asks for the beginning of the name", ["if (x.action !== 'paid') {", "  ship(x);", "} else if (x.action.startsWith('pa')) {", "  charge(x);", "} else {", "  refund(x);", "}"], ["charge"]],
     ["`else if` calls what every object has with the name", ["if (x.action !== 'paid') {", "  ship(x);", "} else if (x.action.hasOwnProperty('paid')) {", "  charge(x);", "}"], ["charge"]],
-    ["`else if` calls what every object has with another name", ["if (x.action !== 'paid') {", "  ship(x);", "} else if (x.action.toString('cancel')) {", "  charge(x);", "}"], ["charge"]],
+    ["`else if` calls what every object has with another name", ["if (x.action !== 'paid') {", "  ship(x);", "} else if (x.action.toString('cancel')) {", "  charge(x);", "}"], []],
     ["`else if` asks for something else", ["if (x.action !== 'paid') {", "  ship(x);", "} else if (x.held) {", "  charge(x);", "}"], ["charge"]],
     ["`else if` asks for the name again", ["if (x.action !== 'paid') {", "  ship(x);", "} else if (x.action === 'paid') {", "  charge(x);", "} else {", "  refund(x);", "}"], ["charge"]],
   ])("%s", async (_, lines, calls) => {
@@ -179,6 +179,87 @@ describe("a handler of several methods (R399)", () => {
       const send = await repo.node("send", `send:action:paid@pages/api/orders.ts#${method} /api/orders`, "pages/api/orders.ts:3");
       expect.soft(send.verdict).toEqual({ confirmed: true });
       expect.soft([method, await repo.link("contain", start, send)]).toEqual([method, said]);
+    }
+  });
+});
+
+describe("a condition that is not read (R416)", () => {
+  const inHandler = (...body: string[]): string[] => ["export default async function handler(req, res) {", ...body.map((l) => `  ${l}`), "}"];
+  const inConsumer = (...body: string[]): string[] => ["function consume(msg) {", ...body.map((l) => `  ${l}`), "}"];
+
+  it.each<[string, string[], string[]]>([
+    ["what it changes first", inHandler("if (req.method.toUpperCase() === 'POST') {", "  create(req);", "}", "list(req);"), ["list"]],
+    ["what it changes first, and leaves", inHandler("if (req.method.toUpperCase() === 'POST') return create(req);", "list(req);"), []],
+    ["both branches", inHandler("if (req.method?.toLowerCase() === 'post') {", "  create(req);", "} else {", "  list(req);", "}", "audit(req);"), ["audit"]],
+    ["a constant", inHandler("audit(req);", "if (req.method === POST) return create(req);", "list(req);"), ["audit"]],
+    ["a list with a name", inHandler("if (WRITES.has(req.method)) create(req);", "else list(req);"), []],
+    ["a comparison with a name", inHandler("const isPost = req.method === 'POST';", "if (isPost) create(req);", "list(req);"), ["list"]],
+    ["a comparison with a name, turned round", inHandler("const isPost = req.method === 'POST';", "if (!isPost) return list(req);", "create(req);"), []],
+    ["a choice", inHandler("const isPost = req.method === 'POST';", "return isPost ? create(req) : list(req);"), []],
+    ["a choice by a function", inHandler("audit(req);", "return isWrite(req.method) ? create(req) : list(req);"), ["audit"]],
+    ["`&&` and `||`", inHandler("req.method.toUpperCase() === 'POST' && create(req);", "WRITES.has(req.method) || purge(req);", "list(req);"), ["list"]],
+    ["`switch`", inHandler("switch (req.method.toUpperCase()) {", "  case 'POST':", "    create(req);", "    break;", "  default:", "    list(req);", "}", "audit(req);"), ["audit"]],
+    ["`switch` with the conditions in it", inHandler("switch (true) {", "  case req.method === 'POST':", "    create(req);", "    break;", "  default:", "    list(req);", "}", "audit(req);"), ["audit"]],
+    ["one of two things", inHandler("if (req.ok || req.method.toUpperCase() === 'POST') create(req);", "list(req);"), ["list"]],
+  ])("of a method: %s", async (_, lines, calls) => {
+    expect(await calledFrom("endpoint", "GET /api/orders", "pages/api/orders.ts", lines, 1)).toEqual(calls);
+  });
+
+  it.each<[string, string[], string[]]>([
+    ["the method with another name", inHandler("const verb = req.method;", "if (verb === 'POST') return create(req);", "list(req);"), ["list"]],
+    ["the method with a type", inHandler("const verb: string | undefined = req.method;", "if (verb === 'POST') return create(req);", "list(req);"), ["list"]],
+    ["the method out of the request", inHandler("const { method: verb, body } = req;", "if (verb === 'POST') return create(body);", "list(req);"), ["list"]],
+    ["a method that is missing", inHandler("if (!req.method) return audit(req);", "list(req);"), ["list"]],
+    ["a method that is there", inHandler("if (req.method && req.ok) return audit(req);", "list(req);"), ["audit", "list"]],
+    ["the kind of the value", inHandler("if (typeof req.method !== 'string') return audit(req);", "list(req);"), ["audit", "list"]],
+    ["another value with that name", inHandler("if (order.payment.method === 'card') charge(req);", "else refund(req);", "list(req);"), ["charge", "refund", "list"]],
+    ["another value with that name, by itself", inHandler("const { method } = req.body;", "if (method === 'card') charge(req);", "else refund(req);", "list(req);"), ["charge", "refund", "list"]],
+    ["what a call for the method gives", inHandler("const order = await read(req.method, req.body);", "if (!order) return audit(req);", "list(req);"), ["audit", "list"]],
+    ["a name of another function", ["function other(req) {", "  const kind = req.method === 'POST';", "}", ...inHandler("if (kind) audit(req);", "list(req);")], ["audit", "list"]],
+  ])("is not what is read of the method: %s", async (_, lines, calls) => {
+    expect(await calledFrom("endpoint", "GET /api/orders", "pages/api/orders.ts", lines, 1)).toEqual(calls);
+  });
+
+  it.each<[string, string[], string, string[]]>([
+    ["behind one that leaves for the rest", inConsumer("if (msg.action !== 'paid' && msg.action !== 'shipped') return;", "audit(msg);", "if (msg.action === 'shipped') {", "  ship(msg);", "}"), "if (", ["audit"]],
+    ["behind a list that leaves for the rest", inConsumer("if (!['paid', 'shipped'].includes(msg.action)) return;", "audit(msg);", "if (msg.action === 'shipped') ship(msg);", "else charge(msg);"), "if (", ["charge", "audit"]],
+    ["in the branch of both", inConsumer("if (msg.action === 'paid' || msg.action === 'shipped') {", "  audit(msg);", "  if (msg.action === 'shipped') ship(msg);", "}"), "if (", ["audit"]],
+    ["in the `case` of both", inConsumer("switch (msg.action) {", "  case 'paid':", "  case 'shipped':", "    audit(msg);", "    if (msg.action === 'shipped') ship(msg);", "    if (msg.action === 'paid') charge(msg);", "    break;", "}"), "case 'paid'", ["charge", "audit"]],
+    ["in a choice", inConsumer("if (msg.action !== 'paid' && msg.action !== 'shipped') return;", "msg.action === 'shipped' ? ship(msg) : charge(msg);"), "if (", ["charge"]],
+    ["below the line where it begins", inConsumer("const { action } = msg;", "if (action !== 'paid') {", "  ship(msg);", "} else {", "  charge(msg);", "}"), "const {", ["charge"]],
+    ["below the line where it begins, without `;`", inConsumer("const { action } = msg", "if (action !== 'paid') {", "  ship(msg)", "}", "audit(msg)"), "const {", ["audit"]],
+    ["two lines below", inConsumer("const action = msg.action;", "let total = 0;", "if (action !== 'paid') {", "  ship(msg);", "}", "charge(msg);"), "let total", ["charge"]],
+    ["behind the branch of another name", inConsumer("if (msg.action === 'cancel') {", "  refund(msg);", "}", "else if (msg.action !== 'paid') {", "  ship(msg);", "}", "charge(msg);"), "}", ["charge"]],
+    ["below the line where it begins, and nothing else", inConsumer("const { action } = msg;", "if (action !== 'paid') {", "  ship(msg);", "}"), "const {", []],
+    ["a constant", inConsumer("if (msg.action !== 'paid' && msg.action !== SHIPPED) return;", "audit(msg);", "if (msg.action === SHIPPED) ship(msg);"), "if (", ["audit"]],
+    ["a comparison with a name", inConsumer("if (msg.action !== 'paid' && msg.action !== 'shipped') return;", "const isShipped = msg.action === 'shipped';", "if (isShipped) return ship(msg);", "charge(msg);"), "if (", []],
+    ["the same value with another name", inConsumer("if (msg.action !== 'paid' && msg.action !== 'shipped') return;", "const { action } = msg;", "if (action === 'shipped') ship(msg);", "charge(msg);"), "if (", ["charge"]],
+  ])("of an action, %s", async (_, lines, first, calls) => {
+    expect(await calledFrom("queue_action", "action:paid", "src/a.ts", lines, lines.findIndex((l) => l.trim().startsWith(first)) + 1)).toEqual(calls);
+  });
+
+  it.each<[string, string[], string, string[]]>([
+    ["another value with that name", inConsumer("if (msg.action !== 'paid') return;", "if (order.action === 'shipped') ship(msg);", "charge(msg);"), "if (", ["charge", "ship"]],
+    ["a value that is there", inConsumer("if (!msg.action) return audit(msg);", "if (msg.action !== 'paid') return;", "if (msg.action && msg.ok) charge(msg);"), "if (msg.action !==", ["charge"]],
+    ["a constant with the name", inConsumer("if (msg.action === ACTIONS.paid) {", "  charge(msg);", "} else {", "  ship(msg);", "}"), "if (", ["charge"]],
+    ["the text in a registration by a call", ["queue.process('paid', (msg) => {", "  if (msg.status === 'paid') return audit(msg);", "  charge(msg);", "});"], "queue.", ["charge", "audit"]],
+  ])("is not what is read of the action: %s", async (_, lines, first, calls) => {
+    expect(await calledFrom("queue_action", "action:paid", "src/a.ts", lines, lines.findIndex((l) => l.trim().startsWith(first)) + 1)).toEqual(calls);
+  });
+
+  it("a router that a file exports runs only the handler of the method", async () => {
+    const lines = ["export default nc()", "  .get((req, res) => {", "    list(req);", "  })", "  .post((req, res) => {", "    create(req);", "  });"];
+    expect(await calledFrom("endpoint", "GET /api/orders", "pages/api/orders.ts", lines, 1)).toEqual(["list"]);
+  });
+
+  it("a send in a branch for another action is none of it", async () => {
+    const lines = inConsumer("if (!['paid', 'shipped'].includes(msg.action)) return;", "if (msg.action === 'shipped') {", "  await queue.add('mail', msg);", "}");
+    const repo = codeRepo(s, { "src/a.ts": lines, ...SHOP });
+    for (const [action, said] of [["paid", "evidence_outside_from"], ["shipped", OK]] as const) {
+      const start = await repo.node("queue_action", `action:${action}`, `src/a.ts:2-${lines.length}`);
+      const send = await repo.node("send", `send:action:mail@src/a.ts#action:${action}`, "src/a.ts:4");
+      expect.soft([action, start.verdict, send.verdict]).toEqual([action, { confirmed: true }, { confirmed: true }]);
+      expect.soft([action, await repo.link("contain", start, send)]).toEqual([action, said]);
     }
   });
 });

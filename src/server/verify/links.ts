@@ -11,7 +11,7 @@ import { coversEndpoint, mountedFilters, type MountGoal } from "./mounts";
 import { UNKNOWN } from "./joinedTexts";
 import { hidesFunction, withoutDefinition, withoutNames } from "./namePlaces";
 import { allIn, closesStatement, isStartPoint, START_KINDS } from "./nodes";
-import { tokensOfOthers } from "./otherMethods";
+import { tokensOfOtherNames, tokensOfOthers } from "./otherMethods";
 import { lastRegisteringLine, linesOfName, readRegistration, type Registration } from "./registration";
 import { stripDot } from "./sanitize";
 import { sendsByAnnotation, sendsOverLines } from "./sendCalls";
@@ -190,10 +190,13 @@ function fromRange(from: VerifiedNode, originalLines: string[]): { start: number
   return { start: Math.max(starts.length === 0 ? registrationEnd + 1 : first + 1, ...starts), end: Math.min(...ends) };
 }
 
-/** R399: the tokens of an endpoint that run for other methods only. */
+/** R399, R416: the tokens of a start point that run for other methods or names only. */
 function ofOthers(from: VerifiedNode, originalLines: string[]): ReadonlySet<Token> {
   const p = parseLocator(from.kind, from.locator);
-  return p?.kind === "endpoint" ? tokensOfOthers(from.path, originalLines, from.lineStart, from.lineEnd, p.method) : new Set();
+  if (p?.kind === "endpoint") return tokensOfOthers(from.path, originalLines, from.lineStart, from.lineEnd, p.method);
+  const isName = namesOf(from);
+  if (from.registrationEnd === null || isName.length === 0) return new Set();
+  return tokensOfOtherNames(from.path, originalLines, from.lineStart, from.lineEnd, from.registrationEnd, (t) => isName.every((is) => is(t)));
 }
 
 /** The registration statement as one text; `lines` are the masked lines of the node's file. */

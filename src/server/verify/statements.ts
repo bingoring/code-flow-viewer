@@ -68,17 +68,25 @@ export function afterStatement(scan: Scan, start: number, language: Language): n
 /** Words in front of a bracket that is no call. */
 const NO_CALL = new Set(["if", "while", "return", "typeof", "await", "in", "of", "case", "when"]);
 
-/** The first and the last token of the value that the token at `at` is a part of: `!["paid"].includes(a)` without its `!`. */
-export function valueAround({ tokens, pair }: Scan, at: number): { first: number; last: number } {
+/** The first token of the value that goes on with the token at `at`. Of a chain only the last `most` members are read. */
+export function firstOf({ tokens, pair }: Scan, at: number, most = Infinity): number {
   let first = at;
-  for (;;) {
+  for (let n = 0; n < most; n++) {
     const before = tokens[first - 1];
     const isCall = tokens[first]!.kind === "open" && !isMark(tokens[first], "{") && tokens[first]!.tight && (before?.kind === "close" || (isWord(before) && !NO_CALL.has(before!.text)));
     if (!isCall && !isDot(before)) break;
     const next = isCall ? first - 1 : first - 2;
     first = tokens[next]?.kind === "close" ? pair[next]! : next;
-    if (first < 0) return { first: 0, last: at };
+    if (first < 0) return -1;
   }
+  return first;
+}
+
+/** The first and the last token of the value that the token at `at` is a part of: `!["paid"].includes(a)` without its `!`. */
+export function valueAround(scan: Scan, at: number): { first: number; last: number } {
+  const { tokens, pair } = scan;
+  const first = firstOf(scan, at);
+  if (first < 0) return { first: 0, last: at };
   let last = tokens[at]!.kind === "open" ? pair[at]! : at;
   for (;;) {
     const next = tokens[last + 1];
