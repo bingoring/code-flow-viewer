@@ -6,14 +6,10 @@ import { wordsOf } from "./sendCalls";
 import { afterValue } from "./statementReader";
 import { firstOf } from "./statements";
 import { isDot } from "./useOrder";
+import { sidesOf, type Range } from "./valueSides";
 
 // R416 (R-1): the value whose name decides what runs: the method of a request, the action of a message. The conditions of a
 // step are read for it, and one that says something of it without being read is known as such.
-
-interface Range {
-  start: number;
-  end: number;
-}
 
 /** `req . method`, `method`, `request . getMethod`, `body . _method` */
 const IS_METHOD = /(?:^|[ .])(?:get|http|_)?method$/i;
@@ -86,7 +82,7 @@ interface Asked {
   heldIn: (plain: string) => "same" | "maybe" | null;
   /** Whether a token names one: beside it, what may be the value is it. */
   isNamed?: (t: Token) => boolean;
-  /** Whether something is compared with the token at an index that is one, whatever it is. */
+  /** R503: whether something is compared with the token at an index that is one, whatever it is. With it, a value that is chosen says something of the ones that it may be. */
   isCompared?: (i: number) => boolean;
 }
 
@@ -139,6 +135,12 @@ function givenIn(scan: Scan, language: Language, { key, plain, heldIn, isNamed, 
     const value = plain(text);
     return names.same.has(value) ? "same" : (heldIn(value) ?? (names.maybe.has(value) ? "maybe" : null));
   };
+  /** What `override || req.method` is, or the member of `override ? form : req`: nobody knows which one is chosen. */
+  const heldOfSides = (value: Range, member = ""): Held | null => {
+    const sides = isCompared === undefined ? [] : sidesOf(scan, value);
+    const all = sides.length < 2 ? [] : sides.map((s) => held(textBetween(tokens, s.start, s.end - 1) + member));
+    return all.includes("same") ? "about" : all.at(-1) === "maybe" ? "maybe" : null;
+  };
   for (let i = 1; i < tokens.length; i++) {
     if (!isMark(tokens[i], "=") || isMark(tokens[i + 1], "{")) continue;
     const start = isWord(tokens[i + 1], "await") ? i + 2 : i + 1;
@@ -147,14 +149,15 @@ function givenIn(scan: Scan, language: Language, { key, plain, heldIn, isNamed, 
     const text = textBetween(tokens, start, end - 1);
     if (isMark(tokens[i - 1], "}")) {
       for (let j = pair[i - 1]! + 1; j < i - 1; j++) {
-        const as = isMark(tokens[j + 1], ":") && isWord(tokens[j + 2]) ? held(`${withoutCall(text)} . ${tokens[j]!.text}`) : null;
+        if (!isMark(tokens[j + 1], ":") || !isWord(tokens[j + 2])) continue;
+        const as = heldOfSides({ start, end }, ` . ${tokens[j]!.text}`) ?? held(`${withoutCall(text)} . ${tokens[j]!.text}`);
         if (as !== null) add(tokens[j + 2]!.text, as, i);
       }
       continue;
     }
     const name = nameBefore(scan, i);
     if (!isWord(name)) continue;
-    const as = held(text);
+    const as = held(text) ?? heldOfSides(plainRange(scan, { start, end }));
     const isSaid = (j: number): boolean => {
       if (tokens[j]!.kind !== "word") return isCompared?.(j) === true;
       const said = held(chainTo(scan, j));
@@ -186,10 +189,13 @@ function namesFrom({ parent }: Scan, given: Given[]): Names {
   };
 }
 
-/** R511: the method of something else than a request, or in what a request brings: `payment.method`, `request.body.method`. */
-const OF_ANOTHER =
-  /(?:^| )(?!\w*(?:req|http))\w*(?:pay|order|ship|deliver|charge|invoice|card|checkout|refund|auth|login|contact|notif|verif|transfer|account|subscription|billing|transaction|purchase|donation|user|customer|body|query|params|data|input|payload|dto|form)\w*(?: \( \))? \. (?!_)\w*method(?: \( \))?$/i;
-export const isOfAnother = (text: string): boolean => OF_ANOTHER.test(text);
+/** R511: the last words of the names of things that have a method of their own: `payment.method`, `order.shipping.method`. */
+const HAVE_METHODS = new Set(["payment", "shipping", "shipment", "delivery", "refund", "checkout", "order", "charge", "invoice", "contact", "auth", "login", "transfer", "billing", "payout", "donation", "subscription", "transaction", "purchase"]);
+/** Whether a value is the method of such a thing, and not that of a request. */
+export function isOfAnother(text: string): boolean {
+  const plain = withoutCall(text);
+  return IS_METHOD.test(plain) && HAVE_METHODS.has(wordsOf(plain.split(" . ").at(-2) ?? "").at(-1) ?? "");
+}
 
 /** Whether a text is that of a member that says it is something else than a method: `req . query . kind`. A variable by itself, or what a call gives, may be one. */
 export const isOtherMember = (text: string): boolean => /^[\w$]+(?: \. [\w$]+)+$/.test(text) && !/(?:method|verb)$/i.test(text);
@@ -206,7 +212,7 @@ export function knownMethod(scan: Scan, language: Language, method: string): Kno
     const subject = tokens[i]!.kind === "string" && METHODS.has(tokens[i]!.text) ? subjectOf(scan, i, true) : null;
     return subject !== null && !isOtherMember(subject);
   };
-  const names = namesFrom(scan, givenIn(scan, language, { key: "method", plain: plainValue, heldIn: (plain) => (isOfAnother(plain) ? null : heldIn(plain)), isNamed: isMethodName, isCompared }));
+  const names = namesFrom(scan, givenIn(scan, language, { key: "method", plain: plainValue, heldIn, isNamed: isMethodName, isCompared }));
   /** What a text at a token is: the method, or that of something which may be the request. */
   const heldAt = (text: string, at: number): Held | null => {
     const plain = plainValue(text);
@@ -244,9 +250,12 @@ export function knownMethod(scan: Scan, language: Language, method: string): Kno
       const isCast = isMark(tokens[first], "(") && pair[first] === open - 3 && isWord(tokens[first + 2], "as");
       const name = isCast ? first + 1 : first;
       if (!isWord(tokens[name]) || (!isCast && name !== open - 3)) return null;
-      const held = heldAt(textBetween(tokens, open + 1, end - 2), open);
+      const asked = textBetween(tokens, open + 1, end - 2);
+      const held = heldAt(asked, open);
       const list = held === "same" || held === "maybe" ? listAt(scan, name) : null;
       if (list === null || (held === "maybe" && !list.some((t) => METHODS.has(t.toUpperCase())))) return null;
+      // `["post"].includes(req.method)` never holds, whatever was meant.
+      if (IS_OF_REQUEST.test(asked) && list.some((t) => METHODS.has(t.toUpperCase()) && !METHODS.has(t))) return null;
       return list.some((t) => t.toUpperCase() === method) === ((first - start) % 2 === 0);
     },
     says: (start, end) => {

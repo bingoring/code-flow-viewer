@@ -2,7 +2,7 @@ import { afterTypes, isMark, isWord, type Scan } from "./codeScan";
 import { functionAt, methodEnd } from "./functionAt";
 import { madeIn, wordsOf } from "./scopes";
 import { afterValue } from "./statementReader";
-import { closesHead, endsAt, firstOf } from "./statements";
+import { endsAt, firstOf } from "./statements";
 import { isDot } from "./useOrder";
 
 // R508 (2-15): what the main export of a JS or TS file is made of: its value, and those of the variables that it is made
@@ -128,6 +128,6 @@ export function isOfExport(scan: Scan, i: number): boolean {
   const first = firstOf(scan, at);
   if (first < 0 || !isWord(tokens[first]) || !names.has(tokens[first]!.text)) return false;
   // Not the `nc` of another value: `const mock = nc().post(create)`.
-  // `if (isOpen) handler.post(create)`
-  return first === 0 || isMark(tokens[first - 1], ";") || isWord(tokens[first - 1], "else") || closesHead(scan, first - 1) || endsAt(scan, first, "js");
+  // Nor one that only a condition reaches: `if (isWarm) api.post(WARM_PATH, body)`.
+  return first === 0 || isMark(tokens[first - 1], ";") || endsAt(scan, first, "js");
 }

@@ -2,6 +2,7 @@ import { afterTypes, argumentsOf, isMark, isWord, readAnnotation, type Language,
 import { functionAt, methodEnd, parameterCount, textOf } from "./functionAt";
 import { functionOf, isErrorHandlerIn } from "./functions";
 import { wordsOf } from "./scopes";
+import { wordsOf as partsOf } from "./sendCalls";
 import { holdsOnlyTexts } from "./statementReader";
 import { isDot } from "./useOrder";
 
@@ -87,12 +88,15 @@ const NEVER_FUNCTION = /^(?:\d.*|true|false|null|undefined|[A-Z][A-Z0-9_]+)$/;
 const HANDLES_SETTINGS = /^(?:get|fetch|load|read|show|list|find|save|store|create|add|update|set|reset|change|edit|patch|put|remove|delete|clear|handle)(?:[A-Z]\w*)?(?:Opts|Options|Config|Settings)$/;
 /** Names of a function that is called for errors: `onError`, `errorHandler`, `handleErrors`. */
 const FOR_ERRORS = /^(?:on|handle|catch|send|report)?(?:err|errors?)(?:Handler|Middleware)?$/i;
-/** Those that are one only without a function of their own: `globalErrorHandler`, but not `asyncErrorHandler(list)`. */
-const ALSO_FOR_ERRORS = /^(?:(?:global|default|common|custom|central(?:ized)?|api|app|express|http|base|main|generic|shared|root|async)Err(?:or)?s?(?:Handler|Middleware)|(?:log|render|track|capture)Err(?:or)?s?(?:Handler|Middleware)?)$/i;
+/** The same with a word in front that says of which errors: `globalErrorHandler`. */
+const FOR_ALL_ERRORS = /^(?:global|default|common|custom|central(?:ized)?|api|app|express|http|base|main|generic|shared|root|async)Err(?:or)?s?(?:Handler|Middleware)$/i;
+/** Names of one that may just as well handle a request: `app.post("/errors", guard, logError)`. */
+const MAY_BE_FOR_ERRORS = /^(?:log|render|track|capture)Err(?:or)?s?(?:Handler|Middleware)?$/i;
 /** Of those the ones of a call around the handler: `catchErrors(list)`. */
 const CATCHES = /^catch(?:err|errors?)$/i;
-/** Names of what such a call is given to tell the errors to, and of the errors themselves: `catchErrors(logger)`, `(err) => report(err)`. */
-const TELLS_ERRORS = /^(?:log|report|notify|capture|track|on[A-Z]|handle[A-Z]?\w*err)|log(?:ger)?$|sentry|err(?:ors?)?$/i;
+/** The first and the last words of the names of what such a call is given to tell the errors to, and of the errors themselves: `catchErrors(logger)`, `catchErrors(reportTo)`. */
+const TELLS = new Set(["log", "logger", "report", "notify", "capture", "track", "on"]);
+const TOLD = new Set(["log", "logger", "sentry", "err", "error", "errors"]);
 const IS_ERROR = /^_?(?:e|er|err|error|ex|exc|exception|cause|reason)$/i;
 /** A handler that a text names: `"OrderController.show"`, `"orders#show"`. */
 const NAMED_IN_TEXT = /^[\w$]+(?:[.@#:][\w$]+)+$/;
@@ -313,25 +317,40 @@ export class HandedOver {
     const isCall = at < end && isMark(tokens[at], "(");
     if (at !== end && !isCall) return false;
     if (at === start + 1 && isErrorHandlerIn(this.file, text)) return true;
-    const mayHold = FOR_ERRORS.test(text);
-    if (!mayHold && !ALSO_FOR_ERRORS.test(text)) return false;
-    if (!isCall) return true;
+    const mayHandle = MAY_BE_FOR_ERRORS.test(text);
+    if (!mayHandle && !FOR_ERRORS.test(text) && !FOR_ALL_ERRORS.test(text)) return false;
+    if (!isCall) return at === start + 1 && this.isOfRequests(text) ? false : mayHandle ? null : true;
     let open = at;
     // `catchErrors({ log })(list)`
     while (pair[open]! + 1 < end && isMark(tokens[pair[open]! + 1], "(")) open = pair[open]! + 1;
     const taken = argumentsOf(this.scan, open).filter((a) => this.mayHandle(a, false));
     if (taken.length === 0) return true;
-    return !mayHold || (CATCHES.test(text) && !taken.some((a) => this.tellsErrors(a))) ? false : null;
+    return /^async/i.test(text) || (CATCHES.test(text) && !taken.some((a) => this.tellsErrors(a))) ? false : null;
+  }
+
+  /** Whether the file makes the name a function that takes no error: `async function logError(req, res) {`. */
+  private isOfRequests(name: string): boolean {
+    return wordsOf(this.file, name).some((i) => {
+      const fn = functionOf(this.file, i);
+      return fn !== null && !this.takesError(this.file, fn.open);
+    });
+  }
+
+  /** Whether the first parameter of the function whose parameters begin at `open` is an error, or holds one: `(err) =>`, `({ error }) =>`. */
+  private takesError({ tokens, pair }: Scan, open: number): boolean {
+    const first = isMark(tokens[open], "(") ? open + 1 : open;
+    return tokens.slice(first, isMark(tokens[first], "{") ? pair[first]! : first + 1).some((t) => isWord(t) && IS_ERROR.test(t.text));
   }
 
   /** Whether an argument is what errors are told to: a name that says so, or a function that takes one. */
   private tellsErrors({ start, end }: Range): boolean {
     const { tokens, pair } = this.scan;
     const fn = functionAt(this.scan, start);
-    if (fn !== null) return IS_ERROR.test(tokens[isMark(tokens[fn.open], "(") ? fn.open + 1 : fn.open]!.text);
+    if (fn !== null) return this.takesError(this.scan, fn.open);
     let last = -1;
     for (let i = start; i < end; i = tokens[i]!.kind === "open" ? pair[i]! + 1 : i + 1) if (isWord(tokens[i])) last = i;
-    return last !== -1 && TELLS_ERRORS.test(tokens[last]!.text);
+    const words = last === -1 ? [] : partsOf(tokens[last]!.text);
+    return TELLS.has(words[0] ?? "") || TOLD.has(words.at(-1) ?? "");
   }
 
   /** Whether an argument only asks for the name: `(a) => a.type === "paid"`. */
@@ -526,6 +545,8 @@ export class HandedOver {
       const name = this.scan.tokens[named.name]!.text;
       const args = argumentsOf(this.scan, named.call);
       if (WRAPS.test(name)) {
+        // Of two functions none is known to be the handler: `asyncHandler(list, logger)`.
+        if (!JOINS.test(name) && args.filter((a) => this.mayHandle(a, false) && this.isForErrors(a) !== true).length > 1) return [];
         // The handler may stand in front of its options: `asyncHandler(list, { timeout: 5 })`.
         const { at, first } = this.handlerAmong(args, true);
         return args.slice(0, Math.max(first, 0)).flatMap((a) => this.filter(a, depth + 1)).concat(at === -1 ? [] : this.filtersAround(args[at]!, depth + 1));

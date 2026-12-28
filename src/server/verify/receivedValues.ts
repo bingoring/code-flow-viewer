@@ -1,27 +1,30 @@
-import { isMark, isWord, type Scan, type Token } from "./codeScan";
+import { argumentsOf, isMark, isWord, type Scan, type Token } from "./codeScan";
 import { functionAt } from "./functionAt";
 import { takes } from "./inlineParameters";
-import { blockOf, madeIn, wordsOf } from "./scopes";
-import { calleeOf } from "./sendCalls";
+import { blockOf, madeIn, placesIn } from "./scopes";
+import { calleeOf, wordsOf as partsOf } from "./sendCalls";
 import { afterValue } from "./statementReader";
-import { closesHead, endsAt } from "./statements";
+import { closesHead, endsAt, firstOf } from "./statements";
 import { isDot } from "./useOrder";
+import { sidesOf, type Range } from "./valueSides";
 import { getsValue } from "./variables";
 
 // R502 (2-15): whether a word means what a function gets or loads, and is not a name that the project gives something:
 // `(paid) => queue.send(paid)`, `const paid = await load(id); queue.send(paid)`.
 
 const DECLARES = ["const", "let", "var"];
-/** Names of what holds names, or of one: `Events`, `this.queues`, `eventTypes`, `getQueue`. */
-const NAMES = /(?:event|action|queue|topic|type|name|channel|job|task|kind|command|subject|routing|message|signal|stream|key)s?$/i;
-const isOfNames = (name: string): boolean => /^[A-Z]/.test(name) || NAMES.test(name);
-/** Calls that look for what a text describes: `findByStatus("paid")`, `orders.filter({ status: "paid" })`. */
-const FINDS = /^(?:find|get|load|fetch|query|select|read|filter|list|search|where|count|pick)(?![a-z])/;
+/** What a name is of: `createEvent("paid")`, `new Queue("paid")`. */
+const NAMED = ["event", "action", "queue", "topic", "channel", "job", "task", "command", "signal"];
+const ONE = new Set(NAMED);
+const MANY = new Set(NAMED.map((w) => `${w}s`));
+/** Words behind those: `EventType.PAID`, `queueNames.paid`. */
+const OF_NAMES = new Set(["type", "name", "key", "types", "names", "keys"]);
+/** Calls that look for what a text describes: `findEvent("paid")`. */
+const FINDS = new Set(["find", "load", "fetch", "query", "select", "read", "filter", "list", "search", "where", "count", "pick", "is", "has"]);
 /** Keys whose value is the name of an object: `new Queue({ name: "paid" })`. */
-const IS_NAME = /^(?:name|type|kind|id|key|url|subject|channel|\w*(?:event|action|queue|topic|job|task|command)(?:Name|Type|Url)?)$/i;
-/** What may stand around the name in that of a constant or a call: `PAID_EVENT`, `createPaidEvent`. */
-const MAKES = /^(?:create|make|build|new)/;
-const SUFFIX = /(?:event|action|queue|topic|type|name|channel|job|task|command|url)$/;
+const IS_NAME = /^(?:name|type|kind|\w*(?:event|action|queue|topic|job|task|command)(?:Name|Type|Url)?)$/i;
+/** The most values in one another that are read. */
+const MAX_DEPTH = 20;
 /** The most tokens around a word that are read for where it comes from. */
 const MAX_TOKENS = 500;
 
@@ -35,10 +38,11 @@ export function isMadeAround(scan: Scan, i: number, block: number): boolean {
     for (let j = at; j > parent[at]! + 1 && !isMark(tokens[j - 1], ",") && !isMark(tokens[j - 1], ";") && !endsAt(scan, j, "js"); ) {
       // What is not read to its beginning may be one.
       if (++n > MAX_TOKENS) return true;
-      if (closesHead(scan, j - 1) && holds(pair[j - 1]!, j)) return true;
+      if (closesHead(scan, j - 1) && ((n += j - pair[j - 1]!) > MAX_TOKENS || holds(pair[j - 1]!, j))) return true;
       j = tokens[j - 1]!.kind === "close" && pair[j - 1] !== -1 ? pair[j - 1]! : j - 1;
       const fn = isMark(tokens[j], "(") || isMark(tokens[j + 1], "=>") ? functionAt(scan, j) : null;
       if (fn === null || fn.body > at || isMark(tokens[fn.body], "{")) continue;
+      if ((n += fn.body - fn.open) > MAX_TOKENS) return true;
       if (takes(scan, isMark(tokens[fn.open], "(") ? { start: fn.open + 1, end: pair[fn.open]! } : { start: fn.open, end: fn.open + 1 }, name)) return true;
     }
   }
@@ -65,8 +69,6 @@ function signOf(scan: Scan, i: number): { sign: number; isPart: boolean } {
   return { sign: isMark(tokens[j], "=") ? j : -1, isPart: at !== i };
 }
 
-const plain = (name: string): string => name.replaceAll("_", "").toLowerCase();
-
 /** What asks for the name of a variable. */
 interface Asked {
   name: string;
@@ -76,59 +78,83 @@ interface Asked {
   isOwner: boolean;
 }
 
-/** Whether the text or the word at `i`, in the value that begins at `start`, says that the value is that name, or what the project calls so. */
-function saysName(scan: Scan, i: number, start: number, { name, isName }: Asked): boolean {
-  const { tokens, parent } = scan;
-  const [t, before] = [tokens[i]!, tokens[i - 1]];
-  if (t.kind === "word") {
-    const text = plain(t.text);
-    const isMore = text !== plain(name);
-    const bare = text.replace(SUFFIX, "");
-    if (isMore && (bare === text || (bare !== plain(name) && bare.replace(MAKES, "") !== plain(name)))) return false;
-    const next = tokens[i + 1];
-    // `QUEUES.PAID`, `this.queues.paid`, `actions.paid(o)`, but not `order.paid`
-    if (isDot(before)) return isOfNames(tokens[i - 2]!.text) || isMark(next, "(");
-    // `PAID`, `new PaidEvent(o)`, but not `new Order(o)`, which may be an order
-    return isMore ? /^[A-Z]/.test(t.text) || isMark(next, "(") : /^[A-Z]/.test(t.text) && (!/[a-z]/.test(t.text) || !(isMark(next, "(") || isDot(next)));
-  }
-  if (!isName(t)) return false;
-  if (i === start) return true;
-  const isEntry = isMark(before, ":") && parent[i] !== -1 && isMark(tokens[parent[i]!], "{");
-  if (isEntry ? !IS_NAME.test(tokens[i - 2]!.text) : !["(", ",", "[", "?", ":", "||", "??"].some((m) => isMark(before, m))) return false;
-  let open = parent[i]!;
-  // `queues["paid"]`, but not `order["paid"]`
-  if (isMark(before, "[") && open > start && tokens[open]!.tight && isWord(tokens[open - 1])) return isOfNames(tokens[open - 1]!.text);
-  while (open >= start && (!isMark(tokens[open], "(") || calleeOf(scan, open) === null)) open = parent[open]!;
-  const callee = open >= start ? calleeOf(scan, open)! : -1;
-  // `getQueue("paid")`, `queues.get("paid")`, but not `orders.find("paid")`
-  return callee === -1 || !FINDS.test(tokens[callee]!.text) || isOfNames(tokens[callee]!.text) || (isDot(tokens[callee - 1]) && isOfNames(tokens[callee - 2]!.text));
+/** Whether a name is that of an object whose members are names: `this.queues`, `Events`, `queueNames`. */
+function holdsNames(name: string): boolean {
+  const words = partsOf(name);
+  const last = words.at(-1) ?? "";
+  return MANY.has(last) || (OF_NAMES.has(last) && last.endsWith("s") && [ONE, MANY].some((s) => s.has(words.at(-2) ?? "")));
+}
+
+/** Whether that is a constant of an enum: `EventType.PAID`, `Queue.Paid`, not `event.paid`. */
+function isMemberOfNames(owner: string, member: string): boolean {
+  const words = partsOf(owner).filter((w) => !OF_NAMES.has(w));
+  return holdsNames(owner) || (/^[A-Z]/.test(owner) && /^[A-Z]/.test(member) && ONE.has(words.at(-1) ?? ""));
+}
+
+/** Whether a value is a chain of members and calls from its beginning to its end: `this.queues.get("paid")`, `new Queue("paid")`. */
+function isChain(scan: Scan, { start, end }: Range): boolean {
+  const { tokens, pair } = scan;
+  return firstOf(scan, tokens[end - 1]!.kind === "close" ? pair[end - 1]! : end - 1) === (isWord(tokens[start], "new") ? start + 1 : start);
+}
+
+/** Whether a value says by itself that it is the name, or what the project calls so. Only the places that are known to say it count: a text, a constant, a member of what holds names, and what makes or gives one by its name. */
+function saysName(scan: Scan, value: Range, asked: Asked, depth = 0): boolean {
+  const { tokens, pair } = scan;
+  if (depth > MAX_DEPTH) return false;
+  const name = partsOf(asked.name).join("");
+  const isSame = (word: string): boolean => partsOf(word).join("") === name;
+  return sidesOf(scan, value).some(({ start, end }) => {
+    const [first, last] = [tokens[start]!, tokens[end - 1]!];
+    if (end === start + 1) {
+      if (first.kind === "string") return asked.isName(first);
+      // `PAID`, `PAID_EVENT`
+      const words = partsOf(first.text);
+      return /^[A-Z][A-Z0-9_]*$/.test(first.text) && (isSame(first.text) || (ONE.has(words.at(-1)!) && words.slice(0, -1).join("") === name));
+    }
+    if (isMark(first, "{")) return pair[start] === end - 1 && argumentsOf(scan, start).some((e) => IS_NAME.test(tokens[e.start]!.text) && isMark(tokens[e.start + 1], ":") && saysName(scan, { start: e.start + 2, end: e.end }, asked, depth + 1));
+    if (!isChain(scan, { start, end })) return false;
+    if (isWord(last)) return isWord(tokens[end - 3]) && isSame(last.text) && isMemberOfNames(tokens[end - 3]!.text, last.text);
+    const open = pair[end - 1]!;
+    // `queues["paid"]`
+    if (isMark(last, "]")) return isWord(tokens[open - 1]) && holdsNames(tokens[open - 1]!.text) && saysName(scan, { start: open + 1, end: end - 1 }, asked, depth + 1);
+    const callee = isMark(last, ")") ? calleeOf(scan, open) : null;
+    if (callee === null) return false;
+    // `getQueue("paid")`, `queues.get("paid")`, but not `orders.find("paid")`, `events.filter({ type: "paid" })`
+    const words = partsOf(tokens[callee]!.text);
+    const isMade = ONE.has(words.at(-1) ?? "") && !FINDS.has(words[0]!);
+    const isGot = isWord(tokens[callee], "get") && isWord(tokens[callee - 2]) && holdsNames(tokens[callee - 2]!.text);
+    return (isMade || isGot) && argumentsOf(scan, open).some((a) => saysName(scan, a, asked, depth + 1));
+  });
+}
+
+/** Whether what a variable is taken out of holds names: `const { paid } = this.queues`, `= useActions()`, `= require("./events")`. */
+function isTakenOfNames(scan: Scan, value: Range): boolean {
+  const { tokens, pair } = scan;
+  return sidesOf(scan, value).some((side) => {
+    const { start, end } = side;
+    if (!isChain(scan, side)) return false;
+    const last = isMark(tokens[end - 1], ")") ? calleeOf(scan, pair[end - 1]!) : end - 1;
+    if (last === null || !isWord(tokens[last])) return false;
+    if (last < end - 1 && (isWord(tokens[last], "require") || isWord(tokens[last], "import"))) return true;
+    return holdsNames(tokens[last]!.text) && !isWord(tokens[start - 1], "await");
+  });
 }
 
 /** Whether the value of the variable at `i` is something else than its name, or than what the project calls so: what is loaded, made or taken out of an object. */
 function isLoaded(scan: Scan, at: number, asked: Asked): boolean {
-  const { tokens, pair } = scan;
+  const { tokens, pair, parent } = scan;
   const { sign, isPart } = signOf(scan, at);
   if (sign === -1) return false;
-  const start = sign + 1;
-  const end = afterValue(scan, start, "js");
-  if (isPart) {
-    // `const { paid } = this.queues`, `= useActions()`, `= require("./events")`, but not `= order`
-    let last = start;
-    for (let i = start; i < end; i = tokens[i]!.kind === "open" ? pair[i]! + 1 : i + 1) if (isWord(tokens[i])) last = i;
-    return !isOfNames(tokens[last]!.text) && !isWord(tokens[last], "require") && !isWord(tokens[last], "import");
-  }
-  let isAwaited = false;
-  let isSaid = false;
-  for (let i = start; i < end; i++) {
-    isAwaited ||= isWord(tokens[i], "await");
-    isSaid ||= saysName(scan, i, start, asked);
-  }
-  return !isSaid || (isAwaited && !asked.isOwner);
+  const value = { start: sign + 1, end: afterValue(scan, sign + 1, "js") };
+  // `{ data: { paid } }` and `[paid]` are none of the names.
+  if (isPart) return !(isMark(tokens[parent[at]!], "{") && pair[parent[at]!] === sign - 1 && isTakenOfNames(scan, value));
+  const isAwaited = tokens.slice(value.start, value.end).some((t) => isWord(t, "await"));
+  return !saysName(scan, value, asked) || (isAwaited && !asked.isOwner);
 }
 
 /** Whether a function gets or loads the variable that a name means in a block. */
 function isGivenIn(scan: Scan, block: number, asked: Asked): boolean {
-  const own = wordsOf(scan, asked.name).filter((i) => madeIn(scan, i) === block || (blockOf(scan, asked.name, i) === block && getsValue(scan, i, i)));
+  const own = placesIn(scan, asked.name, block).filter((i) => madeIn(scan, i) === block || getsValue(scan, i, i));
   // The parameters of a function, what a `catch` takes and what a loop gives stand in front of the block.
   return own.some((i) => i < block || isLoaded(scan, i, asked));
 }

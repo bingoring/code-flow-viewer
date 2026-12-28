@@ -49,6 +49,15 @@ describe("the methods of a file below pages/api (R419)", () => {
     ["DELETE", ["const cache = new Map();", "cache.delete(KEY);", "export default withCache(cache, handler);"]],
     ["POST", ["const orders = await api.post('/search', {});", "export default handlers({ orders });"]],
     ["POST", ["const orders = await api.post(SEARCH, body);", "export default handlers({ orders });"]],
+    ["POST", ["const client = connect();", "client.post(WARMUP);", "export default class Orders { client = client; }"]],
+    ["POST", ["const list = connect();", "list.post(WARMUP);", "export { list as default } from './list';"]],
+    // What only a condition or a loop reaches is not known to be registered.
+    ["POST", ["const handler = nc();", "if (enabled) handler.post(create);", "export default handler;"]],
+    ["POST", ["const handler = nc();", "if (closed) handler.get(list);", "else handler.post(create);", "export default handler;"]],
+    ["POST", ["const api = axios.create({ url });", "if (isWarm) api.post(WARMUP, body);", "export default withApi(api, handler);"]],
+    ["DELETE", ["const cache = createCache();", "for (const key of KEYS) cache.delete(key);", "export default withCache(cache, handler);"]],
+    ["DELETE", ["const cache = createCache();", "if (isTest) {", "  cache.delete(KEY);", "}", "export default withCache(cache, handler);"]],
+    ["POST", ["const handler = nc().get(list);", "function warm() { const handler = client; }", "client.post(WARMUP);", "export default handler;"]],
   ])("does not handle %s in %j", async (method, lines) => {
     expect(await step("pages/api/orders.ts", method, lines)).toBe(NOT);
   });
@@ -65,8 +74,6 @@ describe("the methods of a file below pages/api (R419)", () => {
     ["POST", [HANDLER, "  if (!allows(req, res, ['POST'])) return;", "}"]],
     ["POST", [HANDLER, "  assertMethod(req, 'POST');", "}"]],
     ["POST", ["export default allow('POST', create);"]],
-    ["POST", ["const handler = nc();", "if (enabled) handler.post(create);", "export default handler;"]],
-    ["POST", ["const handler = nc();", "if (closed) handler.get(list);", "else handler.post(create);", "export default handler;"]],
     ["POST", ["const app = await build();", "app.post(create);", "export default app;"]],
     ["POST", ["export default withMethods(['GET', 'POST'], create);"]],
     ["POST", ["export default handlers({ GET: list, POST: create });"]],

@@ -130,8 +130,26 @@ describe("a line that sends an action (R414)", () => {
     ["what is waited for", ["  const paid = await pending;", "  queue.send(paid);"]],
     ["a value that is not read to its end", [`  const paid = load(${Array.from({ length: 900 }, (_, i) => `a${i}`).join(" + ")});`, "  queue.send(paid);"]],
     ["one of a class with the name", ["  const paid = new Paid(o);", "  queue.send(paid);"]],
+    ["an event of a class with the name", ["  const paid = new PaidEvent(o);", "  bus.publish(paid);"]],
+    ["one that is cast to a class with the name", ["  const paid = JSON.parse(o.body) as Paid;", "  queue.send(paid);"]],
+    ["one that is cast to an event with the name", ["  const paid = o.body as PaidEvent;", "  queue.send(paid);"]],
+    ["one that a class with the name is given for", ["  const paid = plainToInstance(Paid, o.body);", "  queue.send(paid);"]],
+    ["one with the name for a type", ["  const paid = this.repo.create<Paid>(o);", "  queue.send(paid);"]],
+    ["one that a schema with the name reads", ["  const paid = PaidType.parse(o.body);", "  queue.send(paid);"]],
+    ["one of a method with the name", ["  const paid = shop.paid(o.id);", "  queue.send(paid);"]],
+    ["what is waited for, of a method with the name", ["  const paid = await api.paid();", "  paid.push(o);"]],
+    ["what is compared with a constant of the name", ["  const paid = o.orders.filter((x) => x.status === OrderStatus.PAID);", "  queue.send(paid);"]],
+    ["what is loaded by a constant of the name", ["  const paid = repo.findByStatus(OrderStatus.PAID);", "  queue.send(paid);"]],
+    ["what is loaded by a constant of the name, in an object", ["  const paid = await Order.find({ type: OrderType.PAID });", "  paid.push(o);"]],
+    ["a member of an event", ["  const paid = event.paid;", "  queue.send(paid);"]],
+    ["a member of a message, by its key", ["  const paid = message['paid'];", "  queue.send(paid);"]],
+    ["a member of an object of a class", ["  const paid = Session.paid;", "  queue.send(paid);"]],
+    ...["event", "message", "job", "transaction", "event.detail", "await getMessage(o)", "await parseEvent(o)", "JSON.parse(o.body) as Payload", "(await o.json()) as CreateOrder", "new OrderForm(o)", "await getEvents(o)"].map((from): [string, string[]] => [`what is taken out of \`${from}\``, [`  const { paid } = ${from};`, "  queue.send(paid);"]]),
+    ["the first of the items", ["  const [paid] = (await db.query(o)).Items;", "  queue.send(paid);"]],
+    ["what is taken out of a member of the queues", ["  const { data: { paid } } = queues;", "  queue.send(paid);"]],
     ["one that a class with the name makes", ["  const paid = Paid.create(o);", "  queue.send(paid);"]],
     ["one that a call makes", ["  const paid = createPaid(o);", "  queue.send(paid);"]],
+    ["an event that a call makes", ["  const paid = createPaidEvent(o);", "  bus.publish(paid);"]],
     ["a member by its key", ["  const paid = o['paid'];", "  queue.send(paid);"]],
     ["one that is looked up by the name", ["  const paid = o.orders.get('paid');", "  queue.send(paid);"]],
     ["what is compared with the name", ["  const paid = o.orders.filter((x) => x.status === 'paid');", "  queue.send(paid);"]],
@@ -153,8 +171,6 @@ describe("a line that sends an action (R414)", () => {
     ["the queue of the name, by a key", [], ["  const paid = new Queue({ name: 'paid' });", "  await paid.add(o);"]],
     ["the queue of the name, out of all of them", [], ["  const paid = this.queues.get('paid');", "  await paid.add(o);"]],
     ["the queue of the name, by its key", [], ["  const paid = queues['paid'];", "  await paid.add(o);"]],
-    ["an event of a class with the name", [], ["  const paid = new PaidEvent(o);", "  bus.publish(paid);"]],
-    ["an event that a call makes", [], ["  const paid = createPaidEvent(o);", "  bus.publish(paid);"]],
     ["the queue of the name, by a call", [], ["  const paid = await getQueue('paid');", "  await paid.add(o);"]],
     ["the queue of a constant", [], ["  const paid = getQueue(QUEUES.PAID);", "  await paid.add(o);"]],
     ["one of the queues, by a constant", [], ["  const paid = this.queues.get(Queues.Paid);", "  await paid.send(o);"]],
@@ -164,6 +180,10 @@ describe("a line that sends an action (R414)", () => {
     ["one that is taken out of a file", [], ["  const { paid } = require('./shop');", "  dispatch(paid);"]],
     ["a constant with another name", [], ["  const paid = PAID_EVENT;", "  bus.emit(paid, o);"]],
     ["one of two names", [], ["  const paid = o.ok ? 'paid' : 'failed';", "  bus.emit(paid, o);"]],
+    ["one of two names, the other one", [], ["  const paid = (topics.done ?? 'paid') as string;", "  bus.emit(paid, o);"]],
+    ["a constant of an enum", [], ["  const paid = EventType.PAID;", "  bus.emit(paid, o);"]],
+    ["a constant of those of the queues", [], ["  const paid = queueNames.paid;", "  bus.emit(paid, o);"]],
+    ["one that a call for queues gives", [], ["  const paid = client.queue('paid');", "  paid.send(o);"]],
     ["an action with its type", [], ["  const paid = { type: 'paid', data: o };", "  dispatch(paid);"]],
     ["an imported name", ["import { paid } from './events';"], ["  bus.emit(paid, o);"]],
     ["a constant of the file", ["const paid = createEvent(EVENTS.done);"], ["  bus.emit(paid, o);"]],
@@ -194,6 +214,17 @@ describe("a line that sends an action (R414)", () => {
     const start = performance.now();
     expect(await send("action:paid", lines)).toBe(NO);
     expect(performance.now() - start).toBeLessThan(1_000);
+  });
+
+  // R515 (review)
+  it.each<[string, (n: number) => string]>([
+    ["many blocks have a variable of the name", (n) => "{ const paid = load(o); queue.send(paid); } ".repeat(n)],
+    ["a function gets much more", (n) => `each((${Array.from({ length: n }, (_, i) => `a${i}`).join(", ")}, x) => all(${"queue.send(paid), ".repeat(n)}));`],
+    ["a condition is long", (n) => `if (${Array.from({ length: n }, (_, i) => `o.a${i}`).join(" || ")}) all(${"queue.send(paid), ".repeat(n)});`],
+  ])("is read in time where %s", async (_, line) => {
+    const start = performance.now();
+    expect(await send("action:paid", ["  const paid = o.next;", `  ${line(8_000)}`])).toBe(NO);
+    expect(performance.now() - start).toBeLessThan(1_500);
   });
 
   it("is judged by its text in other languages", async () => {

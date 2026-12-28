@@ -1,5 +1,5 @@
 import { afterTypes, isMark, isWord, type Scan } from "./codeScan";
-import { blockOf, isMember, madeIn, wordsOf } from "./scopes";
+import { blockOf, isMember, madeIn, placesIn } from "./scopes";
 import { isMadeAround } from "./receivedValues";
 import { calleeOf } from "./sendCalls";
 import { endsAt } from "./statements";
@@ -72,7 +72,7 @@ function isRead(scan: Scan, i: number): boolean {
 
 function readVariable(scan: Scan, name: string, block: number): string[] | null {
   const { tokens } = scan;
-  const own = wordsOf(scan, name).filter((j) => !isMember(tokens, j) && (madeIn(scan, j) === undefined ? blockOf(scan, name, j) : madeIn(scan, j)) === block);
+  const own = placesIn(scan, name, block).filter((j) => !isMember(tokens, j));
   const [at, other] = own.filter((j) => madeIn(scan, j) === block);
   if (at === undefined || other !== undefined || !isWord(tokens[at - 1], "const") || !own.every((j) => j === at || isRead(scan, j))) return null;
   const start = valueOf(scan, at);

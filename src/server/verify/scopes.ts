@@ -261,6 +261,8 @@ interface Names {
   made: Map<number, number | null>;
   /** For each name the block whose variable it means in a block: first of those that have their own, of the others once they are asked for. */
   meant: Map<string, Map<number, number>>;
+  /** For each name that was asked for and each block, where the name means the variable of that block. */
+  places: Map<string, Map<number, number[]>>;
 }
 
 const files = new WeakMap<Scan, Names>();
@@ -268,7 +270,7 @@ const files = new WeakMap<Scan, Names>();
 function namesOf(scan: Scan): Names {
   const known = files.get(scan);
   if (known !== undefined) return known;
-  const names: Names = { words: new Map(), keys: new Map(), made: new NameReader(scan).read(), meant: new Map() };
+  const names: Names = { words: new Map(), keys: new Map(), made: new NameReader(scan).read(), meant: new Map(), places: new Map() };
   const add = (places: Map<string, number[]>, text: string, i: number): void => {
     const same = places.get(text);
     if (same === undefined) places.set(text, [i]);
@@ -307,4 +309,22 @@ export function blockOf(scan: Scan, name: string, i: number): number {
   const found = known.get(block) ?? -1;
   for (const b of passed) known.set(b, found);
   return found;
+}
+
+/** Where a name means the variable of the block, members with that name included: the places that make it, and those that name it below. */
+export function placesIn(scan: Scan, name: string, block: number): number[] {
+  const { places } = namesOf(scan);
+  let known = places.get(name);
+  if (known === undefined) {
+    known = new Map();
+    places.set(name, known);
+    for (const i of wordsOf(scan, name)) {
+      const own = madeIn(scan, i) === undefined ? blockOf(scan, name, i) : madeIn(scan, i);
+      if (own === undefined || own === null) continue;
+      const same = known.get(own);
+      if (same === undefined) known.set(own, [i]);
+      else same.push(i);
+    }
+  }
+  return known.get(block) ?? [];
 }

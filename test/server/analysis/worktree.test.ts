@@ -350,6 +350,9 @@ describe("R349, R410 (R-1): what earlier versions registered in the repos of the
     expect(await dropGoneWorktrees(x.common, x.ours, ["run-0"])).toBe(true);
     expect(x.ids()).toEqual(["hotfix", "run-1"]);
     expect(readFileSync(join(x.kept, "hotfix", "commondir"), "utf8")).toBe("");
+    rmSync(join(x.kept, "hotfix", "index")); // git has only begun it
+    expect(await dropGoneWorktrees(x.common, x.ours, ["run-0"])).toBe(true);
+    expect(x.ids()).toEqual(["hotfix", "run-1"]);
   });
 
   // R514: what is told by the look of its name only may be another tool's, with what the user has staged in it.

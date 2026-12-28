@@ -25,12 +25,17 @@ const MAX_GROUPS = 10;
 /** The most brackets around a call that are read (R515). With more of them it is taken for one of a router: what it is given is not known to run for the method. */
 const MAX_WRAPS = 100;
 
+/** The most tokens of the head of a `when` that are read (R515). What a longer one asks for is not known. */
+const MAX_HEAD = 300;
+
 class OtherRuns {
   readonly out: Range[] = [];
   /** The levels of expressions that are read, by the bracket around them. */
   private readonly levels = new Map<number, Range>();
   /** The statements that those stand in. */
   private readonly statements = new Map<number, Range>();
+  /** Where an `else if` ends, and the last value of a choice, by the first token: those in a chain end where the first one does (R515). */
+  private readonly ends = new Map<number, number>();
   /** The first token that is read. */
   private first = 0;
 
@@ -102,8 +107,9 @@ class OtherRuns {
     const truth = truthOf(scan, i + 2, close, this.known);
     if (truth === null) return;
     const after = afterStatement(scan, close + 1, language);
-    const end = afterWhole(scan, i, language);
+    const end = this.ends.get(i) ?? afterWhole(scan, i, language);
     const behind = isWord(tokens[after], "else") ? after + 1 : after;
+    if (behind !== after && isWord(tokens[behind], "if")) this.ends.set(behind, end);
     if (truth !== false) this.add(behind, end);
     if (truth !== true) this.add(close + 1, after);
     const isLeft = (truth !== false && this.leaves(close + 1, after)) || (truth !== true && behind < end && !isWord(tokens[behind], "if") && this.leaves(behind, end));
@@ -118,6 +124,7 @@ class OtherRuns {
     const body = isMark(tokens[at], "(") ? pair[at]! + 1 : at;
     if (!isMark(tokens[body], "{")) return;
     const close = pair[body]!;
+    if (body - at > MAX_HEAD) return this.add(body + 1, close);
     const head = textBetween(tokens, at + 1, body - 2);
     let asks = body > at && (known.isValue?.(head, at) === true || known.mayBe?.(head, at) === true || known.says?.(at + 1, body - 1) === true);
     for (let j = body + 1, start = j; j < close && !asks; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) {
@@ -285,7 +292,11 @@ class OtherRuns {
       const truth = truthOf(scan, start, end, this.known);
       const colon = this.colonOf(end, last);
       if (truth === null || colon === -1) return;
-      if (truth !== false) this.add(colon + 1, afterValue(scan, colon + 1, language));
+      if (truth !== false) {
+        const after = this.ends.get(start) ?? afterValue(scan, colon + 1, language);
+        this.ends.set(colon + 1, after);
+        this.add(colon + 1, after);
+      }
       if (truth !== true) this.add(end + 1, colon);
       return;
     }

@@ -18,6 +18,8 @@ const MAX_HEAD = 300;
 
 /** Calls that register for more than one method. */
 const FOR_MORE = /^(?:all|any|use|on|match|methods|add|map)$/;
+/** Names of what keeps things or asks for them, which is given a function for another reason: `cache.get("/orders", load)`. */
+const NO_ROUTER = /(?:cache|client|store|storage|repository|service)$/i;
 /** Annotations that name a method, and those that hold some, or are for all of them without. */
 const OF_METHOD = /^(get|post|put|patch|delete|head|options)(?:mapping)?$/i;
 const OF_METHODS = /^(?:all|any|requestmapping|\w*route|\w*methods?|\w*endpoint)$/i;
@@ -97,6 +99,9 @@ function isRoute(scan: Scan, open: number, at: number): boolean {
   return at < first.end || (token.kind === "string" && /^(?:\/|\*|\$\{)/.test(wholeOf(token)));
 }
 
+/** The answers of a file by the method and the body of the function. */
+const files = new WeakMap<Scan, Map<string, boolean>>();
+
 /** Whether the code at `i` stands in a function that is written where it is registered for this method only. `start` is the first token of the start point. */
 export function isForOne(scan: Scan, i: number, start: number, method: string): boolean {
   const { tokens, parent } = scan;
@@ -108,21 +113,31 @@ export function isForOne(scan: Scan, i: number, start: number, method: string): 
     if (isMark(tokens[open], "{") && isBody(scan, open) && !closesHead(scan, open - 1)) body = open;
   }
   if (body === -1) return false;
+  const known = files.get(scan) ?? new Map<string, boolean>();
+  files.set(scan, known);
+  const key = `${body} ${method}`;
+  if (!known.has(key)) known.set(key, isBodyForOne(scan, body, method));
+  return known.get(key)!;
+}
+
+/** The same for the function whose body is at `body`. */
+function isBodyForOne(scan: Scan, body: number, method: string): boolean {
+  const { tokens, parent } = scan;
   const methods: string[] = [];
   let at = body;
+  let n = 0;
   for (; parent[at] !== -1; at = parent[at]!) {
     const open = parent[at]!;
+    // What stands in a block, or in a class, is a statement of it.
+    if (isMark(tokens[open], "{") && (isBody(scan, open) || !isObject(scan, open))) break;
     if (++n > MAX_AROUND || isAlsoNamed(scan, at)) return false;
     if (isMark(tokens[open], "(")) {
       const callee = calleeOf(scan, open);
       if (callee === null || !isDot(tokens[callee - 1])) continue;
       const name = tokens[callee]!.text;
-      if (FOR_MORE.test(name)) return false;
+      if (FOR_MORE.test(name) || NO_ROUTER.test(tokens[callee - 2]!.text)) return false;
       if (METHODS.has(name.toUpperCase())) methods.push(isRoute(scan, open, at) ? name.toUpperCase() : "");
-    } else if (isMark(tokens[open], "{")) {
-      if (isBody(scan, open) || !isObject(scan, open)) break;
-      methods.push(...methodsOf(scan, open));
-    }
+    } else if (isMark(tokens[open], "{")) methods.push(...methodsOf(scan, open));
   }
   if (methods.length > 0) return methods.every((m) => m === method);
   if (parent[at] === -1) return isExportedFor(scan, at, method);

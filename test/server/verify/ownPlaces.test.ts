@@ -539,7 +539,11 @@ describe("what runs for a name below other entries of its object (R512)", () => 
     ["what a route loads", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  component: lazy(() => import('./orders')),", "}];"], 2],
     ["what a job runs", "action:paid", ["job({", "  id: 'paid',", ...META, "  run: async (p) => { await onPaid(p); },", "});"], 2],
     ["the handler of a table", "action:paid", ["export const jobs = [{", "  name: 'paid',", ...META, "  handler(p) { return onPaid(p); },", "}];"], 2],
-    ["what a job runs, by its name", "action:paid", ["job({", "  id: 'paid',", ...META, "  run: onPaid,", "});"], 2],
+    ["what a job runs, by its name", "action:paid", ["import { onPaid } from './paid';", "job({", "  id: 'paid',", ...META, "  run: onPaid,", "});"], 3],
+    ["what a job runs, by its name in short", "action:paid", ["import run, { log } from './paid';", "job({", "  id: 'paid',", ...META, "  run,", "});"], 3],
+    ["what a job runs, by all of a file", "action:paid", ["import * as onPaid from './paid';", "job({", "  id: 'paid',", ...META, "  run: onPaid,", "});"], 3],
+    ["what a job runs, by a function of the file", "action:paid", ["job({", "  id: 'paid',", ...META, "  run: onPaid,", "});", "async function onPaid(p) {}"], 2],
+    ["the screen of a route", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  screen: OrdersScreen,", "}];"], 2],
     ["what a job runs, by a method", "action:paid", ["class Jobs {", "  start() {", "    job({", "      id: 'paid',", ...META, "      run: this.onPaid,", "    });", "  }", "  onPaid(p) {}", "}"], 4],
     ["the name of what is run is the key", "action:paid", ["const run = (p) => onPaid(p);", "job({", "  id: 'paid',", ...META, "  run,", "});"], 3],
     ["what a tool runs, by a function", "action:paid", ["const tools = [{", "  name: 'paid',", ...META, "  resolve: (a) => ({ path: pathOf(a) }),", "}];"], 2],
@@ -549,12 +553,17 @@ describe("what runs for a name below other entries of its object (R512)", () => 
     expect(await at(start, lines, first)).toBe(OK);
   });
 
+  it("is none: what a call gives, without a key", async () => {
+    expect(await claim("action:paid", ["val card = Card(", "  kind = \"paid\",", "  meta = mapOf(", "    \"a\" to 1,", "    \"b\" to 2,", "    \"c\" to 3,", "    \"d\" to 4,", "  ),", "  run(o),", ")"], "src/A.kt", 2).step()).not.toBe(OK);
+  });
+
   it.each<[string, string, string[], number]>([
     ["what only an entry of it shows", "screen:/orders", ["const routes = [{", "  path: '/orders',", "  meta: {", "    title: 'x',", "    component: Orders,", "  },", "}];"], 2],
     ["what the next one shows", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "}, {", "  path: '/checkout',", "  component: Checkout,", "}];"], 2],
     ["what is no more than a text", "action:paid", ["const jobs = [{", "  name: 'paid',", ...META, "  action: 'none',", "}];"], 2],
     ["what is sent", "action:paid", ["queue.add({", "  name: 'other',", "  payload: {", "    name: 'paid',", ...META, "    action: onPaid,", "  },", "});"], 4],
     ["what is told", "action:paid", ["socket.emit({", "  name: 'paid',", ...META, "  callback: onPaid,", "});"], 2],
+    ["what is told with its handler", "action:paid", ["socket.emit({", "  name: 'paid',", ...META, "  handler: onPaid,", "});"], 2],
     ["what is told in a function", "action:paid", ["const run = () => emitter.emit([{", "  name: 'paid',", ...META, "  callback: onPaid,", "}]);"], 2],
     ["what runs for the answer to a request", "action:paid", ["$.ajax({", "  type: 'paid',", ...META, "  success: function (res) { show(res); },", "});"], 2],
     ["what runs for the answer, by its name", "action:paid", ["$.ajax({", "  type: 'paid',", ...META, "  success: resolve,", "  error: callback,", "});"], 2],
@@ -571,6 +580,12 @@ describe("what runs for a name below other entries of its object (R512)", () => 
     ["what a button does", "action:paid", ["toast.show({", "  type: 'paid',", ...META, "  action: () => open(),", "});"], 2],
     ["the number of a page", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  page: query.page,", "});"], 2],
     ["the number of a page, by a call", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  page: Number(query.page),", "});"], 2],
+    ["one of a type", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  page: query.page as PageNumber,", "});"], 2],
+    ["one of some views", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  view: ViewMode.Compact,", "});"], 2],
+    ["the first page", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  page: Page.First,", "});"], 2],
+    ["what a call makes of a view", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  view: viewOf(Order),", "});"], 2],
+    ...["controller: abort", "controller", "listener: el", "work: hours", "worker: worker", "fn: load", "process: process"].map((entry): [string, string, string[], number] => [`a name that the file does not make, \`${entry}\``, "action:paid", ["add({", "  name: 'paid',", ...META, `  ${entry},`, "});"], 2]),
+    ["what stands beside an import", "action:paid", ["import { log } from './log';", "add({", "  name: 'paid',", ...META, "  controller: abort,", "});"], 3],
     ["one of some words", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  view: View.LIST,", "});"], 2],
     ["none at all", "action:paid", ["const cards = [{", "  kind: 'paid',", ...META, "  action: undefined,", "}];"], 2],
     ["an object", "action:paid", ["const cards = [{", "  kind: 'paid',", ...META, "  action: { open: linkOf },", "}];"], 2],
@@ -580,10 +595,12 @@ describe("what runs for a name below other entries of its object (R512)", () => 
     expect(await at(start, lines, first)).toBe(NOT);
   });
 
-  it("is read in time in an object with many names", async () => {
-    const lines = ["const jobs = {", ...Array.from({ length: 3_000 }, () => "  name: 'paid', meta: {},"), "};"];
+  it.each<[string, string[]]>([
+    ["many names", ["const jobs = {", ...Array.from({ length: 3_000 }, () => "  name: 'paid', meta: {},"), "};"]],
+    ["many functions that may end a promise", ["add({", "  name: 'paid',", ...META, ...Array.from({ length: 8_000 }, () => "  resolve: (a) => a,"), "  reject: 1,", "});"]],
+  ])("is read in time in an object with %s", async (_, lines) => {
     const start = performance.now();
-    await at("action:paid", lines, 2);
+    expect(await at("action:paid", lines, 2)).toBe(NOT);
     expect(performance.now() - start).toBeLessThan(1_000);
   });
 });

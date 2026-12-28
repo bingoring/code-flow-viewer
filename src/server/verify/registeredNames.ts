@@ -46,6 +46,8 @@ const OF_ANOTHER = /^(?:meta|links?|next|prev(?:ious)?|parents?|back|breadcrumbs
 
 /** Keys of what runs for a name, and those of what a route shows. */
 const SHOWS = new Set(["component", "Component", "components", "element", "render", "view", "page", "screen", "lazy", "getComponent", "loadComponent"]);
+/** R512: those of them that hold as well which page of a list or which view of a page it is. */
+const MAY_BE_VALUE = new Set(["view", "page", "screen"]);
 const RUNS = new Set([...[...HANDLER_KEYS].filter((k) => !SHOWS.has(k)), "do"]);
 /** R512: those that hold nothing else than what runs, wherever they stand: not `callback`, `action`, `query`. */
 const ALWAYS_RUNS = new Set([...["handler", "handlers", "handle", "controller", "run", "do", "fn", "func", "function", "execute", "exec", "process", "processor", "perform", "invoke", "work", "worker", "consumer", "consume"], ...["listener", "listen", "reducer", "resolver", "onMessage", "onEvent", "onTick", "eachMessage", "eachBatch", "handleMessage", "handleMessageBatch", "requestHandler", "routeHandler"]]);
@@ -81,6 +83,15 @@ function keyBefore({ scan, language }: StatementReader, i: number): number {
   return !isObject && start + 1 < i && isWord(tokens[start]) && isMark(tokens[start + 1], "=") ? start : -1;
 }
 
+/** Whether an `import` of the file gives a name: `import { pay } from "./pay"`. */
+const isImported = ({ tokens, parent }: Scan, names: number[]): boolean =>
+  names.some((i) => {
+    let j = parent[i] === -1 ? i : parent[i]!;
+    if (parent[j] !== -1) return false;
+    for (j--; (isWord(tokens[j]) && !isWord(tokens[j], "import")) || isMark(tokens[j], ",") || isMark(tokens[j], "*"); ) j--;
+    return isWord(tokens[j], "import") && !isDot(tokens[j - 1]);
+  });
+
 /** What a name is of. */
 type Kind = "name" | "screen" | "endpoint";
 const KEYS: Record<Kind, RegExp> = { name: NAME_KEYS, screen: ROUTE_KEYS, endpoint: /^(?:route|routeKey|key|endpoint|name|event|pattern)$/ };
@@ -92,6 +103,8 @@ export class RegisteredNames {
   private readonly annotations: RegExp;
   /** The keys that say that an object registers its name. */
   private readonly entries: Set<string>;
+  /** Whether an object has a `reject`, by its bracket. */
+  private readonly rejects = new Map<number, boolean>();
   /** The same for the whole file; undefined until it is asked for. */
   private inFile: RegisteredNames | undefined;
 
@@ -243,8 +256,14 @@ export class RegisteredNames {
   /** Whether the entry at `key` stands next to a `reject`: `{ resolve: (v) => …, reject: (e) => … }`. */
   private endsPromise(key: number): boolean {
     const { tokens, pair, parent } = this.reader.scan;
-    for (let j = parent[key]! + 1; j < pair[parent[key]!]!; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) if (isWord(tokens[j], "reject")) return true;
-    return false;
+    const open = parent[key]!;
+    let has = this.rejects.get(open);
+    if (has === undefined) {
+      has = false;
+      for (let j = open + 1; j < pair[open]! && !has; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) has = isWord(tokens[j], "reject");
+      this.rejects.set(open, has);
+    }
+    return has;
   }
 
   /** `run: pay,`, `run,`, `run(o) {`, and `component: Orders` for a screen. */
@@ -253,17 +272,28 @@ export class RegisteredNames {
     const { tokens } = reader.scan;
     const next = tokens[key + 1];
     if (isMark(next, "(")) return methodBody(reader, key + 1) !== -1;
-    if (!isMark(next, ":") && !isMark(next, "=")) return (isMark(next, ",") || next?.kind === "close") && this.mayRun({ start: key, end: key + 1 });
+    if (!isMark(next, ":") && !isMark(next, "=")) return (isMark(next, ",") || next?.kind === "close") && this.runs({ start: key, end: key + 1 });
     const value = { start: key + 2, end: afterValue(reader.scan, key + 2, reader.language) };
-    return this.kind === "screen" ? this.mayShow(value) : this.mayRun(value);
+    return this.kind === "screen" ? this.mayShow(value, MAY_BE_VALUE.has(tokens[key]!.text)) : this.runs(value);
   }
 
-  /** Whether a value is what a route shows: an element, a component or what loads one, or more routes. `page: query.page` is none. */
-  private mayShow({ start, end }: { start: number; end: number }): boolean {
+  /** The same as `mayRun` where nothing else says what the value is for: a name counts only when the file makes or imports it. `controller: abort` may be anything. */
+  private runs(value: { start: number; end: number }): boolean {
+    const { tokens } = this.reader.scan;
+    const file = this.file ?? this.reader.scan;
+    if (!this.mayRun(value)) return false;
+    if (value.end !== value.start + 1 || functionAt(this.reader.scan, value.start) !== null) return true;
+    const names = wordsOf(file, tokens[value.start]!.text);
+    return names.some((i) => functionOf(file, i) !== null) || isImported(file, names);
+  }
+
+  /** Whether a value is what a route shows: an element, a component or what loads one, or more routes. `page: query.page` is none. With `mayBeValue` a component counts by its name alone: `screen: Orders`, but not `view: ViewMode.Compact`. */
+  private mayShow({ start, end }: { start: number; end: number }, mayBeValue: boolean): boolean {
     const { scan } = this.reader;
     const { tokens } = scan;
     if (functionAt(scan, start) !== null || isMark(tokens[start], "<") || isMark(tokens[start], "[")) return true;
     if (isWord(tokens[start]) && LOADS.test(tokens[isDot(tokens[start + 1]) ? start + 2 : start]?.text ?? "")) return true;
+    if (mayBeValue && end !== start + 1) return false;
     // `Orders`, `Views.Orders`, `withAuth(Orders)`, but not `Number(page)`, `View.LIST`
     return tokens.slice(start, end).some((t, n, all) => isWord(t) && /^[A-Z]\w*[a-z]/.test(t.text) && !isMark(all[n + 1], "(") && !isDot(all[n + 1]));
   }
