@@ -109,7 +109,7 @@ describe("a call with a name for errors around a function (R501)", () => {
     expect([await step(), await handler("list"), await handler("guard"), await filter("guard"), await filter("auth")]).toEqual([OK, OK, NOT, OK, OK]);
   });
 
-  it.each(["handleErrors(list)", "errorHandler(pay)", "onError((req, res) => list(req, res))", "errors.handleErrors(list)", "handleErrors({ handler: list })", "handleErrors?.(list)", "(handleErrors(list))", "new ErrorHandler(list)", "errors['handleErrors'](list)"])("may be one or a handler: %s", async (call) => {
+  it.each(["catchErrorHandler(list)", "handleErrors(list)", "errorHandler(pay)", "onError((req, res) => list(req, res))", "errors.handleErrors(list)", "handleErrors({ handler: list })", "handleErrors?.(list)", "(handleErrors(list))", "new ErrorHandler(list)", "errors['handleErrors'](list)"])("may be one or a handler: %s", async (call) => {
     const { step, handler, filter } = at(`auth, guard, ${call}`);
     // `guard` is the handler or a filter, and `auth` is a filter in both.
     expect([await step(), await handler("list"), await handler("pay"), await handler("guard"), await filter("guard"), await filter("auth")]).toEqual([OK, NOT, NOT, NOT, "string_missing", OK]);
@@ -125,7 +125,7 @@ describe("a call with a name for errors around a function (R501)", () => {
     expect([await handler("list"), await handler("pay"), await handler("notify"), await filter("auth"), await filter("guard"), await filter("list")]).toEqual([NOT, NOT, NOT, OK, OK, "string_missing"]);
   });
 
-  it.each(["catchErrors(logger)", "catchErrors((err) => report(err))", "catchErrors(({ error }) => report(error))", "catchErrors(notify)", "handleErrors({ log })(pay)"])("that is told the errors, or is made first, may be one: %s", async (call) => {
+  it.each(["catchErrors(appLogger)", "catchErrors(this.sentry)", "catchErrors(logger)", "catchErrors((err) => report(err))", "catchErrors(({ error }) => report(error))", "catchErrors(notify)", "handleErrors({ log })(pay)"])("that is told the errors, or is made first, may be one: %s", async (call) => {
     const { step, handler, filter } = at(`auth, list, ${call}`);
     expect([await step(), await handler("list"), await handler("logger"), await handler("report"), await handler("notify"), await handler("pay"), await filter("auth"), await filter("list")]).toEqual([OK, NOT, NOT, NOT, NOT, NOT, OK, "string_missing"]);
   });
@@ -150,6 +150,34 @@ describe("a call with a name for errors around a function (R501)", () => {
     expect([await handler(name), await handler("guard"), await filter("guard"), await filter("auth")]).toEqual([OK, NOT, OK, OK]);
   });
 
+  // Review 3 of R501: only the variable that the name means says what it is.
+  it.each([
+    ["a key", "const client = createClient({ onError: (message) => log(message) });"],
+    ["a method", "class Poller { onError(message: string) { log(message); } }"],
+    ["a variable of a function", "function poll() { const onError = (message) => log(message); return onError; }"],
+    ["a member of a type", "type Opts = { onError: (message: string) => void };"],
+  ])("is none of a request by another one with its name: %s", async (_, made) => {
+    const { handler, filter } = at("auth, list, onError", ["import { onError } from './errors';", made]);
+    expect([await handler("list"), await handler("onError"), await filter("auth"), await filter("list")]).toEqual([OK, NOT, OK, "string_missing"]);
+  });
+
+  it.each(["(httpError, req, res)", "(apiErr: ApiError, req, res)", "(thrown: unknown, c)", "(_: Error, c)", "(failure, ctx)", "({ message }, req, res)", "(this: Server, err: Error, req, res)"])("is none of a request where another thing comes first: %s", async (parameters) => {
+    const { handler, filter } = at("auth, list, handleErrors", [`function handleErrors${parameters} { report(1); }`]);
+    expect([await handler("list"), await handler("handleErrors"), await filter("auth"), await filter("list")]).toEqual([OK, NOT, OK, "string_missing"]);
+    const mayBe = at("auth, list, logErrors", [`function logErrors${parameters} { report(1); }`]);
+    expect([await mayBe.handler("logErrors"), await mayBe.filter("auth"), await mayBe.filter("list")]).toEqual([NOT, OK, "string_missing"]);
+  });
+
+  it.each(["(req, res)", "(request: Request, reply)", "(ctx)", "(c)", "(_req, res)"])("is one of a request where that comes first: %s", async (parameters) => {
+    const { handler, filter } = at("auth, guard, handleErrors", [`async function handleErrors${parameters} { await save(1); }`]);
+    expect([await handler("handleErrors"), await handler("guard"), await filter("guard")]).toEqual([OK, NOT, OK]);
+  });
+
+  it("may be either where the file has one of both", async () => {
+    const { handler, filter } = at("auth, list, onError", ["async function onError(req, res) { await save(req.body); }", "function poll() { const onError = (message) => log(message); return onError; }"]);
+    expect([await handler("onError"), await handler("list"), await filter("auth"), await filter("list")]).toEqual([NOT, NOT, OK, "string_missing"]);
+  });
+
   it("handles none where the file makes it one for errors", async () => {
     const { handler } = at("auth, list, onError", ["const onError = (err, res) => res.end();"]);
     expect([await handler("list"), await handler("onError")]).toEqual([OK, NOT]);
@@ -165,6 +193,15 @@ describe("a call with a name for errors around a function (R501)", () => {
     expect([await step(), await handler("list"), await filter("list"), await filter("auth")]).toEqual([OK, NOT, "string_missing", OK]);
   });
 
+  // Review 3 of R501
+  it.each([
+    ...["reporter", "tracker", "notifier", "logs", "logging", "sentryClient", "sentryReporter", "bugsnag", "errorReporter", "errorTracker", "this.reporter"],
+    ...["handleErrorResponse", "handleErrorWith", "onerror"],
+  ])("may be told the errors by what its name says: catchErrors(%s)", async (name) => {
+    const { step, handler, filter } = at(`auth, list, catchErrors(${name})`);
+    expect([await step(), await handler("list"), await handler(name.split(".").at(-1)!), await filter("auth"), await filter("list")]).toEqual([OK, NOT, NOT, OK, "string_missing"]);
+  });
+
   it("that is made first holds the handler", async () => {
     const { handler, filter } = at("auth, guard, catchErrors()(list)");
     expect([await handler("list"), await handler("guard"), await filter("guard")]).toEqual([OK, NOT, OK]);
@@ -173,6 +210,16 @@ describe("a call with a name for errors around a function (R501)", () => {
   it.each(["catchErrors(list, { log: true })", "asyncHandler(list, { timeout: 5 })", "asyncHandler(list, onError)", "asyncHandler(list, 5)"])("does not make a filter of the handler: %s", async (call) => {
     const { handler, filter } = at(`auth, ${call}`);
     expect([await handler("list"), await filter("list"), await filter("auth")]).toEqual([OK, "string_missing", OK]);
+  });
+
+  it("holds the filters in the first one of the handler and one for errors", async () => {
+    const { handler, filter } = at("asyncHandler(compose(auth, list), onError)");
+    expect([await handler("list"), await filter("auth"), await filter("list")]).toEqual([OK, OK, "string_missing"]);
+  });
+
+  it("is not the one of the file when another object holds it", async () => {
+    const { handler, filter } = at("auth, guard, audit.logError", ["async function logError(req, res) { await save(req.body); }"]);
+    expect([await handler("logError"), await handler("guard"), await filter("guard"), await filter("auth")]).toEqual([NOT, NOT, "string_missing", OK]);
   });
 
   it("holds the filters in front of the handler and its options", async () => {

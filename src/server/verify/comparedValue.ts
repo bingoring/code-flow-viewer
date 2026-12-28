@@ -138,12 +138,12 @@ function givenIn(scan: Scan, language: Language, { key, plain, heldIn, isNamed, 
   /** What `override || req.method` is, or the member of `override ? form : req`: nobody knows which one is chosen. */
   const heldOfSides = (value: Range, member = ""): Held | null => {
     const sides = isCompared === undefined ? [] : sidesOf(scan, value);
-    const all = sides.length < 2 ? [] : sides.map((s) => held(textBetween(tokens, s.start, s.end - 1) + member));
-    return all.includes("same") ? "about" : all.at(-1) === "maybe" ? "maybe" : null;
+    const all = sides.length < 2 ? [] : sides.map((s) => textBetween(tokens, s.start, s.end - 1) + member);
+    return all.some((text) => held(text) !== null && !isOfAnother(plain(text))) ? "about" : null;
   };
   for (let i = 1; i < tokens.length; i++) {
     if (!isMark(tokens[i], "=") || isMark(tokens[i + 1], "{")) continue;
-    const start = isWord(tokens[i + 1], "await") ? i + 2 : i + 1;
+    const start = i + 1;
     const end = afterValue(scan, start, language, MAX_VALUE);
     if (end <= start || end - start > MAX_VALUE) continue;
     const text = textBetween(tokens, start, end - 1);
@@ -191,10 +191,13 @@ function namesFrom({ parent }: Scan, given: Given[]): Names {
 
 /** R511: the last words of the names of things that have a method of their own: `payment.method`, `order.shipping.method`. */
 const HAVE_METHODS = new Set(["payment", "shipping", "shipment", "delivery", "refund", "checkout", "order", "charge", "invoice", "contact", "auth", "login", "transfer", "billing", "payout", "donation", "subscription", "transaction", "purchase"]);
+/** The name in front of the member: `payment` in `order . payment . method`, but none in `( req as Auth ) . method`. */
+const OWNS_METHOD = /(?:^| \. )([\w$]+)(?: \( \))? \. (?:get)?method$/i;
 /** Whether a value is the method of such a thing, and not that of a request. */
 export function isOfAnother(text: string): boolean {
   const plain = withoutCall(text);
-  return IS_METHOD.test(plain) && HAVE_METHODS.has(wordsOf(plain.split(" . ").at(-2) ?? "").at(-1) ?? "");
+  const words = wordsOf(OWNS_METHOD.exec(plain)?.[1] ?? "");
+  return HAVE_METHODS.has(words.at(-1) ?? "") && !words.some((w) => /^(?:req|request|http)$/i.test(w));
 }
 
 /** Whether a text is that of a member that says it is something else than a method: `req . query . kind`. A variable by itself, or what a call gives, may be one. */
@@ -227,7 +230,8 @@ export function knownMethod(scan: Scan, language: Language, method: string): Kno
     const t = tokens[i]!;
     if (t.kind !== "word") return null;
     const named = isDot(tokens[i - 1]) ? null : names(t.text, i);
-    if (named !== null) return named === "about" ? "value" : named === "same" ? "name" : "member";
+    // `method` is asked for by its name, whatever the file gives it: `const method = req.raw.method`.
+    if (named !== null) return named === "about" ? "value" : named === "same" || IS_BARE.test(t.text) ? "name" : "member";
     if (!/method$/i.test(t.text) || isType(i)) return null;
     const text = chainTo(scan, i);
     return IS_OF_REQUEST.test(text) ? "value" : IS_BARE.test(text) ? "name" : IS_METHOD.test(text) ? "member" : null;

@@ -1,7 +1,7 @@
 import { afterTypes, argumentsOf, isMark, isWord, readAnnotation, type Language, type Scan, type Token } from "./codeScan";
 import { functionAt, methodEnd, parameterCount, textOf } from "./functionAt";
 import { functionOf, isErrorHandlerIn } from "./functions";
-import { wordsOf } from "./scopes";
+import { madeIn, wordsOf } from "./scopes";
 import { wordsOf as partsOf } from "./sendCalls";
 import { holdsOnlyTexts } from "./statementReader";
 import { isDot } from "./useOrder";
@@ -94,9 +94,11 @@ const FOR_ALL_ERRORS = /^(?:global|default|common|custom|central(?:ized)?|api|ap
 const MAY_BE_FOR_ERRORS = /^(?:log|render|track|capture)Err(?:or)?s?(?:Handler|Middleware)?$/i;
 /** Of those the ones of a call around the handler: `catchErrors(list)`. */
 const CATCHES = /^catch(?:err|errors?)$/i;
-/** The first and the last words of the names of what such a call is given to tell the errors to, and of the errors themselves: `catchErrors(logger)`, `catchErrors(reportTo)`. */
-const TELLS = new Set(["log", "logger", "report", "notify", "capture", "track", "on"]);
-const TOLD = new Set(["log", "logger", "sentry", "err", "error", "errors"]);
+/** The words that a name begins with, and those anywhere in one, that say that such a call tells the errors to it: `catchErrors(reportTo)`, `catchErrors(sentryClient)`. */
+const TELLS = new Set(["report", "notify", "capture", "track", "on"]);
+const TOLD = new Set([...["log", "logs", "logger", "logging", "reporter", "tracker", "notifier", "sentry", "bugsnag"], ...["err", "errs", "error", "errors", "onerror"]]);
+/** The first parameter of a function that handles a request. */
+const IS_REQUEST = /^_?(?:req|request|ctx|context|c|r)$/i;
 const IS_ERROR = /^_?(?:e|er|err|error|ex|exc|exception|cause|reason)$/i;
 /** A handler that a text names: `"OrderController.show"`, `"orders#show"`. */
 const NAMED_IN_TEXT = /^[\w$]+(?:[.@#:][\w$]+)+$/;
@@ -319,7 +321,8 @@ export class HandedOver {
     if (at === start + 1 && isErrorHandlerIn(this.file, text)) return true;
     const mayHandle = MAY_BE_FOR_ERRORS.test(text);
     if (!mayHandle && !FOR_ERRORS.test(text) && !FOR_ALL_ERRORS.test(text)) return false;
-    if (!isCall) return at === start + 1 && this.isOfRequests(text) ? false : mayHandle ? null : true;
+    const made = at === start + 1 && !isCall ? this.madeForRequests(text) : false;
+    if (!isCall) return made === true ? false : mayHandle || made === null ? null : true;
     let open = at;
     // `catchErrors({ log })(list)`
     while (pair[open]! + 1 < end && isMark(tokens[pair[open]! + 1], "(")) open = pair[open]! + 1;
@@ -328,12 +331,15 @@ export class HandedOver {
     return /^async/i.test(text) || (CATCHES.test(text) && !taken.some((a) => this.tellsErrors(a))) ? false : null;
   }
 
-  /** Whether the file makes the name a function that takes no error: `async function logError(req, res) {`. */
-  private isOfRequests(name: string): boolean {
-    return wordsOf(this.file, name).some((i) => {
+  /** Whether the file makes the name a function that takes a request first: `async function logError(req, res) {`; null when it makes others with the name, too. */
+  private madeForRequests(name: string): boolean | null {
+    const { tokens } = this.file;
+    const made = wordsOf(this.file, name).filter((i) => (madeIn(this.file, i) ?? null) !== null);
+    const forRequests = made.filter((i) => {
       const fn = functionOf(this.file, i);
-      return fn !== null && !this.takesError(this.file, fn.open);
+      return fn !== null && IS_REQUEST.test(tokens[isMark(tokens[fn.open], "(") ? fn.open + 1 : fn.open]!.text);
     });
+    return forRequests.length === 0 ? false : forRequests.length === made.length ? true : null;
   }
 
   /** Whether the first parameter of the function whose parameters begin at `open` is an error, or holds one: `(err) =>`, `({ error }) =>`. */
@@ -350,7 +356,7 @@ export class HandedOver {
     let last = -1;
     for (let i = start; i < end; i = tokens[i]!.kind === "open" ? pair[i]! + 1 : i + 1) if (isWord(tokens[i])) last = i;
     const words = last === -1 ? [] : partsOf(tokens[last]!.text);
-    return TELLS.has(words[0] ?? "") || TOLD.has(words.at(-1) ?? "");
+    return TELLS.has(words[0] ?? "") || words.some((w) => TOLD.has(w));
   }
 
   /** Whether an argument only asks for the name: `(a) => a.type === "paid"`. */

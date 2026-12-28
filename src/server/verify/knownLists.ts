@@ -51,12 +51,8 @@ function valueOf({ tokens, pair }: Scan, i: number): number {
 function isRead(scan: Scan, i: number): boolean {
   const { tokens, pair, parent } = scan;
   let [first, last] = [i, i];
-  // `(WRITES as readonly string[]).includes(`, `WRITES!`
-  for (;;) {
-    if (isMark(tokens[last + 1], "!") && tokens[last + 1]!.tight) last++;
-    else if (isMark(tokens[first - 1], "(") && calleeOf(scan, first - 1) === null && (pair[first - 1] === last + 1 || isWord(tokens[last + 1], "as"))) [first, last] = [first - 1, pair[first - 1]!];
-    else break;
-  }
+  // `(WRITES as readonly string[]).includes(`
+  while (isMark(tokens[first - 1], "(") && calleeOf(scan, first - 1) === null && (pair[first - 1] === last + 1 || isWord(tokens[last + 1], "as"))) [first, last] = [first - 1, pair[first - 1]!];
   const [before, next] = [tokens[first - 1], tokens[last + 1]];
   if (isWord(before, "delete")) return false;
   if (isDot(next)) return READS.has(tokens[last + 2]?.text ?? "") && !isMark(tokens[last + 3], "=");
@@ -73,8 +69,8 @@ function isRead(scan: Scan, i: number): boolean {
 function readVariable(scan: Scan, name: string, block: number): string[] | null {
   const { tokens } = scan;
   const own = placesIn(scan, name, block).filter((j) => !isMember(tokens, j));
-  const [at, other] = own.filter((j) => madeIn(scan, j) === block);
-  if (at === undefined || other !== undefined || !isWord(tokens[at - 1], "const") || !own.every((j) => j === at || isRead(scan, j))) return null;
+  const at = own.find((j) => madeIn(scan, j) === block);
+  if (at === undefined || !isWord(tokens[at - 1], "const") || !own.every((j) => j === at || isRead(scan, j))) return null;
   const start = valueOf(scan, at);
   const list = start === -1 ? null : readList(scan, start);
   if (list === null) return null;

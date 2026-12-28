@@ -22,18 +22,20 @@ export function sidesOf(scan: Scan, { start, end }: Range, depth = 0): Range[] {
     else break;
   }
   if (start >= end) return [];
-  /** Where the sides begin, and the marks behind them. */
   const parts: Range[] = [];
   let from = start;
+  /** How many of the parts are the values of a choice in front: `a` of `isOpen ? a : b || c ? d : e`. */
+  let chosen = 0;
   for (let i = start; i < end; i = tokens[i]!.kind === "open" ? pair[i]! + 1 : i + 1) {
     // `(a) => a.b ?? c` is a function.
     if (isMark(tokens[i], "=>")) return [{ start, end }];
     if (i > start && (isWord(tokens[i], "as") || isWord(tokens[i], "satisfies"))) return sidesOf(scan, { start, end: i }, depth + 1);
     const isCondition = isMark(tokens[i], "?");
     if (!isCondition && !(isMark(tokens[i], ":") && from > start) && !CHOOSES.some((m) => isMark(tokens[i], m))) continue;
-    // What stands in front of the `?` is none of them.
-    if (isCondition) parts.length = 0;
+    // What the `?` asks for is none of them.
+    if (isCondition) parts.length = chosen;
     else parts.push({ start: from, end: i });
+    if (isMark(tokens[i], ":")) chosen = parts.length;
     from = i + 1;
   }
   return from === start ? [{ start, end }] : [...parts, { start: from, end }].flatMap((p) => sidesOf(scan, p, depth + 1));

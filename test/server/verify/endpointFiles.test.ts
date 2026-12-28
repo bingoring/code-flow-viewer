@@ -47,6 +47,8 @@ describe("the methods of a file below pages/api (R419)", () => {
     ["POST", ["const mock = nc().post(create);", "export default nc().get(list);"]],
     ["DELETE", ["const cache = new Map();", "cache.delete('orders');", "export default withCache(cache, handler);"]],
     ["DELETE", ["const cache = new Map();", "cache.delete(KEY);", "export default withCache(cache, handler);"]],
+    ["DELETE", ["const cache = createCache();", "cache.delete('orders');", "export default withCache(cache, handler);"]],
+    ["DELETE", ["const cache = createCache();", "cache.delete(KEY);", "export default handlers({ cache: options, GET: list });"]],
     ["POST", ["const orders = await api.post('/search', {});", "export default handlers({ orders });"]],
     ["POST", ["const orders = await api.post(SEARCH, body);", "export default handlers({ orders });"]],
     ["POST", ["const client = connect();", "client.post(WARMUP);", "export default class Orders { client = client; }"]],

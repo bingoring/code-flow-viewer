@@ -47,7 +47,7 @@ const OF_ANOTHER = /^(?:meta|links?|next|prev(?:ious)?|parents?|back|breadcrumbs
 /** Keys of what runs for a name, and those of what a route shows. */
 const SHOWS = new Set(["component", "Component", "components", "element", "render", "view", "page", "screen", "lazy", "getComponent", "loadComponent"]);
 /** R512: those of them that hold as well which page of a list or which view of a page it is. */
-const MAY_BE_VALUE = new Set(["view", "page", "screen"]);
+const MAY_BE_VALUE = new Set(["view", "page", "screen", "render"]);
 const RUNS = new Set([...[...HANDLER_KEYS].filter((k) => !SHOWS.has(k)), "do"]);
 /** R512: those that hold nothing else than what runs, wherever they stand: not `callback`, `action`, `query`. */
 const ALWAYS_RUNS = new Set([...["handler", "handlers", "handle", "controller", "run", "do", "fn", "func", "function", "execute", "exec", "process", "processor", "perform", "invoke", "work", "worker", "consumer", "consume"], ...["listener", "listen", "reducer", "resolver", "onMessage", "onEvent", "onTick", "eachMessage", "eachBatch", "handleMessage", "handleMessageBatch", "requestHandler", "routeHandler"]]);
@@ -86,8 +86,10 @@ function keyBefore({ scan, language }: StatementReader, i: number): number {
 /** Whether an `import` of the file gives a name: `import { pay } from "./pay"`. */
 const isImported = ({ tokens, parent }: Scan, names: number[]): boolean =>
   names.some((i) => {
-    let j = parent[i] === -1 ? i : parent[i]!;
-    if (parent[j] !== -1) return false;
+    const open = parent[i]!;
+    // `import(pay)`
+    if (open !== -1 && !isMark(tokens[open], "{")) return false;
+    let j = open === -1 ? i : open;
     for (j--; (isWord(tokens[j]) && !isWord(tokens[j], "import")) || isMark(tokens[j], ",") || isMark(tokens[j], "*"); ) j--;
     return isWord(tokens[j], "import") && !isDot(tokens[j - 1]);
   });
@@ -291,7 +293,7 @@ export class RegisteredNames {
   private mayShow({ start, end }: { start: number; end: number }, mayBeValue: boolean): boolean {
     const { scan } = this.reader;
     const { tokens } = scan;
-    if (functionAt(scan, start) !== null || isMark(tokens[start], "<") || isMark(tokens[start], "[")) return true;
+    if (functionAt(scan, start) !== null || isMark(tokens[start], "<") || (isMark(tokens[start], "[") && !mayBeValue)) return true;
     if (isWord(tokens[start]) && LOADS.test(tokens[isDot(tokens[start + 1]) ? start + 2 : start]?.text ?? "")) return true;
     if (mayBeValue && end !== start + 1) return false;
     // `Orders`, `Views.Orders`, `withAuth(Orders)`, but not `Number(page)`, `View.LIST`

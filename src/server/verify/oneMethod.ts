@@ -3,7 +3,8 @@ import { argumentsOf, isMark, isWord, readAnnotation, wholeOf, type Scan } from 
 import { valueRanges } from "./exportedValues";
 import { isBody } from "./fileMethods";
 import { functionAt, methodEnd } from "./functionAt";
-import { wordsOf } from "./scopes";
+import { chainStart } from "./ownUnits";
+import { keysOf, wordsOf } from "./scopes";
 import { calleeOf } from "./sendCalls";
 import { isObject } from "./sentPlaces";
 import { closesHead } from "./statements";
@@ -59,7 +60,7 @@ function annotatedWith(scan: Scan, i: number, open: number): string[] {
     else if (OF_METHODS.test(annotation.name)) {
       const named = annotation.open === -1 ? [] : namedIn(scan, annotation.open + 1, annotation.end - 1);
       out.push(...(named.length === 0 ? [""] : named));
-    }
+    } else if (annotation.open !== -1) out.push(...tokens.slice(annotation.open + 1, annotation.end - 1).filter((t) => METHODS.has(t.text)).map((t) => t.text)); // `@AlsoOn("POST")`
     j = annotation.end - 1;
   }
   return out;
@@ -124,6 +125,8 @@ export function isForOne(scan: Scan, i: number, start: number, method: string): 
 function isBodyForOne(scan: Scan, body: number, method: string): boolean {
   const { tokens, parent } = scan;
   const methods: string[] = [];
+  /** Whether a call takes what holds it, and nothing is kept that may be registered again: `const route = { method: "GET", … }`, `const run = app.get(…)`. */
+  let isTaken = false;
   let at = body;
   let n = 0;
   for (; parent[at] !== -1; at = parent[at]!) {
@@ -133,16 +136,17 @@ function isBodyForOne(scan: Scan, body: number, method: string): boolean {
     if (++n > MAX_AROUND || isAlsoNamed(scan, at)) return false;
     if (isMark(tokens[open], "(")) {
       const callee = calleeOf(scan, open);
+      if (callee !== null) isTaken = !isMark(tokens[chainStart(tokens, callee) - 1], "=");
       if (callee === null || !isDot(tokens[callee - 1])) continue;
       const name = tokens[callee]!.text;
       if (FOR_MORE.test(name) || NO_ROUTER.test(tokens[callee - 2]!.text)) return false;
       if (METHODS.has(name.toUpperCase())) methods.push(isRoute(scan, open, at) ? name.toUpperCase() : "");
     } else if (isMark(tokens[open], "{")) methods.push(...methodsOf(scan, open));
   }
-  if (methods.length > 0) return methods.every((m) => m === method);
+  if (methods.length > 0) return isTaken && methods.every((m) => m === method);
   if (parent[at] === -1) return isExportedFor(scan, at, method);
   const name = at === body ? nameOf(scan, body) : -1;
-  if (name === -1 || wordsOf(scan, tokens[name]!.text).length !== 1) return false;
+  if (name === -1 || wordsOf(scan, tokens[name]!.text).length !== 1 || keysOf(scan, tokens[name]!.text).length > 0) return false;
   const annotated = annotatedWith(scan, name, parent[body]!);
   return annotated.length > 0 && annotated.every((m) => m === method);
 }

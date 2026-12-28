@@ -130,9 +130,9 @@ function saysName(scan: Scan, value: Range, asked: Asked, depth = 0): boolean {
 /** Whether what a variable is taken out of holds names: `const { paid } = this.queues`, `= useActions()`, `= require("./events")`. */
 function isTakenOfNames(scan: Scan, value: Range): boolean {
   const { tokens, pair } = scan;
-  return sidesOf(scan, value).some((side) => {
-    const { start, end } = side;
-    if (!isChain(scan, side)) return false;
+  // `this.queues ?? {}`
+  const sides = sidesOf(scan, value).filter(({ start, end }) => !(isMark(tokens[start], "{") && end === start + 2));
+  return sides.length > 0 && sides.every(({ start, end }) => {
     const last = isMark(tokens[end - 1], ")") ? calleeOf(scan, pair[end - 1]!) : end - 1;
     if (last === null || !isWord(tokens[last])) return false;
     if (last < end - 1 && (isWord(tokens[last], "require") || isWord(tokens[last], "import"))) return true;
