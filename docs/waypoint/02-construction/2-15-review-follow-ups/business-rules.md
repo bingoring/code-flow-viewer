@@ -1,7 +1,7 @@
 ---
 artifact: business-rules
 build-spec: 2-15-review-follow-ups
-status: DRAFT
+status: READY
 updated: 2026-12-28
 ---
 

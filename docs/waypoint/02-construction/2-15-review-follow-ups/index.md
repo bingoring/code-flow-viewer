@@ -1,7 +1,7 @@
 ---
 build-spec: 2-15-review-follow-ups
 stage: 02-construction/2-15-review-follow-ups
-status: QUESTIONS_OPEN
+status: READY
 depth: standard
 updated: 2026-12-28
 ---
@@ -48,10 +48,7 @@ updated: 2026-12-28
 
 ## §3. 미해결 질문
 
-스테이지 문서의 「정해야 할 것」 두 가지다. 답을 받으면 여기에서 지우고 상태를 `READY`로 바꾼다.
-
-- [ ] Q1: 다른 파일의 목록이나 함수에 메서드를 묻는 조건(R510)
-- [ ] Q2: 틀린 것을 막으면서 맞는 것도 잃는 두 모양(R501, R502)
+없음. 스테이지 문서의 「정해야 할 것」 두 가지는 2026-12-28에 추천대로 승인되었다(DECISIONS).
 
 ## §4. 구현 체크리스트
 
