@@ -314,12 +314,16 @@ describe("WorkspaceRegistry.scan when git fails (R-1)", () => {
     expect(now.filter((r) => repos.some((o) => o.key === r.key))).toEqual(repos);
   });
 
-  it("R378, R513: a repo without a remote whose folder is a worktree of another one now is that one's copy", async () => {
+  it.each([
+    ["the top level, once", (folder: string) => breakGitOnce("*show-toplevel*", folder)],
+    ["the remote, each time", (folder: string) => breakGit("*config*remote.origin.url*", folder)],
+    ["the first commit, each time", (folder: string) => breakGit("*rev-list*", folder)],
+  ])("R378, R513: a repo without a remote whose folder is a worktree of another one now is that one's copy, also when git cannot tell %s", async (_, fail) => {
     const { reg, id, shop, before } = await withOwnerChoice();
     const worker = before.find((r) => r.defaultCopyPath === shop.worker)!;
     rmSync(shop.web, { recursive: true });
     git(shop.worker, "worktree", "add", shop.web, "-b", "web");
-    const mend = breakGitOnce("*show-toplevel*", shop.web);
+    const mend = fail(shop.web);
     const { repos } = (await reg.scan(id))!;
     mend();
     expect(repos.filter((r) => r.copies.some((c) => c.path === shop.web)).map((r) => r.key)).toEqual([worker.key]);

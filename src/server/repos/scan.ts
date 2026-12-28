@@ -150,13 +150,15 @@ export async function keepUnread(
       if (is !== false) (is === "by history" ? others : copies).push(c);
     }
     // One that git failed on can be found all the same, in the list of another: nothing says then that it has another key.
-    // R513: unless git does, now or when the scan found it alone. A folder that is another repo now is a worktree of itself.
-    const isAlone = (path: string): boolean => [...repos.values()].some((r) => r.copies.length === 1 && r.copies[0]!.path === path);
+    // R513: unless git does. While git cannot tell, it has to be found with another copy of this repo: a folder that is another
+    // repo now, or a worktree of one, is a worktree of itself and would lead itself back here.
+    const isFoundWithAnother = (path: string): boolean =>
+      [...repos.values()].some((r) => r.copies.some((c) => c.path === path) && r.copies.some((c) => c.path !== path && old.copies.some((o) => o.path === c.path)));
     const sure = [...copies];
     for (const c of old.copies) {
       if (!failed.includes(c.path) || kept.includes(c)) continue;
       const is = await isCopy(c.path, old.key);
-      if (is === true || (is === "unknown" && !isAlone(c.path))) sure.push(c);
+      if (is === true || (is === "unknown" && isFoundWithAnother(c.path))) sure.push(c);
     }
     for (const c of others) if (await isWorktreeOf(c.path, sure)) copies.push(c);
     for (const { path } of isByHistory(old.key) ? old.copies : []) {
