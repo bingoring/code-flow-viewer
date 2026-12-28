@@ -55,8 +55,9 @@ function isRead(scan: Scan, i: number): boolean {
   while (isMark(tokens[first - 1], "(") && calleeOf(scan, first - 1) === null && (pair[first - 1] === last + 1 || isWord(tokens[last + 1], "as"))) [first, last] = [first - 1, pair[first - 1]!];
   const [before, next] = [tokens[first - 1], tokens[last + 1]];
   if (isWord(before, "delete")) return false;
-  if (isDot(next)) return READS.has(tokens[last + 2]?.text ?? "") && !isMark(tokens[last + 3], "=");
-  if (isMark(next, "[") && next!.tight) return !["=", "+", "-", "."].some((m) => isMark(tokens[pair[last + 1]! + 1], m));
+  // `WRITES.length = 0`, `WRITES[0] = "GET"`, `WRITES["push"]("GET")`
+  if (isDot(next)) return READS.has(tokens[last + 2]?.text ?? "") && !["=", "+", "-"].some((m) => isMark(tokens[last + 3], m));
+  if (isMark(next, "[") && next!.tight) return !["=", "+", "-", ".", "("].some((m) => isMark(tokens[pair[last + 1]! + 1], m));
   // `[...WRITES]`, `typeof WRITES`
   if (isMark(before, "...") || (isMark(before, ".") && isMark(tokens[first - 2], ".")) || isWord(before, "typeof") || isWord(before, "of")) return true;
   const open = parent[first]!;

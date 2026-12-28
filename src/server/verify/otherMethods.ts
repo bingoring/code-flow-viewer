@@ -126,7 +126,7 @@ class OtherRuns {
     const close = pair[body]!;
     if (body - at > MAX_HEAD) return this.add(body + 1, close);
     const head = textBetween(tokens, at + 1, body - 2);
-    let asks = body > at && (known.isValue?.(head, at) === true || known.mayBe?.(head, at) === true || known.says?.(at + 1, body - 1) === true);
+    let asks = body > at && (known.isValue?.(head, at) === true || known.mayBe?.(head, at) === true || known.chooses?.(at + 1, body - 1) != null || known.says?.(at + 1, body - 1) === true);
     for (let j = body + 1, start = j; j < close && !asks; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) {
       if (tokens[j]!.line > tokens[j - 1]!.line && !isMark(tokens[j - 1], ",")) start = j;
       if (!isMark(tokens[j], "->")) continue;
@@ -215,8 +215,11 @@ class OtherRuns {
     const head = textBetween(tokens, open + 1, body - 2);
     if (this.known.isValue?.(head, open) === true) return true;
     const mayBe = this.known.mayBe?.(head, open) === true;
+    // R503: which one of several values it is, is not known: `switch (override || raw.method) { … }`.
+    const chosen = this.known.chooses?.(open + 1, body - 1) ?? null;
+    const isAnother = chosen === null ? isOfAnother(head) : chosen === "other";
     /** Whether a label may be a method: a text of one, or a word where the head may be the method. */
-    const mayName = (t: Token): boolean => (t.kind === "string" ? METHODS.has(t.text) && !isOtherMember(head) : mayBe && t.kind === "word" && (namesMethod(t.text) || !isOfAnother(head)));
+    const mayName = (t: Token): boolean => (t.kind === "string" ? METHODS.has(chosen === null ? t.text : t.text.toUpperCase()) && !isOtherMember(head) : (mayBe || chosen !== null) && t.kind === "word" && (namesMethod(t.text) || !isAnother));
     const close = pair[body]!;
     let isUnread = this.known.says?.(open + 1, body - 1) === true;
     for (let j = body + 1; j < close; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) {

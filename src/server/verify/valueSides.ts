@@ -11,6 +11,20 @@ const MAX_DEPTH = 20;
 /** Marks between two values of which either may be the one: `a || b`. */
 const CHOOSES = ["||", "&&", "??"];
 
+/** The most tokens in a bracket that are read for a choice. */
+const MAX_CHOICE = 200;
+
+/** The sides of the choice in a bracket that hold the token at `i`: `raw.method` for `((override || raw.method) === READ)`. Only the brackets behind `from` count. */
+export function chosenAt(scan: Scan, i: number, from: number): Range | null {
+  const { pair, parent } = scan;
+  for (let open = parent[i]!; open >= from; open = parent[open]!) {
+    if (pair[open]! - open > MAX_CHOICE) return null;
+    const sides = sidesOf(scan, { start: open + 1, end: pair[open]! });
+    if (sides.length > 1) return sides.find((s) => i >= s.start && i < s.end) ?? null;
+  }
+  return null;
+}
+
 /** What a value may be: without the brackets around it, what waits for it and what casts it, and each side of a choice: `a` and `b` for `(isOpen ? a : b) as T`. */
 export function sidesOf(scan: Scan, { start, end }: Range, depth = 0): Range[] {
   const { tokens, pair } = scan;

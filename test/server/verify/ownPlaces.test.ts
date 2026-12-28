@@ -504,6 +504,8 @@ describe("what a name leads to (R406)", () => {
     ["action:paid", ["class Paid extends Job { queue = 'paid'; }"]],
     ["action:paid", ["const paid = {"]],
     ["action:paid", ["epic$.pipe(ofType('paid'), map(onPaid));"]],
+    // R505: the keys of an annotation that say more of what it registers.
+    ...["from", "source", "input", "on", "options", "config"].map((key): Shape => ["action:paid", [`@SqsConsumer({ ${key}: { queue: 'paid' } })`, "async run(m) { await onPaid(m); }"]]),
   ])("registers it, though the handler may stand elsewhere: %s of %j", async (start, lines, path) => {
     expect(await claim(start, lines, path).step()).toBe(OK);
   });

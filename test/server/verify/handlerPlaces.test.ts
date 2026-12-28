@@ -173,6 +173,11 @@ describe("a call with a name for errors around a function (R501)", () => {
     expect([await handler("handleErrors"), await handler("guard"), await filter("guard")]).toEqual([OK, NOT, OK]);
   });
 
+  it("is one of a request where that is all it takes", async () => {
+    const { handler, filter } = at("auth, guard, logError", ["const logError = ctx => save(ctx);"]);
+    expect([await handler("logError"), await handler("guard"), await filter("guard")]).toEqual([OK, NOT, OK]);
+  });
+
   it("may be either where the file has one of both", async () => {
     const { handler, filter } = at("auth, list, onError", ["async function onError(req, res) { await save(req.body); }", "function poll() { const onError = (message) => log(message); return onError; }"]);
     expect([await handler("onError"), await handler("list"), await filter("auth"), await filter("list")]).toEqual([NOT, NOT, OK, "string_missing"]);
@@ -196,6 +201,7 @@ describe("a call with a name for errors around a function (R501)", () => {
   // Review 3 of R501
   it.each([
     ...["reporter", "tracker", "notifier", "logs", "logging", "sentryClient", "sentryReporter", "bugsnag", "errorReporter", "errorTracker", "this.reporter"],
+    ...["reporter.send", "this.reporter.send", "sentryClient.send", "logger.child()", "notify.bind(null)", "reporter.send.bind(reporter)", "[notify]"],
     ...["handleErrorResponse", "handleErrorWith", "onerror"],
   ])("may be told the errors by what its name says: catchErrors(%s)", async (name) => {
     const { step, handler, filter } = at(`auth, list, catchErrors(${name})`);
@@ -249,7 +255,7 @@ describe("a call with a name for errors around a function (R501)", () => {
 });
 
 describe("a call around names that sound like settings (R505)", () => {
-  it.each(["unlessElse(listOptions, options)", "unlessElse(options, listOptions)", "unlessElse(listOptions as Run, options!)", "wrap(orders.listOptions, orders.options)"])("says none of them: %s", async (call) => {
+  it.each(["unlessElse(listOptions, makeOptions())", "unlessElse(listOptions, options)", "unlessElse(options, listOptions)", "unlessElse(listOptions as Run, options!)", "wrap(orders.listOptions, orders.options)"])("says none of them: %s", async (call) => {
     const { step, handler } = claim("GET /a", [`app.get('/a', ${call});`]);
     expect([await step(), await handler("listOptions"), await handler("options")]).toEqual([OK, NOT, NOT]);
   });

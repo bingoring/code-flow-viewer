@@ -172,6 +172,8 @@ describe("a line that sends an action (R414)", () => {
     // Review 3 of R502: each one that is chosen has to hold names.
     ["what is taken out of the queues or of what it gets", ["  const { paid } = o.isNew ? store.events : o.body;", "  queue.send(paid);"]],
     ["what is taken out of the events or of all of it", ["  const { paid } = o.events ?? o;", "  queue.send(paid);"]],
+    ["what is taken out of the queues or of an object", ["  const { paid } = this.queues ?? { paid: o };", "  queue.send(paid);"]],
+    ["what is taken out of nothing", ["  const { paid } = {};", "  queue.send(paid);"]],
     ["what is taken out of one of two lists", ["  const { paid } = (o.tasks || o.rows);", "  queue.send(paid);"]],
     ["a function that may give the name", ["  const paid = (x) => x.kind ?? 'paid';", "  queue.send(paid);"]],
     ["what is made when there is a queue of the name", ["  const paid = queues.paid ? load(o) : null;", "  audit.send(paid);"]],

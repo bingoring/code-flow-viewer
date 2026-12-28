@@ -6,7 +6,7 @@ import { wordsOf } from "./sendCalls";
 import { afterValue } from "./statementReader";
 import { firstOf } from "./statements";
 import { isDot } from "./useOrder";
-import { sidesOf, type Range } from "./valueSides";
+import { chosenAt, sidesOf, type Range } from "./valueSides";
 
 // R416 (R-1): the value whose name decides what runs: the method of a request, the action of a message. The conditions of a
 // step are read for it, and one that says something of it without being read is known as such.
@@ -221,6 +221,7 @@ export function knownMethod(scan: Scan, language: Language, method: string): Kno
     const plain = plainValue(text);
     return names(plain, at) ?? heldIn(plain);
   };
+  const textOf = ({ start, end }: Range): string => textBetween(tokens, start, end - 1);
   const isNamed = (i: number): boolean => tokens[i]!.kind === "string" && isMethodName(tokens[i]!);
   const isType = (i: number): boolean => {
     const before = tokens[firstOf(scan, i, MAX_MEMBERS) - 1];
@@ -236,6 +237,13 @@ export function knownMethod(scan: Scan, language: Language, method: string): Kno
     const text = chainTo(scan, i);
     return IS_OF_REQUEST.test(text) ? "value" : IS_BARE.test(text) ? "name" : IS_METHOD.test(text) ? "member" : null;
   };
+  /** Whether the token at `i` is that of one of several values, which may be the method: `(override || raw.method) === READ`, `(raw ?? order).method`. */
+  const isChosenMethod = (i: number, from: number): boolean => {
+    if (saysAt(i) !== "member") return false;
+    if (IS_CHOICE.test(chainTo(scan, i))) return true;
+    const side = chosenAt(scan, i, from);
+    return side !== null && !isOfAnother(plainValue(textOf(side)));
+  };
   return {
     asks: (i) => {
       const held = isNamed(i) ? heldAt(subjectOf(scan, i, true) ?? "", i) : null;
@@ -245,6 +253,14 @@ export function knownMethod(scan: Scan, language: Language, method: string): Kno
     isOwn: (i) => isWord(tokens[i], method),
     isValue: (text, at) => heldAt(text, at) === "same",
     mayBe: (text, at) => heldAt(text, at) === "maybe",
+    chooses: (start, end) => {
+      const sides = sidesOf(scan, { start, end });
+      // `(raw ?? order).method`
+      const whole = plainValue(textBetween(tokens, start, end - 1));
+      if (sides.length < 2) return IS_CHOICE.test(whole) && IS_METHOD.test(whole) ? "value" : null;
+      const all = sides.filter((s) => heldAt(textOf(s), s.start) !== null);
+      return all.length === 0 ? null : all.some((s) => !isOfAnother(plainValue(textOf(s)))) ? "value" : "other";
+    },
     isListed: (start, end) => {
       let first = start;
       while (isMark(tokens[first], "!")) first++;
@@ -269,7 +285,7 @@ export function knownMethod(scan: Scan, language: Language, method: string): Kno
         hasText ||= tokens[i]!.kind === "string";
         hasMethod ||= isMethodName(tokens[i]!);
         if (isCompared(i)) return true;
-        found.add(saysAt(i));
+        found.add(isChosenMethod(i, start) ? "value" : saysAt(i));
       }
       // `method === "card"` and `payment.method` are those of something else.
       return found.has("value") || (found.has("name") && (hasMethod || !hasText)) || (found.has("member") && hasMethod);

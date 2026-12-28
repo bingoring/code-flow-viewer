@@ -97,6 +97,8 @@ const CATCHES = /^catch(?:err|errors?)$/i;
 /** The words that a name begins with, and those anywhere in one, that say that such a call tells the errors to it: `catchErrors(reportTo)`, `catchErrors(sentryClient)`. */
 const TELLS = new Set(["report", "notify", "capture", "track", "on"]);
 const TOLD = new Set([...["log", "logs", "logger", "logging", "reporter", "tracker", "notifier", "sentry", "bugsnag"], ...["err", "errs", "error", "errors", "onerror"]]);
+/** The words of what errors are told to whatever is called of it: `reporter.send`, but not `errors.list`. */
+const HEARS = new Set(["logger", "reporter", "tracker", "notifier", "sentry", "bugsnag"]);
 /** The first parameter of a function that handles a request. */
 const IS_REQUEST = /^_?(?:req|request|ctx|context|c|r)$/i;
 const IS_ERROR = /^_?(?:e|er|err|error|ex|exc|exception|cause|reason)$/i;
@@ -353,10 +355,11 @@ export class HandedOver {
     const { tokens, pair } = this.scan;
     const fn = functionAt(this.scan, start);
     if (fn !== null) return this.takesError(this.scan, fn.open);
-    let last = -1;
-    for (let i = start; i < end; i = tokens[i]!.kind === "open" ? pair[i]! + 1 : i + 1) if (isWord(tokens[i])) last = i;
-    const words = last === -1 ? [] : partsOf(tokens[last]!.text);
-    return TELLS.has(words[0] ?? "") || words.some((w) => TOLD.has(w));
+    if (isMark(tokens[start], "[")) return argumentsOf(this.scan, start).some((a) => this.tellsErrors(a));
+    const names: string[][] = [];
+    for (let i = start; i < end; i = tokens[i]!.kind === "open" ? pair[i]! + 1 : i + 1) if (isWord(tokens[i]) && !(isWord(tokens[i], "bind") && isDot(tokens[i - 1]))) names.push(partsOf(tokens[i]!.text));
+    const words = names.at(-1) ?? [];
+    return TELLS.has(words[0] ?? "") || words.some((w) => TOLD.has(w)) || names.some((n) => n.some((w) => HEARS.has(w)));
   }
 
   /** Whether an argument only asks for the name: `(a) => a.type === "paid"`. */
@@ -394,7 +397,7 @@ export class HandedOver {
   private maySet(value: Range): boolean {
     return this.sidesOf(value).some((v) => {
       const named = this.bodyOf(v) === null ? this.namedIn(v) : null;
-      if (named === null || named.call !== -1) return false;
+      if (named === null) return false;
       const name = this.scan.tokens[named.name]!.text;
       return NO_FUNCTION.test(name) && !NEVER_FUNCTION.test(name) && madeAs(this.file, name) === null;
     });

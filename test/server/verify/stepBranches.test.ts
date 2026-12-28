@@ -279,7 +279,7 @@ describe("a method that is changed or cast before it is asked for (R503)", () =>
     expect(await calledByMethod([`switch (${head}) {`, "  case 'POST':", "    return create(request);", "  case 'GET':", "    return list(request);", "}"])).toEqual({ GET: ["list"], POST: ["create"] });
   });
 
-  it.each(["(request.method || 'GET').toUpperCase()", "String(request.method ?? '').trim()", "(request.headers['x-method'] || request.method).toLowerCase()"])("is asked for by what is made of it, whatever asks: %s", async (value) => {
+  it.each(["(request.method + '').toUpperCase()", "(request.method || 'GET').toUpperCase()", "String(request.method ?? '').trim()", "(request.headers['x-method'] || request.method).toLowerCase()"])("is asked for by what is made of it, whatever asks: %s", async (value) => {
     for (const asks of ["WRITES.includes(verb)", "verb === METHOD_POST", "verb === 'post'", "isWrite(verb)"]) {
       expect.soft(await calledByMethod([`const verb = ${value};`, `if (${asks}) return create(request);`, "list(request);"], ["import { WRITES } from './methods';"])).toEqual({ GET: [], POST: [] });
     }
@@ -316,10 +316,46 @@ describe("a method that is changed or cast before it is asked for (R503)", () =>
     }
   });
 
-  it.each(["(isForm && 'POST') || request.raw.method", "isRaw ? request.method : isForm ? form.verb : 'GET'", "request.raw.method || override", "isForm ? form.method : 'GET'"])("may be any one of those that are chosen: %s", async (value) => {
+  it.each(["(override || request.raw.method).toUpperCase()", "String(override ?? request.raw.method)", "(isForm && 'POST') || request.raw.method", "isRaw ? request.method : isForm ? form.verb : 'GET'", "request.raw.method || override", "isForm ? form.method : 'GET'"])("may be any one of those that are chosen: %s", async (value) => {
     for (const asks of ["WRITES.has(verb)", "verb === CREATE"]) {
       expect.soft(await calledByMethod([`const verb = ${value};`, `if (${asks}) return create(request);`, "list(request);"], ["import { WRITES } from './methods';"])).toEqual({ GET: [], POST: [] });
     }
+  });
+
+  const CHOSEN = ["override || request.raw.method", "request.raw.method ?? order.method", "isForm ? request.raw.method : 'POST'", "(raw ?? order).method", "(override ?? request.raw.method) as Method", "String(override || request.raw.method)", "String(request.raw.method || 'GET')", "(request.raw.method) || override"];
+
+  it.each([...CHOSEN, "override || verb"])("is asked for by a `switch` over those that are chosen: %s", async (value) => {
+    for (const [a, b] of [["READ", "WRITE"], ["Http.Get", "Http.Post"], ["'get'", "'post'"], ["verbFor('read')", "WRITE"]]) {
+      const body = ["const verb = request.raw.method;", `switch (${value}) {`, `  case ${a}:`, "    return list(request);", `  case ${b}:`, "    return create(request);", "}"];
+      expect.soft(await calledByMethod(body)).toEqual({ GET: [], POST: [] });
+    }
+  });
+
+  it.each([...CHOSEN, "override || verb"])("is asked for by a condition over those that are chosen: %s", async (value) => {
+    for (const asks of [`(${value}) === READ`, `READS.has((${value}))`, `(${value}) === 'GET'`]) {
+      expect.soft(await calledByMethod(["const verb = request.raw.method;", `if (${asks}) return list(request);`, "create(request);"], ["import { READS } from './methods';"])).toEqual({ GET: [], POST: [] });
+    }
+  });
+
+  it.each(["order.method ?? payment.method", "override || order.method"])("is not one of a payment that is chosen: %s", async (value) => {
+    const body = [`switch (${value}) {`, "  case Kind.CARD:", "    charge(request);", "    break;", "  default:", "    refund(request);", "}", `if ((${value}) === Kind.CARD) audit(request);`];
+    expect(await calledByMethod(body)).toEqual({ GET: ["charge", "refund", "audit"], POST: ["charge", "refund", "audit"] });
+  });
+
+  it.each(["order.method ?? payment.method", "override || order.method", "String(order.method ?? payment.method)"])("may be one of a payment where a label is a method: %s", async (value) => {
+    expect(await calledByMethod([`switch (${value}) {`, "  case Http.Get:", "    return list(request);", "  case Http.Post:", "    return create(request);", "}"])).toEqual({ GET: [], POST: [] });
+  });
+
+  it.each(["kindOf(override || request)", "kind || override"])("is not what else is chosen: %s", async (value) => {
+    expect((await calledByMethod([`switch (${value}) {`, "  case Kind.Delete:", "    purge(request);", "    break;", "  default:", "    refund(request);", "}"])).GET).toEqual(["refund", "purge"]);
+  });
+
+  it("is not what a payment holds in a variable with that name, with a text for none", async () => {
+    expect((await calledByMethod(["const method = payment.method;", "if ((method || 'card') === 'card') charge(request);"])).GET).toEqual(["charge"]);
+  });
+
+  it.each(["isOpen && request.raw.method", "isOpen && request.raw.method !== override", "isAdmin || (isOpen && READ === request.raw.method)", "isReady && (isOpen || isWrite(request.raw.method))"])("is not where only one side of a condition says it: %s", async (asks) => {
+    expect((await calledByMethod([`if (${asks}) audit(request);`, "list(request);"])).GET).toEqual(["audit", "list"]);
   });
 
   it("is not what a payment holds in a variable with that name", async () => {
@@ -386,15 +422,26 @@ describe("the labels of a `switch`", () => {
     return Promise.all(["GET", "POST"].map((method) => calledFrom("endpoint", `${method} /orders`, "src/Orders.kt", lines, 2)));
   }
 
+  it.each<[string, string[]]>([
+    ["a member", ["if (request.method == \"POST\") try { create(request) } catch (e: Exception) { null }", "  .let { refund(request) }"]],
+    ["one that may be null", ["if (request.method == \"POST\") try { create(request) } catch (e: Exception) { null }", "  ?.let { refund(request) }"]],
+    ["an operator behind a call with the name of a block", ["if (request.method == \"POST\") create(request).finally { list(request) }", "  && refund(request)"]],
+  ])("are not over below a block of Kotlin, with %s behind it (R506)", async (_, body) => {
+    const [get] = await calledInKotlin(...body, "audit(request)");
+    expect(get).toEqual(["audit"]);
+  });
+
   it("are not read in a `when` of Kotlin, which leaves out all of them", async () => {
     expect(await calledInKotlin("when (request.method) {", "  \"GET\" -> list(request)", "  \"POST\", \"PUT\" -> create(request)", "  else -> purge(request)", "}", "audit(request)")).toEqual([["audit"], ["audit"]]);
     expect(await calledInKotlin("when {", "  request.method == \"GET\" -> list(request)", "  else -> create(request)", "}", "audit(request)")).toEqual([["audit"], ["audit"]]);
     expect(await calledInKotlin("when (verbOf(request)) {", "  \"GET\" -> list(request)", "  else -> create(request)", "}", "audit(request)")).toEqual([["audit"], ["audit"]]);
     expect(await calledInKotlin("when (request.method) {", "  READ -> list(request)", "  else -> create(request)", "}", "audit(request)")).toEqual([["audit"], ["audit"]]);
+    expect(await calledInKotlin("when (override ?: request.raw.method) {", "  READ -> list(request)", "  else -> create(request)", "}", "audit(request)")).toEqual([["audit"], ["audit"]]);
+    expect(await calledInKotlin("when (override ?: order.method) {", "  CARD -> charge(request)", "  else -> refund(request)", "}", "audit(request)")).toEqual([["audit"], ["audit"]]);
     expect(await calledInKotlin("when (request.kind) {", "  \"card\" -> charge(request)", "  else -> refund(request)", "}")).toEqual([["charge", "refund"], ["charge", "refund"]]);
   });
 
-  it.each(["PUT_LIKE[kind]", "VERBS['write']", "verbFor('write')", "Options.write", "VERBS[kind]"])("that say no method may be any of them: `case %s` (R509)", async (label) => {
+  it.each(["verbFor(Http.Put)", "PUT_LIKE[kind]", "VERBS['write']", "verbFor('write')", "Options.write", "VERBS[kind]"])("that say no method may be any of them: `case %s` (R509)", async (label) => {
     expect(await calledByMethod([`switch (request.method) {`, `  case ${label}:`, "    create(request);", "    break;", "  default:", "    list(request);", "}"])).toEqual({ GET: [], POST: [] });
   });
 
@@ -432,7 +479,7 @@ describe("the labels of a `switch`", () => {
   // Review 3 of R511: only a name in front of the member says whose method it is.
   it.each([
     ...["(request as RequestWithAuth).method", "(request as unknown as Auth).method", "(request as Request & { auth: Auth }).method", "(request.raw as RawOrder).method"],
-    ...["parse(request, auth).method", "getRequest(order).method", "httpOrder.method", "requestAuth.method", "order._method", "order.httpMethod"],
+    ...["raw.method + order.method", "raw[order].method", "raw.at(order).method", "parse(request, auth).method", "getRequest(order).method", "httpOrder.method", "requestAuth.method", "order._method", "order.httpMethod"],
   ])("may part them for what is cast, made or named for a request: %s (R511)", async (head) => {
     expect(await calledByMethod([`switch (${head}) {`, "  case READ:", "    return list(request);", "  case WRITE:", "    return create(request);", "}"])).toEqual({ GET: [], POST: [] });
   });
@@ -476,6 +523,21 @@ describe("a line below the block of a statement (R506)", () => {
   ])("is another statement: %s", async (_, above) => {
     const { GET, POST } = await calledByMethod([...above, BEHIND, "list(request)"]);
     expect([GET.includes("create"), GET.includes("list"), POST.includes("create"), POST.includes("list")]).toEqual([false, true, true, true]);
+  });
+
+  it.each<[string, string[]]>([
+    ["an object below a class", ["class Box {}", "const run = {", "  a: list", "}"]],
+    ["an object below a member with the name `type`", ["const kind = request.type", "const run = {", "  a: list", "}"]],
+  ])("is not where the block is %s", async (_, above) => {
+    // `{ … }['POST', 'DELETE'].includes(…)` says nothing of the list.
+    expect((await calledByMethod([...above, BEHIND, "list(request)"])).GET).toEqual(["list", "create"]);
+  });
+
+  it("goes on below the block of a branch", async () => {
+    expect(await calledByMethod(["if (request.method === 'POST') {", "  create(request)", "}", "else {", "  list(request)", "}", "audit(request)"])).toEqual({ GET: ["audit", "list"], POST: ["audit", "create"] });
+    // Both blocks are of the statement that the condition leads to.
+    const inside = ["if (request.method === 'POST')", "  try {", "    create(request)", "  }", "  catch (e) {", "    refund(request)", "  }", "audit(request)"];
+    expect(await calledByMethod(inside)).toEqual({ GET: ["audit"], POST: ["refund", "audit", "create"] });
   });
 
   it("is not where the block is one of a value", async () => {
@@ -571,6 +633,9 @@ describe("a list of methods that the file holds (R510)", () => {
     ["has another name in a call", "const WRITES = ['POST'];", ["log(all = WRITES);", "all.push('GET');"]],
     ["gets another one in front", "const WRITES = ['POST'];", ["function open() { WRITES.unshift('GET'); }"]],
     ["gets another first one", "const WRITES = ['POST'];", ["WRITES[0] = 'GET';"]],
+    ["gets another one, by a key", "const WRITES = ['POST'];", ["WRITES['push']('GET');"]],
+    ["loses one", "const WRITES = ['POST'];", ["WRITES.length--;"]],
+    ["loses one of them", "const WRITES = ['POST'];", ["WRITES.length -= 1;"]],
     ["may get another value", "let WRITES = ['POST'];", []],
     ["is put together with another one", "const WRITES = ['POST'].concat(OTHERS);", []],
     ["is one of two", "const WRITES = ['POST'] || OTHERS;", []],
@@ -605,6 +670,7 @@ describe("a condition that is not read, in the handler of one method (R510)", ()
 
   it.each<[string, string, string[], string?, number?]>([
     ["a call of a router", "GET /orders", ["app.get('/orders', (req, res) => {", ...BODY, "});"]],
+    ["one in a block on its line", "GET /orders", ["for (const app of apps) { app.get('/orders', (req, res) => {", ...BODY, "}); }"]],
     ["one with filters", "GET /orders", ["app.get('/orders', auth, only((req) => req.user), async (req, res) => {", ...BODY, "});"]],
     ["one in a wrapper", "GET /orders", ["app.get('/orders', asyncHandler(async (req, res) => {", ...BODY, "}));"]],
     ["one below other statements of a function", "GET /orders", ["export default async (app, options) => {", "  const repo = options.repo;", "  app.get('/orders', async (req, res) => {", ...BODY, "  });", "};"], "src/a.ts", 3],

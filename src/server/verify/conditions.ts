@@ -81,6 +81,8 @@ export interface Known {
   isValue?: (text: string, at: number) => boolean;
   /** R503: whether it may be that of the value: the method of something that is not known to be the request. */
   mayBe?: (text: string, at: number) => boolean;
+  /** Whether what stands between two tokens is one of several values, of which one may be the value: `override || request.raw.method`. `"other"` when each is that of something else: `order.method ?? payment.method`. */
+  chooses?: (start: number, end: number) => "value" | "other" | null;
   /** R510: whether the condition between `start` and `end`, which asks a list of the file for the value, holds; null for another one. */
   isListed?: (start: number, end: number) => boolean | null;
   /** R416: whether the tokens between `start` and `end` say something of the value. */
