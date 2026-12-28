@@ -33,7 +33,7 @@ async function orUnread<T>(judge: () => Promise<T>, unread: () => T): Promise<T>
   try {
     return await judge();
   } catch (err) {
-    if (!(err instanceof TypeError || err instanceof RangeError) || "code" in err) throw err;
+    if (!(err instanceof TypeError || err instanceof RangeError || err instanceof SyntaxError) || "code" in err) throw err;
     return unread();
   }
 }

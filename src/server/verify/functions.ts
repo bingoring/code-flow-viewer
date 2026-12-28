@@ -6,7 +6,8 @@ import { afterValue } from "./statementReader";
 
 // R359, R367 (R-1): what a line says of the function that it names: whether it defines it, and with which parameters.
 
-export const escapeName = (name: string): string => name.replace(/[\\^$.*+?()[\]{}|/-]/g, "\\$&");
+/** `-` stays as it is: with `u` a regular expression takes it with a backslash only in a class. */
+export const escapeName = (name: string): string => name.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
 
 /** `function a`, `const a`, `def a`; `a: (b) => c`, `this.a = b`; `async a(b) {`, `public void a(B b) throws C {`. */
 export function looksDefined(line: string, name: string): boolean {

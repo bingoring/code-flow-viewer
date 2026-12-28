@@ -778,7 +778,7 @@ describe("verifyRun on a run as a whole (R-1)", () => {
     }
   });
 
-  it.each([TypeError, RangeError])("R366: a step or a link that cannot be judged is not confirmed, and the others are judged: %s", async (Unread) => {
+  it.each([TypeError, RangeError, SyntaxError])("R366: a step or a link that cannot be judged is not confirmed, and the others are judged: %s", async (Unread) => {
     const { repos } = copy();
     const flows = [flow({ steps: [step("s1", "alpha", 1), step("s2", "beta", 2), step("s3", "gamma", 3)], links: [link("s1", "s2", 1), link("s1", "s3", 1)] })];
     let seen = 0;
