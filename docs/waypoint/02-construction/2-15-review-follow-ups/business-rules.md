@@ -149,7 +149,7 @@ updated: 2026-12-28
 
 - **R511:** 머리가 요청의 값이면(`request.raw.method`처럼 `req`, `request`, `ctx`, `context`에서 시작하고 `body`, `query`, `params`, `data`, `input`, `payload`를 거치지 않는 것) 낱말 라벨은 이름과 관계없이 메서드일 수 있는 것으로 둔다. 되찾는 것은 `switch`뿐이다. `if (method === PaymentMethod.CARD)`처럼 `if`로 견준 것은 지금처럼 「확인 안 됨」이다.
 - **R512:** 그 이름의 문장 안에서 핸들러 키를 찾지 못했을 때만 파일 전체에서 찾는다. 이때 다른 것을 설명하는 객체 안의 이름은 세지 않는다. 엔드포인트의 객체(`{ method, path, schema: {` 여러 줄 `}, handler }`)는 범위에 없어 그대로 두었다.
-- **R512(비교에서 찾아 좁힌 것):** 등록된 레포에서 전후를 견주다가 틀린 「확인됨」 두 모양을 찾았다. 하나는 요청의 옵션(`$.ajax({ type: "POST", data: {` 여러 줄 `}, success: function (r) {`)에서 `function`을 핸들러 키로 읽은 것이고, 하나는 화면에 줄 값(`{ kind: "notice", title, text, action: linkOf(card) }`)이다. 그래서 파일에서 찾은 것은 항목의 맨 앞에 있는 이름만 키로 보고, 값이 실행되는 것일 때만 인정한다. 함수, 이 파일에서 값으로 만들지 않은 이름, 이 클래스의 메서드(`this.onPaid`)다. 다른 객체의 멤버(`h.onPaid`), 호출의 결과(`wrap(onPaid)`), 삼항은 전처럼 「확인 안 됨」이다. 화면(`component: Orders`)은 R418대로 글이나 수가 아닌 값이면 된다. 한 줄로 적은 것은 R418의 남는 위험 그대로다.
+- **R512(비교에서 찾아 좁힌 것):** 등록된 레포에서 전후를 견주다가 틀린 「확인됨」 두 모양을 찾았다. 하나는 요청의 옵션(`$.ajax({ type: "POST", data: {` 여러 줄 `}, success: function (r) {`)에서 `function`을 핸들러 키로 읽은 것이고, 하나는 화면에 줄 값(`{ kind: "notice", title, text, action: linkOf(card) }`)이다. 그래서 파일에서 찾은 것은 항목의 맨 앞에 있는 이름만 키로 보고, 값이 실행되는 것일 때만 인정한다. 함수, 함수일 수 있는 이름(이 파일에서 값으로 만들지 않았고 `DEFAULT_ACTION`이나 `options`처럼 상수나 설정의 이름이 아닌 것), 이 클래스의 메서드(`this.onPaid`)다. 다른 객체의 멤버(`h.onPaid`), 호출의 결과(`wrap(onPaid)`), 삼항은 전처럼 「확인 안 됨」이다. 화면(`component: Orders`)은 R418대로 글이나 수가 아닌 값이면 된다. 한 줄로 적은 것은 R418의 남는 위험 그대로다.
 - **R512(함께 막힌 것):** 같은 판단을 이름을 등록할 수도 있는 호출의 인자에도 쓰므로, `true`, `null`, `undefined`만 받는 `jobRow("paid", "today", true)`는 더는 등록으로 보지 않는다. 전부터 있던 틀린 「확인됨」이다.
 
 ## §4. 서버

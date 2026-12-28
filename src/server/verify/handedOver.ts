@@ -29,6 +29,13 @@ function madeAs(scan: Scan, name: string): "function" | "value" | null {
   return made;
 }
 
+/** Whether a name is none of a function in the file: `LIMIT`, `options`, `5`. */
+export function namesNoFunction(scan: Scan, name: string): boolean {
+  if (!NO_FUNCTION.test(name)) return false;
+  const made = madeAs(scan, name);
+  return made === null ? !HANDLES_SETTINGS.test(name) : made === "value";
+}
+
 /** The keys of the objects of a file whose value is a text, a number or the like, as `cfg.guard`. */
 const settings = new WeakMap<Scan, Set<string>>();
 
@@ -325,9 +332,7 @@ export class HandedOver {
 
   /** Whether a name is none of a function: it says so, and the file does not define one with it. */
   private isNoFunction(name: string): boolean {
-    if (!NO_FUNCTION.test(name)) return false;
-    const made = madeAs(this.file, name);
-    return made === null ? !HANDLES_SETTINGS.test(name) : made === "value";
+    return namesNoFunction(this.file, name);
   }
 
   /** R505: whether an argument is a name that only sounds like that of a setting, and may be one of a function: `options`, `listOptions`, not `LIMIT`. */

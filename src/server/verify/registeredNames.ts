@@ -1,7 +1,7 @@
 import { argumentsOf, isMark, isWord, type Scan } from "./codeScan";
 import { functionAt } from "./functionAt";
 import { functionOf } from "./functions";
-import { HANDLER_KEYS } from "./handedOver";
+import { HANDLER_KEYS, namesNoFunction } from "./handedOver";
 import { arrowBehind, chainStart, conditionUnit, elementAround, isChoice, isClassBody, isInCase, methodBody } from "./ownUnits";
 import { madeIn, wordsOf } from "./scopes";
 import { afterValue, holdsOnlyTexts, StatementReader, type Call } from "./statementReader";
@@ -270,7 +270,7 @@ export class RegisteredNames {
     if (functionAt(scan, start) !== null || (language === "kotlin" && isMark(tokens[start], "{"))) return true;
     if (language === "java" || language === "kotlin") return tokens.slice(start, end).some((t, n, all) => isMark(t, "::") || (isMark(t, ":") && isMark(all[n + 1], ":")));
     if (!isWord(tokens[start])) return false;
-    if (end === start + 1) return !/^(?:\d.*|undefined|null|true|false|this)$/.test(tokens[start]!.text) && this.mayBeFunction(tokens[start]!.text, false);
+    if (end === start + 1) return !isWord(tokens[start], "this") && !namesNoFunction(this.file ?? scan, tokens[start]!.text) && this.mayBeFunction(tokens[start]!.text, false);
     if (!isWord(tokens[start], "this") || !isWord(tokens[start + 2])) return false;
     return end === start + 3 ? this.mayBeFunction(tokens[start + 2]!.text, true) : isWord(tokens[start + 4], "bind");
   }
