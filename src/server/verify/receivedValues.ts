@@ -19,7 +19,8 @@ const isOfNames = (name: string): boolean => /^[A-Z]/.test(name) || NAMES.test(n
 const FINDS = /^(?:find|get|load|fetch|query|select|read|filter|list|search|where|count|pick)(?![a-z])/;
 /** Keys whose value is the name of an object: `new Queue({ name: "paid" })`. */
 const IS_NAME = /^(?:name|type|kind|id|key|url|subject|channel|\w*(?:event|action|queue|topic|job|task|command)(?:Name|Type|Url)?)$/i;
-/** What may stand behind the name in that of a constant: `PAID_EVENT`. */
+/** What may stand around the name in that of a constant or a call: `PAID_EVENT`, `createPaidEvent`. */
+const MAKES = /^(?:create|make|build|new)/;
 const SUFFIX = /(?:event|action|queue|topic|type|name|channel|job|task|command|url)$/;
 /** The most tokens around a word that are read for where it comes from. */
 const MAX_TOKENS = 500;
@@ -81,18 +82,26 @@ function saysName(scan: Scan, i: number, start: number, { name, isName }: Asked)
   const [t, before] = [tokens[i]!, tokens[i - 1]];
   if (t.kind === "word") {
     const text = plain(t.text);
-    if (text !== plain(name) && text.replace(SUFFIX, "") !== plain(name)) return false;
+    const isMore = text !== plain(name);
+    const bare = text.replace(SUFFIX, "");
+    if (isMore && (bare === text || (bare !== plain(name) && bare.replace(MAKES, "") !== plain(name)))) return false;
+    const next = tokens[i + 1];
     // `QUEUES.PAID`, `this.queues.paid`, `actions.paid(o)`, but not `order.paid`
-    return isDot(before) ? isOfNames(tokens[i - 2]!.text) || isMark(tokens[i + 1], "(") : /^[A-Z]/.test(t.text);
+    if (isDot(before)) return isOfNames(tokens[i - 2]!.text) || isMark(next, "(");
+    // `PAID`, `new PaidEvent(o)`, but not `new Order(o)`, which may be an order
+    return isMore ? /^[A-Z]/.test(t.text) || isMark(next, "(") : /^[A-Z]/.test(t.text) && (!/[a-z]/.test(t.text) || !(isMark(next, "(") || isDot(next)));
   }
   if (!isName(t)) return false;
   if (i === start) return true;
   const isEntry = isMark(before, ":") && parent[i] !== -1 && isMark(tokens[parent[i]!], "{");
   if (isEntry ? !IS_NAME.test(tokens[i - 2]!.text) : !["(", ",", "[", "?", ":", "||", "??"].some((m) => isMark(before, m))) return false;
   let open = parent[i]!;
+  // `queues["paid"]`, but not `order["paid"]`
+  if (isMark(before, "[") && open > start && tokens[open]!.tight && isWord(tokens[open - 1])) return isOfNames(tokens[open - 1]!.text);
   while (open >= start && (!isMark(tokens[open], "(") || calleeOf(scan, open) === null)) open = parent[open]!;
-  const callee = open >= start ? tokens[calleeOf(scan, open)!]!.text : "";
-  return !FINDS.test(callee) || isOfNames(callee);
+  const callee = open >= start ? calleeOf(scan, open)! : -1;
+  // `getQueue("paid")`, `queues.get("paid")`, but not `orders.find("paid")`
+  return callee === -1 || !FINDS.test(tokens[callee]!.text) || isOfNames(tokens[callee]!.text) || (isDot(tokens[callee - 1]) && isOfNames(tokens[callee - 2]!.text));
 }
 
 /** Whether the value of the variable at `i` is something else than its name, or than what the project calls so: what is loaded, made or taken out of an object. */

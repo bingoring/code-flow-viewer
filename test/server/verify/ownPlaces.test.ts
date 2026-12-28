@@ -542,6 +542,8 @@ describe("what runs for a name below other entries of its object (R512)", () => 
     ["what a job runs, by its name", "action:paid", ["job({", "  id: 'paid',", ...META, "  run: onPaid,", "});"], 2],
     ["what a job runs, by a method", "action:paid", ["class Jobs {", "  start() {", "    job({", "      id: 'paid',", ...META, "      run: this.onPaid,", "    });", "  }", "  onPaid(p) {}", "}"], 4],
     ["the name of what is run is the key", "action:paid", ["const run = (p) => onPaid(p);", "job({", "  id: 'paid',", ...META, "  run,", "});"], 3],
+    ["what a tool runs, by a function", "action:paid", ["const tools = [{", "  name: 'paid',", ...META, "  resolve: (a) => ({ path: pathOf(a) }),", "}];"], 2],
+    ["what a tool runs, by a method", "action:paid", ["const tools = [{", "  name: 'paid',", ...META, "  resolve(a) { return onPaid(a); },", "}];"], 2],
     ["the handler of a table, with `async`", "action:paid", ["export const jobs = [{", "  name: 'paid',", ...META, "  async handler(p) { return onPaid(p); },", "}];"], 2],
   ])("is read: %s", async (_, start, lines, first) => {
     expect(await at(start, lines, first)).toBe(OK);
@@ -563,6 +565,8 @@ describe("what runs for a name below other entries of its object (R512)", () => 
     ["a constant", "action:paid", ["const cards = [{", "  kind: 'paid',", ...META, "  action: DEFAULT_ACTION,", "}];"], 2],
     ["some settings", "action:paid", ["const cards = [{", "  kind: 'paid',", ...META, "  action: options,", "}];"], 2],
     ["what a function gets", "action:paid", ["const cardOf = ({ action }) => ({", "  kind: 'paid',", ...META, "  action,", "});"], 2],
+    ["what ends a promise", "action:paid", ["waiting.set(id, {", "  type: 'paid',", ...META, "  resolve,", "});"], 2],
+    ["what ends a promise, by a function", "action:paid", ["waiting.set(id, {", "  type: 'paid',", ...META, "  resolve: (v) => done(v),", "  reject: (e) => fail(e),", "});"], 2],
     ["what runs when it is done", "action:paid", ["queue.add({", "  name: 'paid',", ...META, "  callback: onQueued,", "});"], 2],
     ["what a button does", "action:paid", ["toast.show({", "  type: 'paid',", ...META, "  action: () => open(),", "});"], 2],
     ["the number of a page", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  page: query.page,", "});"], 2],

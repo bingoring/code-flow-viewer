@@ -278,6 +278,16 @@ describe("a method that is changed or cast before it is asked for (R503)", () =>
     expect(await calledByMethod([`switch (${head}) {`, "  case 'POST':", "    return create(request);", "  case 'GET':", "    return list(request);", "}"])).toEqual({ GET: ["list"], POST: ["create"] });
   });
 
+  it.each(["(request.method || 'GET').toUpperCase()", "String(request.method ?? '').trim()", "(request.headers['x-method'] || request.method).toLowerCase()"])("is asked for by what is made of it, whatever asks: %s", async (value) => {
+    for (const asks of ["WRITES.includes(verb)", "verb === METHOD_POST", "verb === 'post'", "isWrite(verb)"]) {
+      expect.soft(await calledByMethod([`const verb = ${value};`, `if (${asks}) return create(request);`, "list(request);"], ["import { WRITES } from './methods';"])).toEqual({ GET: [], POST: [] });
+    }
+  });
+
+  it.each(["await load(request.method)", "log(request.method, request.url)", "cache.get(request.method + request.url)", "(await load(request.method)).trim()"])("is not asked for by what is loaded with it: %s", async (value) => {
+    expect(await calledByMethod([`const kept = ${value};`, "if (!kept) return reply.end();", "create(request);", "list(request);"])).toEqual({ GET: ["list", "create"], POST: ["list", "create"] });
+  });
+
   it("is not what a body holds in a variable", async () => {
     const by = (value: string): Promise<{ GET: string[]; POST: string[] }> => calledByMethod([`const verb = ${value};`, "switch (verb) {", "  case 'get':", "    return list(request);", "  case 'delete':", "    return purge(request);", "}"]);
     expect(await by("request.body.method")).toEqual({ GET: ["list", "purge"], POST: ["list", "purge"] });

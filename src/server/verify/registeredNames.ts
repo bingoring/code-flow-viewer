@@ -49,6 +49,8 @@ const SHOWS = new Set(["component", "Component", "components", "element", "rende
 const RUNS = new Set([...[...HANDLER_KEYS].filter((k) => !SHOWS.has(k)), "do"]);
 /** R512: those that hold nothing else than what runs, wherever they stand: not `callback`, `action`, `query`. */
 const ALWAYS_RUNS = new Set([...["handler", "handlers", "handle", "controller", "run", "do", "fn", "func", "function", "execute", "exec", "process", "processor", "perform", "invoke", "work", "worker", "consumer", "consume"], ...["listener", "listen", "reducer", "resolver", "onMessage", "onEvent", "onTick", "eachMessage", "eachBatch", "handleMessage", "handleMessageBatch", "requestHandler", "routeHandler"]]);
+/** Those that do where a function is written there: `resolve: (a) => …`, not the `resolve` of a promise. */
+const RUNS_WRITTEN = new Set(["resolve", "effect"]);
 /** Calls that load what a route shows: `lazy(() => import("./orders"))`. */
 const LOADS = /^(?:\w*lazy\w*|dynamic|loadable|import|\w*async\w*)$/i;
 /** Keys of an object in an annotation that say more of the same start point: `@Consume({ from: { topic: "paid" } })`. */
@@ -230,9 +232,18 @@ export class RegisteredNames {
       if (isMark(tokens[j], ",")) isFirst = true;
       else if (isFirst && !isMark(tokens[j], "*") && !["async", "suspend", "fun", "override"].some((w) => isWord(tokens[j], w) && isWord(tokens[j + 1]))) {
         isFirst = false;
-        if ((this.kind === "name" ? ALWAYS_RUNS : this.entries).has(tokens[j]!.text) && this.isRunningEntry(j)) return true;
+        if (!this.entries.has(tokens[j]!.text)) continue;
+        const isWritten = isMark(tokens[j + 1], "(") || (isMark(tokens[j + 1], ":") && functionAt(reader.scan, j + 2) !== null);
+        if ((this.kind !== "name" || ALWAYS_RUNS.has(tokens[j]!.text) || (isWritten && RUNS_WRITTEN.has(tokens[j]!.text) && !this.endsPromise(j))) && this.isRunningEntry(j)) return true;
       }
     }
+    return false;
+  }
+
+  /** Whether the entry at `key` stands next to a `reject`: `{ resolve: (v) => …, reject: (e) => … }`. */
+  private endsPromise(key: number): boolean {
+    const { tokens, pair, parent } = this.reader.scan;
+    for (let j = parent[key]! + 1; j < pair[parent[key]!]!; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) if (isWord(tokens[j], "reject")) return true;
     return false;
   }
 

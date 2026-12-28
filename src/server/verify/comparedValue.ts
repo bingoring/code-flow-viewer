@@ -99,6 +99,16 @@ function nameBefore({ tokens, parent }: Scan, i: number): Token | undefined {
   return tokens[i - 1];
 }
 
+/** What `plainValue` leaves of the value: `req.method || "GET"` in `(req.method || "GET").toUpperCase()`. */
+function plainRange({ tokens, pair }: Scan, { start, end }: Range): Range {
+  for (;;) {
+    if (isMark(tokens[end - 1], ")") && pair[end - 1] === end - 2 && isDot(tokens[end - 4]) && end - 4 > start && CHANGES.test(` . ${tokens[end - 3]!.text} ( )`)) end -= 4;
+    else if (isMark(tokens[start], "(") && pair[start] === end - 1 && end - start > 2) [start, end] = [start + 1, end - 1];
+    else if (isWord(tokens[start], "String") && isMark(tokens[start + 1], "(") && pair[start + 1] === end - 1 && end - start > 3) [start, end] = [start + 2, end - 1];
+    else return { start, end };
+  }
+}
+
 /** Whether a value says something of the one that `isIt` finds in it: a comparison, but not what a call makes of it. */
 function saysOf({ tokens, pair, parent }: Scan, { start, end }: Range, name: string, isIt: (i: number) => boolean): boolean {
   const at: number[] = [];
@@ -151,7 +161,7 @@ function givenIn(scan: Scan, language: Language, { key, plain, heldIn, isNamed, 
       return said === "same" || (said === "maybe" && isNamed !== undefined && tokens.slice(start, end).some(isNamed)) || (!isDot(tokens[j - 1]) && names.about.has(tokens[j]!.text));
     };
     if (as !== null) add(name!.text, as, i);
-    else if (saysOf(scan, { start, end }, name!.text, isSaid)) add(name!.text, "about", i);
+    else if (saysOf(scan, { start, end }, name!.text, isSaid) || (isCompared !== undefined && saysOf(scan, plainRange(scan, { start, end }), name!.text, isSaid))) add(name!.text, "about", i);
   }
   known.set(key, out);
   return out;
