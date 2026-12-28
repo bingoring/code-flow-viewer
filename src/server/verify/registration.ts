@@ -4,7 +4,7 @@ import { pathsOf, routePieces } from "./allRoutes";
 import { bodyEnd } from "./bodyEnd";
 import { argumentsOf, isMark, isWord, languageOfPart, lineUpTo, partOf, scanFile, wholeOf, type Scan, type Token } from "./codeScan";
 import { EndpointPlaces, pathsInFront, RANK, type Place } from "./endpointPlaces";
-import { HandedOver } from "./handedOver";
+import { HANDLER_KEYS, HandedOver, ROUTE_KEYS } from "./handedOver";
 import { exportedUnits, namedPlaces } from "./namedPlaces";
 import { unitAt } from "./ownUnits";
 import { tokensOfOthers } from "./otherMethods";
@@ -54,10 +54,11 @@ class Names {
   /** How many tokens of the statement are those of the file: behind them stand the brackets that close what is cut off. */
   private readonly count: number;
 
-  constructor({ scan, language }: StatementReader, private readonly file: Scan | null, private readonly offset: number | null, lastLine: number, isCode: (t: Token) => boolean, own: string | undefined) {
+  constructor({ scan, language }: StatementReader, private readonly file: Scan | null, private readonly offset: number | null, lastLine: number, isCode: (t: Token) => boolean, own: string | undefined, isEndpoint: boolean) {
+    const keys = isEndpoint ? ROUTE_KEYS : HANDLER_KEYS;
     this.scan = scan;
-    this.part = new HandedOver(scan, language, file ?? scan, isCode, own);
-    this.whole = file === null || offset === null ? null : new HandedOver(file, language, file, (t) => isCode(t) && t.line <= lastLine, own);
+    this.part = new HandedOver(scan, language, file ?? scan, isCode, own, keys);
+    this.whole = file === null || offset === null ? null : new HandedOver(file, language, file, (t) => isCode(t) && t.line <= lastLine, own, keys);
     let count = scan.tokens.length;
     if (this.whole !== null) while (count > 0 && scan.tokens[count - 1] !== file!.tokens[offset! + count - 1]) count--;
     this.count = count;
@@ -228,7 +229,7 @@ export function readRegistration(from: StartPoint, lines: string[], masked: stri
   if (read === null || locator === null) return nothing;
   const { reader, offset, places, isCode } = read;
   const isEndpoint = locator.kind === "endpoint";
-  const names = new Names(reader, scanFile(from.path, lines), offset, from.registrationEnd, isCode, registrationStrings(locator, "receive")[0]?.text);
+  const names = new Names(reader, scanFile(from.path, lines), offset, from.registrationEnd, isCode, registrationStrings(locator, "receive")[0]?.text, isEndpoint);
   const used = (c: Call): string => names.in({ start: c.open + 1, end: c.close }, (n, args) => n.used(args));
   if (places.length === 0) {
     const units = exportedUnits(reader, locator.kind === "endpoint" ? locator.method : null, isCode);

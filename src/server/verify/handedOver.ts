@@ -1,6 +1,6 @@
 import { afterTypes, argumentsOf, isMark, isWord, readAnnotation, type Language, type Scan, type Token } from "./codeScan";
 import { functionAt, methodEnd, parameterCount, textOf } from "./functionAt";
-import { isErrorHandlerIn } from "./functions";
+import { functionOf, isErrorHandlerIn } from "./functions";
 import { holdsOnlyTexts } from "./statementReader";
 import { isDot } from "./useOrder";
 
@@ -36,6 +36,8 @@ export const HANDLER_KEYS = new Set([
   ...["onMessage", "onEvent", "onTick", "eachMessage", "eachBatch", "handleMessage", "handleMessageBatch", "requestHandler", "routeHandler"],
   ...["component", "Component", "components", "element", "render", "view", "page", "screen", "lazy", "getComponent", "loadComponent"],
 ]);
+/** Those of a route: its `query` is what the request holds. */
+export const ROUTE_KEYS = new Set([...HANDLER_KEYS].filter((k) => k !== "query" && k !== "mutation"));
 /** Calls behind a registration that take what runs for it. */
 export const HANDLER_CALLS = new Set([...HANDLER_KEYS, "subscription", "to", "do", "implement"]);
 /** Keys that hold what a request passes in front of the handler. */
@@ -44,6 +46,8 @@ const FILTER_KEYS = new Set(["pre", "preHandler", "preHandlers", "preValidation"
 const OPTIONS = new Set(["options", "opts", "config", "hooks"]);
 /** Calls whose arguments are filters or a handler, put together or changed. */
 const WRAPS = /^(?:compose\w*|chain|pipe(?:line)?|flow|combine\w*|sequence|series|wrap\w*|async\w*|catch\w*|unless|some|every)$/i;
+/** Of those the ones that put several together: the last of them is the handler. */
+const JOINS = /^(?:compose\w*|chain|pipe(?:line)?|flow|combine\w*|sequence|series)$/i;
 /** A call around a handler that is a filter itself: `withAuth(list)`. */
 const WITH = /^with[A-Z_]/;
 /** Annotations that take filters, and those of a parameter, which take pipes. */
@@ -53,6 +57,8 @@ const PARAMETERS = /^(?:Body|Param|Query|Headers?|Cookies?|Session|Request(?:Par
 const CHECKS = /^(?!(?:Skip|No|Public|Disable|Ignore|Allow|Without|Un)[A-Z])\w*(?:Auth|Guard|Role|Permission|Limit|Throttl|Valid|Csrf|Secur|Protect|Requir|Check|Verif|Polic|Scope|Admin|Session)\w*$/;
 /** Names of an argument that is none of a function: `LIMIT`, `options`, `5`. */
 const NO_FUNCTION = /^(?:\d.*|true|false|null|undefined|[A-Z][A-Z0-9_]+|(?:\w*_)?(?:opts?|options?|config|settings|schema|params)|\w+(?:Opts|Options|Config|Settings|Schema))$/;
+/** Of those the ones that say that they do something with settings: `getSettings`. */
+const HANDLES_SETTINGS = /^(?:get|fetch|load|read|show|list|find|save|store|create|add|update|set|reset|change|edit|patch|put|remove|delete|clear|handle)(?:[A-Z]\w*)?(?:Opts|Options|Config|Settings)$/;
 /** Names of a function that is called for errors: `onError`, `errorHandler`, `handleErrors`. */
 const FOR_ERRORS = /^(?:on|handle|catch|send|report)?(?:err|errors?)(?:Handler|Middleware)?$/i;
 /** A handler that a text names: `"OrderController.show"`, `"orders#show"`. */
@@ -84,13 +90,14 @@ interface Named {
 }
 
 export class HandedOver {
-  /** `file` is the file around the tokens, or what is read of it. `isCode` tells which tokens may name something, and `own` is the name of the start point, which is none of a handler. */
+  /** `file` is the file around the tokens, or what is read of it. `isCode` tells which tokens may name something, and `own` is the name of the start point, which is none of a handler. `keys` are those that hold a handler. */
   constructor(
     private readonly scan: Scan,
     private readonly language: Language,
     private readonly file: Scan,
     private readonly isCode: (t: Token) => boolean = () => true,
     private readonly own?: string,
+    private readonly keys: Set<string> = HANDLER_KEYS,
   ) {}
 
   /** The names of what runs for a start point that is registered by the tokens of a range. With `runs` they are statements. */
@@ -117,8 +124,8 @@ export class HandedOver {
   used(range: Range): string {
     const entries = entriesOf(this.scan, range);
     // `app.use(PATH, guard)`
-    const isPath = entries.length > 1 && entries[0]!.end === entries[0]!.start + 1 && NO_FUNCTION.test(this.scan.tokens[entries[0]!.start]!.text);
-    return entries.slice(isPath ? 1 : 0).flatMap((e) => [...this.filter(e), ...this.sidesOf(e).flatMap((v) => (this.isWhole(v, "{") ? this.valuesOf(argumentsOf(this.scan, v.start), HANDLER_KEYS, (h) => this.filter(h)) : []))]).join("\n");
+    const isPath = entries.length > 1 && entries[0]!.end === entries[0]!.start + 1 && this.isNoFunction(this.scan.tokens[entries[0]!.start]!.text);
+    return entries.slice(isPath ? 1 : 0).flatMap((e) => [...this.filter(e), ...this.sidesOf(e).flatMap((v) => (this.isWhole(v, "{") ? this.valuesOf(argumentsOf(this.scan, v.start), this.keys, (h) => this.filter(h)) : []))]).join("\n");
   }
 
   /** The handler that a call behind the registration takes: `.handler(run)`. */
@@ -196,7 +203,7 @@ export class HandedOver {
       if (name >= e.end || !isWord(tokens[name]) || !keys.has(tokens[name]!.text)) return [];
       if (name === e.end - 1) return this.nameAt(name);
       const close = this.language === "js" ? methodEnd(this.scan, name) : -1;
-      return close !== -1 && keys === HANDLER_KEYS ? this.called({ start: pair[close]! + 1, end: close }) : [];
+      return close !== -1 && keys === this.keys ? this.called({ start: pair[close]! + 1, end: close }) : [];
     });
   }
 
@@ -206,13 +213,13 @@ export class HandedOver {
       const own = this.keyOf(e);
       return own !== null && depth < MAX_DEPTH && OPTIONS.has(own.key) && this.isWhole(own.value, "{") ? this.handlersInObject(argumentsOf(this.scan, own.value.start), depth + 1) : [];
     });
-    return [...this.valuesOf(entries, HANDLER_KEYS, (v) => this.handler(v, depth + 1)), ...inner];
+    return [...this.valuesOf(entries, this.keys, (v) => this.handler(v, depth + 1)), ...inner];
   }
 
   private filtersInObject(entries: Range[], depth = 0): string[] {
     const inner = entries.flatMap((e) => {
       const own = this.keyOf(e);
-      if (own === null || depth > MAX_DEPTH || !(OPTIONS.has(own.key) || HANDLER_KEYS.has(own.key))) return [];
+      if (own === null || depth > MAX_DEPTH || !(OPTIONS.has(own.key) || this.keys.has(own.key))) return [];
       if (OPTIONS.has(own.key)) return this.isWhole(own.value, "{") ? this.filtersInObject(argumentsOf(this.scan, own.value.start), depth + 1) : [];
       return this.filtersAround(own.value, depth + 1);
     });
@@ -230,7 +237,9 @@ export class HandedOver {
     if (isEndpoint) {
       // R402: behind the handler a function for errors may stand.
       const last = may.findLastIndex((m, i) => m && !this.isForErrors(entries[i]!));
-      return last === -1 ? may.lastIndexOf(true) : last;
+      if (last === -1) return may.lastIndexOf(true);
+      // R415: when something else stands behind it, that may be the handler.
+      return entries.slice(last + 1).every((e) => this.isForErrors(e) || this.isWhole(e, "{")) ? last : -1;
     }
     const at = may.indexOf(true);
     // `on(paid, run)`: the first name is that of the start point.
@@ -268,10 +277,20 @@ export class HandedOver {
       if (this.bodyOf(v) !== null || this.isElement(v.start)) return true;
       if (tokens[v.start]!.kind === "string" && v.end === v.start + 1) return isText && this.isNameText(tokens[v.start]!);
       if (this.isWhole(v, "[")) return argumentsOf(this.scan, v.start).slice(-1).some((last) => this.mayHandle(last, false));
-      if (this.isWhole(v, "{")) return argumentsOf(this.scan, v.start).some((e) => HANDLER_KEYS.has(this.keyOf(e)?.key ?? tokens[isWord(tokens[e.start], "async") ? e.start + 1 : e.start]!.text));
+      if (this.isWhole(v, "{")) return argumentsOf(this.scan, v.start).some((e) => this.keys.has(this.keyOf(e)?.key ?? tokens[isWord(tokens[e.start], "async") ? e.start + 1 : e.start]!.text));
       const named = this.namedIn(v);
-      return named !== null && (named.call !== -1 || !NO_FUNCTION.test(tokens[named.name]!.text));
+      return named !== null && (named.call !== -1 || !this.isNoFunction(tokens[named.name]!.text));
     });
+  }
+
+  /** Whether a name is none of a function: it says so, and the file does not define one with it. */
+  private isNoFunction(name: string): boolean {
+    if (!NO_FUNCTION.test(name)) return false;
+    const { tokens } = this.file;
+    const own = tokens.flatMap((t, i) => (t.kind === "word" && t.text === name ? [i] : []));
+    if (own.some((i) => functionOf(this.file, i) !== null)) return false;
+    const isValue = own.some((i) => isMark(tokens[i + 1], "=") && (isMark(tokens[i + 2], "{") || isMark(tokens[i + 2], "[") || tokens[i + 2]?.kind === "string"));
+    return isValue || !HANDLES_SETTINGS.test(name);
   }
 
   private isNameText(t: Token): boolean {
@@ -376,12 +395,19 @@ export class HandedOver {
       const first = tokens[v.start]!;
       if (first.kind === "string") return v.end === v.start + 1 && this.isNameText(first) ? [textOf(tokens, v.start, v.end)] : [];
       if (this.isWhole(v, "[")) return argumentsOf(this.scan, v.start).slice(-1).flatMap((last) => this.handler(last, depth + 1));
-      if (this.isWhole(v, "{")) return this.valuesOf(argumentsOf(this.scan, v.start), HANDLER_KEYS, (h) => this.handler(h, depth + 1));
+      if (this.isWhole(v, "{")) return this.valuesOf(argumentsOf(this.scan, v.start), this.keys, (h) => this.handler(h, depth + 1));
       const named = this.namedIn(v);
       if (named === null) return [];
-      const inner = named.call === -1 ? undefined : argumentsOf(this.scan, named.call).findLast((a) => this.mayHandle(a, false));
+      const inner = named.call === -1 ? undefined : this.wrappedIn(tokens[named.name]!.text, argumentsOf(this.scan, named.call));
       return [...this.nameAt(named.name), ...(inner === undefined ? [] : this.handler(inner, depth + 1))];
     });
+  }
+
+  /** R415: the handler among the arguments of a call around it. Of two functions none is known to be the one. */
+  private wrappedIn(name: string, args: Range[]): Range | undefined {
+    const may = args.filter((a) => this.mayHandle(a, false));
+    const handlers = may.filter((a) => !this.isForErrors(a));
+    return handlers.length > 1 && !JOINS.test(name) ? undefined : (handlers.at(-1) ?? may.at(-1));
   }
 
   /** The names of the filters that a value gives. */
@@ -447,7 +473,7 @@ export class HandedOver {
       while (to < end && (isWord(tokens[to]) || isDot(tokens[to]) || isMark(tokens[to], ":")) && !(to > from && isWord(tokens[to]) && isWord(tokens[to - 1]))) to++;
       const isAll = to >= end || tokens[to]!.kind === "close" || isMark(tokens[to], ";") || tokens[to]!.line > tokens[to - 1]!.line;
       const named = to > from && isAll ? this.namedIn({ start: from, end: to }) : null;
-      if (named !== null && !NO_FUNCTION.test(tokens[named.name]!.text)) out.push(...this.nameAt(named.name));
+      if (named !== null && !this.isNoFunction(tokens[named.name]!.text)) out.push(...this.nameAt(named.name));
     };
     given(start);
     for (let i = start; i < end; i++) {
