@@ -4,6 +4,7 @@ import { knownMethod, knownName, namesMethod } from "./comparedValue";
 import { afterWhole, partsBy, textBetween, truthOf, type Known, type Truth } from "./conditions";
 import { standsInFunction } from "./fileMethods";
 import { functionAt, methodEnd } from "./functionAt";
+import { isForOne } from "./oneMethod";
 import { stripDot } from "./sanitize";
 import { afterStatement, closesHead, endsAt } from "./statements";
 import { afterValue } from "./statementReader";
@@ -30,6 +31,8 @@ class OtherRuns {
   private readonly levels = new Map<number, Range>();
   /** The statements that those stand in. */
   private readonly statements = new Map<number, Range>();
+  /** The first token that is read. */
+  private first = 0;
 
   /** `method` is that of an endpoint, whose handlers may stand in a table or a chain. */
   constructor(
@@ -45,6 +48,7 @@ class OtherRuns {
 
   read(start: number, end: number): Range[] {
     const { tokens } = this.scan;
+    this.first = start;
     for (let i = start; i < end; i++) {
       const t = tokens[i]!;
       const isHead = isMark(tokens[i + 1], "(") && !isDot(tokens[i - 1]);
@@ -102,7 +106,8 @@ class OtherRuns {
     if (truth !== false) this.add(behind, end);
     if (truth !== true) this.add(close + 1, after);
     const isLeft = (truth !== false && this.leaves(close + 1, after)) || (truth !== true && behind < end && !isWord(tokens[behind], "if") && this.leaves(behind, end));
-    if (isLeft) this.add(end, this.blockEnd(i));
+    // R510: where only requests of the method come in, one that is not read lets some of them pass.
+    if (isLeft && !(truth === "unread" && this.method !== null && isForOne(scan, i, this.first, this.method))) this.add(end, this.blockEnd(i));
   }
 
   private readSwitch(open: number): void {

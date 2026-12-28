@@ -8,7 +8,7 @@ import { isDot } from "./useOrder";
 // R508 (2-15): what the main export of a JS or TS file is made of: its value, and those of the variables that it is made
 // from. What else stands in the file outside of a function (`cache.delete("orders")`) runs when the file is read.
 
-interface Range {
+export interface Range {
   start: number;
   end: number;
 }
@@ -87,6 +87,9 @@ function namesIn(scan: Scan, { start, end }: Range): string[] {
   }
   return out;
 }
+
+/** The values that the file gives to a variable outside of every block. */
+export const valueRanges = (scan: Scan, name: string): Range[] => valuesOf(scan, name).map((start) => ({ start, end: endOf(scan, start) }));
 
 function madeOf(scan: Scan): Made {
   const known = files.get(scan);

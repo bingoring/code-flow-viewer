@@ -81,6 +81,8 @@ export interface Known {
   isValue?: (text: string, at: number) => boolean;
   /** R503: whether it may be that of the value: the method of something that is not known to be the request. */
   mayBe?: (text: string, at: number) => boolean;
+  /** R510: whether the condition between `start` and `end`, which asks a list of the file for the value, holds; null for another one. */
+  isListed?: (start: number, end: number) => boolean | null;
   /** R416: whether the tokens between `start` and `end` say something of the value. */
   says?: (start: number, end: number) => boolean;
 }
@@ -144,7 +146,7 @@ export function truthOf(scan: Scan, from: number, to: number, known: Known, dept
   if (tokens.slice(start, end).some((t) => isWord(t, "typeof"))) return null;
   const asked: number[] = [];
   for (let i = start; i < end; i++) if (tokens[i]!.kind === "string" && known.asks(i)) asked.push(i);
-  if (asked.length === 0) return known.says?.(start, end) === true ? ofValue(scan, start, end, known) : null;
+  if (asked.length === 0) return known.isListed?.(start, end) ?? (known.says?.(start, end) === true ? ofValue(scan, start, end, known) : null);
   const own = asked.filter((i) => known.is(i));
   const holds = (own.length > 0 ? own : asked).map((i) => holdsFor(scan, i, parent[start]!));
   if (own.length > 0) return holds.includes(true);

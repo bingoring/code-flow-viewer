@@ -378,6 +378,127 @@ describe("a line below the block of a statement (R506)", () => {
   });
 });
 
+describe("a list of methods that the file holds (R510)", () => {
+  const under = (list: string, ...below: string[]): Promise<{ GET: string[]; POST: string[] }> => calledByMethod(["if (!WRITES.includes(request.method)) return list(request);", "create(request);"], [list, ...below]);
+
+  it.each<[string, string]>([
+    ["a list", "const WRITES = ['POST', 'PUT'];"],
+    ["one without `;`", "const WRITES = ['POST', 'PUT']"],
+    ["one with a type", "const WRITES: readonly Method[] = ['POST', 'PUT',];"],
+    ["one that stays as it is", "const WRITES = ['POST', 'PUT'] as const;"],
+    ["one of a type", "export const WRITES = ['POST', 'PUT'] as const satisfies Method[];"],
+    ["one that is frozen", "const WRITES = Object.freeze(['POST', 'PUT']);"],
+  ])("tells for which ones a step goes on: %s", async (_, list) => {
+    expect(await under(list)).toEqual({ GET: ["list"], POST: ["create"] });
+  });
+
+  it.each<[string, string, string]>([
+    ["a set", "const WRITES = new Set(['POST', 'PUT']);", "!WRITES.has(request.method)"],
+    ["a set with a type", "const WRITES: ReadonlySet<string> = new Set<string>(['POST', 'PUT']);", "!WRITES.has(request.method)"],
+    ["a frozen set", "const WRITES = Object.freeze(new Set(['POST', 'PUT'] as const));", "!WRITES.has(request.method)"],
+    ["a cast list", "const WRITES = ['POST', 'PUT'] as const;", "!(WRITES as readonly string[]).includes(request.method)"],
+    ["a cast method", "const WRITES = ['POST', 'PUT'] as const;", "!WRITES.includes(request.method as Method)"],
+    ["a changed method", "const WRITES = ['POST', 'PUT'];", "!WRITES.includes(request.method.toUpperCase())"],
+    ["what may be the method", "const WRITES = ['POST', 'PUT'];", "!WRITES.includes(request.raw.method)"],
+    ["another condition beside it", "const WRITES = ['POST', 'PUT'];", "request.ok && !WRITES.includes(request.method)"],
+    ["a list that is read elsewhere", "const WRITES = ['POST', 'PUT']; log(WRITES.join(', '), WRITES.length, WRITES[0], [...WRITES]);", "!WRITES.includes(request.method)"],
+  ])("tells it for %s", async (_, list, condition) => {
+    const called = await calledByMethod([`if (${condition}) return list(request);`, "create(request);"], [list]);
+    expect([called.GET.includes("create") && !condition.includes("&&"), called.POST]).toEqual([false, ["create"]]);
+  });
+
+  it("tells it for a variable, and in a block", async () => {
+    expect(await calledByMethod(["const verb = request.method;", "const WRITES = ['POST'];", "if (WRITES.includes(verb)) {", "  create(request);", "} else {", "  list(request);", "}"])).toEqual({ GET: ["list"], POST: ["create"] });
+  });
+
+  it("tells it for the default handler of a file", async () => {
+    const lines = ["const ALLOWED = ['GET', 'POST'];", "export default async function handler(req, res) {", "  if (!ALLOWED.includes(req.method)) return res.status(405).end();", "  list(req);", "}"];
+    expect(await calledFrom("endpoint", "GET /api/orders", "pages/api/orders.ts", lines, 2)).toEqual(["list"]);
+  });
+
+  it.each<[string, string, string[]]>([
+    ["is made of another one", "const WRITES = [...OTHERS, 'POST'];", []],
+    ["holds more than texts", "const WRITES = ['POST', PUT];", []],
+    ["holds a text that is put together", "const WRITES = ['POST', `${'GET'}`];", []],
+    ["gets another one", "const WRITES = ['POST'];", ["WRITES.push('GET');"]],
+    ["gets another one in front", "const WRITES = ['POST'];", ["function open() { WRITES.unshift('GET'); }"]],
+    ["gets another first one", "const WRITES = ['POST'];", ["WRITES[0] = 'GET';"]],
+    ["may get another value", "let WRITES = ['POST'];", []],
+    ["is put together with another one", "const WRITES = ['POST'].concat(OTHERS);", []],
+    ["is one of two", "const WRITES = ['POST'] || OTHERS;", []],
+    ["is imported", "import { WRITES } from './methods';", []],
+  ])("is not read where it %s", async (_, list, below) => {
+    expect(await under(list, ...below)).toEqual({ GET: [], POST: [] });
+  });
+
+  it("is the one that the name means there", async () => {
+    const body = ["const { WRITES } = request.app;", "if (!WRITES.includes(request.method)) return list(request);", "create(request);"];
+    expect(await calledByMethod(body, ["const WRITES = ['POST'];"])).toEqual({ GET: [], POST: [] });
+    expect(await under("const WRITES = ['POST'];", "function run(WRITES) { WRITES.push('GET'); }")).toEqual({ GET: ["list"], POST: ["create"] });
+  });
+
+  it.each(["!WRITES.includes(request.method, 1)", "!check(WRITES.includes(request.method))", "!LISTS.WRITES.includes(request.method)", "!WRITES.includes(request.method) !== request.ok", "!WRITES.every((w) => w !== request.method)", "WRITES.indexOf(request.method) === -1"])("is not read in %s", async (condition) => {
+    expect(await calledByMethod([`if (${condition}) return list(request);`, "create(request);"], ["const WRITES = ['POST'];"])).toEqual({ GET: [], POST: [] });
+  });
+});
+
+describe("a condition that is not read, in the handler of one method (R510)", () => {
+  const BODY = ["  if (isWrite(req.method)) return create(req);", "  list(req);"];
+  const of = (locator: string, lines: string[], path = "src/a.ts", first = 1): Promise<string[]> => calledFrom("endpoint", locator, path, lines, first);
+
+  it.each<[string, string, string[], string?, number?]>([
+    ["a call of a router", "GET /orders", ["app.get('/orders', (req, res) => {", ...BODY, "});"]],
+    ["one with filters", "GET /orders", ["app.get('/orders', auth, only((req) => req.user), async (req, res) => {", ...BODY, "});"]],
+    ["one in a wrapper", "GET /orders", ["app.get('/orders', asyncHandler(async (req, res) => {", ...BODY, "}));"]],
+    ["one of a chain", "GET /orders", ["app.route('/orders').get(function (req, res) {", ...BODY, "}).post(create);"]],
+    ["an object", "GET /orders", ["app.route({ method: 'GET', url: '/orders', handler: async (req, res) => {", ...BODY, "} });"]],
+    ["an object with a method", "GET /orders", ["app.route({ method: Method.GET, url: '/orders', async handler(req, res) {", ...BODY, "} });"]],
+    ["an exported function", "GET /api/orders", ["export async function GET(req) {", ...BODY, "}"], "app/api/orders/route.ts"],
+    ["an exported variable", "GET /api/orders", ["export const GET = withAuth(async (req) => {", ...BODY, "});"], "app/api/orders/route.ts"],
+    ["a method of a class", "GET /orders", ["class Orders {", "  @Get('/orders')", "  @UseGuards(Auth)", "  async handle(@Req() req): Promise<void> {", ...BODY, "  }", "}"], "src/a.ts", 2],
+    ["a method of Java", "GET /orders", ["class Orders {", "  @GetMapping(\"/orders\")", "  public void handle(HttpServletRequest req) {", "    if (isWrite(req.getMethod())) return create(req);", "    list(req);", "  }", "}"], "src/A.java", 2],
+  ])("goes on behind it: %s", async (_, locator, lines, path, first) => {
+    expect(await of(locator, lines, path, first)).toEqual(["list"]);
+  });
+
+  it.each(["if (!(await authorize(req.user, req.method))) return deny();", "if (!csrf.verify(req.method, req.headers)) {\n    audit(req);\n    throw new Error();\n  }"])("goes on behind %s", async (condition) => {
+    const lines = ["app.post('/orders', async (req, res) => {", ...`  ${condition}`.split("\n"), "  create(req);", "});"];
+    expect(await of("POST /orders", lines)).toEqual(["create"]);
+  });
+
+  it.each<[string, string, string[], string?, number?]>([
+    ["all methods", "GET /orders", ["app.all('/orders', (req, res) => {", ...BODY, "});"]],
+    ["all methods, below a call with the name of one", "GET /orders", ["app.all('/orders', cache.get('list', (req, res) => {", ...BODY, "}));"]],
+    ["a list of methods", "GET /orders", ["app.on(['GET', 'POST'], '/orders', (req, res) => {", ...BODY, "});"]],
+    ["a list of methods in an object", "GET /orders", ["app.route({ method: ['GET', 'POST'], url: '/orders', handler: async (req, res) => {", ...BODY, "} });"]],
+    ["another registration in the range", "GET /orders", ["app.get('/orders', auth);", "app.use('/orders', (req, res) => {", ...BODY, "});"]],
+    ["one that has two names", "GET /api/orders", ["export async function GET(req) {", ...BODY, "}", "export { GET as POST };"], "app/api/orders/route.ts"],
+    ["one that is another one, too", "GET /api/orders", ["export const GET = async (req) => {", ...BODY, "};", "export const POST = GET;"], "app/api/orders/route.ts"],
+    ["the default handler of a file", "GET /api/orders", ["export default async function handler(req, res) {", ...BODY, "}"], "pages/api/orders.ts"],
+    ["two annotations", "GET /orders", ["class Orders {", "  @Get('/orders')", "  @Post('/orders')", "  handle(@Req() req) {", ...BODY, "  }", "}"], "src/a.ts", 2],
+    ["two annotations, from the second one on", "GET /orders", ["class Orders {", "  @Post('/orders')", "  @Get('/orders')", "  handle(@Req() req) {", ...BODY, "  }", "}"], "src/a.ts", 3],
+    ["a method that another one calls", "GET /orders", ["class Orders {", "  @Get('/orders')", "  handle(@Req() req) {", ...BODY, "  }", "  @Post('/orders')", "  add(@Req() req) { return this.handle(req); }", "}"], "src/a.ts", 2],
+    ["an annotation for all", "GET /orders", ["class Orders {", "  @RequestMapping(\"/orders\")", "  @GetMapping(\"/orders\")", "  public void handle(HttpServletRequest req) {", "    if (isWrite(req.getMethod())) return create(req);", "    list(req);", "  }", "}"], "src/A.java", 2],
+  ])("stops at it: %s", async (_, locator, lines, path, first) => {
+    expect(await of(locator, lines, path, first)).toEqual([]);
+  });
+
+  it("is read in time where many stand below each other", async () => {
+    const ifs = Array.from({ length: 3_000 }, (_, i) => `  if (isWrite(req.method, ${i}) || WRITES.includes(req.method)) return create(req);`);
+    const lines = ["const WRITES = ['POST'];", "app.get('/orders', (req, res) => {", ...ifs, "  list(req);", "});"];
+    const repo = codeRepo(s, { "src/a.ts": lines, ...SHOP });
+    const start = performance.now();
+    const from = await repo.node("endpoint", "GET /orders", `src/a.ts:2-${lines.length}`);
+    expect(await repo.link("call", from, await repo.node("function", "src/shop.ts#list", "src/shop.ts:5"), `src/a.ts:${lines.length - 1}`)).toBe(OK);
+    expect(performance.now() - start).toBeLessThan(1_500);
+  });
+
+  it("leaves out what the condition decides", async () => {
+    const lines = ["app.get('/orders', (req, res) => {", "  if (isWrite(req.method)) {", "    create(req);", "  } else {", "    charge(req);", "  }", "  isWrite(req.method) && ship(req);", "  if (req.method === 'POST') return purge(req);", "  list(req);", "});"];
+    expect(await of("GET /orders", lines)).toEqual(["list"]);
+  });
+});
+
 describe("a condition that is not read (R416)", () => {
   const inHandler = (...body: string[]): string[] => ["export default async function handler(req, res) {", ...body.map((l) => `  ${l}`), "}"];
   const inConsumer = (...body: string[]): string[] => ["function consume(msg) {", ...body.map((l) => `  ${l}`), "}"];

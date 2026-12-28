@@ -20,7 +20,7 @@ const HEADERS = /^(?:setHeader|writeHead|header|headers|set|append)$/;
 const REQUEST = /^(?:req|request|ctx|context|event)$/;
 
 /** Whether the `{` at `at` begins the body of a function: `) {`, `=> {`, `): Promise<void> {`. */
-function isBody(scan: Scan, at: number): boolean {
+export function isBody(scan: Scan, at: number): boolean {
   const { tokens, pair, parent } = scan;
   if (isMark(tokens[at - 1], ")") || isMark(tokens[at - 1], "=>")) return true;
   for (let j = at - 1, n = 0; j > parent[at]! && n < MAX_FRONT && !isMark(tokens[j], ";"); n++) {

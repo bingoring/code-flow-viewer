@@ -1,9 +1,10 @@
 import { METHODS } from "../../shared/locator";
 import { isMark, isWord, type Language, type Scan, type Token } from "./codeScan";
 import { asksList, chainTo, headOf, knownFrom, subjectOf, textBetween, type Known } from "./conditions";
-import { firstOf } from "./statements";
+import { listAt } from "./knownLists";
 import { wordsOf } from "./sendCalls";
 import { afterValue } from "./statementReader";
+import { firstOf } from "./statements";
 import { isDot } from "./useOrder";
 
 // R416 (R-1): the value whose name decides what runs: the method of a request, the action of a message. The conditions of a
@@ -174,7 +175,7 @@ function namesFrom({ parent }: Scan, given: Given[]): Names {
 
 /** What is known of the method of a request. */
 export function knownMethod(scan: Scan, language: Language, method: string): Known {
-  const { tokens } = scan;
+  const { tokens, pair } = scan;
   const isRequest = (text: string): boolean => IS_OF_REQUEST.test(text) || IS_BARE.test(text);
   const heldIn = (plain: string): "same" | "maybe" | null => (isRequest(plain) ? "same" : IS_METHOD.test(plain) ? "maybe" : null);
   /** `"POST"`, `Method.POST`, `METHOD_POST` */
@@ -208,6 +209,20 @@ export function knownMethod(scan: Scan, language: Language, method: string): Kno
     isOwn: (i) => isWord(tokens[i], method),
     isValue: (text, at) => heldAt(text, at) === "same",
     mayBe: (text, at) => heldAt(text, at) === "maybe",
+    isListed: (start, end) => {
+      let first = start;
+      while (isMark(tokens[first], "!")) first++;
+      const open = isMark(tokens[end - 1], ")") ? pair[end - 1]! : -1;
+      if (language !== "js" || open < first + 3 || !/^(?:includes|has)$/.test(tokens[open - 1]!.text) || !isDot(tokens[open - 2])) return null;
+      // `(WRITES as readonly string[]).includes(`
+      const isCast = isMark(tokens[first], "(") && pair[first] === open - 3 && isWord(tokens[first + 2], "as");
+      const name = isCast ? first + 1 : first;
+      if (!isWord(tokens[name]) || (!isCast && name !== open - 3)) return null;
+      const held = heldAt(textBetween(tokens, open + 1, end - 2), open);
+      const list = held === "same" || held === "maybe" ? listAt(scan, name) : null;
+      if (list === null || (held === "maybe" && !list.some((t) => METHODS.has(t.toUpperCase())))) return null;
+      return list.some((t) => t.toUpperCase() === method) === ((first - start) % 2 === 0);
+    },
     says: (start, end) => {
       let [hasText, hasMethod] = [false, false];
       const found = new Set<string | null>();

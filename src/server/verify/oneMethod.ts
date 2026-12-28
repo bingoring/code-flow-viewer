@@ -1,0 +1,117 @@
+import { METHODS } from "../../shared/locator";
+import { isMark, isWord, readAnnotation, type Scan } from "./codeScan";
+import { valueRanges } from "./exportedValues";
+import { isBody } from "./fileMethods";
+import { functionAt, methodEnd } from "./functionAt";
+import { wordsOf } from "./scopes";
+import { calleeOf } from "./sendCalls";
+import { isObject } from "./sentPlaces";
+import { closesHead } from "./statements";
+import { isDot } from "./useOrder";
+
+// R510 (2-15): whether a function handles the requests of one method only. A condition about the method that is not read then
+// stops none of them on its way: `app.post("/orders", (req) => { if (!csrf.verify(req.method)) return deny(); create(req) })`.
+
+/** The most brackets around a condition, and tokens of a head, that are read. */
+const MAX_AROUND = 50;
+const MAX_HEAD = 300;
+
+/** Calls that register for more than one method. */
+const FOR_MORE = /^(?:all|any|use|on|match|methods|add|map)$/;
+/** Annotations that name a method, and those that hold some, or are for all of them without. */
+const OF_METHOD = /^(get|post|put|patch|delete|head|options)(?:mapping)?$/i;
+const OF_METHODS = /^(?:all|any|requestmapping|\w*route|\w*methods?|\w*endpoint)$/i;
+
+/** The methods that the tokens name. */
+const namedIn = ({ tokens }: Scan, start: number, end: number): string[] => tokens.slice(start, end).filter((t) => t.kind !== "mark" && METHODS.has(t.text.toUpperCase())).map((t) => t.text.toUpperCase());
+
+/** The methods of the entry `method: "GET"` of the object at `open`; none without one. */
+function methodsOf(scan: Scan, open: number): string[] {
+  const { tokens, pair } = scan;
+  for (let i = open + 1; i < pair[open]!; i = tokens[i]!.kind === "open" ? pair[i]! + 1 : i + 1) {
+    if (!(isMark(tokens[i - 1], ",") || i === open + 1) || !/^methods?$/i.test(tokens[i]!.text)) continue;
+    let end = i + 1;
+    while (end < pair[open]! && !isMark(tokens[end], ",")) end = tokens[end]!.kind === "open" ? pair[end]! + 1 : end + 1;
+    const named = namedIn(scan, i + 2, end);
+    // `Method.GET`, but no `isOpen ? "GET" : OTHER`
+    const isPlain = isMark(tokens[i + 1], ":") && tokens.slice(i + 2, end).every((t) => t.kind === "word" || t.kind === "string" || isMark(t, "."));
+    return isPlain && named.length === 1 ? named : ["", ""];
+  }
+  return [];
+}
+
+/** The methods of the annotations of the method of a class whose name is at `i`, in the class at `open`. */
+function annotatedWith(scan: Scan, i: number, open: number): string[] {
+  const { tokens, pair } = scan;
+  let start = i;
+  while (start > open + 1 && i - start < MAX_HEAD && !isMark(tokens[start - 1], ";") && !isMark(tokens[start - 1], "}")) start = tokens[start - 1]!.kind === "close" ? pair[start - 1]! : start - 1;
+  const out: string[] = [];
+  for (let j = start; j < i; j++) {
+    const annotation = readAnnotation(scan, j);
+    if (annotation === null) continue;
+    const own = OF_METHOD.exec(annotation.name)?.[1];
+    if (own !== undefined) out.push(own.toUpperCase());
+    else if (OF_METHODS.test(annotation.name)) {
+      const named = annotation.open === -1 ? [] : namedIn(scan, annotation.open + 1, annotation.end - 1);
+      out.push(...(named.length === 0 ? [""] : named));
+    }
+    j = annotation.end - 1;
+  }
+  return out;
+}
+
+/** The index of the name of the method whose body is at `body`; -1 when it is none. */
+function nameOf(scan: Scan, body: number): number {
+  const { tokens, pair, parent } = scan;
+  for (let i = body - 1, n = 0; i > parent[body]! && n < MAX_HEAD && !isMark(tokens[i], ";"); i--, n++) {
+    if (tokens[i]!.kind === "close") i = pair[i]!;
+    else if (methodEnd(scan, i) === pair[body]) return i;
+  }
+  return -1;
+}
+
+/** Whether the function around the token at `i` is the one that the file exports for the method, and is used for nothing else. */
+function isExportedFor(scan: Scan, i: number, method: string): boolean {
+  const { tokens, parent } = scan;
+  const [name, other] = wordsOf(scan, method);
+  if (name === undefined || other !== undefined || parent[name] !== -1) return false;
+  if (isWord(tokens[name - 1], "const") && isWord(tokens[name - 2], "export")) return valueRanges(scan, method).some((v) => i >= v.start && i < v.end);
+  if (!isWord(tokens[name - 1], "function")) return false;
+  const first = isWord(tokens[name - 2], "async") ? name - 3 : name - 2;
+  return isWord(tokens[first], "export") && functionAt(scan, name - 1)?.body === i;
+}
+
+/** Whether the code at `i` stands in a function that is written where it is registered for this method only. `start` is the first token of the start point. */
+export function isForOne(scan: Scan, i: number, start: number, method: string): boolean {
+  const { tokens, parent } = scan;
+  /** The outermost body of a function around it. */
+  let body = -1;
+  let n = 0;
+  for (let open = parent[i]!; open >= start && open !== -1; open = parent[open]!) {
+    if (++n > MAX_AROUND) return false;
+    if (isMark(tokens[open], "{") && isBody(scan, open) && !closesHead(scan, open - 1)) body = open;
+  }
+  if (body === -1) return false;
+  const methods: string[] = [];
+  let at = body;
+  for (; parent[at] !== -1; at = parent[at]!) {
+    const open = parent[at]!;
+    if (++n > MAX_AROUND) return false;
+    if (isMark(tokens[open], "(")) {
+      const callee = calleeOf(scan, open);
+      if (callee === null || !isDot(tokens[callee - 1])) continue;
+      const name = tokens[callee]!.text;
+      if (FOR_MORE.test(name)) return false;
+      if (METHODS.has(name.toUpperCase())) methods.push(name.toUpperCase());
+    } else if (isMark(tokens[open], "{")) {
+      if (isBody(scan, open) || !isObject(scan, open)) break;
+      methods.push(...methodsOf(scan, open));
+    }
+  }
+  if (methods.length > 0) return methods.every((m) => m === method);
+  if (parent[at] === -1) return isExportedFor(scan, at, method);
+  const name = at === body ? nameOf(scan, body) : -1;
+  if (name === -1 || wordsOf(scan, tokens[name]!.text).length !== 1) return false;
+  const annotated = annotatedWith(scan, name, parent[body]!);
+  return annotated.length > 0 && annotated.every((m) => m === method);
+}
