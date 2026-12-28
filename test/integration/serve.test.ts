@@ -268,6 +268,17 @@ describe("serve", () => {
     }
   });
 
+  it("R382: so it does when no other file has come in its place", async () => {
+    t = mk();
+    const dd = dataDirPaths(t.home);
+    const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), serverInfoIntervalMs: 20, log: () => {} });
+    try {
+      rmSync(dd.instanceLock);
+      await Promise.race([s.done, new Promise((_, no) => setTimeout(() => no(new Error("still runs")), 5000))]);
+      expect(existsSync(dd.serverJson)).toBe(false);
+    } finally { await s.stop("test"); }
+  });
+
   it("R397: a server that ends gives no link, and is no server to a command", async () => {
     t = mk();
     const s = await startServer({ home: t.home, version: "test", env: t.env, webDir: join(t.home, "no-web"), log: () => {} });

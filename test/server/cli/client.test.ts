@@ -167,6 +167,19 @@ describe("another program under the port of a server that ended", () => {
     }
   });
 
+  it("is given a second for an answer, and no more than 1 MB is taken of it", async () => {
+    const good = { app: "code-flow-viewer", version: "v1", instanceId: INSTANCE, busy: false };
+    expect(await health(await fakeServer({ healthBody: { ...good, more: "x".repeat(900_000) } }), 20_000)).toMatchObject(good);
+    expect(await health(await fakeServer({ healthBody: { ...good, more: "x".repeat(1_100_000) } }), 20_000)).toBeNull();
+    const silent = createServer(() => {}).listen(0, "127.0.0.1");
+    await once(silent, "listening");
+    const at = Date.now();
+    expect(await health({ ...(await closedPortInfo()), port: (silent.address() as AddressInfo).port })).toBeNull();
+    expect(Date.now() - at).toBeGreaterThan(900);
+    expect(Date.now() - at).toBeLessThan(5000);
+    silent.close();
+  }, 40_000);
+
   it("is no server when it answers without an end, too slowly or with too much", async () => {
     const info = await fakeServer();
     const answers: Route[] = [
@@ -276,6 +289,22 @@ setTimeout(() => process.exit(), 2000);
     expect([code, lines]).toEqual([0, ["code-flow-viewer 화면: http://new/"]]);
   });
 
+  it("is looked for three times by open, and what is told of an earlier one is not told of the last", async () => {
+    let asked = 0;
+    const gone: Route = (q, r) => { asked++; status(503)(q, r); };
+    await fakeServer({ routes: { "/cli/open-token": gone } });
+    expect(await open()).toEqual({ code: 1, lines: ["code-flow-viewer 오류: 서버에 열기 링크를 요청하지 못했습니다(상태 503)."] });
+    expect(asked).toBe(3);
+    const [own, later] = ["0.1.0+20260101000000", "0.1.0+20260102000000"];
+    const healthBody = { app: "code-flow-viewer", version: later, instanceId: INSTANCE, busy: false };
+    await fakeServer({ healthBody, routes: { "/cli/open-token": (q, r) => {
+      if (healthBody.version === own) return void r.writeHead(200).end('{"url":"http://127.0.0.1:1/open?token=t"}');
+      healthBody.version = own;
+      gone(q, r);
+    } } });
+    expect(await open(own)).toEqual({ code: 0, lines: ["code-flow-viewer 화면: http://127.0.0.1:1/open?token=t"] });
+  });
+
   it("is waited for by stop", async () => {
     await stoppingServer(1);
     const lines: string[] = [];
@@ -291,6 +320,18 @@ describe("a server that became busy after it was asked (R384)", () => {
     const opened = await open("v1");
     expect([opened.code, opened.lines.join("\n")]).toEqual([0, expect.stringContaining("옛 버전 서버(v0)가 분석 중이라 그대로 씁니다.")]);
     expect(await stop()).toEqual({ code: 3, lines: ['분석이 진행 중입니다. 그래도 멈추려면 다음 명령을 실행하세요: "/x/cfv" stop --force'] });
+  });
+});
+
+describe("an older server that is busy (R384)", () => {
+  it("is not asked to stop by open: one of an earlier version may not know the condition, and would stop", async () => {
+    let stops = 0;
+    await fakeServer({
+      healthBody: { app: "code-flow-viewer", version: "v0", instanceId: INSTANCE, busy: true },
+      routes: { "/cli/stop": (q, r) => { stops++; status(200)(q, r); }, "/cli/open-token": (_q, r) => void r.writeHead(200).end('{"url":"http://127.0.0.1:1/open?token=t"}') },
+    });
+    expect(await open("v1")).toEqual({ code: 0, lines: ["code-flow-viewer 화면: http://127.0.0.1:1/open?token=t", "옛 버전 서버(v0)가 분석 중이라 그대로 씁니다."] });
+    expect(stops).toBe(0);
   });
 });
 
