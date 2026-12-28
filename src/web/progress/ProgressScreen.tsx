@@ -4,7 +4,7 @@
 // are pure functions in model.ts and cancel.ts; ProgressScreenView draws them.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type Ref } from "react";
 import type { AnalysisRunDetail, CancelAnalysisResponse, ServerEvent } from "../../shared/api";
-import { getJson, isNoSession, requestJson } from "../api";
+import { getJson, requestJson } from "../api";
 import { RESUME_NEXT_TEXT } from "../../shared/labels";
 import { FailureDetail, FailureReason, hasProbeLink, ProbeLink } from "../Failure";
 import { Icon } from "../flow/icons";
@@ -21,7 +21,8 @@ import { confirmKeyOf, confirmSlotReducer, NO_CONFIRM, openConfirmOf, RESUME_BUT
 import { CANCEL_CLOSED, cancelAnswerOf, cancelOpen, cancelReducer, type CancelAction, type CancelState } from "./cancel";
 import { CancelConfirm } from "./CancelConfirm";
 import { applyProgressRead, INITIAL_PROGRESS, readProgress, runsOf, sessionOf, type FlowsLoad, type ListedSession, type ProgressState } from "./data";
-import { explainLineOf, STOP_EXPLAIN_BUTTON, STOP_EXPLAIN_FAILED_TEXT, type ExplainStop } from "./explaining";
+import { STOP_EXPLAIN_FAILED_TEXT, stopExplaining, type ExplainStop } from "../stopExplaining";
+import { explainLineOf, STOP_EXPLAIN_BUTTON } from "./explaining";
 import {
   againOfferedFor,
   completedNoteOf,
@@ -155,16 +156,16 @@ export function ProgressScreen({ runId }: { runId: string }) {
     });
   }, [cancel.kind, runId, readRun]);
 
-  // R469, R486: nothing that is written is lost, so it is not asked about. 409 and 404: it has ended already.
+  // R469, R486: nothing that is written is lost, so it is not asked about.
   useEffect(() => {
     if (!view.explaining) setExplainStop("none");
   }, [view.explaining]);
-  const stopExplaining = useCallback(() => {
+  const onStopExplaining = useCallback(() => {
     if (explainStop === "asked") return;
     setExplainStop("asked");
-    void requestJson(`/api/analyses/${runId}/explanations/cancel`, { method: "POST" }).then((res) => {
+    void stopExplaining(runId).then((isOver) => {
       if (!alive.current) return;
-      if (!(res.ok || res.status === 409 || res.status === 404 || isNoSession(res))) setExplainStop("failed");
+      if (!isOver) setExplainStop("failed");
       readRun();
     });
   }, [explainStop, runId, readRun]);
@@ -178,7 +179,7 @@ export function ProgressScreen({ runId }: { runId: string }) {
     },
     cancel: dispatchCancel,
     sendCancel,
-    stopExplaining,
+    stopExplaining: onStopExplaining,
     toggleAgain: (resume, open) => dispatchAgain({ type: "toggle", key: confirmKeyOf(AGAIN, resume), open, held: null }),
     againOpened: ({ key }) => dispatchAgain({ type: "opened", key }),
     againBusy: ({ key }, busy, unseen) => dispatchAgain({ type: "busy", key, busy, unseen }),

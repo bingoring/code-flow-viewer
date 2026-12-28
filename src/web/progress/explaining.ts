@@ -20,7 +20,4 @@ export function explainLineOf({ status: run, explain }: Pick<AnalysisRunDetail, 
   return { text: `${failureCode === "server_restart" ? "서버가 다시 시작되어 코드 설명을 멈췄습니다." : "코드 설명을 도중에 멈췄습니다."} ${GO_ON}`, canStop: false };
 }
 
-/** `asked`: until the run says that it has ended. */
-export type ExplainStop = "none" | "asked" | "failed";
 export const STOP_EXPLAIN_BUTTON = "설명 멈추기";
-export const STOP_EXPLAIN_FAILED_TEXT = "코드 설명을 멈추지 못했습니다. 다시 누르세요.";

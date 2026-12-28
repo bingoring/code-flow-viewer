@@ -84,8 +84,10 @@ export function ExplainConfirm({ flowId, runId, onBusy, onClose, onStarted, onFo
       isSending.current = false;
       if (!isThere.current) return;
       onBusy(false);
-      if (res.ok) onStarted();
-      else dispatch({ type: "refused", res });
+      if (res.ok) return onStarted();
+      dispatch({ type: "refused", res });
+      // A read that began before the answer may bring what was true before it.
+      read();
     });
   };
 
@@ -107,6 +109,7 @@ export interface ExplainConfirmViewProps {
 export function ExplainConfirmView({ state, runId, titleRef, onStart, onRetry, onClose, onFocus, onBlur }: ExplainConfirmViewProps) {
   const busy = state.kind === "sending";
   const canStart = state.kind === "ready" || state.kind === "send_failed" || busy;
+  const isAlert = hasAlert(state);
   const close = (): void => {
     if (!busy) onClose();
   };
@@ -119,7 +122,9 @@ export function ExplainConfirmView({ state, runId, titleRef, onStart, onRetry, o
   return (
     <section className="confirm" aria-labelledby="explain-title" onKeyDown={onKeyDown} onFocus={onFocus} onBlur={onBlur}>
       <h2 id="explain-title" tabIndex={-1} ref={titleRef}>{EXPLAIN_TITLE}</h2>
-      <What state={state} runId={runId} />
+      {/* Always there, so that what comes into it is announced. An alert is announced by itself. */}
+      <div role="status">{!isAlert && <What state={state} runId={runId} />}</div>
+      {isAlert && <What state={state} runId={runId} />}
       <div className="actions">
         {canStart && (
           // While it is sent the button keeps the focus, and its words say so.
@@ -136,6 +141,10 @@ export function ExplainConfirmView({ state, runId, titleRef, onStart, onRetry, o
     </section>
   );
 }
+
+/** Whether one of its sentences is an alert. */
+const hasAlert = (state: ExplainConfirmState): boolean =>
+  state.kind === "failed" || state.kind === "not_found" || state.kind === "no_session" || state.kind === "send_failed" || ((state.kind === "blocked" || state.kind === "ready") && state.refused !== undefined);
 
 function What({ state, runId }: Pick<ExplainConfirmViewProps, "state" | "runId">) {
   switch (state.kind) {

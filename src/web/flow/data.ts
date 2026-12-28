@@ -9,6 +9,7 @@ import type {
   SessionViewResponse,
 } from "../../shared/api";
 import type { getJson, JsonOutcome } from "../api";
+import { serverEventOf } from "../reload";
 
 type Get = typeof getJson;
 
@@ -80,6 +81,15 @@ export interface FlowReader {
   close(): void;
 }
 
+/** Whether an "analysis" event says something of this run; before the run of the flow is known any may. */
+export function tellsOfRun(data: unknown, runId: string | null): boolean {
+  const e = serverEventOf("analysis", data);
+  return e?.kind === "analysis" && (runId === null || e.data.runId === runId);
+}
+
+/** How long after a read that failed the explanations are read again while they are written. */
+export const REREAD_AFTER_MS = 5_000;
+
 /** Reads a flow and hands on the result and then, one by one, what comes after it. */
 export function openFlow(get: Get, flowId: number, on: { onLoad: (load: FlowLoad) => void; onExtras: (extras: Partial<FlowExtras>) => void }): FlowReader {
   const abort = new AbortController();
@@ -103,10 +113,18 @@ export function openFlow(get: Get, flowId: number, on: { onLoad: (load: FlowLoad
   let explained: FlowExplanationsResponse | null = null;
   const useExplanations = (read: JsonOutcome<FlowExplanationsResponse>): void => {
     if (read.kind === "ok") explained = read.value;
-    else if (explained !== null) return;
+    else if (explained !== null) {
+      // It may have been the read that would have told the end, and no other event would come.
+      if (read.kind === "error" && explained.job?.status === "running") again = setTimeout(readExplanationsNow, REREAD_AFTER_MS);
+      return;
+    }
     on.onExtras({ explanations: read });
   };
-  const readExplanationsNow = (): void => followPart("explanations", readExplanations(get, flowId, signal), useExplanations);
+  let again: ReturnType<typeof setTimeout> | undefined;
+  const readExplanationsNow = (): void => {
+    clearTimeout(again);
+    followPart("explanations", readExplanations(get, flowId, signal), useExplanations);
+  };
 
   let graph: FlowGraphResponse | null = null;
   /** Asked for before the flow was there. What is on its way then may be older than what was asked for. */
@@ -148,7 +166,10 @@ export function openFlow(get: Get, flowId: number, on: { onLoad: (load: FlowLoad
       if (explained !== null) useExplanations({ kind: "ok", value: { ...explained, job: { status: "running", covers: true, failureCode: null } } });
       readExplanationsNow();
     },
-    close: () => abort.abort(),
+    close: () => {
+      clearTimeout(again);
+      abort.abort();
+    },
   };
 }
 

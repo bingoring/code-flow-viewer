@@ -1,9 +1,10 @@
 // What the header has for the explanations of a flow (2-14 R484, R485): how far they are, the way to have them written and to stop that.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type RefObject } from "react";
 import type { FlowGraph } from "../../shared/api";
-import { failedAtOf, isNoSession, requestJson } from "../api";
+import { failedAtOf } from "../api";
 import { useFocusKeeper, type AroundTable } from "../focusKeeper";
 import { ReadFailed } from "../ReadFailed";
+import { STOP_EXPLAIN_FAILED_TEXT, stopExplaining, type ExplainStop } from "../stopExplaining";
 import type { FlowExtras, FlowReader } from "./data";
 import { explainViewOf, NOTHING_TO_SAY, type ExplainView } from "./explainState";
 import { RetryButton } from "./RetryButton";
@@ -14,8 +15,7 @@ export interface Explaining {
   view: ExplainView;
   /** The confirm is open. */
   isOpen: boolean;
-  /** `asked`: until the job is seen to have ended. */
-  stop: "none" | "asked" | "failed";
+  stop: ExplainStop;
   /** Opens the confirm, or closes it when it is open. */
   onToggle(): void;
   onStop(): void;
@@ -35,7 +35,7 @@ const NO_TITLE = { current: null };
 export function useExplaining({ runId }: Pick<FlowGraph, "runId">, read: FlowExtras["explanations"], reader: Pick<FlowReader, "rereadExplanations" | "explainingStarted">, title: RefObject<HTMLHeadingElement | null> | undefined): Explaining {
   const [isOpen, setOpen] = useState(false);
   const [isBusy, setBusy] = useState(false);
-  const [stop, setStop] = useState<Explaining["stop"]>("none");
+  const [stop, setStop] = useState<ExplainStop>("none");
   const statusRef = useRef<HTMLSpanElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const keeper = useFocusKeeper(title ?? NO_TITLE, EXPLAIN_AROUND);
@@ -71,9 +71,7 @@ export function useExplaining({ runId }: Pick<FlowGraph, "runId">, read: FlowExt
   const onStop = useCallback(() => {
     if (isAsked) return;
     setStop("asked");
-    void requestJson(`/api/analyses/${encodeURIComponent(runId)}/explanations/cancel`, { method: "POST" }).then((res) => {
-      // 409, 404: it has ended already. Without a session nothing can be pressed again, and the header of the app says so.
-      const isOver = res.ok || res.status === 409 || res.status === 404 || isNoSession(res);
+    void stopExplaining(runId).then((isOver) => {
       if (!isOver) setStop("failed");
       reader.rereadExplanations();
     });
@@ -94,7 +92,7 @@ export function ExplainState({ explaining, onRetry }: { explaining: Explaining; 
       {view.kind === "running" && (
         <button key="stop" type="button" className="flow-button" aria-disabled={stop === "asked" ? "true" : undefined} onClick={onStop}><span className="visually-hidden">코드 설명 </span>멈추기</button>
       )}
-      {view.kind === "running" && stop === "failed" && <span className="flow-note problem" role="alert">멈추지 못했습니다. 다시 누르세요.</span>}
+      {view.kind === "running" && stop === "failed" && <span className="flow-note problem" role="alert">{STOP_EXPLAIN_FAILED_TEXT}</span>}
       {view.kind === "offer" && <button key="offer" type="button" className="flow-button" aria-expanded={isOpen} ref={buttonRef} onClick={onToggle}>{view.button}</button>}
     </span>
   );

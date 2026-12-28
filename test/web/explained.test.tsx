@@ -17,13 +17,13 @@ import { FAILED_AT, triedText } from "./readFailure";
 
 const words = (text: string): string => renderToStaticMarkup(<Words text={text} />);
 
-describe("R482: names out of the code in a text", () => {
-  it("R482: what stands between backticks is drawn as code, the rest as it is", () => {
+describe("R490: names out of the code in a text", () => {
+  it("R490: what stands between backticks is drawn as code, the rest as it is", () => {
     expect(words("`weights`는 비중이다. `<b>`도")).toBe('<span class="word-code">weights</span>는 비중이다. <span class="word-code">&lt;b&gt;</span>도');
     expect(words("이름이 없는 글")).toBe("이름이 없는 글");
   });
 
-  it("R482: a backtick without its other one changes nothing", () => {
+  it("R490: a backtick without its other one changes nothing", () => {
     expect(words("`weights는 비중이다")).toBe("`weights는 비중이다");
     expect(words("`a`와 `b")).toBe("`a`와 `b");
   });
@@ -193,7 +193,7 @@ describe("R484: how far the explanations are", () => {
     expect(html).not.toContain("aria-disabled");
     expect(state({ view: RUNNING, stop: "asked" })).toContain('aria-disabled="true"');
     const failed = state({ view: RUNNING, stop: "failed" });
-    expect(failed).toMatch(/role="alert">멈추지 못했습니다\. 다시 누르세요\.</);
+    expect(failed).toMatch(/role="alert">코드 설명을 멈추지 못했습니다\. 다시 누르세요\.</);
     expect(failed).not.toContain("aria-disabled");
   });
 

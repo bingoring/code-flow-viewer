@@ -181,13 +181,27 @@ describe("R485, R487: the words of the confirm", () => {
     const own: Blocker = { runId: RUN, title: null, kind: "explain" };
     expect(explainBlockedText(own, RUN)).toBe("같은 분석의 다른 흐름에 코드 설명을 쓰고 있습니다. 기다리거나 설명을 멈추면 시작할 수 있습니다.");
     expect(explainBlockedText(own, OTHER)).toBe(blockedText(own));
-    expect(explainBlockedText({ ...own, kind: "analysis" }, RUN)).toBe(blockedText({ title: null, kind: "analysis" }));
+  });
+
+  it("R487: an analysis that goes on may be one of the same session: it is not called another one", () => {
+    for (const runId of [RUN, OTHER]) expect(explainBlockedText({ runId, title: null, kind: "analysis" }, RUN)).toBe("분석을 하고 있습니다. 한 번에 하나만 실행합니다.");
   });
 
   it("R487: what a start of an analysis says of the job that blocks it", () => {
     expect(blockedText({ title: "쿠폰 할인 추가", kind: "explain" })).toBe("「쿠폰 할인 추가」의 코드 설명을 쓰고 있습니다. 기다리거나 설명을 멈추면 시작할 수 있습니다.");
     expect(blockedText({ title: null, kind: "explain" })).toBe("다른 분석의 코드 설명을 쓰고 있습니다. 기다리거나 설명을 멈추면 시작할 수 있습니다.");
     expect(blockedText({ title: null, kind: null })).toBe("다른 작업을 시작하는 중입니다. 한 번에 하나만 실행합니다.");
+  });
+
+  it("R485: what comes into the open confirm is announced once: by the status that is always there, or as an alert outside it", () => {
+    const told = (state: ExplainConfirmState): string[] => [/<div role="status">(.*?)<\/div>/.exec(draw(state))![1]!, ...[...draw(state).matchAll(/role="alert">(.*?)<\/p>/g)].map((m) => m[1]!)].map(textOf);
+    expect(told(OPENED)).toEqual(["설명할 단계를 세는 중입니다."]);
+    expect(told(READY)[0]).toContain("모델을");
+    expect(told(run(OPENED, read(plan(), active("explain"))))).toEqual([expect.stringContaining("다른 분석의 코드 설명을 쓰고 있습니다.")]);
+    for (const state of [{ kind: "failed" }, { kind: "not_found" }, { kind: "no_session" }] as const) expect(told(state)).toEqual(["", expect.stringMatching(/./)]);
+    expect(told(run(SENDING, refused(null)))).toEqual(["", expect.stringContaining("설명을 시작하지 못했습니다.")]);
+    expect(told(run(SENDING, refused(409, { error: "analysis_running", activeRunId: null })))).toEqual(["", expect.stringContaining("다른 작업을 시작하는 중입니다.")]);
+    expect(told(run(SENDING, refused(409, { error: "confirmation_required", estimate: estimate({ calls: 2 }) })))).toEqual(["", expect.stringContaining("필요한 호출이 늘었습니다.")]);
   });
 
   it("R485: failures say what to do", () => {

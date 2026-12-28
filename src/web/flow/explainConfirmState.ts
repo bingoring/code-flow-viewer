@@ -94,9 +94,14 @@ export const EXPLAIN_SEND_FAILED_TEXT: Record<"server_stopping" | "other", strin
   other: "설명을 시작하지 못했습니다. 잠시 뒤 다시 누르세요.",
 };
 
-/** `runId`: of the analysis this flow is from. Its other flows may be explained one at a time. */
-export const explainBlockedText = (blocker: Blocker, runId: string): string =>
-  blocker.kind === "explain" && blocker.runId === runId ? `같은 분석의 다른 흐름에 코드 설명을 쓰고 있습니다. ${WAIT_OR_STOP_TEXT}` : blockedText(blocker);
+/**
+ * `runId`: of the analysis this flow is from. Its other flows may be explained one at a time. An analysis that goes on may be
+ * one of the same session, so none is called another one here.
+ */
+export function explainBlockedText(blocker: Blocker, runId: string): string {
+  if (blocker.kind === "analysis") return "분석을 하고 있습니다. 한 번에 하나만 실행합니다.";
+  return blocker.kind === "explain" && blocker.runId === runId ? `같은 분석의 다른 흐름에 코드 설명을 쓰고 있습니다. ${WAIT_OR_STOP_TEXT}` : blockedText(blocker);
+}
 
 export const planText = ({ steps, calls, model }: ExplainEstimate): string => `단계 ${steps}개의 설명을 씁니다. 모델을 ${calls}번 부릅니다. ${modelText(model)}`;
 

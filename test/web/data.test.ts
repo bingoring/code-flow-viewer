@@ -1,9 +1,11 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import type { getJson } from "../../src/web/api";
-import { loadFlow, loadLatestFlows, openFlow, snippetReader, type FlowExtras, type FlowLoad, type FlowPart } from "../../src/web/flow/data";
+import { loadFlow, loadLatestFlows, openFlow, REREAD_AFTER_MS, snippetReader, tellsOfRun, type FlowExtras, type FlowLoad, type FlowPart } from "../../src/web/flow/data";
 import type { FlowListItem } from "../../src/shared/api";
 import { shopGraph } from "../helpers/flowGraph";
 import { FAILED_AT } from "./readFailure";
+
+afterEach(() => void vi.useRealTimers());
 
 type Get = typeof getJson;
 type Outcome = Awaited<ReturnType<Get>>;
@@ -309,7 +311,7 @@ describe("R477, R488: the explanations while the flow is on the screen", () => {
     return { reader, waiting, seen, told, now: () => extras.explanations, settle, answer };
   }
 
-  it("R477: what is there stays while it is read again, and when that fails", async () => {
+  it("R484: what is there stays while it is read again, and when that fails", async () => {
     const o = opened();
     await o.settle();
     await o.answer(0, some(1));
@@ -331,7 +333,7 @@ describe("R477, R488: the explanations while the flow is on the screen", () => {
     expect(o.told).toEqual([["explanations"], ["explanations"]]);
   });
 
-  it("R477: of several reads only the newest counts", async () => {
+  it("R484: of several reads only the newest counts", async () => {
     const o = opened();
     await o.settle();
     o.reader.rereadExplanations();
@@ -342,7 +344,7 @@ describe("R477, R488: the explanations while the flow is on the screen", () => {
     expect(o.seen).toEqual([some(2)]);
   });
 
-  it("R477: a failure is told while nothing is there", async () => {
+  it("R484: a failure is told while nothing is there", async () => {
     const o = opened();
     await o.settle();
     await o.answer(0, { kind: "error", at: FAILED_AT });
@@ -352,7 +354,7 @@ describe("R477, R488: the explanations while the flow is on the screen", () => {
     expect(o.now()).toEqual(some(1));
   });
 
-  it("R477: an event that comes before the flow does is not lost: what was on its way may be older", async () => {
+  it("R484: an event that comes before the flow does is not lost: what was on its way may be older", async () => {
     const o = opened();
     o.reader.rereadExplanations();
     await o.settle();
@@ -373,7 +375,41 @@ describe("R477, R488: the explanations while the flow is on the screen", () => {
     expect(o.now()).toEqual(some(2, RUNNING));
   });
 
-  it("R477: closed, it reads nothing and tells nothing", async () => {
+  it("R484: a read that fails while they are written is tried again: it may have been the one that would have told the end", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const o = opened();
+    const answer = async (nth: number, outcome: Outcome): Promise<void> => {
+      o.waiting[nth]!(outcome);
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    await vi.advanceTimersByTimeAsync(0);
+    await answer(0, some(1, RUNNING));
+    o.reader.rereadExplanations();
+    await answer(1, { kind: "error", at: FAILED_AT });
+    await vi.advanceTimersByTimeAsync(REREAD_AFTER_MS - 1);
+    expect(o.waiting).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(o.waiting).toHaveLength(3);
+    await answer(2, { kind: "error", at: FAILED_AT });
+    // An event reads them before that: one read, not two.
+    o.reader.rereadExplanations();
+    await answer(3, some(3));
+    await vi.advanceTimersByTimeAsync(3 * REREAD_AFTER_MS);
+    expect(o.waiting).toHaveLength(4);
+    expect(o.seen).toEqual([some(1, RUNNING), some(3)]);
+    // Nothing is written any more, or the flow has gone: nothing is tried again.
+    o.reader.rereadExplanations();
+    await answer(4, { kind: "error", at: FAILED_AT });
+    await vi.advanceTimersByTimeAsync(3 * REREAD_AFTER_MS);
+    expect(o.waiting).toHaveLength(5);
+    o.reader.explainingStarted();
+    await answer(5, { kind: "error", at: FAILED_AT });
+    o.reader.close();
+    await vi.advanceTimersByTimeAsync(3 * REREAD_AFTER_MS);
+    expect(o.waiting).toHaveLength(6);
+  });
+
+  it("R484: closed, it reads nothing and tells nothing", async () => {
     const o = opened();
     await o.settle();
     o.reader.close();
@@ -382,6 +418,14 @@ describe("R477, R488: the explanations while the flow is on the screen", () => {
     await o.answer(0, some(1));
     expect(o.waiting).toHaveLength(1);
     expect(o.seen).toEqual([]);
+  });
+});
+
+describe("R484: the events after which the explanations are read again", () => {
+  it("R484: those of the run of the flow, and any while that is not known", () => {
+    const event = { runId: "run-a", workspaceId: 1, sessionId: "s" };
+    expect([tellsOfRun(event, "run-a"), tellsOfRun(event, "run-b"), tellsOfRun(event, null)]).toEqual([true, false, true]);
+    expect([tellsOfRun("run-a", "run-a"), tellsOfRun(null, null)]).toEqual([false, false]);
   });
 });
 

@@ -3,10 +3,9 @@ import type { FlowGraph } from "../../shared/api";
 import { getJson } from "../api";
 import { NO_SESSION_TEXT } from "../format";
 import { ReadFailed } from "../ReadFailed";
-import { serverEventOf } from "../reload";
 import { APP_TITLE, documentTitleOf } from "../route";
 import { useReread, useServerEvent } from "../serverEvents";
-import { NO_EXTRAS, openFlow, snippetReader, type FlowExtras, type FlowLoad, type FlowPart, type FlowReader } from "./data";
+import { NO_EXTRAS, openFlow, snippetReader, tellsOfRun, type FlowExtras, type FlowLoad, type FlowPart, type FlowReader } from "./data";
 import { DetailPanel } from "./DetailPanel";
 import { useExplaining } from "./Explaining";
 import { FlowCanvas } from "./FlowCanvas";
@@ -67,8 +66,7 @@ export function FlowScreen({ flowId }: { flowId: number }) {
   // 2-14: explanations come while the flow is on the screen: a call has ended, the job has begun or ended, or the stream was cut off.
   const runId = state.kind === "ok" ? state.graph.flow.runId : null;
   useServerEvent("analysis", (data) => {
-    const e = serverEventOf("analysis", data);
-    if (e?.kind === "analysis" && (runId === null || e.data.runId === runId)) explanations.rereadExplanations();
+    if (tellsOfRun(data, runId)) explanations.rereadExplanations();
   });
   useServerEvent("status", explanations.rereadExplanations);
   useReread(explanations.rereadExplanations);
