@@ -100,3 +100,69 @@ describe("a call around a handler", () => {
     expect([await handler("list"), await handler("guard"), await filter("guard"), await filter("auth")]).toEqual([OK, NOT, OK, OK]);
   });
 });
+
+describe("a call with a name for errors around a function (R501)", () => {
+  const at = (args: string, above: string[] = []) => claim("GET /a", [...above, `app.get('/a', ${args});`]);
+
+  it.each(["catchErrors(list)", "catchError((req, res) => list(req, res))", "catchErrors(asyncHandler(list))"])("that is named after a `catch` holds the handler: %s", async (call) => {
+    const { step, handler, filter } = at(`auth, guard, ${call}`);
+    expect([await step(), await handler("list"), await handler("guard"), await filter("guard"), await filter("auth")]).toEqual([OK, OK, NOT, OK, OK]);
+  });
+
+  it.each(["handleErrors(list)", "errorHandler(pay)", "onError((req, res) => list(req, res))", "errors.handleErrors(list)", "handleErrors({ handler: list })"])("may be one or a handler: %s", async (call) => {
+    const { step, handler, filter } = at(`auth, guard, ${call}`);
+    // `guard` is the handler or a filter, and `auth` is a filter in both.
+    expect([await step(), await handler("list"), await handler("pay"), await handler("guard"), await filter("guard"), await filter("auth")]).toEqual([OK, NOT, NOT, NOT, "string_missing", OK]);
+  });
+
+  it("may be one or a handler behind one that is known", async () => {
+    const { handler, filter } = at("auth, list, onError, handleErrors(pay)");
+    expect([await handler("list"), await handler("onError"), await handler("pay"), await filter("auth"), await filter("list")]).toEqual([NOT, NOT, NOT, OK, "string_missing"]);
+  });
+
+  it("may be one or a handler behind another one", async () => {
+    const { handler, filter } = at("auth, guard, list, handleErrors(pay), errorHandler(notify)");
+    expect([await handler("list"), await handler("pay"), await handler("notify"), await filter("auth"), await filter("guard"), await filter("list")]).toEqual([NOT, NOT, NOT, OK, OK, "string_missing"]);
+  });
+
+  it.each(["errorHandler", "errorHandler()", "errorHandler({ log: true })", "errorHandler('orders', 5)", "handleErrors(options)"])("that takes no function is one: %s", async (call) => {
+    const { handler, filter } = at(`auth, list, ${call}`);
+    expect([await handler("list"), await filter("auth")]).toEqual([OK, OK]);
+  });
+
+  it("is one when the file gives the name to a function with four parameters", async () => {
+    const { handler, filter } = at("auth, list, catchErrors(notify)", ["function catchErrors(err, req, res, next) { next(err); }"]);
+    expect([await handler("list"), await handler("notify"), await filter("auth")]).toEqual([OK, NOT, OK]);
+  });
+
+  it.each(["handleErrors(list)", "catchErrors(list)", "errorHandler(list)"])("that stands alone holds the handler: %s", async (call) => {
+    expect(await at(call).handler("list")).toBe(OK);
+  });
+
+  it("in a call that puts functions together may be one or the handler", async () => {
+    const { handler } = at("compose(auth, guard, handleErrors(list))");
+    expect([await handler("guard"), await handler("list")]).toEqual([NOT, NOT]);
+    expect(await at("compose(auth, catchErrors(list))").handler("list")).toBe(OK);
+  });
+});
+
+describe("a call around names that sound like settings (R505)", () => {
+  it.each(["unlessElse(listOptions, options)", "unlessElse(options, listOptions)", "unlessElse(listOptions as Run, options!)", "wrap(orders.listOptions, orders.options)"])("says none of them: %s", async (call) => {
+    const { step, handler } = claim("GET /a", [`app.get('/a', ${call});`]);
+    expect([await step(), await handler("listOptions"), await handler("options")]).toEqual([OK, NOT, NOT]);
+  });
+
+  it.each([
+    ["asyncHandler(listOptions)", []],
+    ["asyncHandler(listOptions, 5)", []],
+    ["asyncHandler(listOptions, LIMIT)", []],
+    ["asyncHandler(listOptions, options)", ["const options = { times: 3 };"]],
+    ["asyncHandler(listOptions, options)", ["function listOptions(req, res) { res.end(); }"]],
+  ])("says the one that is known to be left: %s %j", async (call, above) => {
+    expect(await claim("GET /a", [...above, `app.get('/a', ${call});`]).handler("listOptions")).toBe(OK);
+  });
+
+  it("says one that sounds like a function", async () => {
+    expect(await claim("GET /a", ["app.get('/a', asyncHandler(list, options));"]).handler("list")).toBe(OK);
+  });
+});
