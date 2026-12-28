@@ -837,6 +837,17 @@ describe("R141~R147: layout of special flows", () => {
     expect(problemsOf(layout, cards, wiresOf("2>3 3>4 4>1 5>6 6>7 7>8 8>2 3>5 3>6 7>2 6>2 5>2")).filter((p) => p.kind !== "shared-stretch")).toEqual([]);
   });
 
+  it("R389: the gap right before the first column is widened to the left too", () => {
+    // Two lines back go to card 4, which stands left of the main path, and turn in the gap between it and card 1.
+    const cards = [...cardsOf("1:a"), ...cardsOf("2:b 3:a 4:b 5:b").map((c) => ({ ...c, scope: "other" as const }))];
+    const wires = wiresOf("5>3 4>2 4>1 4>5 5>4 4>3 3>4");
+    const layout = layoutFlow(["a", "b"], cards, wires);
+    expect(layout.boxes.get(1)).toMatchObject({ col: 0, x: 0 });
+    expect(layout.boxes.get(4)!.col).toBe(-1);
+    expect(layout.boxes.get(4)!.x).toBeLessThan(-COL_W);
+    expect(problemsOf(layout, cards, wires)).toEqual([]);
+  });
+
   it("R389: lines that run below one row are 12px apart, so that a mark on one covers no other", () => {
     const cards = cardsOf("1:a 2:a 3:a 4:a 5:a");
     const layout = layoutFlow(["a"], cards, wiresOf("1>2 2>3 3>4 4>5 5>1? 5>2? 4>1? 4>2? 3>1?"));
