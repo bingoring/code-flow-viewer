@@ -3,7 +3,8 @@ import { functionAt } from "./functionAt";
 import { functionOf } from "./functions";
 import { HANDLER_KEYS, namesNoFunction } from "./handedOver";
 import { arrowBehind, chainStart, conditionUnit, elementAround, isChoice, isClassBody, isInCase, methodBody } from "./ownUnits";
-import { madeIn, wordsOf } from "./scopes";
+import { isMadeAround } from "./receivedValues";
+import { blockOf, madeIn, placesIn, wordsOf } from "./scopes";
 import { afterValue, holdsOnlyTexts, StatementReader, type Call } from "./statementReader";
 import { holdsFor } from "./statements";
 import { isDot } from "./useOrder";
@@ -279,14 +280,15 @@ export class RegisteredNames {
     return this.kind === "screen" ? this.mayShow(value, MAY_BE_VALUE.has(tokens[key]!.text)) : this.runs(value);
   }
 
-  /** The same as `mayRun` where nothing else says what the value is for: a name counts only when the file makes or imports it. `controller: abort` may be anything. */
+  /** The same as `mayRun` where nothing else says what the value is for: a name counts only when it means a function that the file makes, or what it imports. `controller: abort` may be anything. */
   private runs(value: { start: number; end: number }): boolean {
-    const { tokens } = this.reader.scan;
-    const file = this.file ?? this.reader.scan;
+    const { scan } = this.reader;
     if (!this.mayRun(value)) return false;
-    if (value.end !== value.start + 1 || functionAt(this.reader.scan, value.start) !== null) return true;
-    const names = wordsOf(file, tokens[value.start]!.text);
-    return names.some((i) => functionOf(file, i) !== null) || isImported(file, names);
+    if (value.end !== value.start + 1 || functionAt(scan, value.start) !== null) return true;
+    const name = scan.tokens[value.start]!.text;
+    const block = blockOf(scan, name, value.start);
+    const places = isMadeAround(scan, value.start, block) ? [] : placesIn(scan, name, block);
+    return places.some((i) => madeIn(scan, i) !== undefined && functionOf(scan, i) !== null) || isImported(scan, places);
   }
 
   /** Whether a value is what a route shows: an element, a component or what loads one, or more routes. `page: query.page` is none. With `mayBeValue` a component counts by its name alone: `screen: Orders`, but not `view: ViewMode.Compact`. */
@@ -294,7 +296,8 @@ export class RegisteredNames {
     const { scan } = this.reader;
     const { tokens } = scan;
     if (functionAt(scan, start) !== null || isMark(tokens[start], "<") || (isMark(tokens[start], "[") && !mayBeValue)) return true;
-    if (isWord(tokens[start]) && LOADS.test(tokens[isDot(tokens[start + 1]) ? start + 2 : start]?.text ?? "")) return true;
+    const loader = isDot(tokens[start + 1]) ? start + 2 : start;
+    if (isWord(tokens[start]) && LOADS.test(tokens[loader]?.text ?? "") && (isMark(tokens[loader + 1], "(") || isMark(tokens[loader + 1], "<"))) return true;
     if (mayBeValue && end !== start + 1) return false;
     // `Orders`, `Views.Orders`, `withAuth(Orders)`, but not `Number(page)`, `View.LIST`
     return tokens.slice(start, end).some((t, n, all) => isWord(t) && /^[A-Z]\w*[a-z]/.test(t.text) && !isMark(all[n + 1], "(") && !isDot(all[n + 1]));
