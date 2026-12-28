@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from "vitest";
-import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
 import { installFakeClaude, readFakeClaudeVersionPid } from "../../helpers/fakeClaude";
@@ -56,6 +56,15 @@ describe("claudeBinary", () => {
       expect(Date.now() - at).toBeLessThan(5000);
       process.kill(Number(readFileSync(pidFile, "utf8")), "SIGKILL");
     }
+  });
+
+  it("R350: nobody holds the other end of the output any more once the answer is given", async () => {
+    t = makeTestHome();
+    const told = join(t.home, "told");
+    const left = `trap '' PIPE; sleep 1; if /bin/echo late 2>/dev/null; then is=open; else is=closed; fi; echo $is > "${told}.tmp"; mv "${told}.tmp" "${told}"`;
+    expect(await captureClaude("/bin/sh", ["-c", `echo 2.1.300; (${left}) & exit 0`], { PATH: "/usr/bin:/bin" }, { timeoutMs: 10_000, maxChars: 1000 })).toEqual({ stdout: "2.1.300\n", code: 0 });
+    expect(await waitFor(() => existsSync(told), 10_000, 20)).toBe(true);
+    expect(readFileSync(told, "utf8")).toBe("closed\n");
   });
 
   it("finds claude on PATH first, then <HOME>/.local/bin (R24)", () => {
