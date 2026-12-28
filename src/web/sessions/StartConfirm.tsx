@@ -132,12 +132,7 @@ function OpenedConfirm(props: StartConfirmProps) {
   }, []);
 
   // R391: drawn (again): it takes the answer of its start, or says how that ended.
-  useEffect(() => {
-    const gone = start.show(reads, dispatch, takeFocus);
-    // The model may have changed while it was not drawn (R197).
-    if (!takeFocus && resume === null) dispatch({ type: "refresh" });
-    return gone;
-  }, [start]);
+  useEffect(() => start.show(reads, dispatch, takeFocus), [start]);
 
   // R195, R228: opened by its button, the focus goes to the title (it is there in every state).
   useLayoutEffect(() => {
@@ -158,13 +153,13 @@ function OpenedConfirm(props: StartConfirmProps) {
   useEffect(() => dispatch({ type: "judge", blocker: blockedBy }), [blockedBy?.runId, blockedBy?.title, judgeKey]);
 
   // R197: reads the estimate when the machine waits for one; an answer nobody waits for any more is dropped.
-  const waiting = awaitsEstimate(state);
+  const waiting = awaitsEstimate(state) ? state : null;
   useEffect(() => {
-    if (!waiting) return;
+    if (waiting === null) return;
     let live = true;
     const read = resume === null ? requestJson<AnalysisEstimateResponse>(reads).then(estimateActionOf) : requestJson<ResumePreviewResponse>(reads).then(previewActionOf);
     void read.then((action) => {
-      if (live) dispatch(action);
+      if (live) dispatch({ ...action, of: waiting });
     });
     return () => {
       live = false;

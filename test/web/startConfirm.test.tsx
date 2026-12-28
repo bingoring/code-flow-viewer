@@ -194,7 +194,43 @@ describe("R197: the estimate", () => {
     expect(run(refreshing, { type: "estimate_failed", error: "other" })).toEqual(STATES.ready);
     expect(run(refreshing, { type: "estimate_failed", error: "session_not_found" })).toEqual({ kind: "not_found", error: "session_not_found" });
     // Elsewhere the event changes nothing.
-    for (const name of ["blocked", "loading", "estimate_failed", "sending"]) expect([name, run(STATES[name]!, { type: "refresh" })]).toEqual([name, STATES[name]]);
+    for (const name of ["blocked", "estimate_failed", "not_found", "started"]) expect([name, run(STATES[name]!, { type: "refresh" })]).toEqual([name, STATES[name]]);
+  });
+
+  it.each(["loading", "refreshing"])("R197: a settings event while the estimate is read (%s) reads it anew, and the answer on its way is dropped", (name) => {
+    const before = STATES[name]!;
+    const after = run(before, { type: "refresh" });
+    // The estimate is read once for each state that waits for it.
+    expect(after).not.toBe(before);
+    expect([after, awaitsEstimate(after)]).toEqual([before, true]);
+    expect(run(after, { type: "estimate_loaded", view: OVER, of: before })).toBe(after);
+    expect(run(after, { type: "estimate_failed", error: "other", of: before })).toBe(after);
+    expect(run(after, { type: "estimate_loaded", view: VIEW, of: after })).toEqual(STATES.ready);
+  });
+
+  it("R197, R198: a start that was not begun does not go on showing the model from before a settings event", () => {
+    const sonnet: EstimateView = { ...VIEW, model: "sonnet" };
+    const grown = sentActionOf({ ok: false, status: 409, body: { error: "confirmation_required", estimate: OVER.estimate } });
+    const failed = sentActionOf({ ok: false, status: 500, body: null });
+    // After the answer, while it is on its way, and just before the start is pressed.
+    for (const state of [
+      run(STATES.sending!, failed, { type: "refresh" }),
+      run(STATES.sending!, { type: "refresh" }, failed),
+      run(STATES.ready!, { type: "refresh" }, { type: "start" }, failed),
+      run(STATES.send_failed!, { type: "refresh" }, { type: "start" }, failed),
+    ]) {
+      expect([state.kind, awaitsEstimate(state)]).toEqual(["send_failed", true]);
+      const read = run(state, { type: "estimate_loaded", view: sonnet });
+      expect([read, awaitsEstimate(read)]).toEqual([{ kind: "send_failed", view: sonnet, error: "other", refreshing: false }, false]);
+      expect(run(state, { type: "estimate_failed", error: "other" })).toEqual({ kind: "send_failed", view: VIEW, error: "other", refreshing: false });
+      expect(run(state, { type: "estimate_failed", error: "session_not_found" })).toEqual({ kind: "not_found", error: "session_not_found" });
+    }
+    for (const state of [run(STATES.sending!, { type: "refresh" }, grown), run(STATES.ready!, { type: "refresh" }, { type: "start" }, grown)]) {
+      expect([state.kind, awaitsEstimate(state)]).toEqual(["ready", true]);
+      expect(run(state, { type: "estimate_loaded", view: sonnet })).toEqual({ kind: "ready", view: sonnet, refreshing: false, refused: "grown" });
+    }
+    // No settings event, nothing to read again.
+    for (const state of [run(STATES.sending!, failed), run(STATES.sending!, grown), STATES.sending!, run(STATES.sending!, { type: "refresh" })]) expect(awaitsEstimate(state)).toBe(false);
   });
 });
 
@@ -435,7 +471,7 @@ describe("R391: a start whose confirm goes and comes back while it is on its way
 
   it("R391: drawn anew it says that it is sending, whatever blocks a start now, and offers nothing to press", () => {
     const { start } = sent();
-    expect(openingState(null, start, OF)).toEqual({ kind: "sending", view: VIEW });
+    expect(openingState(null, start, OF)).toEqual({ kind: "sending", view: VIEW, refreshing: true });
     const html = renderToStaticMarkup(
       <StartOfScreen value={start}>
         <StartConfirm workspaceId={1} session={{ id: SESSION, title: "t" }} resume={null} previousFlows={null} blockedBy={BLOCKER} judgeKey={0} takeFocus={false} onOpened={() => {}} onBusy={() => {}} onClose={() => {}} onRestart={null} onRunning={() => {}} />
@@ -451,7 +487,7 @@ describe("R391: a start whose confirm goes and comes back while it is on its way
     first.gone(); // the one before it goes after the new one came
     expect(start.end(failed, false)).toEqual({ navigate: null, close: false, waits: false });
     expect(first.state.kind).toBe("sending");
-    expect(second.state).toEqual({ kind: "send_failed", view: VIEW, error: "other" });
+    expect(second.state).toEqual({ kind: "send_failed", view: VIEW, error: "other", refreshing: true });
     // It is over: another one can be sent, and opens as any other.
     expect(start.sending).toBe(false);
     expect([openingState(null, start, OF).kind, openingState(BLOCKER, start, OF).kind]).toEqual(["loading", "blocked"]);
@@ -469,13 +505,13 @@ describe("R391: a start whose confirm goes and comes back while it is on its way
     // Only the confirm that sent it says so.
     expect(openingState(null, start, readPathOf(1, SESSION, RUN))).toEqual({ kind: "loading" });
     const back = drawAgain();
-    expect(back.state).toEqual({ kind: "send_failed", view: VIEW, error: "other" });
+    expect(back.state).toEqual({ kind: "send_failed", view: VIEW, error: "other", refreshing: true });
     // Each letter of a search may take its row away and bring it back.
     back.gone();
-    expect(drawAgain().state).toEqual({ kind: "send_failed", view: VIEW, error: "other" });
+    expect(drawAgain().state).toEqual({ kind: "send_failed", view: VIEW, error: "other", refreshing: true });
     // It is over once the user sends again, or opens this confirm or another one by its button.
     start.begin(OF, VIEW);
-    expect(openingState(null, start, OF)).toEqual({ kind: "sending", view: VIEW });
+    expect(openingState(null, start, OF)).toEqual({ kind: "sending", view: VIEW, refreshing: true });
     // Answered in sight this time, the one before is not said either.
     const gone = start.show(OF, () => {});
     expect(start.end(failed, false).waits).toBe(false);
@@ -492,7 +528,20 @@ describe("R391: a start whose confirm goes and comes back while it is on its way
     expect([takes, openingState(null, other.start, OF).kind]).toEqual([[], "send_failed"]);
     // What it has to confirm anew is kept as well.
     const grown = answered(sentActionOf({ ok: false, status: 409, body: { error: "confirmation_required", estimate: OVER.estimate } }));
-    expect(grown.drawAgain().state).toEqual({ kind: "ready", view: { ...VIEW, estimate: OVER.estimate }, refreshing: false, refused: "grown" });
+    expect(grown.drawAgain().state).toEqual({ kind: "ready", view: { ...VIEW, estimate: OVER.estimate }, refreshing: true, refused: "grown" });
+  });
+
+  it("R197, R391: drawn anew it reads the estimate again, as the model may have changed while it was away; a resume keeps the model of its run", () => {
+    const { drawAgain, start } = sent();
+    drawAgain().gone();
+    start.end(failed, false);
+    expect(awaitsEstimate(drawAgain().state)).toBe(true);
+    const resumed = new StartOnItsWay();
+    const of = readPathOf(1, SESSION, RUN);
+    resumed.begin(of, resumeView());
+    expect(openingState(null, resumed, of)).toEqual({ kind: "sending", view: resumeView() });
+    resumed.end(failed, false);
+    expect(openingState(null, resumed, of)).toEqual({ kind: "send_failed", view: resumeView(), error: "other" });
   });
 
   it("R391: an answer that comes between the drawing of a confirm and its taking answers is given to it", () => {
@@ -501,7 +550,7 @@ describe("R391: a start whose confirm goes and comes back while it is on its way
     expect(start.end(failed, false).waits).toBe(true);
     expect(drawn.state.kind).toBe("sending");
     start.show(OF, (answer) => void (drawn.state = startConfirmReducer(drawn.state, answer)));
-    expect(drawn.state).toEqual({ kind: "send_failed", view: VIEW, error: "other" });
+    expect(drawn.state).toEqual({ kind: "send_failed", view: VIEW, error: "other", refreshing: true });
   });
 
   it("R198, R391: a confirm that shows an estimate again says why the start before was not begun, until it is pressed", () => {

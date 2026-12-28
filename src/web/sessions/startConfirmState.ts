@@ -52,8 +52,10 @@ export type StartConfirmState =
   | { kind: "not_found"; error: NotFound }
   /** R320: the run cannot be resumed (any more). */
   | { kind: "unavailable" }
-  | { kind: "sending"; view: ConfirmView }
-  | { kind: "send_failed"; view: ConfirmView; error: "server_stopping" | "other" }
+  /** `refreshing`: the estimate is read again once the answer leaves this confirm open. */
+  | { kind: "sending"; view: ConfirmView; refreshing?: true }
+  /** `refreshing`: as in `ready`. The start can be pressed here too, so the model it shows has to be the stored one. */
+  | { kind: "send_failed"; view: ConfirmView; error: "server_stopping" | "other"; refreshing?: boolean }
   /** 202: the screen goes to the progress of the run. */
   | { kind: "started"; runId: string; view: ConfirmView }
   /** R176: 401, the screen's session is gone; only the open command opens it again. */
@@ -73,8 +75,9 @@ export type StartConfirmAction =
   | { type: "open"; blocker: Blocker | null }
   /** R196: what blocks a start, judged again after the screen read the status or the analyses. */
   | { type: "judge"; blocker: Blocker | null }
-  | { type: "estimate_loaded"; view: ConfirmView }
-  | { type: "estimate_failed"; error: NotFound | "other" | "no_session" | "unavailable" }
+  /** `of`: the state it was read for. Another state may wait for the estimate by now (`refresh`): then it is dropped. */
+  | { type: "estimate_loaded"; view: ConfirmView; of?: StartConfirmState }
+  | { type: "estimate_failed"; error: NotFound | "other" | "no_session" | "unavailable"; of?: StartConfirmState }
   /** A settings event: the model of the estimate may have changed. */
   | { type: "refresh" }
   | { type: "retry_estimate" }
@@ -83,6 +86,9 @@ export type StartConfirmAction =
   /** Escape, 「취소」, 「닫기」. */
   | { type: "cancel" }
   | { type: "reload_list" };
+
+/** What comes of reading the estimate or the preview. */
+type ReadAction = Extract<StartConfirmAction, { type: "estimate_loaded" | "estimate_failed" }>;
 
 export const CLOSED: StartConfirmState = { kind: "closed", returnFocus: false, reloadList: false };
 
@@ -96,23 +102,24 @@ export function startConfirmReducer(state: StartConfirmState, action: StartConfi
       if (state.kind !== "blocked") return state;
       return action.blocker ? { ...state, blocker: action.blocker } : { kind: "loading", ...refusalOf(state) };
     case "estimate_loaded":
-      if (state.kind === "loading" || (state.kind === "ready" && state.refreshing)) return { kind: "ready", view: action.view, refreshing: false, ...refusalOf(state) };
-      return state;
+      if (!awaitsEstimate(state) || (action.of ?? state) !== state) return state;
+      return state.kind === "send_failed" ? { ...state, view: action.view, refreshing: false } : { kind: "ready", view: action.view, refreshing: false, ...refusalOf(state) };
     case "estimate_failed":
-      if (action.error === "no_session") return state.kind === "loading" || (state.kind === "ready" && state.refreshing) ? { kind: "no_session" } : state;
-      if (action.error === "unavailable") return awaitsEstimate(state) ? { kind: "unavailable" } : state;
-      if (state.kind === "loading") return action.error === "other" ? { kind: "estimate_failed", ...refusalOf(state) } : { kind: "not_found", error: action.error };
+      if (!awaitsEstimate(state) || (action.of ?? state) !== state) return state;
+      if (action.error === "no_session" || action.error === "unavailable") return { kind: action.error };
+      if (action.error !== "other") return { kind: "not_found", error: action.error };
       // A failed refresh keeps the estimate that is shown; a missing session or workspace is said.
-      if (state.kind === "ready" && state.refreshing) return action.error === "other" ? { ...state, refreshing: false } : { kind: "not_found", error: action.error };
-      return state;
+      return state.kind === "loading" ? { kind: "estimate_failed", ...refusalOf(state) } : { ...state, refreshing: false };
     case "refresh":
-      return state.kind === "ready" && !state.refreshing ? { ...state, refreshing: true } : state;
+      // One that is read already is read anew, for the new state: the answer on its way may have the model from before.
+      if (state.kind === "loading") return { ...state };
+      return state.kind === "ready" || state.kind === "send_failed" || state.kind === "sending" ? { ...state, refreshing: true } : state;
     case "retry_estimate":
       return state.kind === "estimate_failed" ? { kind: "loading", ...refusalOf(state) } : state;
     case "start":
-      return state.kind === "ready" || state.kind === "send_failed" ? { kind: "sending", view: state.view } : state;
+      return state.kind === "ready" || state.kind === "send_failed" ? { kind: "sending", view: state.view, ...refreshOf(state) } : state;
     case "sent":
-      return state.kind === "sending" ? afterSend(state.view, action.outcome) : state;
+      return state.kind === "sending" ? afterSend(state, action.outcome) : state;
     case "cancel":
       // R195: from every state; not while sending (the run may already start) nor after it started.
       if (state.kind === "closed" || state.kind === "sending" || state.kind === "started") return state;
@@ -124,23 +131,27 @@ export function startConfirmReducer(state: StartConfirmState, action: StartConfi
 
 const refusalOf = <R extends Refusal>({ refused }: { refused?: R }): { refused?: R } => (refused === undefined ? {} : { refused });
 
-function afterSend(view: ConfirmView, outcome: StartOutcome): StartConfirmState {
+const refreshOf = ({ refreshing }: { refreshing?: boolean }): { refreshing?: true } => (refreshing ? { refreshing } : {});
+
+function afterSend(state: Extract<StartConfirmState, { kind: "sending" }>, outcome: StartOutcome): StartConfirmState {
+  const { view, refreshing = false } = state;
+  const failed = (error: "server_stopping" | "other"): StartConfirmState => ({ kind: "send_failed", view, error, ...refreshOf(state) });
   switch (outcome.kind) {
     case "started":
       return { kind: "started", runId: outcome.runId, view };
     case "running":
       return { kind: "blocked", blocker: { runId: outcome.activeRunId, title: null }, refused: "running" };
     case "confirm":
-      // The session grew after the confirm opened (R198): the new estimate is shown, with the same model.
-      return view.kind === "start" ? { kind: "ready", view: { ...view, estimate: outcome.estimate }, refreshing: false, refused: "grown" } : { kind: "send_failed", view, error: "other" };
+      // The session grew after the confirm opened (R198): the new estimate is shown.
+      return view.kind === "start" ? { kind: "ready", view: { ...view, estimate: outcome.estimate }, refreshing, refused: "grown" } : failed("other");
     case "resume_changed":
-      return view.kind === "resume" ? { kind: "ready", view: { ...view, resume: outcome.resume }, refreshing: false, refused: "files" } : { kind: "send_failed", view, error: "other" };
+      return view.kind === "resume" ? { kind: "ready", view: { ...view, resume: outcome.resume }, refreshing, refused: "files" } : failed("other");
     case "unavailable":
       return { kind: "unavailable" };
     case "not_found":
       return { kind: "not_found", error: outcome.error };
     case "failed":
-      return { kind: "send_failed", view, error: outcome.error };
+      return failed(outcome.error);
     case "no_session":
       return { kind: "no_session" };
   }
@@ -200,6 +211,9 @@ export interface AfterAnswer {
   waits: boolean;
 }
 
+/** R197: the model may have changed while the confirm was not drawn, so its estimate is read again. A resume keeps the model of its run. */
+const drawnAnew = (view: ConfirmView): StartConfirmState => ({ kind: "sending", view, ...refreshOf({ refreshing: view.kind === "start" }) });
+
 /**
  * R391: the start a screen has on its way. The screen keeps it, not the confirm that sent it: the row of the confirm may go
  * meanwhile (filtered away) and come back, and the confirm drawn then says that it sends and how that ended. `of` tells the
@@ -228,7 +242,7 @@ export class StartOnItsWay {
 
   /** What the confirm `of` is to draw first when it was sent before; null for one that opens anew. */
   stateOf(of: string): StartConfirmState | null {
-    if (this.sent?.of === of) return { kind: "sending", view: this.sent.view };
+    if (this.sent?.of === of) return drawnAnew(this.sent.view);
     return this.ended?.of === of ? this.ended.state : null;
   }
 
@@ -250,7 +264,7 @@ export class StartOnItsWay {
     const { sent } = this;
     this.sent = null;
     const then = afterAnswer(answer, this.drawn !== null, left || this.left);
-    if (then.waits && sent !== null) this.ended = { of: sent.of, state: startConfirmReducer({ kind: "sending", view: sent.view }, answer), answer };
+    if (then.waits && sent !== null) this.ended = { of: sent.of, state: startConfirmReducer(drawnAnew(sent.view), answer), answer };
     this.drawn?.(answer);
     return then;
   }
@@ -326,8 +340,9 @@ export function confirmSlotReducer(slot: ConfirmSlot, action: ConfirmSlotAction)
   }
 }
 
-/** R197: the estimate is to be read (on opening, after a block, on 「예상 다시 계산」, on a settings event). */
-export const awaitsEstimate = (state: StartConfirmState): boolean => state.kind === "loading" || (state.kind === "ready" && state.refreshing);
+/** R197: the estimate is to be read (on opening, after a block, on 「예상 다시 계산」, on a settings event), once for each such state. */
+export const awaitsEstimate = (state: StartConfirmState): state is Extract<StartConfirmState, { kind: "loading" | "ready" | "send_failed" }> =>
+  state.kind === "loading" || ((state.kind === "ready" || state.kind === "send_failed") && state.refreshing === true);
 
 /** R195, R228: Escape closes the confirm, but not a key of an input method's composition. */
 export function escapeAction(e: { key: string } & ComposingKey): StartConfirmAction | null {
@@ -359,7 +374,7 @@ const notFoundOf = (res: HttpResult<unknown>): NotFound | null => {
 };
 
 /** R197: the answer of GET …/estimate as a step of the confirm. */
-export function estimateActionOf(res: HttpResult<AnalysisEstimateResponse>): StartConfirmAction {
+export function estimateActionOf(res: HttpResult<AnalysisEstimateResponse>): ReadAction {
   if (res.ok) return { type: "estimate_loaded", view: { kind: "start", estimate: res.value.estimate, model: res.value.model, login: res.value.login } };
   if (isNoSession(res)) return { type: "estimate_failed", error: "no_session" };
   return { type: "estimate_failed", error: notFoundOf(res) ?? "other" };
@@ -370,7 +385,7 @@ const isUnavailable = (res: HttpResult<unknown>): boolean =>
   !res.ok && ((res.status === 409 && errorOf(res) === "resume_unavailable") || (res.status === 404 && errorOf(res) === "analysis_not_found"));
 
 /** R308: the answer of GET /api/analyses/:id/resume as a step of the confirm. */
-export function previewActionOf(res: HttpResult<ResumePreviewResponse>): StartConfirmAction {
+export function previewActionOf(res: HttpResult<ResumePreviewResponse>): ReadAction {
   if (res.ok) return { type: "estimate_loaded", view: { kind: "resume", resume: res.value.resume, login: res.value.login } };
   if (isNoSession(res)) return { type: "estimate_failed", error: "no_session" };
   return { type: "estimate_failed", error: isUnavailable(res) ? "unavailable" : "other" };
