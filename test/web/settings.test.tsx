@@ -115,8 +115,15 @@ describe("R215: a workspace card", () => {
   });
 
   it("R216: a refused change is said under its choice, which names it", () => {
-    const html = card({}, { copyError: { repoKey: API.key, text: "레포를 찾는 중이라 바꾸지 못했습니다." } });
+    const html = card({}, { copyErrors: new Map([[API.key, "레포를 찾는 중이라 바꾸지 못했습니다."]]) });
     expect(html).toMatch(/<select id="dc-1-1" aria-invalid="true" aria-describedby="dc-1-1-err">/);
+    expect(html).toMatch(/<p class="field-error" id="dc-1-1-err" role="alert"><svg[^]*<\/svg>레포를 찾는 중이라 바꾸지 못했습니다\.<\/p>/);
+    expect(html.match(/role="alert"/g)).toHaveLength(1);
+  });
+
+  it("R216: changes of two repos that are both refused are said under each", () => {
+    const html = card({}, { copyErrors: new Map([[WEB.key, "기본 사본을 바꾸지 못했습니다."], [API.key, "레포를 찾는 중이라 바꾸지 못했습니다."]]) });
+    expect(html).toMatch(/<p class="field-error" id="dc-1-0-err" role="alert"><svg[^]*<\/svg>기본 사본을 바꾸지 못했습니다\.<\/p>/);
     expect(html).toMatch(/<p class="field-error" id="dc-1-1-err" role="alert"><svg[^]*<\/svg>레포를 찾는 중이라 바꾸지 못했습니다\.<\/p>/);
   });
 
