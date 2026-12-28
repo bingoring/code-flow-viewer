@@ -7,6 +7,7 @@ import { ProbeBusyError } from "../analyzer/probe";
 import { registerAnalysisRoutes, type AnalysisRouteDeps } from "./analysisRoutes";
 import { EVENTS_PATH, registerEventRoutes, type EventHub } from "./events";
 import { registerSettingsRoutes, type SettingsRouteDeps } from "./settingsRoutes";
+import { registerExplainRoutes, type ExplainRouteDeps } from "./explainRoutes";
 import { registerFlowRoutes, type FlowRouteDeps } from "./flowRoutes";
 import type { OpenTokens, WebSessions } from "./openTokens";
 import { isAllowedHost, isAllowedOrigin, keysEqual, readCookies, SECURITY_HEADERS } from "./security";
@@ -29,6 +30,7 @@ export interface AppDeps {
   workspaces?: WorkspaceRouteDeps; // 2-2: absent in tests that do not need the workspace API
   analyses?: AnalysisRouteDeps; // 2-3: absent in tests that do not need the analysis API
   flows?: FlowRouteDeps; // 2-4: absent in tests that do not need the flow API
+  explanations?: ExplainRouteDeps; // 2-14: absent in tests that do not need the explanation API
   settings?: SettingsRouteDeps; // 2-6 R213: absent in tests that do not need the settings API
   events?: EventHub; // 2-6 R178: absent in tests that do not need the event stream
 }
@@ -234,6 +236,7 @@ export function buildApp(deps: AppDeps): App {
   if (deps.workspaces) registerWorkspaceRoutes(app, deps.workspaces);
   if (deps.analyses) registerAnalysisRoutes(app, deps.analyses);
   if (deps.flows) registerFlowRoutes(app, deps.flows);
+  if (deps.explanations) registerExplainRoutes(app, deps.explanations);
   if (deps.settings) registerSettingsRoutes(app, deps.settings);
   if (deps.events) registerEventRoutes(app, deps.events);
 

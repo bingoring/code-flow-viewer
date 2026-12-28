@@ -1,3 +1,4 @@
+import type { DatabaseSync } from "node:sqlite";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import type {
@@ -9,15 +10,18 @@ import type {
   AnalyzerLogin,
   CancelAnalysisResponse,
   ResumePreviewResponse,
+  RunExplaining,
   StartAnalysisResponse,
 } from "../../shared/api";
 import type { AnalysisRunner } from "../analysis/runner";
 import { MODEL_PATTERN } from "../../shared/labels";
 import type { AnalysisRunRow } from "../store/analysisStore";
+import { countDropped, runExplaining } from "../store/explainStore";
 import type { WorkspaceRegistry } from "../workspaces/registry";
 import { bodyErrors, guardedBy, UUID_RE, uuidOf, workspaceIdOf } from "./routeHelpers";
 
 export interface AnalysisRouteDeps {
+  db: DatabaseSync;
   runner: AnalysisRunner;
   registry: WorkspaceRegistry;
   log: (line: string) => void;
@@ -77,10 +81,12 @@ const RESUME_STATUS = { analysis_not_found: 404, resume_unavailable: 409, server
 
 const lengthOf = (v: unknown): number => (Array.isArray(v) ? v.length : 0);
 
-export function toDetail(r: AnalysisRunRow): AnalysisRunDetail {
+/** `dropped`: how many texts of the explanations were left out. That line is made here and not stored (2-14 R463): a later job adds to it. */
+export function toDetail(r: AnalysisRunRow, { explain, dropped }: { explain: RunExplaining | null; dropped: number }): AnalysisRunDetail {
   const out = r.output as { flows?: unknown; activities?: unknown; truncatedFields?: unknown } | null;
   return {
     ...toSummary(r),
+    warnings: dropped === 0 ? r.warnings : [...r.warnings, `코드와 맞지 않거나 너무 긴 설명 ${dropped}개를 뺐습니다.`],
     claudePath: r.claudePath,
     claudeVersion: r.claudeVersion,
     codeState: r.codeState,
@@ -94,12 +100,13 @@ export function toDetail(r: AnalysisRunRow): AnalysisRunDetail {
             truncatedFieldCount: lengthOf(out.truncatedFields),
           }
         : null,
+    explain,
   };
 }
 
 /** R99, R103, R104. */
 export function registerAnalysisRoutes(app: FastifyInstance, deps: AnalysisRouteDeps): void {
-  const { runner, registry, log, settings, login } = deps;
+  const { db, runner, registry, log, settings, login } = deps;
 
   const guarded = guardedBy(log);
 
@@ -165,7 +172,7 @@ export function registerAnalysisRoutes(app: FastifyInstance, deps: AnalysisRoute
     if (id === null) return reply;
     const row = runner.get(id);
     if (!row) return reply.code(404).send({ error: "analysis_not_found" });
-    const res: AnalysisDetailResponse = { analysis: toDetail(row) };
+    const res: AnalysisDetailResponse = { analysis: toDetail(row, { explain: runExplaining(db, id), dropped: countDropped(db, id) }) };
     return res;
   }));
 

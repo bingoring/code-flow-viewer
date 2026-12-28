@@ -72,8 +72,8 @@ describe("checkStep", () => {
     };
     const r = await library().check(answer);
     expect(r).toEqual({
+      nodeId: 7,
       explanation: {
-        nodeId: 7,
         how: answer.how,
         notes: [answer.notes[1], answer.notes[0]],
         sources: [
@@ -91,7 +91,7 @@ describe("checkStep", () => {
   });
 
   it("an empty answer stays empty, and what had a wrong shape is counted", async () => {
-    expect(await library().check({ leftOut: 2 })).toEqual({ explanation: { nodeId: 7, how: null, notes: [], sources: [], missing: [] }, dropped: 2, sourceFiles: [] });
+    expect(await library().check({ leftOut: 2 })).toEqual({ nodeId: 7, explanation: { how: null, notes: [], sources: [], missing: [] }, dropped: 2, sourceFiles: [] });
   });
 
   it("R459: an answer on a file that has changed since the run says nothing", async () => {

@@ -21,7 +21,7 @@ import {
 import { saveVerifiedRun } from "../../../src/server/store/mapStore";
 import { deleteWorkspace, insertWorkspace } from "../../../src/server/store/workspaceStore";
 import type { VerifiedNode, VerifiedRun } from "../../../src/server/verify/types";
-import type { SessionRead, StepExplanation } from "../../../src/shared/api";
+import type { SessionRead } from "../../../src/shared/api";
 
 const s = scratch();
 afterEach(() => s.cleanup());
@@ -67,13 +67,14 @@ function setup() {
   };
   addRun("r");
   const idOf = (name: string): number => (db.prepare("SELECT id FROM map_nodes WHERE name = ?").get(name) as { id: number }).id;
+  const keyOf = (name: string): string => (db.prepare("SELECT node_key FROM map_nodes WHERE name = ?").get(name) as { node_key: string }).node_key;
   const flows = (db.prepare("SELECT id FROM flows WHERE run_id = 'r' ORDER BY flow_index").all() as { id: number }[]).map((f) => f.id);
   const start = (flowId: number | null = null): void => startExplainJob(db, { runId: "r", flowId, model: "opus", totalCalls: 3, startedAt: "t1" });
-  const explained = (name: string, more: Partial<StepExplanation> = {}, rest: Partial<ExplainedStep> = {}): ExplainedStep => ({
-    explanation: { nodeId: idOf(name), how: null, notes: [], sources: [], missing: [], ...more }, dropped: 0, sourceFiles: [], ...rest,
+  const explained = (name: string, more: Partial<ExplainedStep["explanation"]> = {}, rest: Partial<ExplainedStep> = {}): ExplainedStep => ({
+    nodeId: idOf(name), explanation: { how: null, notes: [], sources: [], missing: [], ...more }, dropped: 0, sourceFiles: [], ...rest,
   });
   const save = (steps: ExplainedStep[], skipped: { nodeId: number; reason: "file_changed" }[] = [], runId = "r"): void => saveExplained(db, runId, { steps, skipped, version: "v1", at: "t2" });
-  return { db, ws, addRun, idOf, flows, start, explained, save };
+  return { db, ws, addRun, idOf, keyOf, flows, start, explained, save };
 }
 
 describe("the steps to explain", () => {
@@ -99,7 +100,7 @@ describe("the steps to explain", () => {
 
 describe("saving a call", () => {
   it("R467: stores the explanations, the new files and the progress together", () => {
-    const { db, flows, idOf, start, explained, save } = setup();
+    const { db, flows, keyOf, start, explained, save } = setup();
     start();
     const source = { name: "skip", text: "미룬다", repoKey: "library", path: "src/skip.ts", line: 3, lineEnd: null };
     const full = { how: "더한다", notes: [{ line: 4, text: "기간" }], sources: [source], missing: ["휴일 표"] };
@@ -107,8 +108,8 @@ describe("saving a call", () => {
       explained("due", full, { dropped: 2, sourceFiles: [{ repoKey: "library", path: "src/skip.ts", state: "ok", blobSha1: hash("d") }] }),
       explained("days"),
     ]);
-    expect(listExplanations(db, flows[0]!)).toEqual([{ nodeId: idOf("due"), ...full }]);
-    expect(listExplanations(db, flows[1]!).map((e) => e.nodeId).sort()).toEqual([idOf("due"), idOf("days")].sort());
+    expect(listExplanations(db, flows[0]!)).toEqual([{ nodeKey: keyOf("due"), ...full }]);
+    expect(listExplanations(db, flows[1]!).map((e) => e.nodeKey).sort()).toEqual([keyOf("due"), keyOf("days")].sort());
     expect(getExplainJob(db, "r")).toMatchObject({ completedCalls: 1, totalCalls: 3 });
     expect(knownHashes(db, "r")("library", "src/skip.ts")).toBe(hash("d"));
     expect(countDropped(db, "r")).toBe(2);
@@ -139,7 +140,7 @@ describe("saving a call", () => {
     const { db, start, explained, save } = setup();
     start();
     const lost = explained("days");
-    lost.explanation.nodeId = 999;
+    lost.nodeId = 999;
     expect(() => save([explained("due"), lost])).toThrow();
     expect(countExplained(db, "r", null)).toEqual({ total: 4, done: 0, skipped: 0 });
     expect(getExplainJob(db, "r")!.completedCalls).toBe(0);

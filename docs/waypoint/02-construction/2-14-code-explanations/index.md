@@ -43,10 +43,11 @@ updated: 2026-12-28
 | `src/shared/explainSchema.ts` | 설명 출력의 스키마, 한도, 받아들이는 함수 | 신규 |
 | `src/server/explain/pick.ts` | 설명할 단계 고르기, 바뀐 파일 건너뛰기, 묶기 | 신규 |
 | `src/server/explain/copies.ts` | 읽을 사본, 임시 worktree 다시 만들기, 읽을 수 있는 폴더 | 신규 |
-| `src/server/explain/prompt.ts` | 지시문과 입력 파일 | 신규 |
+| `src/server/explain/prompt.ts`, `inputs.ts` | 지시문, 입력 파일 | 신규 |
 | `src/server/explain/check.ts` | 코드와 대조하기 | 신규 |
 | `src/server/explain/explainer.ts` | 작업의 시작, 진행, 멈춤, 끝 | 신규 |
-| `src/server/analysis/jobSlot.ts` | 한 번에 하나만 실행하는 자리 | 신규(`runner.ts`에서 꺼냄) |
+| `src/server/analysis/jobSlot.ts`, `src/server/analyzer/startCheck.ts`, `src/server/untilAborted.ts` | 한 번에 하나만 실행하는 자리, 시작 전 확인, 멈추면 그만 기다리기 | 신규(`runner.ts`에서 꺼냄) |
+| `src/server/mapLimited.ts` | 한꺼번에 N개까지 읽기 | 신규(`flowRoutes.ts`에서 꺼냄) |
 | `src/server/store/explainStore.ts` | 설명과 작업의 행 | 신규 |
 | `src/server/store/migrations.ts`, `callStore.ts` | 마이그레이션 9, 호출 기록의 종류와 모델 | 기존 |
 | `src/server/store/mapStore.ts` | `loadFlowFiles`에 함께 볼 코드의 파일 | 기존 |

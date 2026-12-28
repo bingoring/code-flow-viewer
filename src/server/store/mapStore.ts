@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { LinkKey } from "../../shared/analyzerSchema";
-import type { CauseLine, CodeBasis, FlowGraph, FlowGraphLink, FlowGraphNode, FlowGraphStep, FlowListItem, LineText, Symptom, Trigger } from "../../shared/api";
+import type { CauseLine, CodeBasis, ExplainedSource, FlowGraph, FlowGraphLink, FlowGraphNode, FlowGraphStep, FlowListItem, LineText, Symptom, Trigger } from "../../shared/api";
 import { computeStepVerdicts } from "../../shared/flowVerdicts";
 import type { ReasonCode, Verdict } from "../../shared/verdicts";
 import type { FileStateRow, VerifiedRun } from "../verify/types";
@@ -347,7 +347,7 @@ ORDER BY (SELECT MIN(f2.id) FROM flows f2 WHERE f2.run_id = f.run_id) DESC, f.fl
   return itemsOf(db, ids.map((r) => r.id));
 }
 
-/** W5 steps 1~2: the stored file states of the files a flow uses (step node files, link evidence files, state-shaped cause files, the files of trigger lines). */
+/** W5 steps 1~2: the stored file states of the files a flow uses (step node files, link evidence files, state-shaped cause files, the files of trigger lines, and those of the other code that the explanations name: 2-14 R478). */
 export function loadFlowFiles(db: DatabaseSync, flowId: number): { runId: string; files: FileStateRow[] } | null {
   const f = db.prepare("SELECT run_id FROM flows WHERE id = ?").get(flowId) as { run_id: string } | undefined;
   if (!f) return null;
@@ -380,6 +380,11 @@ export function loadFlowFiles(db: DatabaseSync, flowId: number): { runId: string
     const { line } = JSON.parse(t.trigger_json) as Trigger;
     if (line) add(line.repoKey, line.path);
   }
+
+  const explained = db
+    .prepare("SELECT DISTINCT e.node_id, e.sources_json FROM flow_steps s JOIN node_explanations e ON e.run_id = ? AND e.node_id = s.node_id WHERE s.flow_id = ?")
+    .all(f.run_id, flowId) as { sources_json: string }[];
+  for (const e of explained) for (const s of JSON.parse(e.sources_json) as ExplainedSource[]) add(s.repoKey, s.path);
 
   const rows = db.prepare("SELECT repo_key, path, state, blob_sha1 FROM file_states WHERE run_id = ? ORDER BY repo_key, path").all(f.run_id) as {
     repo_key: string;

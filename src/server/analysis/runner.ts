@@ -9,17 +9,15 @@ import {
   parseActivityBatchOutput,
   parseFlowCallOutput,
 } from "../../shared/analyzerSchema";
-import { claudeVersion, findClaude, isVersionAtLeast, MIN_CLAUDE_VERSION } from "../analyzer/claudeBinary";
 import { runClaude, type AnalyzerCall, type AnalyzerOutcome } from "../analyzer/runClaude";
+import { checkStart } from "../analyzer/startCheck";
 import type { DataDir } from "../dataDir";
-import { allowlistedEnv } from "../env";
 import { killProcessGroup } from "../processGroup";
 import { collectActivities } from "../sessions/activities";
 import { buildFileEdits } from "../sessions/fileEdits";
 import { listSessions } from "../sessions/listSessions";
 import { scanSession, type ScanResult } from "../sessions/readSession";
 import type { SessionIndex } from "../sessions/sessionIndex";
-import { isDirectory } from "../flow/copies";
 import {
   cancelAnalysisRun,
   failAnalysisRun,
@@ -49,6 +47,7 @@ import {
   type StoredFlow,
 } from "../store/partialStore";
 import { getWorkspace, listOutsideCopies, type WorkspaceRow } from "../store/workspaceStore";
+import { untilAborted } from "../untilAborted";
 import { readFileTexts, type FileText } from "../verify/fileTexts";
 import { verifyRun } from "../verify/verifier";
 import type { VerifiedRun } from "../verify/types";
@@ -190,18 +189,6 @@ const errCode = (e: unknown): string => {
   const c = (e as { code?: unknown } | null)?.code;
   return typeof c === "string" && /^[A-Z0-9_]+$/.test(c) ? c : ((e as Error | null)?.name ?? "unknown");
 };
-
-/** Settles with `work`, or as soon as the signal aborts. */
-const untilAborted = (work: Promise<void>, signal: AbortSignal): Promise<void> =>
-  new Promise((resolve) => {
-    if (signal.aborted) return resolve();
-    const done = (): void => {
-      signal.removeEventListener("abort", done);
-      resolve();
-    };
-    signal.addEventListener("abort", done);
-    work.then(done, done);
-  });
 
 export class AnalysisRunner {
   private readonly batchSize: number;
@@ -581,20 +568,14 @@ export class AnalysisRunner {
     const CANCELLED: Outcome = { kind: "cancelled" };
     const failed = (code: FailureCode, detail: string): Outcome => ({ kind: "failed", code, detail });
 
-    // spawn() in a folder that is gone fails with the ENOENT of a missing program.
-    if (!(await isDirectory(ctx.workspaceRoot))) return failed("start_check_failed", "작업 폴더가 없습니다. 지웠거나 옮겼는지 확인하세요.");
-
     // W2 step 1 (queued): claude path and version.
-    const claudePath = findClaude(env, this.deps.claudeFallbacks);
-    if (claudePath === null) return failed("start_check_failed", "claude 실행 파일을 찾지 못했습니다.");
-    const version = await claudeVersion(claudePath, allowlistedEnv(env), signal);
+    const check = await checkStart(ctx.workspaceRoot, { env, claudeFallbacks: this.deps.claudeFallbacks, signal });
     if (signal.aborted) return CANCELLED;
-    if (version === null || !isVersionAtLeast(version, MIN_CLAUDE_VERSION)) {
-      return failed("start_check_failed", `Claude Code ${MIN_CLAUDE_VERSION} 이상이 필요합니다(지금: ${version ?? "알 수 없음"}).`);
-    }
+    if (!check.ok) return failed("start_check_failed", check.detail);
+    const { claudePath } = check;
 
     // W2 step 2: the session from the W1 scan, or as the earlier run read it (R312); the file is not read again.
-    updateAnalysisPhase(db, ctx.runId, "reading_session", { claudePath, claudeVersion: version });
+    updateAnalysisPhase(db, ctx.runId, "reading_session", { claudePath, claudeVersion: check.version });
     this.emitRun(ctx);
     const inputs = ctx.from.kind === "scan" ? await this.readInputs(ctx.from) : ctx.from.inputs;
     if (signal.aborted) return CANCELLED;

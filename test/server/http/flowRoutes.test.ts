@@ -8,7 +8,7 @@ import { makeGitRepo } from "../../helpers/exampleRepos";
 import { scratch } from "../../helpers/scratch";
 import { makeTestHome, type TestHome } from "../../helpers/testHome";
 import { HOST, KEY, login, PORT } from "../../helpers/appSession";
-import { mapLimited } from "../../../src/server/http/flowRoutes";
+import { mapLimited } from "../../../src/server/mapLimited";
 import { buildApp, type AppDeps } from "../../../src/server/http/app";
 import { OpenTokens, WebSessions } from "../../../src/server/http/openTokens";
 import { migrate, openDatabase } from "../../../src/server/store/db";

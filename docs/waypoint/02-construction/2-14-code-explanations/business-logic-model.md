@@ -53,8 +53,8 @@ start(flowId, expectedCalls)                       // 버튼
   작업 행(running) 쓰기 → slot.take → 비동기로 run()
 
 run(job)
-  1. claude 찾기, 버전 확인, 작업 폴더 확인, 데이터 폴더와 겹치는지 확인   실패 → failed(start_check_failed 등)
-  2. 읽을 사본 고르기. 임시 worktree로 분석한 레포는 worktree 만들기          안 됨 → 그 레포의 단계 건너뜀
+  1. 작업 폴더 확인, claude 찾기, 버전 확인(`checkStart`)                     실패 → failed(start_check_failed)
+  2. 읽을 사본 고르기, 데이터 폴더와 겹치는지 확인. 임시 worktree로 분석한 레포는 worktree 만들기          안 됨 → 그 레포의 단계 건너뜀
   3. 파일마다 해시 견주기                                                    다름 → 건너뜀
   4. 묶기. 작업 행에 total_calls와 skipped 쓰기
   5. repos.json, flows.json 쓰기
@@ -83,19 +83,23 @@ COMMIT
 
 ```ts
 codeSteps(db, runId, flowId: number | null): (CodeStep & { isDone })[]            // R451. explainStore. 레포, 경로, 시작 줄 순서
-splitByFile(steps, hashOf): { ready: CodeStep[]; skipped: SkippedStep[] }         // R452
+type StepSource = { root: string } | "same" | Exclude<ExplainSkip, "file_changed">  // 레포마다: 견줄 폴더, 분석한 커밋이 그대로 있음, 읽지 못하는 이유
+splitByFile(steps, sourceOf: ReadonlyMap<string, StepSource>): Promise<{ ready: CodeStep[]; skipped: SkippedStep[] }>   // R452
 batchesOf(steps, { maxSteps: 6, maxLines: 500 }): CodeStep[][]                // R454. 순수
 ```
 
-- `hashOf`는 파일마다 `readNow`를 한 번만 부르고 한꺼번에 8개까지 읽는다(R126과 같다).
+- 파일마다 `readNow`를 한 번만 부르고 한꺼번에 8개까지 읽는다(R126과 같다). 한꺼번에 읽는 함수 `mapLimited`는 `flowRoutes.ts`에서 꺼내 함께 쓴다.
 - 줄 수는 `lineEnd - lineStart + 1`이다.
 - 예상(R475)은 같은 세 함수를 쓴다. 임시 worktree로 분석한 레포는 worktree를 만드는 대신 `git cat-file -e <커밋>^{commit}`으로 커밋이 있는지만 보고, 파일은 바뀌지 않았다고 본다. 같은 커밋이면 내용이 같다.
 
 ## §5. 읽을 사본 (`copies.ts`)
 
 ```ts
-copiesFor(db, run, { dataDir, env, signal }): Promise<{ copies: Map<string, Copy | null>; addDirs: string[]; temp: TempWorktree[] }>
+copiesFor(db, run, { dataDir, env, signal, temp }): Promise<{ repos: ReadableRepo[]; sources: Map<string, StepSource>; addDirs: string[] }>
+sourcesNow(db, run, env): Promise<Map<string, StepSource>>       // 예상(R475). 폴더를 만들지 않는다
 ```
+
+`temp`는 부르는 쪽이 준 배열이고, 임시 사본의 폴더를 만들기 전에 거기에 적는다. 만들다가 실패하거나 멈춰도 부르는 쪽이 지울 수 있다.
 
 1. 작업 폴더에 등록된 레포를 모두 가져와 `chooseCopies`로 사본을 고른다. 분석 뒤에 등록한 레포도 들어간다.
 2. 분석이 임시 worktree를 쓴 레포(`usedTempWorktree`)마다 `makeTempCopy(사본, 새 폴더, 커밋, env, signal)`를 부른다. 지금의 함수는 브랜치 이름을 받아 `refs/heads/`를 붙인다. 붙이는 일을 `prepareCode`로 옮기고, 이 함수는 커밋을 가리키는 값을 받는다. `null`이면 `removeTempCopy`로 남은 폴더를 지우고 기본 사본에서 한 번 더 만든다.
@@ -158,7 +162,7 @@ openFlow: 흐름 → (옆에서) 실행, 코드 상태, 세션, 설명
 
 - 다시 읽는 동안 앞의 설명을 지우지 않는다. 읽지 못하면 앞의 것을 그대로 두고, 처음부터 읽지 못했으면 머리글에 다른 부분과 같은 안내와 「다시 시도」를 둔다(R130).
 - 늦게 온 답이 새 답을 덮지 않게 가장 나중에 보낸 요청의 답만 쓴다(`followPart`와 같다).
-- `FlowScreen`은 `nodeId → StepExplanation`을 만들어 `StepPanel`에만 넘긴다. `FlowCanvas`와 `buildFlowModel`은 받지 않는다(R489).
+- `FlowScreen`은 `nodeKey → StepExplanation`을 만들어 `StepPanel`에만 넘긴다. `FlowCanvas`와 `buildFlowModel`은 받지 않는다(R489).
 
 ## §10. 테스트
 

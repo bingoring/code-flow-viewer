@@ -53,7 +53,7 @@ async function setup(scenario: FakeScenario, opts: Partial<AnalysisRunnerDeps> =
     status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 2, sessionStartEvents: 0, probeRunning: false, lastProbe: null, activeRun: null }),
     assets: new Map(), probe: { run: async () => { throw new Error("unused"); } }, onStopRequested: () => {}, log: (l) => logs.push(l),
     workspaces: { registry, log: (l) => logs.push(l), slot: runner.slot, sessions: sessionsLister({ home: t.home, db, registry, index }) },
-    analyses: { runner: (wrap ? wrap(runner) : runner) as AnalysisRunner, registry, log: (l) => logs.push(l), settings: opts.settings ?? { model: () => null }, login: () => loginReader.read() },
+    analyses: { db, runner: (wrap ? wrap(runner) : runner) as AnalysisRunner, registry, log: (l) => logs.push(l), settings: opts.settings ?? { model: () => null }, login: () => loginReader.read() },
   };
   const app = buildApp(deps);
   const { screen } = await login(app);
@@ -247,7 +247,7 @@ describe("analysis routes", () => {
     const upper = await x.get(`/api/analyses/${id.toUpperCase()}`);
     expect([upper.statusCode, upper.json().analysis.id]).toEqual([200, id]);
     // The list carries the same summary fields as the detail, and nothing more.
-    const { claudePath: _p, claudeVersion: _v, codeState: _c, summary: _s, stoppedPhase: _sp, ...summaryFields } = d;
+    const { claudePath: _p, claudeVersion: _v, codeState: _c, summary: _s, stoppedPhase: _sp, explain: _e, ...summaryFields } = d;
     expect((await x.get(`/api/workspaces/${x.workspaceId}/analyses`)).json()).toEqual({ analyses: [summaryFields] });
   });
 

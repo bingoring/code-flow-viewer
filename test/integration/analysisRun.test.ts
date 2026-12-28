@@ -12,6 +12,7 @@ import { waitFor } from "../helpers/wait";
 import { dataDirPaths } from "../../src/server/dataDir";
 import { screenHeadersOf } from "../helpers/appSession";
 import { startServer, type RunningServer } from "../../src/server/serve";
+import type { FlowGraphResponse, StatusResponse } from "../../src/shared/api";
 
 const s = scratch();
 let t: TestHome;
@@ -31,7 +32,7 @@ describe("analysis run end to end", () => {
       {
         title: "주문 생성",
         sessionTaskIndex: 0,
-        steps: [{ ref: "s1", node: { repo: "", kind: "function", locator: "app", name: "app", path: api, lineStart: 1, lineEnd: 2, inputs: [], outputs: [] } }],
+        steps: [{ ref: "s1", node: { repo: "", kind: "function", locator: "src/middleware/auth.ts#requireUser", name: "requireUser", path: "src/middleware/auth.ts", lineStart: 4, lineEnd: 10, inputs: [], outputs: [] } }],
         links: [],
         entries: [{ step: "s1", basis: "none" }],
       },
@@ -80,6 +81,18 @@ describe("analysis run end to end", () => {
         return ["completed", "failed", "cancelled"].includes(status);
       }, 30_000, 50),
     ).toBe(true);
+    // 2-14 R465: the explaining of its steps takes the slot over with nothing between, and ends by itself.
+    const activeKind = async () => ((await (await call("GET", "/api/status")).json()) as StatusResponse).activeRun?.kind ?? null;
+    expect(["explain", null]).toContain(await activeKind());
+    expect(await waitFor(async () => (await activeKind()) === null, 30_000, 50)).toBe(true);
+    const flowId = ((await (await call("GET", `/api/analyses/${id}/flows`)).json()) as { flows: { id: number }[] }).flows[0]!.id;
+    const { flow } = (await (await call("GET", `/api/flows/${flowId}`)).json()) as FlowGraphResponse;
+    expect(await (await call("GET", `/api/flows/${flowId}/explanations`)).json()).toMatchObject({
+      explanations: [{ nodeKey: flow.steps.find((s) => s.node !== null)!.node!.key }],
+      steps: { total: 1, done: 1, skipped: 0 },
+      job: { status: "done", covers: true },
+    });
+
     const shown = ((await (await call("GET", `/api/analyses/${id}`)).json()) as { analysis: { failureCode: string | null; failureDetail: string | null; verified: boolean } }).analysis;
     expect([status, shown.failureCode, shown.failureDetail, shown.verified]).toEqual(["completed", null, null, true]);
     const detail = ((await (await call("GET", `/api/analyses/${id}`)).json()) as { analysis: { summary: unknown } }).analysis;
@@ -139,7 +152,7 @@ describe("analysis run end to end", () => {
     const started = await call("POST", `/api/workspaces/${workspaceId}/analyses`, { sessionId });
     expect(started.status).toBe(202);
     const id = ((await started.json()) as { analysis: { id: string } }).analysis.id;
-    expect(await activeRun()).toEqual({ runId: id, workspaceId, sessionId });
+    expect(await activeRun()).toEqual({ runId: id, workspaceId, sessionId, kind: "analysis" });
     expect((await call("POST", `/api/analyses/${id}/cancel`)).status).toBe(200);
     expect(await waitFor(async () => (await activeRun()) === null, 15_000, 50)).toBe(true);
   });

@@ -10,6 +10,7 @@ import { makeTestHome } from "../helpers/testHome";
 import { materializeShop, makeGitRepo, exampleGit } from "../helpers/exampleRepos";
 import { insertWorkspace, listOutsideCopies, listRepos, replaceRepos, upsertOutsideCopies } from "../../src/server/store/workspaceStore";
 import { insertAnalysisRun, updateAnalysisPhase, setAnalysisPgids, failAnalysisRun, getAnalysisRun, type RecordedGroup } from "../../src/server/store/analysisStore";
+import { getExplainJob, setExplainPgids, startExplainJob } from "../../src/server/store/explainStore";
 import { clearLeftovers, elapsedMs, recoverOnStart } from "../../src/server/lifecycle/recovery";
 
 const s = scratch();
@@ -119,6 +120,38 @@ it("R102: marks unfinished analysis_runs as failed(server_restart), kills record
     expect(lines.join("\n")).not.toContain("could not");
   } finally {
     try { process.kill(-child.pid!, "SIGKILL"); } catch { /* already gone */ }
+    t.cleanup();
+  }
+});
+
+it("R471: an explaining job left running is stopped, its own groups are ended and its folder is gone, and the analysis stays completed", async () => {
+  const t = makeTestHome();
+  const mine = spawnFakeClaude();
+  const other = spawn("sleep", ["60"], { detached: true, stdio: "ignore" });
+  try {
+    const d = dataDirPaths(s.realDir("cfv-rc-")); ensureDataDir(d);
+    const db = s.db(openDatabase(d.db)); migrate(db);
+    const workspaceId = insertWorkspace(db, { root: s.realDir("cfv-rcw-"), name: "w", registeredAt: "2026-12-10T00:00:00Z" });
+    const startedAt = new Date().toISOString();
+    insertAnalysisRun(db, { id: "run1", workspaceId, sessionId: "s", sessionFile: "/s.jsonl", analyzerVersion: "1", model: null, batchSize: 20, concurrency: 2, startedAt });
+    db.exec("UPDATE analysis_runs SET status = 'completed', verified = 1");
+    startExplainJob(db, { runId: "run1", flowId: null, model: null, totalCalls: 2, startedAt });
+    setExplainPgids(db, "run1", [mine.pid!, other.pid!].map(startedNow));
+    mkdirSync(join(d.runs, "explain-run1"));
+
+    const lines: string[] = [];
+    const exited = new Promise<string | null>((res) => mine.on("exit", (_c, sig) => res(sig)));
+    const r = await recover(d, db, (l) => lines.push(l), undefined, t.env);
+    expect(r.restartedRuns).toBe(0);
+    expect(getExplainJob(db, "run1")).toMatchObject({ status: "stopped", failureCode: "server_restart", totalCalls: 2 });
+    expect(getAnalysisRun(db, "run1")).toMatchObject({ status: "completed", failureCode: null });
+    expect(await exited).toBe("SIGTERM");
+    expect([other.exitCode, other.signalCode]).toEqual([null, null]);
+    expect(lines).toEqual(["recovery skipped a recorded process that is not claude"]);
+    expect(readdirSync(d.runs)).toEqual([]);
+    expect((await recover(d, db, () => {}, undefined, t.env)).clearedRuns).toBe(0);
+  } finally {
+    for (const p of [mine, other]) try { process.kill(-p.pid!, "SIGKILL"); } catch { /* already gone */ }
     t.cleanup();
   }
 });

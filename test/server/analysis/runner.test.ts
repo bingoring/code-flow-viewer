@@ -1107,6 +1107,36 @@ describe("AnalysisRunner busy, estimate, settings and notifications", () => {
     expect(seen.at(-1)).toEqual({ terminal: true, status: "completed", completed: 7 });
   });
 
+  it("R465: a completed run hands the free slot over before it is told of, a stopped or failed one does not, and a handover that throws costs nothing", async () => {
+    const order: string[] = [];
+    const lines: string[] = [];
+    let throws = false;
+    const x = await setup({ name: "analyzer" }, {
+      log: (l) => lines.push(l),
+      notify: (_e, opts) => void (opts?.terminal && order.push("told")),
+      explainAfter: (runId) => {
+        order.push(`${x.runner.slot.busy ? "busy" : "free"} ${x.runner.get(runId)!.status}`);
+        if (throws) throw Object.assign(new Error("private text"), { code: "ERR_X" });
+      },
+    });
+    const sessionId = writeSession(x, 1);
+    const run = async (scenario: FakeScenario, stop = false): Promise<string> => {
+      resetFake(x, scenario);
+      order.length = 0;
+      const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+      if (!r.ok) throw new Error(r.error);
+      if (stop) await x.runner.cancel(r.run.id);
+      await settle(x.runner);
+      return x.runner.get(r.run.id)!.status;
+    };
+    expect([await run({ name: "analyzer" }), order]).toEqual(["completed", ["free completed", "told"]]);
+    expect([await run({ name: "analyzer", steps: { flow: ["auth"] } }), order]).toEqual(["failed", ["told"]]);
+    expect([await run({ name: "hang" }, true), order]).toEqual(["cancelled", ["told"]]);
+    throws = true;
+    expect([await run({ name: "analyzer" }), order]).toEqual(["completed", ["free completed", "told"]]);
+    expect(lines.filter((l) => l.startsWith("explaining"))).toEqual(["explaining was not started ERR_X"]);
+  });
+
   it("R181: a notify that throws does not break the run; each failure is logged with its code only", async () => {
     const logs: string[] = [];
     const x = await setup(
@@ -1142,7 +1172,7 @@ describe("AnalysisRunner busy, estimate, settings and notifications", () => {
       const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
       if (!r.ok) throw new Error(r.error);
       await settle(x.runner);
-      return toDetail(x.runner.get(r.run.id)!);
+      return toDetail(x.runner.get(r.run.id)!, { explain: null, dropped: 0 });
     };
 
     // queued: the claude version is too old.

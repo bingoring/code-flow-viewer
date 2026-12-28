@@ -51,6 +51,11 @@ interface Mapped {
 const EMPTY_REPOS_MESSAGE = "등록된 레포가 없습니다. 먼저 작업 폴더 레포를 찾으세요.";
 const DATA_FOLDER_MESSAGE = "분석기가 읽을 폴더에 이 프로그램의 데이터 폴더(~/.code-flow-viewer)가 들어 있습니다. 데이터 폴더를 품지 않는 더 좁은 폴더를 작업 폴더로 등록하세요.";
 
+/** R370: the analyzer reads these folders, and the data folder holds the access key and every stored session. Throws PrepareCodeError. */
+export async function assertApartFromData(paths: string[], dataRoot: string): Promise<void> {
+  for (const path of paths) if (await foldersOverlap(path, dataRoot)) throw new PrepareCodeError(DATA_FOLDER_MESSAGE);
+}
+
 /** R88: target edits whose selected-copy file differs (or cannot be read). Paths are FileEdit.path values. */
 async function findMismatches(mapped: Mapped[], copyOf: Map<string, string>, signal?: AbortSignal): Promise<string[]> {
   const out: string[] = [];
@@ -95,8 +100,7 @@ function goneClaudeWorktree(topLevel: string, real: string): string | null {
 export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode> {
   const { runId, workspace, repos, session, dataDir, env, signal } = input;
   if (repos.length === 0) throw new PrepareCodeError(EMPTY_REPOS_MESSAGE);
-  // R370: the analyzer reads these folders, and the data folder holds the access key and every stored session.
-  if (await foldersOverlap(workspace.root, dataDir.root)) throw new PrepareCodeError(DATA_FOLDER_MESSAGE);
+  await assertApartFromData([workspace.root], dataDir.root);
 
   const registered = new Set(repos.map((r) => r.key));
   const identCache = new Map<string, IdentifyResult>();
@@ -241,7 +245,7 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
           const baseCopy = copyOf.get(repoKey)!;
           if (!(await hasLocalBranch(baseCopy, branch, env, signal))) continue;
           const dir = join(dataDir.worktrees, `${runId}-${next++}`);
-          const commit = await makeTempCopy(baseCopy, dir, branch, env, signal);
+          const commit = await makeTempCopy(baseCopy, dir, `refs/heads/${branch}`, env, signal);
           if (commit === null) {
             await remove(dir);
             continue;
@@ -283,10 +287,8 @@ export async function prepareCode(input: PrepareCodeInput): Promise<PreparedCode
         dirty: st?.dirty ?? false,
       });
     }
-    // R370: a copy outside the workspace can hold the data folder too. Only a temporary copy lies in it on purpose.
-    for (const r of repoStates) {
-      if (!r.usedTempWorktree && (await foldersOverlap(r.copyPath, dataDir.root))) throw new PrepareCodeError(DATA_FOLDER_MESSAGE);
-    }
+    // A copy outside the workspace can hold the data folder too. Only a temporary copy lies in it on purpose.
+    await assertApartFromData(repoStates.filter((r) => !r.usedTempWorktree).map((r) => r.copyPath), dataDir.root);
   } catch (err) {
     await cleanup();
     throw err;

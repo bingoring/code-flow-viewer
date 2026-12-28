@@ -92,6 +92,7 @@ export function runDetail(status: AnalysisRunStatus, over: Partial<AnalysisRunDe
     codeState: null,
     stoppedPhase: null,
     summary: null,
+    explain: null,
     ...over,
   };
 }

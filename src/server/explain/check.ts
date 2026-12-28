@@ -122,7 +122,8 @@ export async function checkStep(step: CodeStep, answer: StepAnswer, { repos, rea
 
   const files = new Map(sources.map(({ file }) => [JSON.stringify([file.repoKey, file.path]), file]));
   return {
-    explanation: { nodeId: step.nodeId, how: isHowRight ? answer.how : null, notes, sources: sources.map((s) => s.source), missing },
+    nodeId: step.nodeId,
+    explanation: { how: isHowRight ? answer.how : null, notes, sources: sources.map((s) => s.source), missing },
     dropped,
     sourceFiles: [...files.values()],
   };

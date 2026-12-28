@@ -1,13 +1,40 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { NodeKind } from "../../shared/analyzerSchema";
-import type { ExplainedSource, ExplainSkip, ExplainStatus, FailureCode, LineText, StepExplanation } from "../../shared/api";
+import type { ExplainCount, ExplainedSource, ExplainSkip, ExplainStatus, FailureCode, LineText, RepoCodeState, RunExplaining, StepExplanation } from "../../shared/api";
 import { NO_CODE } from "../../shared/verdicts";
 import type { FileStateRow } from "../verify/types";
-import { groupsOf, type RecordedGroup } from "./analysisStore";
+import { groupsOf, loadRunCopies, type RecordedGroup } from "./analysisStore";
 import { inTransaction } from "./partialStore";
 
 // What the analyzer wrote on how the steps work, and the job that asked for it (2-14 domain-entities §2). A row of
 // node_explanations says that the step is done, also when it holds no text: a later job does not ask for it again.
+
+/** What explaining needs of the run it is about. */
+export interface ExplainedRun {
+  runId: string;
+  workspaceId: number;
+  sessionId: string;
+  model: string | null;
+  /** The copies the run read. */
+  repos: RepoCodeState[];
+  /** Its flows, in the order of the analyzer. */
+  flowIds: number[];
+}
+
+/** null: no such run. */
+export function loadExplainedRun(db: DatabaseSync, runId: string): ExplainedRun | null {
+  const copies = loadRunCopies(db, runId);
+  if (copies === null) return null;
+  const r = db.prepare("SELECT session_id, model FROM analysis_runs WHERE id = ?").get(runId) as { session_id: string; model: string | null };
+  const flows = db.prepare("SELECT id FROM flows WHERE run_id = ? ORDER BY flow_index").all(runId) as { id: number }[];
+  return { runId, ...copies, sessionId: r.session_id, model: r.model, flowIds: flows.map((f) => f.id) };
+}
+
+/** null: no such flow. */
+export function runOfFlow(db: DatabaseSync, flowId: number): ExplainedRun | null {
+  const f = db.prepare("SELECT run_id FROM flows WHERE id = ?").get(flowId) as { run_id: string } | undefined;
+  return f === undefined ? null : loadExplainedRun(db, f.run_id);
+}
 
 /** A step that has code, as the run read it. */
 export interface CodeStep {
@@ -165,7 +192,8 @@ export function knownHashes(db: DatabaseSync, runId: string): KnownHash {
 
 /** The checked answer on one step. */
 export interface ExplainedStep {
-  explanation: StepExplanation;
+  nodeId: number;
+  explanation: Omit<StepExplanation, "nodeKey">;
   /** Texts and items that were left out (R463). */
   dropped: number;
   /** The files its sources are in, as they were read. */
@@ -183,12 +211,12 @@ export function saveExplained(db: DatabaseSync, runId: string, r: { steps: Expla
       `INSERT INTO node_explanations (run_id, node_id, how, notes_json, sources_json, missing_json, dropped, explainer_version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT (run_id, node_id) DO NOTHING`,
     );
-    for (const { explanation: e, dropped, sourceFiles } of r.steps) {
+    for (const { nodeId, explanation: e, dropped, sourceFiles } of r.steps) {
       const read = new Map(sourceFiles.map((f) => [fileKey(f.repoKey, f.path), f.blobSha1]));
       const sources = e.sources.filter((s) => read.get(fileKey(s.repoKey, s.path)) === known(s.repoKey, s.path));
       addStep.run(
         runId,
-        e.nodeId,
+        nodeId,
         e.how,
         JSON.stringify(e.notes),
         JSON.stringify(sources),
@@ -207,13 +235,13 @@ ON CONFLICT (run_id, node_id) DO NOTHING`,
 export function listExplanations(db: DatabaseSync, flowId: number): StepExplanation[] {
   const rows = db
     .prepare(
-      `SELECT DISTINCT e.node_id, e.how, e.notes_json, e.sources_json, e.missing_json
-FROM flows f JOIN flow_steps s ON s.flow_id = f.id JOIN node_explanations e ON e.run_id = f.run_id AND e.node_id = s.node_id
-WHERE f.id = ? ORDER BY e.node_id`,
+      `SELECT DISTINCT n.id, n.node_key, e.how, e.notes_json, e.sources_json, e.missing_json
+FROM flows f JOIN flow_steps s ON s.flow_id = f.id JOIN map_nodes n ON n.id = s.node_id JOIN node_explanations e ON e.run_id = f.run_id AND e.node_id = n.id
+WHERE f.id = ? ORDER BY n.id`,
     )
-    .all(flowId) as { node_id: number; how: string | null; notes_json: string; sources_json: string; missing_json: string }[];
+    .all(flowId) as { node_key: string; how: string | null; notes_json: string; sources_json: string; missing_json: string }[];
   return rows.map((r) => ({
-    nodeId: r.node_id,
+    nodeKey: r.node_key,
     how: r.how,
     notes: JSON.parse(r.notes_json) as LineText[],
     sources: JSON.parse(r.sources_json) as ExplainedSource[],
@@ -221,8 +249,8 @@ WHERE f.id = ? ORDER BY e.node_id`,
   }));
 }
 
-/** How far the explanations of a flow, or of every flow of a run, have come. What is left is total - done - skipped. */
-export function countExplained(db: DatabaseSync, runId: string, flowId: number | null): { total: number; done: number; skipped: number } {
+/** How far the explanations of a flow, or of every flow of a run, have come. */
+export function countExplained(db: DatabaseSync, runId: string, flowId: number | null): ExplainCount {
   const steps = codeSteps(db, runId, flowId);
   const skipped = new Set(getExplainJob(db, runId)?.skipped.map((s) => s.nodeId));
   return {
@@ -230,6 +258,14 @@ export function countExplained(db: DatabaseSync, runId: string, flowId: number |
     done: steps.filter((s) => s.isDone).length,
     skipped: steps.filter((s) => !s.isDone && skipped.has(s.nodeId)).length,
   };
+}
+
+/** R486: how far the last job of a run has come, counted over what it was on. */
+export function runExplaining(db: DatabaseSync, runId: string): RunExplaining | null {
+  const job = getExplainJob(db, runId);
+  if (job === null) return null;
+  const { total, done, skipped } = countExplained(db, runId, job.flowId);
+  return { status: job.status, done, total: total - skipped, failureCode: job.failureCode };
 }
 
 /** R463: how many texts and items were left out of all explanations of a run. */

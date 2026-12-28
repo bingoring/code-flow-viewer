@@ -15,7 +15,7 @@ export type FakeScenario = {
   exitCode?: number;
   /** With name "script": after stdout, the process does not end, or leaves a process in another group that holds stdout for 6 s. */
   after?: "hang" | "holder";
-  /** With name "analyzer": what each call does by key ("flow", "batch-<k>") and attempt number (default "ok"). */
+  /** With name "analyzer": what each call does by key ("flow", "batch-<k>", "explain-<k>") and attempt number (default "ok"). */
   steps?: Record<string, ("ok" | "mismatch" | "hang" | "auth" | "usage" | "overloaded" | "bad" | "exit")[]>;
   /** With name "analyzer": the flow call's `flows` answer (default []). */
   flows?: unknown[];
@@ -23,6 +23,14 @@ export type FakeScenario = {
   editsDuringFlow?: Record<string, string>;
   /** With name "analyzer": each batch call waits this long before answering. */
   batchDelayMs?: number;
+  /** With name "analyzer": what an explaining call says of a step by its name (default: nothing). */
+  explanations?: Record<string, Record<string, unknown>>;
+  /** With name "analyzer": the whole answer of an explaining call by key. */
+  explainRaw?: Record<string, unknown>;
+  /** With name "analyzer": files (absolute path to new text) that are written while an explaining call runs. */
+  editsDuringExplain?: Record<string, string>;
+  /** With name "analyzer": each explaining call waits this long before answering. */
+  explainDelayMs?: number;
   /** With name "analyzer": fields that replace the default batch answer item of a seq (e.g. kind "edit" with targets). */
   batchActivities?: Record<number, Record<string, unknown>>;
   /** What `auth status` prints (default: signed in with a Max subscription, with PRIVATE_MARKER in every private field). */

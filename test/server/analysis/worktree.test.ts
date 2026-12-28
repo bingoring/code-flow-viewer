@@ -148,7 +148,7 @@ describe("R89, R411 (R-1): a temporary copy", () => {
     git(repo, env, "add", "staged.txt");
     const before = contentsOf(repo);
     const dir = join(base, "copy-0");
-    expect(await makeTempCopy(repo, dir, "side", env)).toBe(commit);
+    expect(await makeTempCopy(repo, dir, "refs/heads/side", env)).toBe(commit);
     expect(readFileSync(join(dir, "only-side.txt"), "utf8")).toBe("side\r\n");
     expect(statSync(join(dir, "run.sh")).mode & 0o111).toBe(0o111);
     expect(existsSync(join(dir, "staged.txt"))).toBe(false);
@@ -160,14 +160,14 @@ describe("R89, R411 (R-1): a temporary copy", () => {
 
   it("no branch of that name, or a folder that is there already, is a failure and no exception", async () => {
     const { env, base, repo } = setup();
-    expect(await makeTempCopy(repo, join(base, "copy-1"), "nope", env)).toBeNull();
-    expect(await makeTempCopy(repo, join(base, "copy-1"), "main..main", env)).toBeNull();
+    expect(await makeTempCopy(repo, join(base, "copy-1"), "refs/heads/nope", env)).toBeNull();
+    expect(await makeTempCopy(repo, join(base, "copy-1"), "refs/heads/main..main", env)).toBeNull();
     expect(existsSync(join(base, "copy-1"))).toBe(false);
     mkdirSync(join(base, "copy-2"));
     writeFileSync(join(base, "copy-2", "mine"), "");
-    expect(await makeTempCopy(repo, join(base, "copy-2"), "main", env)).toBeNull();
+    expect(await makeTempCopy(repo, join(base, "copy-2"), "refs/heads/main", env)).toBeNull();
     expect(readdirSync(join(base, "copy-2"))).toEqual(["mine"]);
-    expect(await makeTempCopy(join(base, "no-repo"), join(base, "copy-3"), "main", env)).toBeNull();
+    expect(await makeTempCopy(join(base, "no-repo"), join(base, "copy-3"), "refs/heads/main", env)).toBeNull();
   });
 
   it.each<[string, (x: { env: NodeJS.ProcessEnv; base: string; repo: string }) => string]>([
@@ -194,7 +194,7 @@ describe("R89, R411 (R-1): a temporary copy", () => {
     const files = git(from, x.env, "ls-tree", "-r", "--name-only", "main").trim().split("\n");
     const before = contentsOf(from);
     const dir = join(x.base, "copy");
-    expect(await makeTempCopy(from, dir, "main", x.env)).toBe(git(from, x.env, "rev-parse", "main").trim());
+    expect(await makeTempCopy(from, dir, "refs/heads/main", x.env)).toBe(git(from, x.env, "rev-parse", "main").trim());
     expect(files.filter((p) => !existsSync(join(dir, p)))).toEqual([]);
     expect(contentsOf(from)).toBe(before);
   });
@@ -221,7 +221,7 @@ describe("R89, R411 (R-1): a temporary copy", () => {
     const nameIn = (path: string): string => join(x.base, path.split("/")[1]!);
     writeFileSync(nameIn(first), "");
     const same = existsSync(nameIn(second));
-    expect(await makeTempCopy(x.repo, join(x.base, "copy"), "side", x.env)).toBe(same ? null : commit);
+    expect(await makeTempCopy(x.repo, join(x.base, "copy"), "refs/heads/side", x.env)).toBe(same ? null : commit);
   });
 
   it("has files whose line ends are not as .gitattributes wants them, and a submodule as an empty folder", async () => {
@@ -233,21 +233,21 @@ describe("R89, R411 (R-1): a temporary copy", () => {
     const withSub = git(x.repo, x.env, "-c", "user.name=n", "-c", "user.email=n@example.com", "commit-tree", tree, "-p", commit, "-m", "sub").trim();
     git(x.repo, x.env, "branch", "-f", "side", withSub);
     const dir = join(x.base, "copy");
-    expect(await makeTempCopy(x.repo, dir, "side", x.env)).toBe(withSub);
+    expect(await makeTempCopy(x.repo, dir, "refs/heads/side", x.env)).toBe(withSub);
     expect([readFileSync(join(dir, "run.bat"), "utf8"), readdirSync(join(dir, "lib", "sub"))]).toEqual(["a\r\nb\r\n", []]);
   });
 
   it("is made by a git that makes repos of SHA-256 when it is not told otherwise", async () => {
     const { env, base, repo } = setup();
     wrapGit(env, 'export GIT_DEFAULT_HASH="${GIT_DEFAULT_HASH:-sha256}"');
-    expect(await makeTempCopy(repo, join(base, "copy"), "main", env)).toBe(git(repo, env, "rev-parse", "main").trim());
+    expect(await makeTempCopy(repo, join(base, "copy"), "refs/heads/main", env)).toBe(git(repo, env, "rev-parse", "main").trim());
   });
 
   it("is not made of a repo in a folder with a line break in its name, which the list of object folders cannot hold", async () => {
     const { env, base } = setup();
     const repo = join(base, "two\nlines");
     makeGitRepo(repo, { "a.txt": "a" }, { env });
-    expect(await makeTempCopy(repo, join(base, "copy"), "main", env)).toBeNull();
+    expect(await makeTempCopy(repo, join(base, "copy"), "refs/heads/main", env)).toBeNull();
     expect(existsSync(join(base, "copy"))).toBe(false);
   });
 
@@ -258,14 +258,14 @@ describe("R89, R411 (R-1): a temporary copy", () => {
     git(outer, env, "config", "core.autocrlf", "true");
     const before = contentsOf(join(outer, ".git"));
     const dir = join(outer, "copy");
-    expect(await makeTempCopy(repo, dir, "main", env)).not.toBeNull();
+    expect(await makeTempCopy(repo, dir, "refs/heads/main", env)).not.toBeNull();
     expect(git(dir, env, "rev-parse", "--show-toplevel").trim()).toBe(dir);
     const path = git(repo, env, "ls-tree", "-r", "--name-only", "main").trim().split("\n")[0]!;
     expect(readFileSync(join(dir, path), "utf8")).not.toContain("\r");
     // Also when no repo came to be in the folder: git then looks for no other one, which would lose what is not committed.
     writeFileSync(join(outer, "o.txt"), "not committed\n");
     wrapGit(env, 'case "$*" in *" init "*) exit 0;; esac');
-    expect(await makeTempCopy(outer, join(outer, "copy-2"), "main", env)).toBeNull();
+    expect(await makeTempCopy(outer, join(outer, "copy-2"), "refs/heads/main", env)).toBeNull();
     rmSync(join(t!.fakeBin, "git"));
     expect(readFileSync(join(outer, "o.txt"), "utf8")).toBe("not committed\n");
     expect(contentsOf(join(outer, ".git"))).toBe(before);
@@ -274,13 +274,13 @@ describe("R89, R411 (R-1): a temporary copy", () => {
   it("R103, R355: an abort starts nothing more, ends what runs, and the folder can be removed", async () => {
     const { env, base, repo } = setup();
     const before = contentsOf(repo);
-    expect(await makeTempCopy(repo, join(base, "copy-a"), "main", env, AbortSignal.abort())).toBeNull();
+    expect(await makeTempCopy(repo, join(base, "copy-a"), "refs/heads/main", env, AbortSignal.abort())).toBeNull();
     expect(existsSync(join(base, "copy-a"))).toBe(false);
     const pids = join(base, "pids");
     wrapGit(env, `case "$*" in *" checkout "*) echo $$ >> '${pids}'; sleep 20 & echo $! >> '${pids}'; wait;; esac`);
     const stop = new AbortController();
     const dir = join(base, "copy-b");
-    const made = makeTempCopy(repo, dir, "main", env, stop.signal);
+    const made = makeTempCopy(repo, dir, "refs/heads/main", env, stop.signal);
     await vi.waitFor(() => expect(readFileSync(pids, "utf8").trim().split("\n")).toHaveLength(2), { timeout: 10_000, interval: 10 });
     stop.abort();
     expect(await made).toBeNull();
@@ -292,7 +292,7 @@ describe("R89, R411 (R-1): a temporary copy", () => {
   it("R91: one that cannot be removed is told", async () => {
     const { env, base, repo } = setup();
     const dir = join(base, "copy-r");
-    expect(await makeTempCopy(repo, dir, "main", env)).not.toBeNull();
+    expect(await makeTempCopy(repo, dir, "refs/heads/main", env)).not.toBeNull();
     mkdirSync(join(dir, "shut", "in"), { recursive: true });
     chmodSync(join(dir, "shut"), 0o500);
     expect(await removeTempCopy(dir)).toBe(false);
@@ -410,7 +410,7 @@ describe("R368, R411 (R-1): commands that the settings of a repo name", () => {
   /** A temporary copy of the branch "side" is made with the file as it is in the commit, and nothing runs. */
   async function copyRunsNothing(x: Planted): Promise<void> {
     const dir = join(x.base, "copy");
-    expect(await makeTempCopy(x.repo, dir, "side", x.env)).not.toBeNull();
+    expect(await makeTempCopy(x.repo, dir, "refs/heads/side", x.env)).not.toBeNull();
     expect(readFileSync(join(dir, "a.txt"), "utf8")).toBe("one\n");
     expect(x.ran()).toBe("");
   }
@@ -587,7 +587,7 @@ describe("R368, R411 (R-1): commands that the settings of a repo name", () => {
 
     it("does not get them for a copy", async () => {
       const x = partial();
-      expect(await makeTempCopy(x.clone, join(x.base, "copy"), "main", x.env)).toBeNull();
+      expect(await makeTempCopy(x.clone, join(x.base, "copy"), "refs/heads/main", x.env)).toBeNull();
       expect(await removeTempCopy(join(x.base, "copy"))).toBe(true);
       expect(spawnSync("git", ["-C", x.clone, "worktree", "add", "--detach", join(x.base, "wt-q"), "main"], { env: x.env }).status).toBe(0);
     });
@@ -595,7 +595,7 @@ describe("R368, R411 (R-1): commands that the settings of a repo name", () => {
     it("one that has them gets its copy", async () => {
       const x = partial();
       git(x.clone, x.env, "checkout", "-q", "main");
-      expect(await makeTempCopy(x.clone, join(x.base, "copy"), "main", x.env)).not.toBeNull();
+      expect(await makeTempCopy(x.clone, join(x.base, "copy"), "refs/heads/main", x.env)).not.toBeNull();
       expect(existsSync(join(x.base, "copy", "a.txt"))).toBe(true);
     });
 
@@ -604,7 +604,7 @@ describe("R368, R411 (R-1): commands that the settings of a repo name", () => {
       if (key === "core.sshCommand") git(x.clone, x.env, "config", "remote.origin.url", "ssh://nowhere.example.com/x");
       if (key === "remote.origin.url") git(x.clone, x.env, "config", "protocol.ext.allow", "always");
       git(x.clone, x.env, "config", key, key === "remote.origin.url" ? `ext::sh -c echo% ran% >>${join(x.base, "ran")}` : `${x.mark}; false`);
-      expect(await makeTempCopy(x.clone, join(x.base, "copy"), "main", x.env)).toBeNull();
+      expect(await makeTempCopy(x.clone, join(x.base, "copy"), "refs/heads/main", x.env)).toBeNull();
       expect(x.ran()).toBe("");
       spawnSync("git", ["-C", x.clone, "worktree", "add", "--detach", join(x.base, "wt-q"), "main"], { env: x.env });
       expect(x.ran()).toContain("ran");

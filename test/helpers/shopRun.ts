@@ -13,6 +13,7 @@ import type {
   OpenTokenResponse,
   RegisterWorkspaceResponse,
   StartAnalysisResponse,
+  StatusResponse,
 } from "../../src/shared/api";
 import { exampleGit, materializeShop } from "./exampleRepos";
 import { installFakeClaude, type FakeScenario } from "./fakeClaude";
@@ -127,7 +128,10 @@ export async function startRun(api: SignedInServer, workspaceId: number, session
 
 export const runEnded = (a: AnalysisRunDetail): boolean => ["completed", "failed", "cancelled"].includes(a.status);
 
-/** Waits until the run passes `until` (default: it ended) and gives it then. Aborting `signal`, or 30 s without it, throws. */
+/**
+ * Waits until the run passes `until` (default: it ended, and so did the explaining after it, which holds the slot too)
+ * and gives it then. Aborting `signal`, or 30 s without it, throws.
+ */
 export async function waitForRun(
   api: SignedInServer,
   runId: string,
@@ -138,7 +142,8 @@ export async function waitForRun(
   const passed = async (): Promise<boolean> => {
     opts.signal?.throwIfAborted();
     last = (await api.get<AnalysisDetailResponse>(`/api/analyses/${runId}`)).analysis;
-    return until(last);
+    if (!until(last)) return false;
+    return until !== runEnded || (await api.get<StatusResponse>("/api/status")).activeRun?.runId !== runId;
   };
   if (!(await waitFor(passed, ANALYSIS_TIMEOUT_MS, 50))) {
     throw new Error(until === runEnded ? "the analysis did not finish in time" : `the analysis did not get there in time (it is ${last!.status})`);

@@ -663,7 +663,7 @@ function seedRuns(workspaceId: number, prefix: string, sessionId: string, repoKe
   }
   saveVerifiedRun(db, { runId: ids[0]!, workspaceId, sessionId, verified: richRun(repoKey), complete: { sessionSnapshot: SNAPSHOT, output: { flows: [] }, finishedAt: "2026-12-10T00:00:09Z", durationMs: 1 } });
   startExplainJob(db, { runId: ids[0]!, flowId: null, model: null, totalCalls: 1, startedAt: "t" });
-  const steps = codeSteps(db, ids[0]!, null).map(({ nodeId }) => ({ explanation: { nodeId, how: null, notes: [], sources: [], missing: [] }, dropped: 0, sourceFiles: [] }));
+  const steps = codeSteps(db, ids[0]!, null).map(({ nodeId }) => ({ nodeId, explanation: { how: null, notes: [], sources: [], missing: [] }, dropped: 0, sourceFiles: [] }));
   saveExplained(db, ids[0]!, { steps, skipped: [], version: "1", at: "t" });
   insertCall(db, { runId: ids[1]!, kind: "flow", batchIndex: null, outcome: "ok", durationMs: 1, finishedAt: "t", model: null });
   savePartialFlow(db, { workspaceId, sessionId }, { runId: ids[1]!, flow: { flows: [], truncatedFields: [], leftOut: 0 }, files: [], texts: [], copies: [], activityCount: 1, sessionGz: new Uint8Array(1), savedAt: "t" });

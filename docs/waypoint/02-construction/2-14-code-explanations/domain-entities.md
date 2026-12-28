@@ -73,7 +73,7 @@ export interface ExplainedSource {
   lineEnd: number | null;
 }
 export interface StepExplanation {
-  nodeId: number;
+  nodeKey: string;                 // 흐름 응답의 단계가 가진 key. 저장할 때는 node_id를 쓴다
   how: string | null;
   notes: LineText[];               // 줄의 순서
   sources: ExplainedSource[];      // 분석기가 준 순서
@@ -87,13 +87,16 @@ export type ExplainSkip = "file_changed" | "commit_gone" | "repo_missing";
 ```ts
 export interface FlowExplanationsResponse {
   explanations: StepExplanation[];
-  /** 이 흐름에서 코드가 있는 서로 다른 단계. 남은 단계 = total - done - skipped */
-  steps: { total: number; done: number; skipped: number };
+  steps: ExplainCount;
   /** 이 분석의 마지막 작업. covers: 이 흐름을 다룬다(모든 흐름이거나 이 흐름) */
-  job: { status: "running" | "done" | "stopped" | "failed"; covers: boolean; failureCode: FailureCode | null } | null;
+  job: { status: ExplainStatus; covers: boolean; failureCode: FailureCode | null } | null;
 }
+/** 코드가 있는 서로 다른 단계. 남은 단계 = total - done - skipped */
+export interface ExplainCount { total: number; done: number; skipped: number }
 
-export interface ExplainEstimateResponse {
+export interface ExplainEstimateResponse { estimate: ExplainEstimate; login: AnalyzerLogin }
+/** 409 confirmation_required의 본문에도 같은 모양의 estimate가 온다 */
+export interface ExplainEstimate {
   steps: number;
   calls: number;
   /** null: 이 모델로 잰 호출이 없다 */
@@ -102,7 +105,6 @@ export interface ExplainEstimateResponse {
   fromBatches: boolean;
   skipped: Record<ExplainSkip, number>;
   model: string | null;
-  login: AnalyzerLogin;
 }
 
 export interface StartExplanationsRequest { expectedCalls: number }
@@ -110,7 +112,8 @@ export interface StartExplanationsResponse { runId: string }
 
 StatusResponse.activeRun += { kind: "analysis" | "explain" }
 // 409 analysis_running의 본문 += { activeKind: "analysis" | "explain" | null }   시작하는 중이면 null
-AnalysisRunDetail += { explain: { status: "running" | "done" | "stopped" | "failed"; done: number; total: number; failureCode: FailureCode | null } | null }
+AnalysisRunDetail += { explain: RunExplaining | null }
+// RunExplaining = { status: ExplainStatus; done: number; total: number; failureCode: FailureCode | null }
 ```
 
 - `skipped`에는 마지막 작업이 적은 단계 가운데 설명 행이 없는 것만 센다. 작업이 없던 흐름에서는 0이다.
