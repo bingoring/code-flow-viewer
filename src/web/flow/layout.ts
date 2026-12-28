@@ -586,13 +586,12 @@ function findMark(layout: FlowLayout, route: Route, lines: { route: Route; segme
     return found;
   };
   // R390: a line at the button's rim is less bad than a card, a card less than a line nearer than LINE_CLEAR, and another button worst.
-  return (
-    farthest(LINE_CLEAR, half, true, true) ??
-    farthest(LINE_CLEAR, half, false, true) ??
-    farthest(0, LINE_CLEAR, true, true) ??
-    farthest(0, LINE_CLEAR, false, true) ??
-    farthest(0, half, false, false)!
-  );
+  const least = (noButton: boolean): Point | null =>
+    farthest(LINE_CLEAR, half, true, noButton) ??
+    farthest(LINE_CLEAR, half, false, noButton) ??
+    farthest(0, LINE_CLEAR, true, noButton) ??
+    farthest(0, LINE_CLEAR, false, noButton);
+  return least(true) ?? least(false)!;
 }
 
 function segmentsOf(r: Route): Segment[] {

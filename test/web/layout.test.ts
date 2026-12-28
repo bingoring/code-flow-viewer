@@ -856,8 +856,13 @@ describe("R141~R147: layout of special flows", () => {
     const rand = seeded(42);
     let marks = 0;
     const kinds = new Set<string>();
-    for (let n = 0; n < 200; n++) {
-      const { lanes, cards, wires } = randomCards(rand);
+    // From each of four cards to each of four others, in one lane and in two: some marks have no place beside the ones before.
+    const dense = ["a", "b"].map((second) => ({
+      lanes: [...new Set(["a", second])],
+      cards: cardsOf([1, 2, 3, 4, 5, 6, 7, 8].map((id) => `${id}:${id % 2 ? "a" : second}`).join(" ")),
+      wires: wiresOf([1, 2, 3, 4].flatMap((from) => [5, 6, 7, 8].map((to) => `${from}>${to}?`)).join(" ")),
+    }));
+    for (const [n, { lanes, cards, wires }] of [...Array.from({ length: 200 }, () => randomCards(rand)), ...dense].entries()) {
       const layout = layoutFlow(lanes, cards, wires);
       const before: Point[] = [];
       for (const r of layout.routes.filter((o) => !o.confirmed)) {
@@ -875,7 +880,7 @@ describe("R141~R147: layout of special flows", () => {
       }
     }
     expect(marks).toBeGreaterThan(1000);
-    expect([...kinds].sort()).toEqual(expect.arrayContaining(["card", "free", "line", "rim"]));
+    expect([...kinds].sort()).toEqual(expect.arrayContaining(["card", "free", "line", "mark", "rim"]));
   });
 
   it("R390: of the free places the mark has the one nearest to the middle of its line, on whichever stretch", () => {
