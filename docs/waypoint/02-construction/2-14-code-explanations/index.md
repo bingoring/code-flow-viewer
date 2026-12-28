@@ -54,10 +54,13 @@ updated: 2026-12-28
 | `src/server/analysis/runner.ts`, `worktree.ts`, `prepareCode.ts`, `lifecycle/recovery.ts`, `serve.ts` | 자리 나누어 쓰기, 커밋으로 임시 사본 만들기, 폴더 검사 꺼내기, 다시 켤 때 정리, 끄는 순서 | 기존 |
 | `src/server/http/explainRoutes.ts` | 설명, 예상, 시작, 멈춤 | 신규 |
 | `src/web/flow/Explained.tsx` | 동작, 함께 볼 코드, 찾지 못한 것 | 신규 |
-| `src/web/flow/ExplainBar.tsx`, `explainState.ts` | 머리글의 진행과 버튼, 시작 확인 | 신규 |
+| `src/web/flow/Explaining.tsx`, `explainState.ts` | 머리글의 진행과 버튼 | 신규 |
+| `src/web/flow/ExplainConfirm.tsx`, `explainConfirmState.ts` | 시작 확인 | 신규 |
+| `src/web/progress/explaining.ts` | 진행 화면의 설명 상태와 「설명 멈추기」 | 신규 |
 | `src/web/flow/StepPanel.tsx`, `nextSteps.ts`, `LineNotes.tsx`, `data.ts`, `FlowScreen.tsx`, `FlowHeader.tsx`, `flow.css` | 설명 끼워 넣기 | 기존 |
 | `src/web/progress/`, `src/web/sessions/`, `src/web/settings/` | 끝난 분석의 설명 상태, 막힌 이유의 문장 | 기존 |
 | `scripts/explain/main.ts` | 승인받은 실제 호출을 횟수 안에서 돌리기 | 신규 |
+| `scripts/demo/explained.ts`, `shopExplanations.ts` | 설명이 한도까지 찬 데모 `explained`, 데모 `normal`의 설명 | 신규 |
 
 ## §2. 아티팩트
 
@@ -77,10 +80,10 @@ updated: 2026-12-28
 - [x] A. 스키마와 한도, 마이그레이션 9, 저장, 확인 규칙(R456, R459~R464)
 - [x] B. 자리 나누기, 단계 고르기와 묶기, 지시문, 작업의 시작·멈춤·끝·복구, 예상 시간(R451~R458, R465~R473)
 - [x] C. API(R474~R478)
-- [ ] D. 화면(R479~R490). `activeRun`을 읽는 곳(세션 목록의 `blockerOf`, 진행 화면, 설정의 작업 폴더 카드와 분석기 정보)을 하나씩 확인한다
+- [x] D. 화면(R479~R490). `activeRun`을 읽는 곳(세션 목록의 `blockerOf`, 진행 화면, 설정의 작업 폴더 카드와 분석기 정보)을 하나씩 확인한다
 - [ ] E. 실제 호출(R491): 예제 1회, 18번 흐름 1회, 오너가 읽음, 지시문 고침, 예제 1회, 18번 흐름 1회
-- [ ] prd.md §4.3과 「글 제한」, domain-model.md §5.2·§8·§9·§11
-- [ ] 1-2, 2-3, 2-5, 2-6, 2-9, 2-10 스테이지 문서에 계약 확장 링크 한 줄씩, DECISIONS에 항목
+- [x] prd.md §4.3과 「글 제한」, domain-model.md §5.2·§8·§9·§11
+- [x] 1-2, 2-3, 2-5, 2-6, 2-9, 2-10 스테이지 문서에 계약 확장 링크 한 줄씩, DECISIONS에 항목
 
 A와 B는 화면 없이 테스트로 확인한다. E는 D까지 끝난 빌드로 한다. 오너가 화면에서 읽어야 하기 때문이다.
 
@@ -92,7 +95,7 @@ A와 B는 화면 없이 테스트로 확인한다. E는 D까지 끝난 빌드로
 - [x] 마이그레이션 9의 SQL을 버전 8의 빈 스키마와 호출 기록 3행에 돌려 봄(2026-12-24): 행과 모델이 맞고, 외래 키 오류가 없고, 작업 폴더를 지우면 함께 지워진다
 - [x] 마이그레이션: 오너의 DB 사본에서 올린 뒤 흐름, 단계, 판정, 호출 기록의 수가 같다. 사본은 데이터 폴더 밖에 만들고 문서에는 개수만 적는다(2026-12-28: 버전 8 → 9, 기존 표의 행 수가 모두 같고 호출 기록 21개에 모델이 있다. 외래 키 오류 없음. 사본은 지웠다)
 - [ ] 오너의 서버를 새 버전으로 바꾸기 전에 DB 사본을 남긴다. 옛 서버는 버전 9의 DB를 열지 않는다(R383)
-- [ ] 브라우저: 1440·960·390·320px과 200%, 두 테마, 고대비, 접근성 트리, 키보드만으로 시작과 멈추기, 설명이 한도까지 찬 긴 함수
+- [x] 브라우저: 1440·960·390·320px과 200%, 두 테마, 고대비, 접근성 트리, 키보드만으로 시작과 멈추기, 설명이 한도까지 찬 긴 함수
 - [ ] 글의 품질: 실제 호출의 결과에서 설명 20개를 골라 코드와 대조하고 틀린 수를 스테이지 문서에 적는다
 
 ## §6. NFR
