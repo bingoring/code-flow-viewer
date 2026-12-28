@@ -23,7 +23,7 @@ FlowScreen
 |---|---|---|
 | `Words` | `text` | 역따옴표로 나눈 홀수 번째 조각을 `.word-code`로 그린다. 글자만 넣는다(HTML로 해석하지 않는다) |
 | `How` | `how: string \| null` | 없으면 아무것도 그리지 않는다 |
-| `Sources` | `explanation`, `flow`, `node`, 지금의 `PanelProps` | R451, R452 |
+| `Sources` | `explanation`, `flow`, `node`, 지금의 `PanelProps` | R481, R482 |
 | `ExplainState` | `response`, `onOpen`, `onStop` | §2의 표 |
 | `ExplainConfirm` | `flowId`, `blockedBy`, `onClose` | §3 |
 
@@ -31,7 +31,7 @@ FlowScreen
 
 ```ts
 // nextSteps.ts
-/** R450 */
+/** R480 */
 export const notesOf = (node: Pick<FlowGraphNode, "notes">, explanation: StepExplanation | null): LineText[] => explanation?.notes ?? node.notes;
 ```
 
@@ -52,7 +52,7 @@ export const notesOf = (node: Pick<FlowGraphNode, "notes">, explanation: StepExp
 | `left = 0`, `skipped > 0` | 「단계 {skipped}개는 코드를 찾을 수 없거나 분석한 뒤에 바뀌어 설명하지 않음」 |
 | `left = 0`, `skipped = 0` | 없음 |
 
-- 이 흐름의 단계는 다 썼고 같은 분석의 다른 흐름을 쓰고 있을 때는 아무것도 보이지 않는다. 멈추는 버튼은 진행 화면에 있다(R456).
+- 이 흐름의 단계는 다 썼고 같은 분석의 다른 흐름을 쓰고 있을 때는 아무것도 보이지 않는다. 멈추는 버튼은 진행 화면에 있다(R486).
 - 이 흐름을 다루지 않는 작업이 진행 중이면 버튼은 그대로 있고, 누르면 확인이 막힌 이유를 말한다(§3).
 - 진행 문장은 `role="status"`인 자리에 쓴다. 자리는 늘 있고 글만 바뀐다. 버튼은 그 자리 밖에 둔다.
 - 「멈추기」를 누르면 답이 올 때까지 `aria-disabled`로 두고 다시 보내지 않는다. 버튼이 바뀌면 포커스는 제목으로 간다(머리글의 다른 버튼과 같다). 409 `explain_not_running`은 이미 끝난 것이므로 다시 읽기만 한다.
@@ -82,7 +82,7 @@ export const notesOf = (node: Pick<FlowGraphNode, "notes">, explanation: StepExp
 |---|---|
 | 분석 시작 확인, 막힘(`kind: "explain"`) | 「지금은 분석을 시작할 수 없습니다. 「{세션 제목}」의 코드 설명을 쓰고 있습니다. 기다리거나 설명을 멈추면 시작할 수 있습니다.」 세션을 모르면 「다른 분석의 코드 설명을 쓰고 있습니다.」 |
 | 설명 시작 확인, 막힘(`kind: "analysis"`) | 지금의 `blockedText` |
-| 분석 시작 확인과 이어서 분석 확인 | R455의 문장. 예상 시간 아래에 둔다 |
+| 분석 시작 확인과 이어서 분석 확인 | R485의 문장. 예상 시간 아래에 둔다 |
 | 끝난 분석의 진행 화면, 쓰는 중 | 「코드 설명을 쓰는 중입니다. 단계 {total}개 가운데 {done}개를 마쳤습니다. 흐름은 지금 열어 볼 수 있습니다.」, 버튼 「설명 멈추기」 |
 | 같은 화면, 실패 | 「코드 설명을 마치지 못했습니다: {EXPLAIN_FAILURE_TEXT}. 흐름을 열어 나머지를 만들 수 있습니다.」 |
 | 같은 화면, 멈춤 | 「코드 설명을 도중에 멈췄습니다. 흐름을 열어 나머지를 만들 수 있습니다.」 |
@@ -105,12 +105,12 @@ export const notesOf = (node: Pick<FlowGraphNode, "notes">, explanation: StepExp
 
 `cancelled`와 `code_changed`는 설명 작업에서 나오지 않는다. 자료형을 맞추기 위해 `stopped`의 말(「도중에 멈춤」)을 넣는다. `server_restart`는 `stopped`인 작업에만 있고, 이때 머리글은 버튼만 보인다. 진행 화면은 「서버가 다시 시작되어 코드 설명을 멈췄습니다. 흐름을 열어 나머지를 만들 수 있습니다.」라고 말한다.
 
-진행 화면의 설명 문장은 분석의 상태 문장(`role="status"`)과 다른 자리에 두고, 그 자리도 `role="status"`다. 「설명 멈추기」는 분석 취소와 달리 확인을 묻지 않는다(R439).
+진행 화면의 설명 문장은 분석의 상태 문장(`role="status"`)과 다른 자리에 두고, 그 자리도 `role="status"`다. 「설명 멈추기」는 분석 취소와 달리 확인을 묻지 않는다(R469).
 
 ## §5. 함께 볼 코드
 
 ```ts
-/** R451: 이 위치를 담은 가장 좁은 단계. 자기 자신은 뺀다 */
+/** R481: 이 위치를 담은 가장 좁은 단계. 자기 자신은 뺀다 */
 export function stepAt(flow: FlowGraph, source: ExplainedSource, self: number): number | null;
 ```
 
@@ -119,7 +119,7 @@ export function stepAt(flow: FlowGraph, source: ExplainedSource, self: number): 
 - 파일이 바뀐 것은 `CodeBlock`이 지금처럼 말한다. 설명이 도착한 뒤 코드 상태를 다시 읽지 않았으면 파일 상태를 모르는 것으로 보고, 조각이 지금 파일의 것이면 그 안내가 나온다.
 - 「흐름도에서 보기」를 누른 뒤의 화면 이동과 포커스는 다음 단계의 줄을 눌렀을 때와 같다.
 
-## §6. 도착했을 때의 스크롤 (R458)
+## §6. 도착했을 때의 스크롤 (R488)
 
 패널의 스크롤이 맨 위면 그대로 둔다. 내려가 있으면 화면에 보이는 첫 코드 줄(없으면 첫 절의 제목)의 자리를 바꾸기 전에 재고, 그린 뒤 같은 자리로 스크롤을 맞춘다. 지금의 `keepPlace`를 쓴다. 움직임은 넣지 않는다.
 

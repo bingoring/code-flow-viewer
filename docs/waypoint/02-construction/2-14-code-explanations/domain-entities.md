@@ -58,7 +58,7 @@ CREATE INDEX analysis_calls_by_run ON analysis_calls (run_id);
 ```
 
 - **설명 행이 있다는 것은 그 단계를 다 썼다는 뜻이다.** 분석기가 쓸 것이 없다고 했거나 앱이 모두 버렸어도 빈 행을 남긴다. 그래야 이어서 할 때 같은 단계를 되풀이하지 않는다.
-- `explain_jobs`는 분석마다 한 행이고 마지막 작업을 적는다. 다시 시작하면 `skipped_json`을 뺀 나머지 칸을 새로 쓴다. `skipped_json`은 이번에 본 단계의 항목만 바꾼다(R422).
+- `explain_jobs`는 분석마다 한 행이고 마지막 작업을 적는다. 다시 시작하면 `skipped_json`을 뺀 나머지 칸을 새로 쓴다. `skipped_json`은 이번에 본 단계의 항목만 바꾼다(R452).
 - 지도 쪽 표(`map_nodes`)에는 두지 않는다. 역할과 설명 두 줄(2-9)처럼 그 분석의 관찰이다.
 - `analysis_calls`를 가리키는 외래 키는 없다. 그래서 외래 키 검사를 켠 채로 표를 바꿀 수 있다.
 - `file_states`의 모양은 그대로다. 함께 볼 코드의 파일이 행으로 더해진다. 해시는 설명을 쓸 때의 파일이다.
@@ -115,7 +115,7 @@ AnalysisRunDetail += { explain: { status: "running" | "done" | "stopped" | "fail
 
 - `skipped`에는 마지막 작업이 적은 단계 가운데 설명 행이 없는 것만 센다. 작업이 없던 흐름에서는 0이다.
 - `AnalysisRunDetail.explain`의 `total`은 이 분석의 코드가 있는 단계에서 건너뛴 것을 뺀 수다. 버튼으로 흐름 하나만 쓴 작업이면 그 흐름의 단계만 센다.
-- `AnalysisRunDetail.warnings`의 끝에 R433의 한 줄이 붙을 수 있다. 저장된 `warnings_json`은 바뀌지 않는다.
+- `AnalysisRunDetail.warnings`의 끝에 R463의 한 줄이 붙을 수 있다. 저장된 `warnings_json`은 바뀌지 않는다.
 
 ## §5. 서버 안의 타입
 
