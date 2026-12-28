@@ -8,7 +8,7 @@
 export const EXPLAIN_LIMITS = {
   how: 240,
   notes: 12,   noteText: 120,
-  sources: 6,  sourceName: 80,  sourceText: 120,
+  sources: 6,  sourceText: 120,
   missing: 4,  missingText: 60,
 } as const;
 
