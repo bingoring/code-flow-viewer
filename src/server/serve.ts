@@ -15,7 +15,7 @@ import { ingestInbox } from "./inbox";
 import { fileId, holdInstance } from "./lifecycle/instanceLock";
 import { clearLeftovers, recoverOnStart } from "./lifecycle/recovery";
 import { health } from "./lifecycle/serverHealth";
-import { trimLog } from "./lifecycle/serverLog";
+import { logTrimmer } from "./lifecycle/serverLog";
 import { readServerInfo, removeServerInfoIfOwned, writeServerInfo, type ServerInfo } from "./lifecycle/serverInfo";
 import { currentSchemaVersion, migrate, openDatabase } from "./store/db";
 import { deletePartialsOfOtherVersions } from "./store/partialStore";
@@ -55,14 +55,19 @@ const DEFAULT_INBOX_INTERVAL_MS = 5000;
 const DEFAULT_SERVER_INFO_INTERVAL_MS = 2000;
 const STOP_WAIT_MS = 3000;
 
-const stdoutLog = (file: string) => (line: string): void => {
-  process.stdout.write(`${new Date().toISOString()} ${line}\n`);
+/** R386: what goes wrong with the log must not end the server. */
+function stdoutLog(file: string): (line: string) => void {
+  let trim = (): void => {};
   try {
-    trimLog(process.stdout.fd, file);
-  } catch {
-    // R386: what goes wrong with the log must not end the server
-  }
-};
+    trim = logTrimmer(process.stdout.fd, file);
+  } catch { /* see above */ }
+  return (line) => {
+    process.stdout.write(`${new Date().toISOString()} ${line}\n`);
+    try {
+      trim();
+    } catch { /* see above */ }
+  };
+}
 
 /** W2: assembles and starts the server. Never calls process.exit. */
 export async function startServer(opts: ServeOptions): Promise<RunningServer> {
