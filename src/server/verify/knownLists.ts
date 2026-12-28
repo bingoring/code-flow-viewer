@@ -1,5 +1,7 @@
 import { afterTypes, isMark, isWord, type Scan } from "./codeScan";
 import { blockOf, isMember, madeIn, wordsOf } from "./scopes";
+import { isMadeAround } from "./receivedValues";
+import { calleeOf } from "./sendCalls";
 import { endsAt } from "./statements";
 import { isDot } from "./useOrder";
 
@@ -8,6 +10,9 @@ import { isDot } from "./useOrder";
 
 /** The members of a list or a set that leave it as it is. */
 const READS = new Set(["includes", "has", "indexOf", "lastIndexOf", "join", "map", "filter", "some", "every", "find", "findIndex", "forEach", "reduce", "slice", "concat", "flatMap", "at", "keys", "values", "entries", "toString", "length", "size"]);
+
+/** Calls that only read a list that they are given: `res.setHeader("Allow", WRITES)`, `new Set(WRITES)`. */
+const ONLY_READ = /^(?:setHeader|writeHead|header|set|append|json|send|Set|from|freeze|stringify|String|log|info|warn|error|debug)$/;
 
 /** The lists of a file by the name and the block of the variable; null for one that is none. */
 const files = new WeakMap<Scan, Map<string, string[] | null>>();
@@ -42,12 +47,27 @@ function valueOf({ tokens, pair }: Scan, i: number): number {
   return isMark(tokens[j], "=") ? j + 1 : -1;
 }
 
-/** Whether the list stays as it is where the file names it at `i`. */
-function isRead({ tokens, pair }: Scan, i: number): boolean {
-  const next = tokens[i + 1];
-  if (isWord(tokens[i - 1], "delete")) return false;
-  if (isDot(next)) return READS.has(tokens[i + 2]?.text ?? "") && !isMark(tokens[i + 3], "=");
-  return !(isMark(next, "[") && next!.tight) || !isMark(tokens[pair[i + 1]! + 1], "=");
+/** Whether the list stays as it is where the file names it at `i`. What gives it another name, or gives it away, may change it. */
+function isRead(scan: Scan, i: number): boolean {
+  const { tokens, pair, parent } = scan;
+  let [first, last] = [i, i];
+  // `(WRITES as readonly string[]).includes(`, `WRITES!`
+  for (;;) {
+    if (isMark(tokens[last + 1], "!") && tokens[last + 1]!.tight) last++;
+    else if (isMark(tokens[first - 1], "(") && calleeOf(scan, first - 1) === null && (pair[first - 1] === last + 1 || isWord(tokens[last + 1], "as"))) [first, last] = [first - 1, pair[first - 1]!];
+    else break;
+  }
+  const [before, next] = [tokens[first - 1], tokens[last + 1]];
+  if (isWord(before, "delete")) return false;
+  if (isDot(next)) return READS.has(tokens[last + 2]?.text ?? "") && !isMark(tokens[last + 3], "=");
+  if (isMark(next, "[") && next!.tight) return !["=", "+", "-", "."].some((m) => isMark(tokens[pair[last + 1]! + 1], m));
+  // `[...WRITES]`, `typeof WRITES`
+  if (isMark(before, "...") || (isMark(before, ".") && isMark(tokens[first - 2], ".")) || isWord(before, "typeof") || isWord(before, "of")) return true;
+  const open = parent[first]!;
+  if (open === -1 || !(isMark(before, "(") || isMark(before, ",") || isMark(before, "{"))) return false;
+  if (isMark(tokens[open], "{")) return isWord(tokens[open - 1], "export");
+  const callee = isMark(tokens[open], "(") ? calleeOf(scan, open) : null;
+  return callee !== null && ONLY_READ.test(tokens[callee]!.text);
 }
 
 function readVariable(scan: Scan, name: string, block: number): string[] | null {
@@ -66,6 +86,8 @@ function readVariable(scan: Scan, name: string, block: number): string[] | null 
 export function listAt(scan: Scan, i: number): string[] | null {
   const name = scan.tokens[i]!.text;
   const block = blockOf(scan, name, i);
+  // `for (const WRITES of all) if (WRITES.includes(`
+  if (isMadeAround(scan, i, block)) return null;
   const known = files.get(scan) ?? new Map<string, string[] | null>();
   files.set(scan, known);
   const key = `${block} ${name}`;

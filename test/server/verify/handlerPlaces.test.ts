@@ -125,6 +125,26 @@ describe("a call with a name for errors around a function (R501)", () => {
     expect([await handler("list"), await handler("pay"), await handler("notify"), await filter("auth"), await filter("guard"), await filter("list")]).toEqual([NOT, NOT, NOT, OK, OK, "string_missing"]);
   });
 
+  it.each(["catchErrors(logger)", "catchErrors((err) => report(err))", "catchErrors(notify)", "handleErrors({ log })(pay)"])("that is told the errors, or is made first, may be one: %s", async (call) => {
+    const { step, handler, filter } = at(`auth, list, ${call}`);
+    expect([await step(), await handler("list"), await handler("logger"), await handler("report"), await handler("notify"), await handler("pay"), await filter("auth"), await filter("list")]).toEqual([OK, NOT, NOT, NOT, NOT, NOT, OK, "string_missing"]);
+  });
+
+  it("that is made first holds the handler", async () => {
+    const { handler, filter } = at("auth, guard, catchErrors()(list)");
+    expect([await handler("list"), await handler("guard"), await filter("guard")]).toEqual([OK, NOT, OK]);
+  });
+
+  it.each(["catchErrors(list, { log: true })", "asyncHandler(list, { timeout: 5 })", "asyncHandler(list, onError)", "asyncHandler(list, 5)"])("does not make a filter of the handler: %s", async (call) => {
+    const { handler, filter } = at(`auth, ${call}`);
+    expect([await handler("list"), await filter("list"), await filter("auth")]).toEqual([OK, "string_missing", OK]);
+  });
+
+  it("holds the filters in front of the handler and its options", async () => {
+    const { handler, filter } = at("compose(auth, guard, list, { log: true })");
+    expect([await handler("list"), await filter("auth"), await filter("guard"), await filter("list")]).toEqual([OK, OK, OK, "string_missing"]);
+  });
+
   it.each(["errorHandler", "errorHandler()", "errorHandler({ log: true })", "errorHandler('orders', 5)", "handleErrors(options)"])("that takes no function is one: %s", async (call) => {
     const { handler, filter } = at(`auth, list, ${call}`);
     expect([await handler("list"), await filter("auth")]).toEqual([OK, OK]);

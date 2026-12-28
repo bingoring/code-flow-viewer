@@ -45,6 +45,10 @@ describe("the methods of a file below pages/api (R419)", () => {
     ["POST", ["const warm = api.post('/warmup');", "export default handlers({ GET: async (req, res) => res.json(await warm), async HEAD(req, res) { await warm; } });"]],
     ["POST", ["const warm = api.post('/warmup');", "export const other = warm;", "export default nc().get(list);"]],
     ["POST", ["const mock = nc().post(create);", "export default nc().get(list);"]],
+    ["DELETE", ["const cache = new Map();", "cache.delete('orders');", "export default withCache(cache, handler);"]],
+    ["DELETE", ["const cache = new Map();", "cache.delete(KEY);", "export default withCache(cache, handler);"]],
+    ["POST", ["const orders = await api.post('/search', {});", "export default handlers({ orders });"]],
+    ["POST", ["const orders = await api.post(SEARCH, body);", "export default handlers({ orders });"]],
   ])("does not handle %s in %j", async (method, lines) => {
     expect(await step("pages/api/orders.ts", method, lines)).toBe(NOT);
   });
@@ -61,6 +65,7 @@ describe("the methods of a file below pages/api (R419)", () => {
     ["POST", [HANDLER, "  if (!allows(req, res, ['POST'])) return;", "}"]],
     ["POST", [HANDLER, "  assertMethod(req, 'POST');", "}"]],
     ["POST", ["export default allow('POST', create);"]],
+    ["POST", ["const app = await build();", "app.post(create);", "export default app;"]],
     ["POST", ["export default withMethods(['GET', 'POST'], create);"]],
     ["POST", ["export default handlers({ GET: list, POST: create });"]],
     ["POST", ["export default handlers({ async POST(req, res) { await create(req.body); } });"]],

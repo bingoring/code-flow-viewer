@@ -89,6 +89,9 @@ const HANDLES_SETTINGS = /^(?:get|fetch|load|read|show|list|find|save|store|crea
 const FOR_ERRORS = /^(?:on|handle|catch|send|report)?(?:err|errors?)(?:Handler|Middleware)?$/i;
 /** Of those the ones of a call around the handler: `catchErrors(list)`. */
 const CATCHES = /^catch(?:err|errors?)$/i;
+/** Names of what such a call is given to tell the errors to, and of the errors themselves: `catchErrors(logger)`, `(err) => report(err)`. */
+const TELLS_ERRORS = /^(?:log|report|notify|capture|track|on[A-Z]|handle[A-Z]?\w*err)|log(?:ger)?$|sentry|err(?:ors?)?$/i;
+const IS_ERROR = /^_?(?:e|er|err|error|ex|exc|exception|cause|reason)$/i;
 /** A handler that a text names: `"OrderController.show"`, `"orders#show"`. */
 const NAMED_IN_TEXT = /^[\w$]+(?:[.@#:][\w$]+)+$/;
 /** Words in front of a bracket that is no call. */
@@ -290,7 +293,7 @@ export class HandedOver {
    * name that takes a function may be one (`errorHandler(logger)`) or hold the handler (`handleErrors(list)`): then it is null.
    */
   private isForErrors({ start, end }: Range): boolean | null {
-    const { tokens } = this.scan;
+    const { tokens, pair } = this.scan;
     const fn = functionAt(this.scan, start);
     if (fn !== null) return parameterCount(this.scan, fn.open) === 4;
     let name = start;
@@ -300,8 +303,23 @@ export class HandedOver {
     const { text } = tokens[name]!;
     if (name === start && isErrorHandlerIn(this.file, text)) return true;
     if (!FOR_ERRORS.test(text)) return false;
-    if (!isCall || !argumentsOf(this.scan, name + 1).some((a) => this.mayHandle(a, false))) return true;
-    return CATCHES.test(text) ? false : null;
+    if (!isCall) return true;
+    let open = name + 1;
+    // `catchErrors({ log })(list)`
+    while (pair[open]! + 1 < end && isMark(tokens[pair[open]! + 1], "(")) open = pair[open]! + 1;
+    const taken = argumentsOf(this.scan, open).filter((a) => this.mayHandle(a, false));
+    if (taken.length === 0) return true;
+    return CATCHES.test(text) && !taken.some((a) => this.tellsErrors(a)) ? false : null;
+  }
+
+  /** Whether an argument is what errors are told to: a name that says so, or a function that takes one. */
+  private tellsErrors({ start, end }: Range): boolean {
+    const { tokens, pair } = this.scan;
+    const fn = functionAt(this.scan, start);
+    if (fn !== null) return IS_ERROR.test(tokens[isMark(tokens[fn.open], "(") ? fn.open + 1 : fn.open]!.text);
+    let last = -1;
+    for (let i = start; i < end; i = tokens[i]!.kind === "open" ? pair[i]! + 1 : i + 1) if (isWord(tokens[i])) last = i;
+    return last !== -1 && TELLS_ERRORS.test(tokens[last]!.text);
   }
 
   /** Whether an argument only asks for the name: `(a) => a.type === "paid"`. */
@@ -495,7 +513,11 @@ export class HandedOver {
       if (named === null || named.call === -1) return [];
       const name = this.scan.tokens[named.name]!.text;
       const args = argumentsOf(this.scan, named.call);
-      if (WRAPS.test(name)) return inFront(args);
+      if (WRAPS.test(name)) {
+        // The handler may stand in front of its options: `asyncHandler(list, { timeout: 5 })`.
+        const { at, first } = this.handlerAmong(args, true);
+        return args.slice(0, Math.max(first, 0)).flatMap((a) => this.filter(a, depth + 1)).concat(at === -1 ? [] : this.filtersAround(args[at]!, depth + 1));
+      }
       return WITH.test(name) ? [...this.nameAt(named.name), ...args.slice(-1).flatMap((a) => this.filtersAround(a, depth + 1))] : [];
     });
   }

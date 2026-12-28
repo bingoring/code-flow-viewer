@@ -75,11 +75,30 @@ function closesBlock(scan: Scan, i: number): boolean {
   return closesHead(scan, open - 1) || isOfDeclaration(scan, open);
 }
 
+/** Words that begin the declaration of a type or a class. */
+const TYPES = new Set(["type", "interface", "class", "enum", "namespace", "module"]);
+const IN_FRONT = new Set(["export", "default", "declare", "abstract", "const"]);
+
+/** R506: whether what the `}` at `i` closes cannot be called or indexed in JS: the body of an arrow function, a block by itself, a type: `() => { … }`, and `["paid"].includes(` on the next line. */
+function isNoValue({ tokens, pair, parent }: Scan, i: number): boolean {
+  const open = isMark(tokens[i], "}") ? pair[i]! : -1;
+  if (open === -1) return false;
+  const before = tokens[open - 1];
+  if (before === undefined || ["=>", ";", "{", "}"].some((m) => isMark(before, m))) return true;
+  let j = open - 1;
+  for (let n = 0; n < MAX_HEAD && j > parent[open]! && !(isWord(tokens[j]) && TYPES.has(tokens[j]!.text) && isWord(tokens[j + 1])) && !isMark(tokens[j], ";"); n++) j--;
+  if (!isWord(tokens[j]) || !TYPES.has(tokens[j]!.text) || (isMark(before, "=") && !isWord(tokens[j], "type"))) return false;
+  while (isWord(tokens[j - 1]) && IN_FRONT.has(tokens[j - 1]!.text)) j--;
+  const front = tokens[j - 1];
+  return front === undefined || isMark(front, ";") || isMark(front, "{") || front.line < tokens[j]!.line;
+}
+
 /** Whether one of the statements of a body is over in front of the token at `i`, with a `;` or without: also behind `run(a)` and `}`. */
 export function endsAt(scan: Scan, i: number, language: Language): boolean {
   const { tokens } = scan;
   if (endsBefore(tokens, i, language)) return true;
   const [before, next] = [tokens[i - 1]!, tokens[i]!];
+  if (language === "js" && next.line !== before.line && (isMark(next, "[") || isMark(next, "(")) && isNoValue(scan, i - 1)) return true;
   // In Kotlin an `if` is a value, and `.let {` may stand behind it.
   if (next.line !== before.line && !(isWord(next) && BEHIND_BLOCK.has(next.text)) && !(language === "kotlin" && (isDot(next) || isMark(next, "?"))) && closesBlock(scan, i - 1)) return true;
   return before.kind === "close" && next.line !== before.line && !goesOn(next, language) && !closesHead(scan, i - 1);

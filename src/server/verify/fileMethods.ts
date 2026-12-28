@@ -5,6 +5,7 @@ import { chainStart } from "./ownUnits";
 import { isOfExport } from "./exportedValues";
 import { calleeOf } from "./sendCalls";
 import { isObject } from "./sentPlaces";
+import { holdsOnlyTexts } from "./statementReader";
 import { callOpen, isDot } from "./useOrder";
 
 // R419 (R-1): which methods a file handles whose path is the route. The name of a method also stands where a request is sent,
@@ -66,7 +67,7 @@ function takesMethod(scan: Scan, i: number, method: string): boolean {
   const { tokens, pair, parent } = scan;
   const t = tokens[i]!;
   // `nc().get(list).post(create)`
-  if (t.kind === "word" && t.text === method.toLowerCase()) return isDot(tokens[i - 1]) && callOpen(tokens, i + 1) !== -1 && isExportedOutside(scan, i);
+  if (t.kind === "word" && t.text === method.toLowerCase()) return isDot(tokens[i - 1]) && callOpen(tokens, i + 1) !== -1 && !holdsOnlyTexts(scan, callOpen(tokens, i + 1) + 1, pair[callOpen(tokens, i + 1)]!) && isExportedOutside(scan, i);
   if (t.text !== method) return false;
   const first = chainStart(tokens, i);
   const open = parent[i]!;

@@ -15,8 +15,10 @@ interface Range {
   end: number;
 }
 
-/** `req . method`, `method`, `request . getMethod` */
-const IS_METHOD = /(?:^|[ .])(?:get|http)?method$/i;
+/** `req . method`, `method`, `request . getMethod`, `body . _method` */
+const IS_METHOD = /(?:^|[ .])(?:get|http|_)?method$/i;
+/** One of several values: `override || req.method`. */
+const IS_CHOICE = / (?:\|\||&&|\?\??) /;
 /** The method of a request, and not that of a payment: `req.method`, `ctx.request.method`. */
 const IS_OF_REQUEST = /(?:^| )_?(?:req|request|ctx|context|c|r|e|event|evt|http|this) \. (?:get|http)?method$/i;
 const IS_BARE = /^(?:http)?method$/i;
@@ -34,7 +36,7 @@ const lastOf = (text: string): string => text.slice(text.lastIndexOf(" ") + 1);
 const CHANGES = / \. (?:toUpperCase|toLowerCase|trim) \( \)$/;
 
 /**
- * R503: the value that a text reads, without what casts it, waits for it or changes how it is written: `req . method` for
+ * R503: the value that a text reads, without what casts it or changes how it is written: `req . method` for
  * `String((await req.method) as string).toUpperCase()`.
  */
 function plainValue(text: string): string {
@@ -44,7 +46,6 @@ function plainValue(text: string): string {
   for (let before = Infinity; words.length < before; ) {
     before = words.length;
     words = words.join(" ").replace(CHANGES, "").split(" ");
-    if (words[0] === "await") words.shift();
     let depth = 0;
     /** Where the bracket ends that the text begins with. */
     let end = -1;
@@ -85,6 +86,8 @@ interface Asked {
   heldIn: (plain: string) => "same" | "maybe" | null;
   /** Whether a token names one: beside it, what may be the value is it. */
   isNamed?: (t: Token) => boolean;
+  /** Whether something is compared with the token at an index that is one, whatever it is. */
+  isCompared?: (i: number) => boolean;
 }
 
 /** The names of a file by the value that they are for. */
@@ -110,7 +113,7 @@ function saysOf({ tokens, pair, parent }: Scan, { start, end }: Range, name: str
  * The names that hold the value: `const verb = req.method`, `const { method: verb } = req`, and those that say something
  * of it: `const isPost = req.method === "POST"`.
  */
-function givenIn(scan: Scan, language: Language, { key, plain, heldIn, isNamed }: Asked): Given[] {
+function givenIn(scan: Scan, language: Language, { key, plain, heldIn, isNamed, isCompared }: Asked): Given[] {
   const known = files.get(scan) ?? new Map<string, Given[]>();
   files.set(scan, known);
   const before = known.get(key);
@@ -143,7 +146,7 @@ function givenIn(scan: Scan, language: Language, { key, plain, heldIn, isNamed }
     if (!isWord(name)) continue;
     const as = held(text);
     const isSaid = (j: number): boolean => {
-      if (tokens[j]!.kind !== "word") return false;
+      if (tokens[j]!.kind !== "word") return isCompared?.(j) === true;
       const said = held(chainTo(scan, j));
       return said === "same" || (said === "maybe" && isNamed !== undefined && tokens.slice(start, end).some(isNamed)) || (!isDot(tokens[j - 1]) && names.about.has(tokens[j]!.text));
     };
@@ -173,14 +176,22 @@ function namesFrom({ parent }: Scan, given: Given[]): Names {
   };
 }
 
+/** Whether a text is that of a member that says it is something else than a method: `req . query . kind`. A variable by itself, or what a call gives, may be one. */
+export const isOtherMember = (text: string): boolean => /^[\w$]+(?: \. [\w$]+)+$/.test(text) && !/(?:method|verb)$/i.test(text);
+
 /** What is known of the method of a request. */
 export function knownMethod(scan: Scan, language: Language, method: string): Known {
   const { tokens, pair } = scan;
   const isRequest = (text: string): boolean => IS_OF_REQUEST.test(text) || IS_BARE.test(text);
-  const heldIn = (plain: string): "same" | "maybe" | null => (isRequest(plain) ? "same" : IS_METHOD.test(plain) ? "maybe" : null);
+  const heldIn = (plain: string): "same" | "maybe" | null => (IS_CHOICE.test(plain) ? null : isRequest(plain) ? "same" : IS_METHOD.test(plain) ? "maybe" : null);
   /** `"POST"`, `Method.POST`, `METHOD_POST` */
   const isMethodName = (t: Token): boolean => (t.kind === "string" ? METHODS.has(t.text.toUpperCase()) : t.kind === "word" && /^[A-Z]/.test(t.text) && namesMethod(t.text));
-  const names = namesFrom(scan, givenIn(scan, language, { key: "method", plain: plainValue, heldIn, isNamed: isMethodName }));
+  /** What is compared with `"POST"` may be the method, wherever it comes from: `const verb = (req.method || "GET").toUpperCase()`. */
+  const isCompared = (i: number): boolean => {
+    const subject = tokens[i]!.kind === "string" && METHODS.has(tokens[i]!.text) ? subjectOf(scan, i, true) : null;
+    return subject !== null && !isOtherMember(subject);
+  };
+  const names = namesFrom(scan, givenIn(scan, language, { key: "method", plain: plainValue, heldIn, isNamed: isMethodName, isCompared }));
   /** What a text at a token is: the method, or that of something which may be the request. */
   const heldAt = (text: string, at: number): Held | null => {
     const plain = plainValue(text);
@@ -229,6 +240,7 @@ export function knownMethod(scan: Scan, language: Language, method: string): Kno
       for (let i = start; i < end; i++) {
         hasText ||= tokens[i]!.kind === "string";
         hasMethod ||= isMethodName(tokens[i]!);
+        if (isCompared(i)) return true;
         found.add(saysAt(i));
       }
       // `method === "card"` and `payment.method` are those of something else.

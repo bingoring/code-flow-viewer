@@ -1,6 +1,6 @@
 import { METHODS } from "../../shared/locator";
 import { firstTokenAt, isMark, isWord, languageOf, scanFile, type Language, type Scan, type Token } from "./codeScan";
-import { knownMethod, knownName, namesMethod } from "./comparedValue";
+import { isOtherMember, knownMethod, knownName, namesMethod } from "./comparedValue";
 import { afterWhole, partsBy, textBetween, truthOf, type Known, type Truth } from "./conditions";
 import { standsInFunction } from "./fileMethods";
 import { functionAt, methodEnd } from "./functionAt";
@@ -25,8 +25,9 @@ const MAX_GROUPS = 10;
 /** The most brackets around a call that are read (R515). With more of them it is taken for one of a router: what it is given is not known to run for the method. */
 const MAX_WRAPS = 100;
 
-/** R511: a value that a request holds, but not in what it brings: `request.raw.method`, not `request.body.method`. */
-const OF_REQUEST = /(?:^| )_?(?:req|request|ctx|context)(?: \. (?!body|query|params|data|input|payload)\w+)* \. \w*method\b/i;
+/** R511: the method of something else than a request, or in what a request brings: `payment.method`, `request.body.method`. */
+const OF_ANOTHER =
+  /(?:^| )(?!\w*(?:req|http))\w*(?:pay|order|ship|deliver|charge|invoice|card|checkout|refund|auth|login|contact|notif|verif|transfer|account|subscription|billing|transaction|purchase|donation|user|customer|body|query|params|data|input|payload|dto|form)\w*(?: \( \))? \. (?!_)\w*method(?: \( \))?$/i;
 
 class OtherRuns {
   readonly out: Range[] = [];
@@ -55,11 +56,12 @@ class OtherRuns {
     for (let i = start; i < end; i++) {
       const t = tokens[i]!;
       const isHead = isMark(tokens[i + 1], "(") && !isDot(tokens[i - 1]);
+      if (this.language === "kotlin" && isWord(t, "when") && !isDot(tokens[i - 1])) this.readWhen(i + 1);
       if (isHead && isWord(t, "if")) this.readIf(i);
       else if (isHead && isWord(t, "switch")) this.readSwitch(i + 1);
       else if (t.kind !== "mark" && this.method !== null && METHODS.has(t.text)) this.readKey(i, this.method);
       if (this.method !== null && t.kind === "word") this.readCall(i, this.method);
-      if ((t.kind === "string" ? this.known.asks(i) : t.kind === "word" && this.known.says?.(i, i + 1) === true) && !this.isTooDeep(i)) this.readChoice(i);
+      if ((t.kind === "string" ? this.known.asks(i) || this.known.says?.(i, i + 1) === true : t.kind === "word" && this.known.says?.(i, i + 1) === true) && !this.isTooDeep(i)) this.readChoice(i);
     }
     return this.out;
   }
@@ -113,6 +115,24 @@ class OtherRuns {
     if (isLeft && !(truth === "unread" && this.method !== null && isForOne(scan, i, this.first, this.method))) this.add(end, this.blockEnd(i));
   }
 
+  /** A `when` of Kotlin that asks for the value: which of its branches runs is not read, so none of them is known to. */
+  private readWhen(at: number): void {
+    const { scan, known } = this;
+    const { tokens, pair } = scan;
+    const body = isMark(tokens[at], "(") ? pair[at]! + 1 : at;
+    if (!isMark(tokens[body], "{")) return;
+    const close = pair[body]!;
+    const head = textBetween(tokens, at + 1, body - 2);
+    let asks = body > at && (known.isValue?.(head, at) === true || known.mayBe?.(head, at) === true || known.says?.(at + 1, body - 1) === true);
+    for (let j = body + 1, start = j; j < close && !asks; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) {
+      if (tokens[j]!.line > tokens[j - 1]!.line && !isMark(tokens[j - 1], ",")) start = j;
+      if (!isMark(tokens[j], "->")) continue;
+      asks = truthOf(scan, start, j, known) !== null || (this.method !== null && tokens.slice(start, j).some((t) => t.kind === "string" && METHODS.has(t.text)));
+      start = j + 1;
+    }
+    if (asks) this.add(body + 1, close);
+  }
+
   private readSwitch(open: number): void {
     const { scan } = this;
     const { tokens, pair } = scan;
@@ -138,8 +158,6 @@ class OtherRuns {
         else for (const part of partsBy(scan, j + 1, end, ",")) group.isOpen ||= this.isOpenLabel(tokens.slice(part.start, part.end));
         for (; j < end; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) if (this.known.isOwn?.(j) === true || (tokens[j]!.kind === "string" && this.method === tokens[j]!.text.toUpperCase())) group.isOwn = true;
         j = end + 1;
-        // R504: what stands behind an arrow is of that label only.
-        if (isMark(tokens[end], "->")) break;
       }
       group.start = Math.min(j, close);
       while (j < close && !this.isLabel(j)) j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
@@ -156,7 +174,7 @@ class OtherRuns {
     }
   }
 
-  /** Whether a label begins at `j`: `case "GET":`, `default:`, and in other languages than JS `case "GET" ->` (R504). */
+  /** Whether a label begins at `j`: `case "GET":`, `default:`, and in Java `case "GET" ->` (R504). */
   private isLabel(j: number): boolean {
     const { tokens } = this.scan;
     return isWord(tokens[j], "case") || (isWord(tokens[j], "default") && this.endsLabel(j + 1));
@@ -164,7 +182,7 @@ class OtherRuns {
 
   private endsLabel(j: number): boolean {
     const { tokens } = this.scan;
-    return isMark(tokens[j], ":") || (this.language !== "js" && isMark(tokens[j], "->"));
+    return isMark(tokens[j], ":") || isMark(tokens[j], "->");
   }
 
   /** The index of the sign that ends the label at `start`, or `end` when none does. */
@@ -177,10 +195,11 @@ class OtherRuns {
 
   /** R509: whether a label may be the method, as it is made of words that name no other one: `CREATE_METHOD`, not `Http.Put`. */
   private isOpenLabel(label: Token[]): boolean {
-    const words = label.filter((t) => t.kind === "word");
-    if (this.method === null || label.length === 0 || label.some((t) => t.kind === "string")) return false;
-    const named = words.filter((t) => namesMethod(t.text));
-    return named.length === 0 || named.some((t) => namesMethod(t.text, this.method!));
+    const last = label.filter((t) => t.kind === "word").at(-1);
+    // `"GET"`, `"GET" as Method`
+    if (this.method === null || last === undefined || (label[0]!.kind === "string" && isWord(label[1], "as"))) return false;
+    // `VERBS["create"]`, `Options.write`
+    return label.some((t) => t.kind === "open") || !namesMethod(last.text) || namesMethod(last.text, this.method);
   }
 
   /**
@@ -193,7 +212,7 @@ class OtherRuns {
     const head = textBetween(tokens, open + 1, body - 2);
     if (this.known.isValue?.(head, open) === true) return true;
     const mayBe = this.known.mayBe?.(head, open) === true;
-    const isRequest = OF_REQUEST.test(head);
+    const isAnother = OF_ANOTHER.test(head) || isOtherMember(head);
     const close = pair[body]!;
     let isUnread = this.known.says?.(open + 1, body - 1) === true;
     for (let j = body + 1; j < close; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) {
@@ -202,7 +221,7 @@ class OtherRuns {
       j = this.labelEnd(j, close);
       const label = tokens.slice(from + 1, j);
       if (mayBe && label.some((t) => METHODS.has(t.kind === "string" ? t.text.toUpperCase() : t.text))) return true;
-      isUnread ||= this.known.says?.(from + 1, j) === true || (mayBe && label.some((t) => t.kind === "word" && (isRequest || namesMethod(t.text))));
+      isUnread ||= this.known.says?.(from + 1, j) === true || (!isAnother && label.some((t) => (t.kind === "string" ? METHODS.has(t.text) : mayBe && t.kind === "word"))) || (mayBe && label.some((t) => t.kind === "word" && namesMethod(t.text)));
     }
     return isUnread ? "unread" : false;
   }

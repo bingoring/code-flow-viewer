@@ -19,6 +19,9 @@ interface Made {
   names: Set<string>;
 }
 
+/** Classes whose objects have methods with such names, and are no router: `cache.delete(key)`. */
+const NO_ROUTER = /^(?:Map|Set|WeakMap|WeakSet|URLSearchParams|Headers|FormData|\w*(?:Cache|Client|Store|Storage|Repository|Service))$/;
+
 /** The most values that are read from one export. */
 const MAX_VALUES = 200;
 
@@ -99,8 +102,11 @@ function madeOf(scan: Scan): Made {
   files.set(scan, made);
   const add = (name: string): void => {
     if (made.names.has(name)) return;
+    const values = valuesOf(scan, name);
+    if (values.some((v) => isWord(scan.tokens[v], "new") && isWord(scan.tokens[v + 1]) && NO_ROUTER.test(scan.tokens[v + 1]!.text))) return;
     made.names.add(name);
-    starts.push(...valuesOf(scan, name));
+    // What is waited for is made elsewhere: `const orders = await api.post("/search", body)`.
+    starts.push(...values.filter((v) => !isWord(scan.tokens[v], "await")));
   };
   names.forEach(add);
   // A value that is read adds those of its names behind it.

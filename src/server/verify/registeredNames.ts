@@ -47,6 +47,12 @@ const OF_ANOTHER = /^(?:meta|links?|next|prev(?:ious)?|parents?|back|breadcrumbs
 /** Keys of what runs for a name, and those of what a route shows. */
 const SHOWS = new Set(["component", "Component", "components", "element", "render", "view", "page", "screen", "lazy", "getComponent", "loadComponent"]);
 const RUNS = new Set([...[...HANDLER_KEYS].filter((k) => !SHOWS.has(k)), "do"]);
+/** R512: those that hold nothing else than what runs, wherever they stand: not `callback`, `action`, `query`. */
+const ALWAYS_RUNS = new Set([...["handler", "handlers", "handle", "controller", "run", "do", "fn", "func", "function", "execute", "exec", "process", "processor", "perform", "invoke", "work", "worker", "consumer", "consume"], ...["listener", "listen", "reducer", "resolver", "onMessage", "onEvent", "onTick", "eachMessage", "eachBatch", "handleMessage", "handleMessageBatch", "requestHandler", "routeHandler"]]);
+/** Calls that load what a route shows: `lazy(() => import("./orders"))`. */
+const LOADS = /^(?:\w*lazy\w*|dynamic|loadable|import|\w*async\w*)$/i;
+/** Keys of an object in an annotation that say more of the same start point: `@Consume({ from: { topic: "paid" } })`. */
+const MORE = /^(?:from|source|input|on|options|config)$/;
 const ROUTE_ENTRIES = new Set([...SHOWS, "children", "routes", "loader", "redirect", "loadChildren"]);
 const SHOWS_ROUTE = /route|screen|page|redirect/i;
 /** Variables that a framework reads from a file: `export const config = { event: "paid" }`. */
@@ -224,7 +230,7 @@ export class RegisteredNames {
       if (isMark(tokens[j], ",")) isFirst = true;
       else if (isFirst && !isMark(tokens[j], "*") && !["async", "suspend", "fun", "override"].some((w) => isWord(tokens[j], w) && isWord(tokens[j + 1]))) {
         isFirst = false;
-        if (this.entries.has(tokens[j]!.text) && this.isRunningEntry(j)) return true;
+        if ((this.kind === "name" ? ALWAYS_RUNS : this.entries).has(tokens[j]!.text) && this.isRunningEntry(j)) return true;
       }
     }
     return false;
@@ -237,8 +243,18 @@ export class RegisteredNames {
     const next = tokens[key + 1];
     if (isMark(next, "(")) return methodBody(reader, key + 1) !== -1;
     if (!isMark(next, ":") && !isMark(next, "=")) return (isMark(next, ",") || next?.kind === "close") && this.mayRun({ start: key, end: key + 1 });
-    if (this.kind === "screen") return this.holdsValue(key + 2);
-    return this.mayRun({ start: key + 2, end: afterValue(reader.scan, key + 2, reader.language) });
+    const value = { start: key + 2, end: afterValue(reader.scan, key + 2, reader.language) };
+    return this.kind === "screen" ? this.mayShow(value) : this.mayRun(value);
+  }
+
+  /** Whether a value is what a route shows: an element, a component or what loads one, or more routes. `page: query.page` is none. */
+  private mayShow({ start, end }: { start: number; end: number }): boolean {
+    const { scan } = this.reader;
+    const { tokens } = scan;
+    if (functionAt(scan, start) !== null || isMark(tokens[start], "<") || isMark(tokens[start], "[")) return true;
+    if (isWord(tokens[start]) && LOADS.test(tokens[isDot(tokens[start + 1]) ? start + 2 : start]?.text ?? "")) return true;
+    // `Orders`, `Views.Orders`, `withAuth(Orders)`, but not `Number(page)`, `View.LIST`
+    return tokens.slice(start, end).some((t, n, all) => isWord(t) && /^[A-Z]\w*[a-z]/.test(t.text) && !isMark(all[n + 1], "(") && !isDot(all[n + 1]));
   }
 
   /** Whether the object at `open` is one that a framework reads from the file: `export const config = {`. */
@@ -342,6 +358,17 @@ export class RegisteredNames {
     return isWord(tokens[name - 2]) && TABLE.test(tokens[name - 2]!.text) && (tokens[name]!.text !== "add" || (call !== undefined && this.isGivenHandler(call)));
   }
 
+  /** R505: whether the objects around the token at `i` say what the annotation is for, whose arguments are in the bracket at `open`: not `@SqsConsumer({ queue: "orders", deadLetter: { queue: "paid" } })`. */
+  private isOfAnnotation(i: number, open: number): boolean {
+    const { tokens, parent } = this.reader.scan;
+    for (let at = parent[i]!, n = 0; at !== open; at = parent[at]!, n++) {
+      if (n === MAX_AROUND) return false;
+      const key = isMark(tokens[at], "(") ? -1 : keyBefore(this.reader, at);
+      if (key !== -1 && !this.keys.test(tokens[key]!.text) && !MORE.test(tokens[key]!.text)) return false;
+    }
+    return true;
+  }
+
   /** Whether the value at `i` is given to something that registers it. */
   private isGiven(i: number): boolean {
     const { reader } = this;
@@ -363,8 +390,7 @@ export class RegisteredNames {
         const call = reader.callOf(open);
         if (call !== undefined) {
           const name = reader.nameOf(call);
-          // R505: `@SqsConsumer({ queue: "orders", deadLetter: { queue: "paid" } })`
-          if (reader.isDecorator(call)) return this.annotations.test(name) && !this.isTold(i);
+          if (reader.isDecorator(call)) return this.annotations.test(name) && this.isOfAnnotation(i, open);
           const isRegistering = this.calls.test(name) && (this.kind !== "name" || !MAY_SEND.test(name));
           if (isKeyed) return (isEntry || isRegistering || this.isGivenHandler(call)) && !this.isTold(i);
           return isRegistering || TABLES.test(name) || this.putsInto(call.name) || (this.calls.test(name) && (this.isGivenHandler(call) || this.isRunBehind(call)));
