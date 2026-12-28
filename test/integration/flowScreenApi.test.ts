@@ -1,12 +1,14 @@
 import { describe, it, expect, afterAll, afterEach, beforeAll, vi } from "vitest";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { main, startDemo, stopDemo, USAGE, type DemoName } from "../../scripts/demo/main";
 import { screenHeaders } from "../helpers/appSession";
+import type { FakeScenario } from "../helpers/fakeClaude";
 import { scratch } from "../helpers/scratch";
 import { runShop, type AnalysisRun, type ShopRun } from "../helpers/shopRun";
+import { EXPLAIN_LIMITS } from "../../src/shared/explainSchema";
 import { computeStepVerdicts } from "../../src/shared/flowVerdicts";
-import type { CodeSnippetResponse, CodeStatusResponse, FlowGraphResponse, FlowGraphStep, FlowListResponse, SessionViewResponse } from "../../src/shared/api";
+import type { CodeSnippetResponse, CodeStatusResponse, FlowExplanationsResponse, FlowGraphResponse, FlowGraphStep, FlowListResponse, SessionViewResponse } from "../../src/shared/api";
 
 // The APIs of the flow screen (2-5) on whole analyses, and the states of `pnpm demo` that the browser checks rely on.
 
@@ -139,6 +141,40 @@ function demo(name: DemoName): () => AnalysisRun {
   afterAll(() => run?.stop());
   return () => run!;
 }
+
+// A text the checks of the server drop would be missing on the screen without a word (2-14 R460 to R463).
+describe.each(["normal", "outside", "explained"] as const)("the explanations of demo %s", (name) => {
+  const run = demo(name);
+
+  it("R171, R474: every text that is made up for the demo reaches the screen", async () => {
+    const { explanations: said } = JSON.parse(readFileSync(join(run().home, ".fake-claude.json"), "utf8")) as Required<Pick<FakeScenario, "explanations">>;
+    const { explanations, steps, job } = await run().get<FlowExplanationsResponse>(`/api/flows/${run().flowId}/explanations`);
+    expect(job).toEqual({ status: "done", covers: true, failureCode: null });
+    expect(steps).toEqual({ total: explanations.length, done: explanations.length, skipped: 0 });
+    const names = new Map(run().graph.flow.steps.flatMap((s) => (s.node ? [[s.node.key, s.node.name]] : [])));
+    const shown = Object.fromEntries(explanations.map(({ nodeKey, how, notes, sources, missing }) => [names.get(nodeKey)!, { how, notes, sources: sources.map(({ name, path, line, text }) => ({ name, path, line, text })), missing }]));
+    for (const [step, { how = null, notes = [], sources = [], missing = [] }] of Object.entries(said) as [string, Record<string, unknown[]>][]) {
+      expect([step, shown[step]]).toEqual([step, { how, notes, sources: (sources as { repo: string }[]).map(({ repo: _, ...rest }) => rest), missing }]);
+    }
+    // One step at least has none, as after a real analysis.
+    expect(explanations.some((e) => e.how === null)).toBe(true);
+  });
+});
+
+describe("demo explained", () => {
+  const run = demo("explained");
+
+  it("2-14: a step with as much as can be said of one, code of another repo, and a part that nothing leads to", async () => {
+    const { explanations } = await run().get<FlowExplanationsResponse>(`/api/flows/${run().flowId}/explanations`);
+    const renew = explanations.find((e) => e.nodeKey === stepOf(run(), "renew").node.key)!;
+    expect([renew.notes.length, renew.sources.length, renew.missing.length]).toEqual([EXPLAIN_LIMITS.notes, EXPLAIN_LIMITS.sources, EXPLAIN_LIMITS.missing]);
+    expect(new Set(renew.sources.map((s) => s.repoKey)).size).toBe(2);
+    const { steps, links } = run().graph.flow;
+    const { id } = steps.find((s) => s.ref === "closed")!;
+    expect(links.filter((l) => l.fromStepId === id || l.toStepId === id)).toEqual([]);
+    expect(steps.map((s) => [s.ref, s.node!.verdict.confirmed])).toEqual(steps.map((s) => [s.ref, true]));
+  });
+});
 
 describe("demo normal", () => {
   const run = demo("normal");

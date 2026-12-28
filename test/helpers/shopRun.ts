@@ -28,6 +28,8 @@ type AnalyzerStep = AnalyzerFlow["steps"][number];
 type AnalyzerNode = NonNullable<AnalyzerStep["node"]>;
 type AnalyzerLink = AnalyzerFlow["links"][number];
 export type BatchActivities = NonNullable<FakeScenario["batchActivities"]>;
+/** What the explaining calls answer (2-14), by the name of the step. A step that is not in it gets an explanation that says nothing. */
+export type Explanations = NonNullable<FakeScenario["explanations"]>;
 
 export interface AnalysisRun {
   /** The test home, which holds everything of the run. */
@@ -161,6 +163,7 @@ export async function runAnalysis(args: {
   sessionId: string;
   flows: unknown[];
   batchActivities: BatchActivities;
+  explanations?: Explanations;
   /** The built screen; left out, the server has none. */
   webDir?: string;
   /** Aborting it ends the wait for an analysis, which is a failure like any other: nothing is left behind. */
@@ -176,7 +179,7 @@ export async function runAnalysis(args: {
     }
   };
   try {
-    installFakeClaude(t, { name: "analyzer", flows: args.flows, batchActivities: args.batchActivities });
+    installFakeClaude(t, { name: "analyzer", flows: args.flows, batchActivities: args.batchActivities, explanations: args.explanations });
     const api = await serveSignedIn(t, { webDir: args.webDir });
     server = api.server;
     const { get, call, answer, signInUrl } = api;
@@ -331,6 +334,7 @@ export interface ShopParts {
   session: SessionBuilder;
   flow: AnalyzerFlow;
   batch: BatchActivities;
+  explanations?: Explanations;
 }
 
 export interface ShopRun extends AnalysisRun {
@@ -402,12 +406,11 @@ export async function runShop(
     const workspaceDir = join(t.home, "shop");
     mkdirSync(workspaceDir);
     const { causeBeforeLine, ...parts } = shopParts(t, workspaceDir, opts);
-    const { shop, session, flow, batch } = parts;
-
     opts.extend?.(parts);
+    const { shop, session, flow, batch, explanations } = parts;
 
     const { sessionId } = session.write();
-    const run = await runAnalysis({ t, workspaceDir, sessionId, flows: [flow], batchActivities: batch, webDir: opts.webDir, signal: opts.signal });
+    const run = await runAnalysis({ t, workspaceDir, sessionId, flows: [flow], batchActivities: batch, explanations, webDir: opts.webDir, signal: opts.signal });
     return { ...run, shop, causeBeforeLine };
   } catch (err) {
     t.cleanup();

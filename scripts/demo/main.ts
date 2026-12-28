@@ -8,10 +8,12 @@ import { runBig } from "../../test/helpers/bigFlow";
 import { exampleGit } from "../../test/helpers/exampleRepos";
 import { runSettlement } from "../../test/helpers/settlementRun";
 import { blockOf, claimedNode, lineOf, runShop, type AnalysisRun, type ShopParts } from "../../test/helpers/shopRun";
+import { runExplained } from "./explained";
 import { sessionsReadyLines, startSessionsDemo } from "./sessions";
+import { shopExplanations } from "./shopExplanations";
 
 /** The demos that open the flow of one finished analysis. */
-const FLOW_DEMOS = ["normal", "outside", "gaps", "fallback", "big"] as const;
+const FLOW_DEMOS = ["normal", "outside", "gaps", "fallback", "big", "explained"] as const;
 export type DemoName = (typeof FLOW_DEMOS)[number];
 /** Every demo `pnpm demo` knows: the flow demos and the scene of the session list. */
 const DEMOS = [...FLOW_DEMOS, "sessions"] as const;
@@ -80,7 +82,9 @@ const NOTES: Record<string, [needle: string, text: string][]> = {
 const at = (minute: number) => ({ timestamp: `2026-01-01T00:${minute}:00.000Z`, resultTimestamp: `2026-01-01T00:${minute}:01.000Z` });
 
 /** Everything the screen can show of a flow that went well: values, words of the analyzer, every kind of timeline entry, an edit without a diff and a cause on another step. */
-function addDetails({ shop, session, flow, batch }: ShopParts): void {
+function addDetails(parts: ShopParts): void {
+  const { shop, session, flow, batch } = parts;
+  parts.explanations = shopExplanations(shop);
   for (const { ref, node } of flow.steps) {
     if (!node) continue;
     [node.inputs, node.outputs] = VALUES[ref]!;
@@ -173,6 +177,8 @@ const START: Record<DemoName, (opts: StartOptions) => Promise<AnalysisRun>> = {
   fallback: async (opts) => after(await runShop({ ...opts, fix: false }), (run) => run.analyzeAgain()),
 
   big: (opts) => runBig({ ...opts, steps: 100 }),
+
+  explained: runExplained,
 };
 
 /** A server with the finished analysis of the demo; `flowId` of the run is the flow to open. */
