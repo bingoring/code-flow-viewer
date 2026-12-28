@@ -27,7 +27,17 @@ FlowLayout.lanes[n] += { part: number }                                 // 묶�
 
 `layoutFlow`는 `parts: []`와 `part: 0`을 돌려준다. `connectedParts(ids, wires)`는 이미 `layout.ts`에 있으므로 내보내서 쓴다.
 
-## §2. 묶음 나누기 (R401~R403)
+R-1이 `layoutFlow`에 더한 넷째 인자 `views: LayoutParts[]`는 틈의 너비를 구하는 데만 쓰인다. 그 계산을 떼어 내 묶음마다 다시 하지 않게 한다. 이름이 `LayoutPart`와 비슷한 `LayoutParts`는 없앤다.
+
+```ts
+// layout.ts
+export interface LayoutInput { laneOrder: string[]; cards: LayoutCard[]; wires: LayoutWire[] }
+export type Gaps = ReadonlyMap<number, number>                            // 틈마다 GAP_X보다 넓은 만큼
+export function widestGaps(views: LayoutInput[]): Gaps
+export function layoutFlow(laneOrder, cards, wires, gaps?: Gaps): FlowLayout
+```
+
+## §2. 묶음 나누기 (R431~R433)
 
 `partsOf(boxes, wires, entries): { ids: Set<number>; entries: FlowEntry[] }[]`
 
@@ -37,26 +47,35 @@ FlowLayout.lanes[n] += { part: number }                                 // 묶�
 
 숨기고 펼치는 것과 범위의 관계는 `visibleFlow`가 정한다. `visibleFlow`의 결과에 `entries`를 더한다(`shown[e.scope]`).
 
-## §3. 이어 붙이기 (R404~R407)
+## §3. 이어 붙이기 (R434~R437)
 
 ```
-layoutParts(laneOrder, boxes, wires, entries): FlowLayout
-  parts = partsOf(…)
-  parts.length < 2 → layoutFlow(laneOrder, boxes, wires)      // 지금과 같음
-  y = 0
+splitView(view, entries): { input: LayoutInput; entries }[]
+  parts = partsOf(view.cards, view.wires, entries)
+  parts.length < 2 → [view 그대로]                              // 레인의 순서도 지금과 같음
   묶음마다:
-    own    = boxes 가운데 그 묶음의 것 (순서 그대로)
-    lanes  = [OUTSIDE_LANE, main 카드의 레포들, 나머지 카드의 레포들] (중복 없이, 나온 순서)
-    one    = layoutFlow(lanes, own, 두 끝이 모두 그 묶음에 있는 선)
+    cards     = view.cards 가운데 그 묶음의 것 (순서 그대로)
+    laneOrder = [OUTSIDE_LANE, main 카드의 레포들, 나머지 카드의 레포들] (중복 없이, 나온 순서)
+    wires     = 두 끝이 모두 그 묶음에 있는 선
+
+layoutParts(split, gaps): FlowLayout
+  split이 하나 → layoutFlow(…, gaps)
+  y = -PART_HEAD
+  묶음마다:
+    one = layoutFlow(…, gaps)
     parts에 { y, cards, title, first }를 넣는다
     상자, 레인, 선의 점을 y + PART_HEAD만큼 내려 합친다. 레인에는 part 번호를 적는다
     y += PART_HEAD + one.bounds.height + PART_GAP
-  bounds = { x: min(one.bounds.x), y: 0, 오른쪽: max(one.bounds.x + width), 높이: y - PART_GAP }
+  bounds = { x: min(one.bounds.x), y: -PART_HEAD, 오른쪽: max(one.bounds.x + width), 아래쪽: y - PART_GAP }
+
+layoutOf(model, show)
+  gaps = widestGaps(토글의 네 조합마다 splitView(…)한 것을 모두)   // 조합과 묶음에 관계없이 같은 값
+  layoutParts(splitView(지금 보이는 것), gaps)
 ```
 
 `PART_HEAD = 48`, `PART_GAP = 40`이다. `markPoint`는 넘겨받은 배치의 선과 상자로 계산하므로 합친 배치에도 그대로 쓴다.
 
-## §4. 가장자리 버튼에 쓸 묶음 (R412, R413)
+## §4. 가장자리 버튼에 쓸 묶음 (R442, R443)
 
 ```
 headRoom(index, width) = index > 0 && width < 640 ? 52 : 8
@@ -68,7 +87,7 @@ edgeParts(parts, viewport, size): { above: number | null; below: number | null }
 
 높이나 폭이 0이면 둘 다 `null`이다. `below`와 `above`가 같은 묶음일 수는 없다(다음 묶음이 위에 있으면 그 묶음도 위에 있다).
 
-## §5. 화면 옮기기 (R411~R415)
+## §5. 화면 옮기기 (R441~R445)
 
 - `startViewport(bounds, focusBox, size, fill)`: `fill`이 참이고 세로로 다 들어오지 않을 때만 세로 자리를 `min(8 - bounds.y*zoom, max(size.height - MARGIN - (bounds.y + bounds.height)*zoom, 가운데로 놓는 값))`으로 막는다. `fill`은 `layout.parts.length > 0`이다.
 - `headRect(part, index, near, size, zoom): Rect`: 제목을 보이게 할 때 `revealViewport`에 넘길 상자다. 가로는 `near`(함께 볼 카드)의 것을 써서 옆으로 움직이지 않게 한다. 세로는 `part.y + (MARGIN - headRoom)/zoom`부터 제목 자리의 끝까지다. 이 상자가 위쪽 여백(`MARGIN`)에 닿으면 제목 자리가 `headRoom`에 놓인다.
@@ -84,10 +103,10 @@ edgeParts(parts, viewport, size): { above: number | null; below: number | null }
 
 | 파일 | 확인하는 것 |
 |---|---|
-| `test/web/parts.test.ts`(신규) | 묶음 하나(결과가 `layoutFlow`와 같음), 둘, 셋, 같은 레포를 쓰는 둘, 트리거만 다른 둘, 진입 경로 둘이 단계를 함께 쓰는 하나와 「외 1곳」, 떨어진 조각 여럿이 마지막 하나로 모임, 확인 안 된 연결로만 이어진 하나, 필터 묶음의 하위 단계가 진입인 경우, A·B·C 순서(A와 C가 한 묶음), 되돌아가는 선이 있는 묶음의 `bounds`, `edgeParts`의 경계값 |
+| `test/web/parts.test.ts`(신규) | 묶음 하나(결과가 `layoutFlow`와 같음), 둘, 셋, 같은 레포를 쓰는 둘, 트리거만 다른 둘, 토글의 네 조합에서 주 경로 카드의 가로와 세로 자리가 같음(첫 묶음에 되돌아가는 선이 있고, 다른 진입 경로가 둘째 묶음을 만드는 흐름), 진입 경로 둘이 단계를 함께 쓰는 하나와 「외 1곳」, 떨어진 조각 여럿이 마지막 하나로 모임, 확인 안 된 연결로만 이어진 하나, 필터 묶음의 하위 단계가 진입인 경우, A·B·C 순서(A와 C가 한 묶음), 되돌아가는 선이 있는 묶음의 `bounds`, `edgeParts`의 경계값 |
 | `test/web/model.test.ts` | `entries`의 순서와 범위, 숨긴 진입 경로가 제목과 순서에 쓰이지 않음, 「다른 진입 경로」를 펼칠 때만 나뉘는 흐름 |
 | `test/web/layout.test.ts` | 모든 카드가 `other`인 배치가 같은 카드가 `main`인 배치와 같음 |
 | `test/web/camera.test.ts`, `useCamera.test.ts` | `fill`이 거짓이면 지금 값과 같음, 위아래 빈 곳, 에러 단계가 둘째 묶음에 있을 때 그 제목이 보임, `partView`의 폭 640px 경계, `showPart` 뒤에 포커스가 화면을 다시 옮기지 않음, 움직임 줄이기 |
 | `test/web/flowCanvas.test.tsx` | 노드의 순서, 같은 레포 레인 둘, 버튼의 자리와 이름, 포커스가 있는 버튼이 남음, 묶음이 하나이면 제목과 버튼이 없음 |
-| `test/web/stepCard.test.tsx`, `triggers.test.tsx` | R416의 이름. 첫 카드가 아닌 카드와 묶음이 하나인 흐름은 지금 이름 그대로 |
+| `test/web/stepCard.test.tsx`, `triggers.test.tsx` | R446의 이름. 첫 카드가 아닌 카드와 묶음이 하나인 흐름은 지금 이름 그대로 |
 | `test/integration/flowScreenApi.test.ts`의 데모 테스트 | 데모 `parts`가 만들어지고 묶음이 둘임 |
