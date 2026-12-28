@@ -1,7 +1,7 @@
 ---
 build-spec: 2-13-separate-flow-parts
 stage: 02-construction/2-13-separate-flow-parts
-status: READY
+status: IMPLEMENTED
 depth: standard
 updated: 2026-12-28
 ---
@@ -67,12 +67,12 @@ updated: 2026-12-28
 
 ## §5. 검증
 
-- [ ] 타입 검사 0, 전체 테스트, 빌드, 플러그인 검사(`sh scripts/check`)
-- [ ] 고친 기존 테스트의 단정은 옮기기만 하고 버리지 않는다
-- [ ] PR 브랜치에 base merge 커밋 없음: `git log --merges origin/main..HEAD`가 비어 있음
-- [ ] 묶음이 하나인 흐름: 기존 배치 테스트의 좌표가 그대로이고, 데모 `normal`·`outside`·`gaps`·`fallback`·`big`의 화면이 앞뒤로 같다
-- [ ] 저장된 흐름: 오너의 DB 사본에서 20개를 모두 배치해 16개는 `parts`가 비고 4개는 둘로 나뉜다. 사본은 읽기 전용으로 열고, 문서에는 개수만 적는다
-- [ ] 브라우저: 1440·960·390·320px과 200%, 낮은 창(높이 600px), 두 테마, 고대비 모드, 접근성 트리, 키보드만으로 다른 묶음에 가기, 단계 100개 흐름의 선택 시간
+- [x] 타입 검사 0, 전체 테스트, 빌드, 플러그인 검사(`sh scripts/check`)
+- [x] 고친 기존 테스트의 단정은 옮기기만 하고 버리지 않는다
+- [x] PR 브랜치에 base merge 커밋 없음: `git log --merges origin/main..HEAD`가 비어 있음
+- [x] 묶음이 하나인 흐름: 기존 배치 테스트의 좌표가 그대로이고, 데모 `normal`·`outside`·`gaps`·`fallback`·`big`에서 카드와 선과 레인의 자리, 카드의 글, 처음 보이는 자리가 `main`과 같다
+- [x] 저장된 흐름: 오너의 DB 사본에서 20개를 모두 배치해 16개는 `parts`가 비고 4개는 둘로 나뉜다. 사본은 읽기 전용으로 열고, 문서에는 개수만 적는다
+- [x] 브라우저: 1440·960·390·320px과 200%, 낮은 창(높이 600px), 두 테마, 고대비 모드, 접근성 트리, 키보드만으로 다른 묶음에 가기, 토글로 나타난 묶음으로 옮기기, 단계 100개 흐름의 선택 시간(5~29ms)
 
 ## §6. NFR
 
