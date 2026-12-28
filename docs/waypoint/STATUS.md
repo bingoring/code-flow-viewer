@@ -21,10 +21,11 @@
 | 2-10 | Trial Follow-ups | MERGED | | | | [2-10](02-construction/2-10-trial-follow-ups.md) · [PR #30](https://github.com/bingoring/code-flow-viewer/pull/30) · [PR #32](https://github.com/bingoring/code-flow-viewer/pull/32) |
 | 2-11 | Unnamed Filters | MERGED | | | | [2-11](02-construction/2-11-unnamed-filters.md) · [PR #33](https://github.com/bingoring/code-flow-viewer/pull/33) |
 | 2-12 | Named Filters | MERGED | | | | [2-12](02-construction/2-12-named-filters.md) · [PR #35](https://github.com/bingoring/code-flow-viewer/pull/35) |
-| 2-13 | Separate Flow Parts | IN_PROGRESS | 흐름도 묶음 | 구현: Build Spec 완료, 코드는 R-1 머지 뒤 시작 | | [PR #41](https://github.com/bingoring/code-flow-viewer/pull/41) |
-| 2-14 | Code Explanations | IN_PROGRESS | 코드 설명 | 구현: Build Spec 완료, 코드는 R-1 머지 뒤 시작 | | [PR #42](https://github.com/bingoring/code-flow-viewer/pull/42) |
-| R-1 | Independent Code Review 🔍 | AI_PROPOSED | | 결과 검토: 결과 승인과 머지, 남긴 결함을 2-15로 고칠지, 2-10이 미룬 세 가지 | | [PR #37](https://github.com/bingoring/code-flow-viewer/pull/37) |
-| R-2 | Follow-up Code Review 🔍 | PENDING | | | 2-13 계획 · 2-14 계획 | |
+| 2-13 | Separate Flow Parts | IN_PROGRESS | 흐름도 묶음 | 구현: Build Spec 완료, R-1이 머지되어 코드를 시작할 수 있음 | | [PR #41](https://github.com/bingoring/code-flow-viewer/pull/41) |
+| 2-14 | Code Explanations | IN_PROGRESS | 코드 설명 | 구현: Build Spec 완료, R-1이 머지되어 코드를 시작할 수 있음 | | [PR #42](https://github.com/bingoring/code-flow-viewer/pull/42) |
+| 2-15 | Review Follow-ups | PENDING | | | | |
+| R-1 | Independent Code Review 🔍 | MERGED | | | | [R-1](0R-review/R-1-independent-review.md) · [PR #37](https://github.com/bingoring/code-flow-viewer/pull/37) |
+| R-2 | Follow-up Code Review 🔍 | PENDING | | | 2-13 계획 · 2-14 계획 · 2-15 계획 | |
 | 3-1 | Deployment | PENDING | | | | |
 | 3-2 | Monitoring | PENDING | | | | |
 
