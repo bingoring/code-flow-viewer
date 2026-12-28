@@ -79,7 +79,7 @@ export function ownersOf({ tokens }: Scan, callee: number): { start: number; own
   return { start, owners };
 }
 
-const wordsOf = (name: string): string[] => name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 0);
+export const wordsOf = (name: string): string[] => name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 0);
 
 /** Whether a name is made of known words only, and at least one of `needed`. */
 function isMadeOf(name: string, needed: Set<string>, others: Set<string>): boolean {

@@ -18,18 +18,32 @@ async function send(key: string, lines: string[], path = "src/a.tsx"): Promise<s
 describe("a line that sends an action (R414)", () => {
   it.each([
     ["a call", "  queue.send('paid', o);"],
-    ["a call of any name", "  await tell('paid');"],
     ["the key of a message", "  await queue.send({ type: 'paid', o });"],
     ["the key of a message in a text", "  sqs.send(JSON.stringify({ action: 'paid' }));"],
     ["a message that is given back", "  return { type: 'paid', payload: o };"],
     ["a message that is kept", "  const message = { action: 'paid', o };"],
-    ["a name that is kept", "  const name = 'paid';"],
     ["a call that is named like a method", "  await bus.put('paid', o);"],
     ["a call behind a condition", "  if (o.type === 'held') queue.send('paid', o);"],
     ["a call behind a condition of the same name", "  if (o.type === 'paid') queue.send('paid', o);"],
     ["a call and a line of a log", "  log('paid'); queue.send('paid', o);"],
     ["a choice", "  queue.send(o.total > 0 ? 'paid' : 'free', o);"],
     ["a choice by another name", "  queue.send(o.type === 'held' ? 'paid' : 'free', o);"],
+    ["an event of a component", "  this.$emit('paid', o);"],
+    ["an event of a page", "  window.dispatchEvent(new CustomEvent('paid', { detail: o }));"],
+    ["an event that is kept", "  const event = new CustomEvent('paid');"],
+    ["a call of the project that is named by what it does", "  await publishEvent('paid', o);"],
+    ["a call of the project that does more", "  await safeEmit('paid', o);"],
+    ["a call that takes the client first", "  await publishEvent(client, 'paid', o);"],
+    ["a routing key", "  channel.publish('orders', 'paid', Buffer.from(o));"],
+    ["a job", "  await mail.add('paid', o);"],
+    ["a job without data", "  await mailQueue.add('paid');"],
+    ["a mutation", "  store.commit('paid');"],
+    ["the name in the entries of a call", "  await events.putEvents({ Entries: [{ DetailType: 'paid', Detail: o }] });"],
+    ["the name as a member", "  bus.emit(Events.paid, o);"],
+    ["the name as a member in a message", "  queue.send({ type: Actions.paid, o });"],
+    ["what makes the message", "  dispatch(paid(o));"],
+    ["what makes the message as a member", "  dispatch(actions.paid(o));"],
+    ["the sender of the name", "  await queues.paid.add(o);"],
   ])("%s is one", async (_, line) => {
     expect(await send("action:paid", [line])).toBe(OK);
   });
@@ -47,6 +61,40 @@ describe("a line that sends an action (R414)", () => {
     ["a call that listens", "  queue.on('paid', o);"],
     ["a call that stops listening", "  queue.removeListener('paid', o);"],
     ["the condition of a choice", "  queue.send(o.type === 'paid' ? 'held' : 'free', o);"],
+    ["a call that does not say that it sends", "  await tell('paid');"],
+    ["a name that is kept", "  const name = 'paid';"],
+    ["a state", "  o.status = 'paid';"],
+    ["a state that is given back", "  return { status: 'paid' };"],
+    ["a state in a choice", "  const status = o.at ? 'paid' : 'open';"],
+    ["a state that is stored", "  await db.orders.update({ where: { id: o.id }, data: { status: 'paid' } });"],
+    ["a state that is looked for", "  await db.orders.findMany({ where: { status: 'paid' } });"],
+    ["a word that is translated", "  return t('paid');"],
+    ["what a call is asked", "  return isStatus(o, 'paid');"],
+    ["a counter", "  metrics.increment('paid');"],
+    ["what is measured", "  analytics.track('paid', o);"],
+    ["a class", "  row.classList.add('paid');"],
+    ["the state in the data of another name", "  bus.emit('changed', { status: 'paid' });"],
+    ["the data of another name", "  socket.emit('joined', 'paid');"],
+    ["another key of a message", "  queue.send({ action: 'refund', previous: 'paid' });"],
+    ["the options of another job", "  queue.add('refund', o, { jobId: 'paid' });"],
+    ["a room", "  io.to('paid').emit('joined', o);"],
+    ["a saga that listens", "  yield takeEvery('paid', saga);"],
+    ["a worker", "  new Worker('paid', run);"],
+    ["a call without an owner that listens", "  subscribe('paid', run);"],
+    ["a call of the page that listens", "  addEventListener('paid', run);"],
+    ["a hook that listens", "  useSocketEvent('paid', run);"],
+    ["a call that waits", "  await waitForEvent('paid');"],
+    ["a call that listens by another name", "  agenda.define('paid', run);"],
+    ["a queue that is made", "  await ch.assertQueue('paid');"],
+    ["a question to a queue", "  return emailQueue.getJobCounts('paid');"],
+    ["a job that is removed", "  await emailQueue.removeRepeatable('paid');"],
+    ["an error", "  throw new SendError('paid');"],
+    ["a key of an object", "  const counts = { paid: 0 };"],
+    ["a member that is set", "  o.paid = true;"],
+    ["a member that is asked alone", "  if (o.paid) return;"],
+    ["a member in the data", "  bus.emit('changed', o.paid);"],
+    ["an attribute", "  return <Tab name=\"paid\" />;"],
+    ["a text", "  return <b>paid</b>;"],
   ])("%s is none", async (_, line) => {
     expect(await send("action:paid", [line])).toBe(NO);
   });
@@ -55,6 +103,13 @@ describe("a line that sends an action (R414)", () => {
     const repo = codeRepo(s, { "src/a.ts": ["export function run(o) {", "  if (o.type === 'paid') return;", "}"], "src/q.ts": ["queue.on('paid', pay);"] });
     const from = await repo.node("send", "send:action:paid@src/a.ts#run", "src/a.ts:2");
     expect(await repo.link("boundary", from, await repo.node("queue_action", "action:paid", "src/q.ts:1"), "src/a.ts:2")).not.toBe(OK);
+  });
+
+  it("is read in time where a line has the name many times", async () => {
+    const line = `  q.x(${Array.from({ length: 8_000 }, () => "o.paid").join(", ")});`;
+    const start = performance.now();
+    expect(await send("action:paid", [line])).toBe(NO);
+    expect(performance.now() - start).toBeLessThan(1_000);
   });
 
   it("is judged by its text in other languages", async () => {
@@ -89,6 +144,9 @@ describe("a line that sends a request (R414)", () => {
     ["a method in brackets", "  await api['post']('/orders', o);"],
     ["a form", "  return <form method=\"post\" action=\"/orders\" />;"],
     ["another key of the options", "  await fetch('/orders', { headers: { 'X-Type': 'a' }, method: 'POST' });"],
+    ["a request by its text", "  await octokit.request('POST /orders', o);"],
+    ["a request in a member of the options", "  await send({ request: { method: 'POST', url: '/orders' } });"],
+    ["the path in the options", "  await client.send({ method: 'POST', path: '/orders' });"],
   ])("%s is one", async (_, line) => {
     expect(await send("http:POST /orders", [line])).toBe(OK);
   });
@@ -113,6 +171,15 @@ describe("a line that sends a request (R414)", () => {
     ["another method behind the address", "  await wretch('/orders').put(o, 'post');"],
     ["a form that asks", "  return <form method=\"get\" action=\"/orders\" name=\"post\" />;"],
     ["a method that is not known", "  await fetch('/orders', { method, body: { type: 'POST' } });"],
+    ["an error", "  throw new Error('POST /orders failed');"],
+    ["an error with the request alone", "  throw new Error('POST /orders');"],
+    ["the name of a span", "  tracer.startSpan('POST /orders', run);"],
+    ["the label of a counter", "  metrics.increment('http', { route: 'POST /orders' });"],
+    ["a text that is kept", "  const label = 'POST /orders';"],
+    ["another address in the body", "  await fetch('/log', { method: 'POST', body: JSON.stringify({ returnUrl: '/orders' }) });"],
+    ["another address in the data", "  await axios({ method: 'POST', url: '/log', data: { redirect: '/orders' } });"],
+    ["an address in the data", "  await axios({ method: 'POST', url: '/log', data: { url: '/orders' } });"],
+    ["another address in the headers", "  await fetch('/log', { method: 'POST', headers: { referer: '/orders' } });"],
   ])("%s is none", async (_, line) => {
     expect(await send("http:POST /orders", [line])).toBe(NO);
   });
@@ -122,6 +189,10 @@ describe("a line that sends a request (R414)", () => {
     ["a call that names no method", "  await fetch('/orders');", OK],
     ["a call of any name", "  await load('/orders');", OK],
     ["a link", "  return <a href=\"/orders\">Orders</a>;", OK],
+    ["a link in a list", "  return o.map((x) => <a href=\"/orders\">{x}</a>);", OK],
+    ["a call that takes the client first", "  await load(client, '/orders');", OK],
+    ["an error", "  throw new Error('/orders');", NO],
+    ["another address in the options", "  await fetch('/log', { referrer: '/orders' });", NO],
     ["another method", "  await api.post('/orders', o);", NO],
     ["another method in the options", "  await fetch('/orders', { method: 'POST' });", NO],
     ["a condition", "  if (o.path === '/orders') return;", NO],

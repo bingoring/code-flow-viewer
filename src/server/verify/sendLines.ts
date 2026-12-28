@@ -4,6 +4,7 @@ import { subjectOf } from "./conditions";
 import { functionAt } from "./functionAt";
 import { stripDot } from "./sanitize";
 import { calleeOf, entriesOf, ownersOf, SENDS, URL_KEYS } from "./sendCalls";
+import { isAddressSent, isNameSent, isObject, isRequestText, WRITES } from "./sentPlaces";
 import { isDot } from "./useOrder";
 
 // R414 (R-1): whether a line that holds the strings of a send is one that sends, as far as its code tells.
@@ -15,8 +16,6 @@ const LISTENS = /^(?:on|once|off|(?:add|remove|prepend)\w*Listener|(?:un)?subscr
 const LOGS = /^(?:log|info|warn|error|debug|trace|verbose|fatal|print|println|printf)$/;
 const LOG_ALONE = /^(?:log|debug|trace|print|println|printf)$/;
 const LOGGER = /(?:log|logger|console)$/i;
-/** Calls that only write down what they are given. */
-const WRITES = new Set(["stringify", "String", "format", "encode", "encodeURI", "encodeURIComponent"]);
 /** Words in front of a bracket of a condition or a loop. */
 const HEADS = ["if", "while", "switch", "for"];
 const METHOD_KEYS = new Set(["method", "verb", "httpMethod"]);
@@ -24,14 +23,10 @@ const METHOD_KEYS = new Set(["method", "verb", "httpMethod"]);
 const ADDRESS_ATTRIBUTES = new Set(["action", "href", "src", "url", "formAction"]);
 /** The most tokens on either side of an attribute in which the others of its element are read. */
 const MAX_ATTRIBUTES = 200;
+/** The most places of a name or an address on a line that are read (R366). */
+const MAX_PLACES = 200;
 
-/** Whether the `{` at `open` is an object, and no block of statements. */
-function isObject({ tokens }: Scan, open: number): boolean {
-  const before = tokens[open - 1];
-  return before === undefined || before.kind === "open" || [",", ":", "=", "?", "&&", "||", "??", "."].some((m) => isMark(before, m)) || isWord(before, "return") || isWord(before, "default");
-}
-
-/** Whether the string at `i` is only compared, asked for, written to a log or listened for. */
+/** Whether the name at `i` is only compared, asked for, written to a log or listened for. */
 function isOnlyNamed(scan: Scan, i: number): boolean {
   const { tokens, parent } = scan;
   if (subjectOf(scan, i) !== null || isWord(tokens[i - 1], "case")) return true;
@@ -103,7 +98,7 @@ function nameOf(scan: Scan, open: number): { name: string; isMember: boolean } |
 /** Whether the code around the address at `i` sends with the method; null when it does not tell. */
 function sendsWith(scan: Scan, i: number, method: string): boolean | null {
   const { tokens, pair, parent } = scan;
-  if (containsNeedle(`"${wholeOf(tokens[i]!).replaceAll('"', " ")}"`, { text: method, kind: "method" })) return true;
+  if (containsNeedle(`"${wholeOf(tokens[i]!).replaceAll('"', " ")}"`, { text: method, kind: "method" })) return isRequestText(scan, i, wholeOf(tokens[i]!));
   const attributes = saysOfAttributes(scan, i, method);
   if (attributes !== undefined) return attributes;
   /** The key of the object in the arguments that holds the address. */
@@ -142,6 +137,12 @@ function sendsWith(scan: Scan, i: number, method: string): boolean | null {
   return null;
 }
 
+/** Whether the word at `i` is a name of one or more words: `paid`, `Events.order.paid`. */
+function isNameAt({ tokens }: Scan, i: number, name: string): boolean {
+  const words = name.split(".");
+  return words.every((w, n) => isWord(tokens[i - 2 * (words.length - 1 - n)], w) && (n === 0 || isDot(tokens[i - 2 * (words.length - n) + 1])));
+}
+
 /** R414: whether a line that holds the needles of a send (R114) may be the one that sends. Only what the code says for sure is left out where it is not read, and for GET, which a call need not name. */
 export function sendsOnLine(path: string, lines: string[], line: number, needles: Needle[]): boolean {
   const own = needles.find((n) => n.kind !== "method");
@@ -149,12 +150,12 @@ export function sendsOnLine(path: string, lines: string[], line: number, needles
   if (own === undefined || scan === null) return true;
   const { tokens } = scan;
   const at: number[] = [];
-  for (let i = firstTokenAt(tokens, line); tokens[i]?.line === line; i++) if (tokens[i]!.kind === "string" && stringHolds(wholeOf(tokens[i]!), own)) at.push(i);
-  if (at.length === 0) return true;
+  for (let i = firstTokenAt(tokens, line); tokens[i]?.line === line && at.length < MAX_PLACES; i++) if (tokens[i]!.kind === "string" ? stringHolds(wholeOf(tokens[i]!), own) : own.kind === "key" && isNameAt(scan, i, own.text)) at.push(i);
   const method = needles.find((n) => n.kind === "method")?.text.toUpperCase();
   return at.some((i) => {
     if (isOnlyNamed(scan, i)) return false;
-    if (own.kind !== "path") return true;
+    if (own.kind !== "path") return isNameSent(scan, i);
+    if (!isAddressSent(scan, i)) return false;
     const said = sendsWith(scan, i, method ?? "GET");
     return method === undefined ? said !== false : said === true;
   });
