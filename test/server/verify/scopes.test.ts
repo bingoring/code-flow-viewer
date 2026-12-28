@@ -31,6 +31,14 @@ describe("the names that make a variable (R346)", () => {
     ["const a = b\nas C, d = 1", ["a", "d"]],
     ["const a = b\nsatisfies C, d = 1", ["a", "d"]],
     ["function a<const T>(b) {}", ["a", "b"]],
+    ["const a = (b): C => {}", ["a", "b"]],
+    ["const a = (b): C | D => {}", ["a", "b"]],
+    ["const a = (b): c.D => {}", ["a", "b"]],
+    ["const a = (b): b is D => {}", ["a", "b"]],
+    ["const a = (b): typeof c => {}", ["a", "b"]],
+    ["const a = (b): keyof C => {}", ["a", "b"]],
+    ["const a = b ? (c) : d => {}", ["a", "d"]],
+    ["const a = async b => {}", ["a", "b"]],
     ["const a = b\nlog(c), d", ["a"]],
     ["const a = 'b'\nlog(c), d", ["a"]],
     ["const a = b()\nlog(c), d", ["a"]],
@@ -314,6 +322,7 @@ describe("the events that pass `.use(` (R335)", () => {
     "wss.on('connection', join);", "wss.on('connect', join);", "function listen(wss: Server) {}", "function listen(wss?: socketio.Server) {}", "let wss!: Namespace;", "const wss = new Server(http);", "const wss: Hub = new socketio.Server(http);",
     "wss.once('connection', join);", "wss?.on<Hub>('connection', join);", "wss.use(log).on('connection', join);", "let wss: null | Server;", "const wss = app.get('io') as Server;", "const wss = getIo().of('/admin');",
     "import { Server as Hub } from 'socket.io'; const wss = new Hub(http);", "const { Server: Hub } = require('socket.io'); function listen(wss: Hub) {}", "const wss: Server<A, B> = make();", "const wss = hubs[0].of('/admin');", "const wss = new Server(http).of('/admin');", "wss.addListener('connection', join);", "const wss = new socketio.Server(http);", "const wss = <Server>app.get('io');", "const wss = await io.of('/admin');",
+    `const wss = hub${".at".repeat(101)};`, `log(wss${".at".repeat(101)});`, `const wss: hub${".At".repeat(101)} = make();`,
     "const wss = io.of('/admin');", "const wss = socketio(http);", "const wss = require('socket.io')(http);",
   ])("only a connection to a server does: %s", (line) => {
     expect(passes("socket:order.updated", "wss", line)).toBe(false);

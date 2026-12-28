@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { appendFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { scratch } from "../../helpers/scratch";
 import { readJsonLines } from "../../../src/server/sessions/lineReader";
@@ -20,6 +21,26 @@ function tmpFile(content: string | Buffer): string {
 }
 
 describe("readJsonLines", () => {
+  it.each(["a link", "a FIFO", "a folder"])("R381: %s is refused, and does not hold the read up", async (kind) => {
+    const file = join(s.dir("cfv-lines-"), "b.jsonl");
+    if (kind === "a link") symlinkSync(tmpFile('{"a":1}\n'), file);
+    else if (kind === "a FIFO") execFileSync("mkfifo", [file]);
+    else mkdirSync(file);
+    await expect(collect(file)).rejects.toThrow();
+  }, 5000);
+
+  it("R381: what is written after the file was opened is left for the next read", async () => {
+    const file = tmpFile('{"a":1}\n{"b":2}\n');
+    const seen: unknown[] = [];
+    for await (const item of readJsonLines(file, 0, { chunkBytes: 4 })) {
+      if (seen.length === 0) appendFileSync(file, '{"c":3}\n');
+      seen.push(item.kind === "record" ? item.value : item.kind);
+    }
+    expect(seen).toEqual([{ a: 1 }, { b: 2 }]);
+    expect((await collect(file, 16)).map((x) => x.kind === "record" && x.value)).toEqual([{ c: 3 }]);
+    expect([await collect(file, 24), await collect(file, 99)]).toEqual([[], []]);
+  });
+
   it("R58: a partial last line is not yielded and the last endOffset stops before it", async () => {
     const first = '{"a":1}\n';
     const file = tmpFile(first + '{"b":');

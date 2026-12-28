@@ -178,10 +178,12 @@ export function createEventHub(opts: { now?: () => number; setTimer?: typeof set
   };
 }
 
+export const EVENTS_PATH = "/api/events";
+
 /** R178-R180: GET /api/events. The app's hooks have already checked the Host and the cookie, and add the R21 headers. */
 export function registerEventRoutes(app: FastifyInstance, hub: EventHub): void {
   // No HEAD route: a HEAD must not take one of the 16 streams.
-  app.get("/api/events", { exposeHeadRoute: false }, async (_request, reply) => {
+  app.get(EVENTS_PATH, { exposeHeadRoute: false }, async (_request, reply) => {
     const opened = hub.open();
     if ("refused" in opened) return reply.code(503).send({ error: opened.refused });
     // R179: the response is over (the client went away, or the stream ended).

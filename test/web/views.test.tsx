@@ -149,7 +149,7 @@ describe("R139, R164: the flow screen puts its parts together", () => {
 describe("R129: unknown page", () => {
   it("R129, R174: text and the link to the session list", () => {
     const h = renderToStaticMarkup(<UnknownPage />);
-    expect(h).toContain("주소에 맞는 화면이 없습니다.");
+    expect(h).toContain('<h1 tabindex="-1">주소에 맞는 화면이 없습니다.</h1>');
     expect(h).toContain('<a href="#/">세션 목록</a>');
   });
 });

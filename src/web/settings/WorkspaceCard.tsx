@@ -43,11 +43,12 @@ export interface CardLocal {
   scanning: boolean;
   note: CardNote | null;
   copyPending: ReadonlyMap<string, string>;
-  copyError: { repoKey: string; text: string } | null;
+  /** Why the last change of a repo was refused, by its key, until that repo is changed again. */
+  copyErrors: ReadonlyMap<string, string>;
   confirm: DeleteState;
 }
 
-export const CARD_IDLE: CardLocal = { scanning: false, note: null, copyPending: new Map(), copyError: null, confirm: DELETE_CLOSED };
+export const CARD_IDLE: CardLocal = { scanning: false, note: null, copyPending: new Map(), copyErrors: new Map(), confirm: DELETE_CLOSED };
 
 export interface WorkspaceCardProps {
   workspace: WorkspaceListItem;
@@ -58,19 +59,23 @@ export interface WorkspaceCardProps {
   on: DeleteWorkspaceOn & { retryRepos(id: number): void };
 }
 
-/** A change of the default copy being saved: `seq` tells a later change of the same repo from it; `done` once saved. */
-type Pending = { value: string; seq: number; done: boolean };
+const withoutKey = <V,>(map: ReadonlyMap<string, V>, key: string): ReadonlyMap<string, V> => new Map([...map].filter(([k]) => k !== key));
+
+/** A change of the default copy being saved; `done` once saved. */
+type Pending = { value: string; done: boolean };
 
 export function WorkspaceCard({ workspace, repos, activeRun, timeZone, on }: WorkspaceCardProps) {
   const [scanning, setScanning] = useState(false);
   const [note, setNote] = useState<CardNote | null>(null);
   const [pending, setPending] = useState<ReadonlyMap<string, Pending>>(() => new Map());
-  const [copyError, setCopyError] = useState<CardLocal["copyError"]>(null);
+  const [copyErrors, setCopyErrors] = useState<CardLocal["copyErrors"]>(() => new Map());
   const del = useDeleteWorkspace(workspace, activeRun, on);
   const mounted = useMounted();
   // A second press before the card draws again sends nothing (R228).
   const scanBusy = useRef(false);
   const seq = useRef(0);
+  /** The last change of each repo, by its number: only its answer counts. */
+  const latestChange = useRef(new Map<string, number>());
   const id = workspace.id;
 
   // R185, R216: once the repos are read again, the saved changes are theirs to show (not after a read that failed, nor
@@ -105,33 +110,29 @@ export function WorkspaceCard({ workspace, repos, activeRun, timeZone, on }: Wor
   const changeCopy = (repo: Repo, value: string) => {
     if (deleted || value === (pending.get(repo.key)?.value ?? copyValueOf(repo))) return;
     const mine = ++seq.current;
-    setCopyError(null);
+    latestChange.current.set(repo.key, mine);
+    setCopyErrors((e) => withoutKey(e, repo.key));
     setNote(null);
-    setPending((p) => new Map(p).set(repo.key, { value, seq: mine, done: false }));
+    setPending((p) => new Map(p).set(repo.key, { value, done: false }));
     const body: SetDefaultCopyRequest = { repoKey: repo.key, path: value === AUTO_COPY ? null : value };
     void requestJson<WorkspaceReposResponse>(`/api/workspaces/${id}/default-copy`, { method: "POST", body }).then((res) => {
       if (!res.ok && res.status === 401) return on.noSession();
       on.request(scopeOf({ reposOf: new Set([id]) }));
       if (!mounted.current) return;
-      // A later change of the same repo answers for itself.
-      const latest = (p: ReadonlyMap<string, Pending>) => p.get(repo.key)?.seq === mine;
+      // A later change of the same repo answers for itself, in what it says too.
+      if (latestChange.current.get(repo.key) !== mine) return;
       if (res.ok) {
-        setPending((p) => (latest(p) ? new Map(p).set(repo.key, { value, seq: mine, done: true }) : p));
+        setPending((p) => (p.has(repo.key) ? new Map(p).set(repo.key, { value, done: true }) : p));
         setNote({ kind: "done", text: copyChangedText(repo, value, workspace), memo: [] });
       } else {
         // R216: the choice goes back to what the server has, and says why under it.
-        setPending((p) => {
-          if (!latest(p)) return p;
-          const next = new Map(p);
-          next.delete(repo.key);
-          return next;
-        });
-        setCopyError({ repoKey: repo.key, text: copyErrorText(res) });
+        setPending((p) => withoutKey(p, repo.key));
+        setCopyErrors((e) => new Map(e).set(repo.key, copyErrorText(res)));
       }
     });
   };
 
-  const local: CardLocal = { scanning, note, copyPending: new Map([...pending].map(([k, p]) => [k, p.value])), copyError, confirm: del.confirm };
+  const local: CardLocal = { scanning, note, copyPending: new Map([...pending].map(([k, p]) => [k, p.value])), copyErrors, confirm: del.confirm };
   return (
     <WorkspaceCardView
       workspace={workspace}
@@ -163,7 +164,7 @@ export interface WorkspaceCardViewProps {
 }
 
 export function WorkspaceCardView({ workspace, repos, activeRun, local, timeZone, refs, on }: WorkspaceCardViewProps) {
-  const { scanning, note, copyPending, copyError, confirm } = local;
+  const { scanning, note, copyPending, copyErrors, confirm } = local;
   const headingId = workspaceHeadingId(workspace.id);
   // R218: deleted, the card waits for the list read without it; its buttons do nothing meanwhile.
   const inert = confirm.kind === "deleted";
@@ -193,7 +194,7 @@ export function WorkspaceCardView({ workspace, repos, activeRun, local, timeZone
           >
             {scanning ? SCANNING_TEXT : RESCAN_BUTTON}
           </button>
-          <button ref={refs?.trigger} className="secondary small danger-trigger" type="button" aria-expanded={open} aria-disabled={inert ? "true" : undefined} aria-describedby={headingId} onClick={on.toggleDelete}>
+          <button ref={refs?.trigger} className="secondary small danger-trigger" type="button" aria-expanded={open} aria-disabled={inert || confirm.kind === "sending" ? "true" : undefined} aria-describedby={headingId} onClick={on.toggleDelete}>
             {DELETE_TRIGGER}
           </button>
         </div>
@@ -211,7 +212,7 @@ export function WorkspaceCardView({ workspace, repos, activeRun, local, timeZone
       {repos !== undefined && repos.failedAt !== null && <WarnBand text={reposFailedText(workspace.name)} at={repos.failedAt} timeZone={timeZone} retryText={reposRetryText(workspace.name)} longLabel onRetry={on.retryRepos} />}
       {(repos === undefined || (repos.value === null && repos.failedAt === null)) && <p className="ws-note">{REPOS_LOADING_TEXT}</p>}
       {repos?.value?.length === 0 && <p className="ws-note">{REPOS_EMPTY_TEXT}</p>}
-      {repos?.value != null && repos.value.length > 0 && <RepoTable workspace={workspace} repos={repos.value} pending={copyPending} error={copyError} onChange={on.changeCopy} />}
+      {repos?.value != null && repos.value.length > 0 && <RepoTable workspace={workspace} repos={repos.value} pending={copyPending} errors={copyErrors} onChange={on.changeCopy} />}
       <div role="status">
         {note?.kind === "done" && (
           <>

@@ -14,7 +14,7 @@ import type {
 } from "../../shared/api";
 import { isNoSession, type HttpResult } from "../api";
 import { isComposingKey, type ComposingKey } from "../keys";
-import type { Blocker, HeldRow } from "./model";
+import { PAGE_SIZE, rowKeyOf, type Blocker, type HeldRow, type SessionItem } from "./model";
 
 export interface EstimateView {
   kind: "start";
@@ -35,22 +35,27 @@ export type ConfirmView = EstimateView | ResumeView;
 
 export type NotFound = "session_not_found" | "workspace_not_found";
 
+/**
+ * R320, R391: why a start that was pressed here was not begun, said until it is pressed again: the files of the resume
+ * changed (`files`), the session grew (`grown`), another analysis ran (`running`).
+ */
+export type Refusal = "files" | "grown" | "running";
+
 export type StartConfirmState =
   /** `returnFocus`: give the focus back to the button that opened it. `reloadList`: read the session list again (R197). */
   | { kind: "closed"; returnFocus: boolean; reloadList: boolean }
-  | { kind: "blocked"; blocker: Blocker }
-  | { kind: "loading" }
-  /**
-   * `refreshing`: a settings event reads the estimate again; what is shown stays meanwhile (R185).
-   * `changed`: the resume was refused because the files changed after this confirm read them (R320).
-   */
-  | { kind: "ready"; view: ConfirmView; refreshing: boolean; changed?: true }
-  | { kind: "estimate_failed" }
+  | { kind: "blocked"; blocker: Blocker; refused?: "running" }
+  | { kind: "loading"; refused?: "running" }
+  /** `refreshing`: a settings event reads the estimate again; what is shown stays meanwhile (R185). */
+  | { kind: "ready"; view: ConfirmView; refreshing: boolean; refused?: Refusal }
+  | { kind: "estimate_failed"; refused?: "running" }
   | { kind: "not_found"; error: NotFound }
   /** R320: the run cannot be resumed (any more). */
   | { kind: "unavailable" }
-  | { kind: "sending"; view: ConfirmView }
-  | { kind: "send_failed"; view: ConfirmView; error: "server_stopping" | "other" }
+  /** `refreshing`: the estimate is read again once the answer leaves this confirm open. */
+  | { kind: "sending"; view: ConfirmView; refreshing?: true }
+  /** `refreshing`: as in `ready`. The start can be pressed here too, so the model it shows has to be the stored one. */
+  | { kind: "send_failed"; view: ConfirmView; error: "server_stopping" | "other"; refreshing?: boolean }
   /** 202: the screen goes to the progress of the run. */
   | { kind: "started"; runId: string; view: ConfirmView }
   /** R176: 401, the screen's session is gone; only the open command opens it again. */
@@ -70,8 +75,9 @@ export type StartConfirmAction =
   | { type: "open"; blocker: Blocker | null }
   /** R196: what blocks a start, judged again after the screen read the status or the analyses. */
   | { type: "judge"; blocker: Blocker | null }
-  | { type: "estimate_loaded"; view: ConfirmView }
-  | { type: "estimate_failed"; error: NotFound | "other" | "no_session" | "unavailable" }
+  /** `of`: the state it was read for. Another state may wait for the estimate by now (`refresh`): then it is dropped. */
+  | { type: "estimate_loaded"; view: ConfirmView; of?: StartConfirmState }
+  | { type: "estimate_failed"; error: NotFound | "other" | "no_session" | "unavailable"; of?: StartConfirmState }
   /** A settings event: the model of the estimate may have changed. */
   | { type: "refresh" }
   | { type: "retry_estimate" }
@@ -80,6 +86,9 @@ export type StartConfirmAction =
   /** Escape, 「취소」, 「닫기」. */
   | { type: "cancel" }
   | { type: "reload_list" };
+
+/** What comes of reading the estimate or the preview. */
+type ReadAction = Extract<StartConfirmAction, { type: "estimate_loaded" | "estimate_failed" }>;
 
 export const CLOSED: StartConfirmState = { kind: "closed", returnFocus: false, reloadList: false };
 
@@ -91,25 +100,26 @@ export function startConfirmReducer(state: StartConfirmState, action: StartConfi
       return action.blocker ? { kind: "blocked", blocker: action.blocker } : { kind: "loading" };
     case "judge":
       if (state.kind !== "blocked") return state;
-      return action.blocker ? { kind: "blocked", blocker: action.blocker } : { kind: "loading" };
+      return action.blocker ? { ...state, blocker: action.blocker } : { kind: "loading", ...refusalOf(state) };
     case "estimate_loaded":
-      if (state.kind === "loading" || (state.kind === "ready" && state.refreshing)) return { kind: "ready", view: action.view, refreshing: false };
-      return state;
+      if (!awaitsEstimate(state) || (action.of ?? state) !== state) return state;
+      return state.kind === "send_failed" ? { ...state, view: action.view, refreshing: false } : { kind: "ready", view: action.view, refreshing: false, ...refusalOf(state) };
     case "estimate_failed":
-      if (action.error === "no_session") return state.kind === "loading" || (state.kind === "ready" && state.refreshing) ? { kind: "no_session" } : state;
-      if (action.error === "unavailable") return awaitsEstimate(state) ? { kind: "unavailable" } : state;
-      if (state.kind === "loading") return action.error === "other" ? { kind: "estimate_failed" } : { kind: "not_found", error: action.error };
+      if (!awaitsEstimate(state) || (action.of ?? state) !== state) return state;
+      if (action.error === "no_session" || action.error === "unavailable") return { kind: action.error };
+      if (action.error !== "other") return { kind: "not_found", error: action.error };
       // A failed refresh keeps the estimate that is shown; a missing session or workspace is said.
-      if (state.kind === "ready" && state.refreshing) return action.error === "other" ? { ...state, refreshing: false } : { kind: "not_found", error: action.error };
-      return state;
+      return state.kind === "loading" ? { kind: "estimate_failed", ...refusalOf(state) } : { ...state, refreshing: false };
     case "refresh":
-      return state.kind === "ready" && !state.refreshing ? { ...state, refreshing: true } : state;
+      // One that is read already is read anew, for the new state: the answer on its way may have the model from before.
+      if (state.kind === "loading") return { ...state };
+      return state.kind === "ready" || state.kind === "send_failed" || state.kind === "sending" ? { ...state, refreshing: true } : state;
     case "retry_estimate":
-      return state.kind === "estimate_failed" ? { kind: "loading" } : state;
+      return state.kind === "estimate_failed" ? { kind: "loading", ...refusalOf(state) } : state;
     case "start":
-      return state.kind === "ready" || state.kind === "send_failed" ? { kind: "sending", view: state.view } : state;
+      return state.kind === "ready" || state.kind === "send_failed" ? { kind: "sending", view: state.view, ...refreshOf(state) } : state;
     case "sent":
-      return state.kind === "sending" ? afterSend(state.view, action.outcome) : state;
+      return state.kind === "sending" ? afterSend(state, action.outcome) : state;
     case "cancel":
       // R195: from every state; not while sending (the run may already start) nor after it started.
       if (state.kind === "closed" || state.kind === "sending" || state.kind === "started") return state;
@@ -119,23 +129,29 @@ export function startConfirmReducer(state: StartConfirmState, action: StartConfi
   }
 }
 
-function afterSend(view: ConfirmView, outcome: StartOutcome): StartConfirmState {
+const refusalOf = <R extends Refusal>({ refused }: { refused?: R }): { refused?: R } => (refused === undefined ? {} : { refused });
+
+const refreshOf = ({ refreshing }: { refreshing?: boolean }): { refreshing?: true } => (refreshing ? { refreshing } : {});
+
+function afterSend(state: Extract<StartConfirmState, { kind: "sending" }>, outcome: StartOutcome): StartConfirmState {
+  const { view, refreshing = false } = state;
+  const failed = (error: "server_stopping" | "other"): StartConfirmState => ({ kind: "send_failed", view, error, ...refreshOf(state) });
   switch (outcome.kind) {
     case "started":
       return { kind: "started", runId: outcome.runId, view };
     case "running":
-      return { kind: "blocked", blocker: { runId: outcome.activeRunId, title: null } };
+      return { kind: "blocked", blocker: { runId: outcome.activeRunId, title: null }, refused: "running" };
     case "confirm":
-      // The session grew after the confirm opened (R198): the new estimate is shown, with the same model.
-      return view.kind === "start" ? { kind: "ready", view: { ...view, estimate: outcome.estimate }, refreshing: false } : { kind: "send_failed", view, error: "other" };
+      // The session grew after the confirm opened (R198): the new estimate is shown.
+      return view.kind === "start" ? { kind: "ready", view: { ...view, estimate: outcome.estimate }, refreshing, refused: "grown" } : failed("other");
     case "resume_changed":
-      return view.kind === "resume" ? { kind: "ready", view: { ...view, resume: outcome.resume }, refreshing: false, changed: true } : { kind: "send_failed", view, error: "other" };
+      return view.kind === "resume" ? { kind: "ready", view: { ...view, resume: outcome.resume }, refreshing, refused: "files" } : failed("other");
     case "unavailable":
       return { kind: "unavailable" };
     case "not_found":
       return { kind: "not_found", error: outcome.error };
     case "failed":
-      return { kind: "send_failed", view, error: outcome.error };
+      return failed(outcome.error);
     case "no_session":
       return { kind: "no_session" };
   }
@@ -180,12 +196,83 @@ export const confirmFocusLost = (last: { readonly isConnected: boolean } | null,
 /**
  * R198: what the answer of a start does besides its step. A 202 goes to the progress of the run even when the confirm is
  * gone meanwhile (its row filtered away), but not when the user has left the screen it was sent from (`left`): the answer
- * then moves nothing. Any other answer to a confirm that is gone closes its place (nobody would see it).
+ * then moves nothing and closes a place nobody sees. Any other answer to a confirm that is gone waits for it (R391).
  */
-export function afterAnswer(action: StartConfirmAction, mounted: boolean, left = false): { navigate: string | null; close: boolean } {
+export function afterAnswer(action: StartConfirmAction, mounted: boolean, left = false): AfterAnswer {
   const navigate = !left && action.type === "sent" && action.outcome.kind === "started" ? `#/analyses/${action.outcome.runId}` : null;
-  return { navigate, close: !mounted && navigate === null };
+  const unseen = !mounted && navigate === null;
+  return { navigate, close: unseen && left, waits: unseen && !left };
 }
+
+export interface AfterAnswer {
+  navigate: string | null;
+  close: boolean;
+  /** The confirm is not drawn now: it says the answer when it is drawn again. */
+  waits: boolean;
+}
+
+/** R197: the model may have changed while the confirm was not drawn, so its estimate is read again. A resume keeps the model of its run. */
+const drawnAnew = (view: ConfirmView): StartConfirmState => ({ kind: "sending", view, ...refreshOf({ refreshing: view.kind === "start" }) });
+
+/**
+ * R391: the start a screen has on its way. The screen keeps it, not the confirm that sent it: the row of the confirm may go
+ * meanwhile (filtered away) and come back, and the confirm drawn then says that it sends and how that ended. `of` tells the
+ * confirms of a screen apart (readPathOf).
+ */
+export class StartOnItsWay {
+  private sent: { of: string; view: ConfirmView } | null = null;
+  /**
+   * How it ended while the confirm that sent it was not there to say so. Every confirm drawn for it says so, as its row may
+   * come and go with each letter of a search: until the user opens another one, or this one anew, or sends again.
+   */
+  private ended: { of: string; state: StartConfirmState; answer: StartConfirmAction } | null = null;
+  /** The screen went: what the user sees now, even the same list drawn again, is not where it was sent from (R198). */
+  left = false;
+  private drawn: ((answer: StartConfirmAction) => void) | null = null;
+
+  get sending(): boolean {
+    return this.sent !== null;
+  }
+
+  /** `view` is what the confirm showed that is sent. */
+  begin(of: string, view: ConfirmView): void {
+    this.sent = { of, view };
+    this.ended = null;
+  }
+
+  /** What the confirm `of` is to draw first when it was sent before; null for one that opens anew. */
+  stateOf(of: string): StartConfirmState | null {
+    if (this.sent?.of === of) return drawnAnew(this.sent.view);
+    return this.ended?.of === of ? this.ended.state : null;
+  }
+
+  /**
+   * The confirm `of` drawn now takes the answer. One that came since its first drawing is given to it; a confirm that says
+   * it already takes none. `isOpened`: the user opened it, so that what was before is over. What this returns ends that.
+   */
+  show(of: string, take: (answer: StartConfirmAction) => void, isOpened = false): () => void {
+    this.drawn = take;
+    if (isOpened) this.ended = null;
+    else if (this.ended?.of === of) take(this.ended.answer);
+    return () => {
+      if (this.drawn === take) this.drawn = null;
+    };
+  }
+
+  /** The answer came: the confirm drawn now gets it. Returns what else it does. `left`: the address is another by now. */
+  end(answer: StartConfirmAction, left: boolean): AfterAnswer {
+    const { sent } = this;
+    this.sent = null;
+    const then = afterAnswer(answer, this.drawn !== null, left || this.left);
+    if (then.waits && sent !== null) this.ended = { of: sent.of, state: startConfirmReducer(drawnAnew(sent.view), answer), answer };
+    this.drawn?.(answer);
+    return then;
+  }
+}
+
+/** R196, R391: how a confirm opens: blocked, reading what it shows, or where its start is when it is drawn anew and not opened by the user. */
+export const openingState = (blocker: Blocker | null, start: StartOnItsWay, of: string, isOpened = false): StartConfirmState =>
+  (isOpened ? null : start.stateOf(of)) ?? startConfirmReducer(CLOSED, { type: "open", blocker });
 
 /** R319: a resume leaves something out (later activities) or rests on code that changed: starting over is offered too. */
 export const restartOffered = (view: ConfirmView): boolean => view.kind === "resume" && (view.resume.changedFiles.length > 0 || view.resume.newActivities > 0);
@@ -213,45 +300,59 @@ export function openConfirmOf(slotKey: string | null, base: string): OpenConfirm
 export interface ConfirmSlot {
   key: string | null;
   sending: boolean;
+  /** Its answer came while it was not drawn: it is said whenever its row is there, until the user closes the confirm (R391). */
+  unseen: boolean;
   /** Opened by its button and not focused yet; a confirm that mounts again later (its row came back) leaves the focus. */
   takeFocus: boolean;
   /** Where the row stood when the confirm opened: it is held there while it is open (mergeSessions). Null on the progress screen, which has no rows. */
   held: HeldRow | null;
 }
 
-export const NO_CONFIRM: ConfirmSlot = { key: null, sending: false, takeFocus: false, held: null };
+export const NO_CONFIRM: ConfirmSlot = { key: null, sending: false, unseen: false, takeFocus: false, held: null };
 
 export type ConfirmSlotAction =
   /** The 「분석」, 「다시 분석」 or 「이어서 분석」 button of a row, 「처음부터 분석」 of a resume, or the confirm closing itself. */
   | { type: "toggle"; key: string; open: boolean; held: HeldRow | null }
   /** The confirm took the focus. */
   | { type: "opened"; key: string }
-  /** The confirm started or stopped sending. */
-  | { type: "busy"; key: string; busy: boolean }
+  /** The confirm started or stopped sending; `unseen`: it was not drawn when its answer came. */
+  | { type: "busy"; key: string; busy: boolean; unseen: boolean }
   /** The filters changed (R187). */
   | { type: "filter" };
 
 /**
  * R195, R198: one confirm at a time. While it sends, nothing takes it away: not its own button, not another row's, not a
- * change of the filters (its answer still has to reach it, and a 202 still goes to the progress).
+ * change of the filters (its answer still has to reach it, and a 202 still goes to the progress). An answer that came while
+ * it was not drawn keeps it through a change of the filters too, but not when another one is opened.
  */
 export function confirmSlotReducer(slot: ConfirmSlot, action: ConfirmSlotAction): ConfirmSlot {
   switch (action.type) {
     case "toggle":
       if (slot.sending) return slot;
-      if (action.open) return { key: action.key, sending: false, takeFocus: true, held: action.held };
+      if (action.open) return { key: action.key, sending: false, unseen: false, takeFocus: true, held: action.held };
       return slot.key === action.key ? NO_CONFIRM : slot;
     case "opened":
       return slot.key === action.key && slot.takeFocus ? { ...slot, takeFocus: false } : slot;
     case "busy":
-      return slot.key === action.key && slot.sending !== action.busy ? { ...slot, sending: action.busy } : slot;
+      return slot.key === action.key && (slot.sending !== action.busy || slot.unseen !== action.unseen) ? { ...slot, sending: action.busy, unseen: action.unseen } : slot;
     case "filter":
-      return slot.sending ? (slot.takeFocus ? { ...slot, takeFocus: false } : slot) : slot.key === null ? slot : NO_CONFIRM;
+      return slot.sending || slot.unseen ? (slot.takeFocus ? { ...slot, takeFocus: false } : slot) : slot.key === null ? slot : NO_CONFIRM;
   }
 }
 
-/** R197: the estimate is to be read (on opening, after a block, on 「예상 다시 계산」, on a settings event). */
-export const awaitsEstimate = (state: StartConfirmState): boolean => state.kind === "loading" || (state.kind === "ready" && state.refreshing);
+/**
+ * R188, R430: how many pages a change of the filters shows: the first one again. While the open confirm sends or has an answer
+ * to say, all of them up to its row: on a later page it would not come back with the filters. `filtered`: what they leave.
+ */
+export function pagesAfterFilter(slot: ConfirmSlot, filtered: SessionItem[]): number {
+  if (!slot.sending && !slot.unseen) return 1;
+  const at = filtered.findIndex((item) => rowKeyOf(item) === slot.held?.row);
+  return Math.max(1, Math.ceil((at + 1) / PAGE_SIZE));
+}
+
+/** R197: the estimate is to be read (on opening, after a block, on 「예상 다시 계산」, on a settings event), once for each such state. */
+export const awaitsEstimate = (state: StartConfirmState): state is Extract<StartConfirmState, { kind: "loading" | "ready" | "send_failed" }> =>
+  state.kind === "loading" || ((state.kind === "ready" || state.kind === "send_failed") && state.refreshing === true);
 
 /** R195, R228: Escape closes the confirm, but not a key of an input method's composition. */
 export function escapeAction(e: { key: string } & ComposingKey): StartConfirmAction | null {
@@ -283,7 +384,7 @@ const notFoundOf = (res: HttpResult<unknown>): NotFound | null => {
 };
 
 /** R197: the answer of GET …/estimate as a step of the confirm. */
-export function estimateActionOf(res: HttpResult<AnalysisEstimateResponse>): StartConfirmAction {
+export function estimateActionOf(res: HttpResult<AnalysisEstimateResponse>): ReadAction {
   if (res.ok) return { type: "estimate_loaded", view: { kind: "start", estimate: res.value.estimate, model: res.value.model, login: res.value.login } };
   if (isNoSession(res)) return { type: "estimate_failed", error: "no_session" };
   return { type: "estimate_failed", error: notFoundOf(res) ?? "other" };
@@ -294,7 +395,7 @@ const isUnavailable = (res: HttpResult<unknown>): boolean =>
   !res.ok && ((res.status === 409 && errorOf(res) === "resume_unavailable") || (res.status === 404 && errorOf(res) === "analysis_not_found"));
 
 /** R308: the answer of GET /api/analyses/:id/resume as a step of the confirm. */
-export function previewActionOf(res: HttpResult<ResumePreviewResponse>): StartConfirmAction {
+export function previewActionOf(res: HttpResult<ResumePreviewResponse>): ReadAction {
   if (res.ok) return { type: "estimate_loaded", view: { kind: "resume", resume: res.value.resume, login: res.value.login } };
   if (isNoSession(res)) return { type: "estimate_failed", error: "no_session" };
   return { type: "estimate_failed", error: isUnavailable(res) ? "unavailable" : "other" };
@@ -384,7 +485,11 @@ export function changedFileNames(files: ChangedFile[]): { names: string[]; more:
   return { names, more: files.length > CHANGED_SHOWN ? `그 밖에 ${files.length - CHANGED_SHOWN}개` : null };
 }
 /** R320: also when a changed file was put back, and none is left to list. */
-export const RESUME_CHANGED_TEXT = "그사이 파일이 달라져 시작하지 않았습니다. 내용을 확인하고 다시 누르세요.";
+export const REFUSED_TEXT: Record<Refusal, string> = {
+  files: "그사이 파일이 달라져 시작하지 않았습니다. 내용을 확인하고 다시 누르세요.",
+  grown: "그사이 세션이 길어져 시작하지 않았습니다. 예상을 확인하고 다시 누르세요.",
+  running: "그때 다른 세션을 분석하고 있어 시작하지 않았습니다. 내용을 확인하고 다시 누르세요.",
+};
 /** R320: `canRestart`: 「처음부터 분석」 is beside it; without the session it is not. */
 export const unavailableText = (canRestart: boolean): string =>
   canRestart ? "이 분석은 이어서 할 수 없습니다. 처음부터 분석하세요." : "이 분석은 이어서 할 수 없고, 세션 기록을 찾지 못해 처음부터 분석할 수도 없습니다.";

@@ -73,7 +73,7 @@ type ScanResult = {
     defaultCopyBy: "auto" | "owner";   // R55. 오너가 고른 사본이 남아 있으면 owner
     copies: { path: string; kind: "checkout" | "worktree"; branch: string | null }[];
   }[];
-  skipped: { path: string; reason: "no_commits" | "not_toplevel" | "git_failed" }[];
+  skipped: { path: string; reason: "no_commits" | "not_toplevel" | "git_failed" | "unreadable" }[]; // unreadable: R-1 R378
   truncated: boolean;          // R52의 폴더 수 상한에 걸렸다
 };
 ```

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { AnalysisRunSummary, FlowListItem } from "../../src/shared/api";
 import type { JsonOutcome } from "../../src/web/api";
 import { applyScope, readActiveRun, readScope, readSessionFlows, readSessionList, withAnalyses, type ListLoad } from "../../src/web/sessions/data";
+import { NO_SESSION_TEXT } from "../../src/web/format";
 import { SESSION_AROUND } from "../../src/web/sessions/model";
 import { SessionFlowsView } from "../../src/web/sessions/SessionFlows";
 import { SessionListView, type SessionListViewProps } from "../../src/web/sessions/SessionListScreen";
@@ -298,9 +299,9 @@ describe("R193, R195: what a row opens", () => {
       const open = rowsWith(key).filter((r) => r.confirm !== null);
       expect(open.map((r) => [r.item.id, r.confirm!.resume])).toEqual([[uuid(2), resume]]);
       open[0]!.onConfirmOpened();
-      open[0]!.onConfirmBusy(true);
+      open[0]!.onConfirmBusy(true, false);
       open[0]!.onToggleConfirm(resume, false);
-      expect(said).toEqual([["opened", key], ["busy", key, true], ["toggle", key, false, { row: `1:${uuid(2)}`, at: open[0]!.item.endedAt }]]);
+      expect(said).toEqual([["opened", key], ["busy", key, true, false], ["toggle", key, false, { row: `1:${uuid(2)}`, at: open[0]!.item.endedAt }]]);
     }
   });
 
@@ -546,5 +547,12 @@ describe("R185, R186: reading the list", () => {
     expect(await readSessionFlows(fake({ [`/api/workspaces/1/sessions/${uuid(1)}/flows`]: { kind: "ok", value: { flows } } }, calls), 1, uuid(1))).toEqual({ kind: "ok", flows });
     expect(calls).toEqual([`/api/workspaces/1/sessions/${uuid(1)}/flows`]);
     expect(await readSessionFlows(fake({}, []), 1, uuid(1))).toEqual({ kind: "failed", at: FAILED_AT });
+  });
+
+  it("R193: without a session the flows say how to get one, and offer no reading again", async () => {
+    const lost = fake({ [`/api/workspaces/1/sessions/${uuid(1)}/flows`]: { kind: "no_session" } }, []);
+    const state = await readSessionFlows(lost, 1, uuid(1));
+    expect(state).toEqual({ kind: "no_session" });
+    expect(renderToStaticMarkup(<SessionFlowsView state={state} onRetry={() => {}} />)).toBe(`<p role="alert">${NO_SESSION_TEXT}</p>`);
   });
 });

@@ -78,7 +78,7 @@ function readExports(scan: Scan): Map<string, Exported[]> {
       if (isOther && getsValue(scan, i, i)) add("default", null, i);
       continue;
     }
-    const named = isMark(tokens[whole], ".") ? tokens[whole + 1]!.text : "default";
+    const named = isMark(tokens[whole], ".") ? (tokens[whole + 1]?.text ?? "") : "default";
     if (named !== "default" && isMark(tokens[whole + 2], "=")) add(named, null, i);
     const ofDefault = afterMember(tokens, whole, "default");
     const end = ofDefault === -1 ? whole : ofDefault;

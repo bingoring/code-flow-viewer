@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, renameSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
 import { makeTestHome } from "../../helpers/testHome";
 import { SessionBuilder } from "../../helpers/sessionBuilder";
 import { materializeShop } from "../../helpers/exampleRepos";
@@ -224,6 +226,20 @@ describe("readSession", () => {
     expect(actors).toContainEqual({ kind: "subagent", agentId: "a1", agentType: "x".repeat(40), description: "설".repeat(80) });
     expect(actors).toContainEqual({ kind: "subagent", agentId: "b1", agentType: null, description: null });
   });
+
+  it.each(["a link", "a FIFO"])("R381: a subagent's meta file that is %s gives nulls and does not hold the read up", async (kind) => {
+    const t = newHome();
+    const s = new SessionBuilder({ home: t.home, cwd: CWD });
+    s.user("go");
+    s.subagent("a1", { agentType: "Explore", description: "d" }).toolUse("Bash", { command: "a" });
+    const { file } = s.write();
+    const meta = `${file.replace(/\.jsonl$/, "")}/subagents/agent-a1.meta.json`;
+    renameSync(meta, join(t.home, "elsewhere.json"));
+    if (kind === "a link") symlinkSync(join(t.home, "elsewhere.json"), meta);
+    else execFileSync("mkfifo", [meta]);
+    const r = await readSession({ home: t.home, file });
+    expect(r.activities.map((x) => x.actor)).toEqual([{ kind: "subagent", agentId: "a1", agentType: null, description: null }]);
+  }, 5000);
 
   it("R57/R67: a subagent only in a nested workflow folder is read with its meta, and its activities appear", async () => {
     const t = newHome();

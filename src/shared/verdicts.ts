@@ -38,5 +38,5 @@ export const REASON_LABELS: Record<ReasonCode, string> = {
   file_unreadable: "파일을 읽지 못함",
   edit_not_found: "수정 기록에 없음",
   link_kind_mismatch: "연결 종류가 두 단계와 맞지 않음",
-  file_changed: "흐름을 찾은 뒤 파일이 바뀜",
+  file_changed: "분석을 시작한 뒤 파일이 바뀜",
 };

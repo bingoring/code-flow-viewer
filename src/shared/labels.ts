@@ -118,6 +118,7 @@ export const SKIP_REASON_TEXT: Record<ScanResult["skipped"][number]["reason"], s
   no_commits: "커밋이 없음",
   not_toplevel: "레포의 맨 위 폴더가 아님",
   git_failed: "git이 읽지 못함",
+  unreadable: "폴더를 읽지 못함",
 };
 
 /** R219: model names offered as presets, from the Claude Code docs (2026-12-18). */

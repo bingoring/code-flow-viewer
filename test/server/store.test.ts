@@ -44,6 +44,13 @@ describe("store", () => {
     expect(currentSchemaVersion(db)).toBe(8);
   });
 
+  it("R383: a database that a later version has migrated is refused and stays as it is", () => {
+    const db = fresh();
+    migrate(db, [...MIGRATIONS, { version: 9, name: "later", sql: "CREATE TABLE later (x)" }]);
+    expect(() => migrate(db)).toThrow(/later version of code-flow-viewer \(schema 9\)/);
+    expect(currentSchemaVersion(db)).toBe(9);
+  });
+
   it("keeps the first session start event per session", () => {
     const db = fresh();
     migrate(db);

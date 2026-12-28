@@ -44,16 +44,22 @@ import {
   modelInputError,
   modelSavedText,
   modelSaveErrorText,
+  modelLocalAfterCustom,
   modelLocalAfterRead,
+  modelLocalAfterRefusal,
+  modelLocalAfterSave,
+  modelLocalAfterTyping,
   modelViewOf,
   presetOf,
   probeAnswerOf,
   probeViewOf,
+  refusalMovesFocus,
   selectValueOf,
   serverRowsOf,
   shownProbe,
 } from "../../src/web/settings/analyzer";
 import { INITIAL_SETTINGS, retryPart, type Part, type Repo } from "../../src/web/settings/data";
+import type { ModelSettingLocal } from "../../src/web/settings/ModelSetting";
 import { registerFocusStep, SETTINGS_AROUND } from "../../src/web/settings/focus";
 import { fakeTree } from "./focusTree";
 import { NOTES, SHOP } from "./sessionFixtures";
@@ -72,12 +78,13 @@ describe("R214: registering a workspace", () => {
     expect(rootInputError(" /home/dev/projects ")).toBeNull();
   });
 
-  it("R214: the six answers of the server have their own words; an overlap names the workspace it overlaps", () => {
+  it("R214: the seven answers of the server have their own words; an overlap names the workspace it overlaps", () => {
     const list = [SHOP, NOTES];
     const table: [HttpResult<never>, string][] = [
       [refused(400, { error: "invalid_path" }), "쓸 수 없는 경로입니다. /로 시작하는 절대 경로를 적으세요."],
       [refused(404, { error: "path_not_found" }), "그 경로에 폴더가 없습니다."],
       [refused(400, { error: "not_a_directory" }), "파일 경로입니다. 폴더 경로를 적으세요."],
+      [refused(400, { error: "data_folder" }), "이 프로그램의 데이터 폴더(~/.code-flow-viewer)와 겹치는 폴더는 등록할 수 없습니다. 분석기가 접근 키와 저장된 세션을 읽게 되기 때문입니다. 겹치지 않는 폴더를 적으세요."],
       [refused(409, { error: "workspace_overlap", conflictId: 1 }), "이미 등록한 「shop」 작업 폴더와 겹칩니다. 겹치지 않는 폴더를 적으세요."],
       [refused(503, { error: "server_stopping" }), "서버가 멈추는 중이라 등록하지 못했습니다."],
       [refused(500, { error: "workspaces_file_write_failed" }), "작업 폴더를 등록하지 못했습니다. 잠시 뒤 다시 시도하세요."],
@@ -118,6 +125,17 @@ describe("R217: what a scan says", () => {
       "폴더가 너무 많거나 오래 걸려 일부만 찾았습니다. 더 좁은 폴더를 등록하세요.",
     ]);
     noDot(both);
+  });
+
+  it("R420: folders that could not be read are told apart when their copies are in the list all the same", () => {
+    const kept = [
+      { path: "/home/dev/projects/shop/api", reason: "git_failed" as const },
+      { path: "/home/dev/projects/shop/closed", reason: "unreadable" as const },
+    ];
+    const memo = "목록에 있지만 이번에 읽지 못한 폴더 2개: shop/api(git이 읽지 못함), shop/closed(폴더를 읽지 못함)";
+    expect(scanMemo(scan({ kept }), SHOP)).toEqual([memo]);
+    expect(scanMemo(scan({ skipped: [{ path: "/home/dev/projects/shop/legacy", reason: "no_commits" }], kept }), SHOP)).toEqual(["레포로 넣지 않은 폴더 1개: shop/legacy(커밋이 없음)", memo]);
+    noDot([memo]);
   });
 
   it("R217, R226: a scan out of time keeps the repos and says so; other refusals say the scan did not finish", () => {
@@ -376,6 +394,75 @@ describe("R219: the analysis model", () => {
     expect(modelLocalAfterRead(saved, retried, read)).toEqual({ draft: null, pending: null, sending: false });
     const sending = { ...saved, sending: true };
     expect(modelLocalAfterRead(sending, retried, read)).toBe(sending);
+  });
+
+  it("R393: 「직접 입력」 opens its input also while a preset is saved or waits to be read back, and what is typed there stays", () => {
+    const local: ModelSettingLocal = { draft: null, pending: { model: "opus" }, sending: false, error: { at: "select", text: "e" }, saved: null };
+    const view = (l: Parameters<typeof modelViewOf>[1]) => modelViewOf("sonnet", l);
+    for (const sending of [true, false]) {
+      const chosen = modelLocalAfterCustom({ ...local, sending }, "sonnet");
+      expect(view(chosen)).toEqual({ select: CUSTOM_MODEL, custom: "" });
+      expect([chosen.sending, chosen.error]).toEqual([sending, null]);
+    }
+    // The name that it replaces is not left there as if it were stored: the input stays open for another.
+    const untouched = modelLocalAfterSave(modelLocalAfterCustom({ ...local, sending: true }, "claude-y"), "opus", false);
+    expect([modelViewOf("claude-y", untouched), untouched.saved]).toEqual([{ select: CUSTOM_MODEL, custom: "" }, modelSavedText("opus")]);
+    // The answer of the preset's save leaves what was typed, and says what was saved.
+    const typing = { ...modelLocalAfterCustom({ ...local, sending: true }, "sonnet"), draft: "claude-x" };
+    const done = modelLocalAfterSave(typing, "opus", false);
+    expect(view(done)).toEqual({ select: CUSTOM_MODEL, custom: "claude-x" });
+    expect([done.sending, done.saved]).toEqual([false, modelSavedText("opus")]);
+    // Without one, and after the save of a typed name, what was saved is shown until it is read back.
+    expect(view(modelLocalAfterSave({ ...local, sending: true }, "opus", false))).toEqual({ select: "opus", custom: null });
+    expect(view(modelLocalAfterSave({ ...local, draft: "claude-x", sending: true }, "claude-x", true))).toEqual({ select: CUSTOM_MODEL, custom: "claude-x" });
+    // A stored name, and one that is being saved, fill the input.
+    expect(modelLocalAfterCustom({ ...local, pending: null }, "claude-y").draft).toBe("claude-y");
+    // So does the name a preset is about to replace; once it is replaced, no name is stored.
+    expect(modelLocalAfterCustom({ ...local, sending: true }, "claude-y").draft).toBe("claude-y");
+    expect(modelLocalAfterCustom(local, "claude-y").draft).toBe("");
+    const typed = { ...local, pending: { model: "claude-x", typed: true } };
+    expect(modelLocalAfterCustom(typed, "sonnet")).toMatchObject({ draft: "claude-x", pending: typed.pending });
+  });
+
+  it("R393: a stored name that the user did not change follows the stored model once the save of a preset is refused; one that was changed stays", () => {
+    const sending: ModelSettingLocal = { draft: null, pending: { model: "opus" }, sending: true, error: null, saved: null };
+    const opened = modelLocalAfterCustom(sending, "claude-y");
+    const refused = modelLocalAfterRefusal(opened, "opus", false, "t");
+    // It still is the stored one, until another tab stores another.
+    expect(modelViewOf("claude-y", refused)).toEqual({ select: CUSTOM_MODEL, custom: "claude-y" });
+    expect(modelViewOf("sonnet", refused)).toEqual({ select: "sonnet", custom: null });
+    expect(modelViewOf("claude-z", refused)).toEqual({ select: CUSTOM_MODEL, custom: "claude-z" });
+    const changed = modelLocalAfterTyping(opened, "claude-y-2");
+    for (const after of [modelLocalAfterRefusal(changed, "opus", false, "t"), modelLocalAfterSave(changed, "opus", false)]) expect(modelViewOf("sonnet", after)).toEqual({ select: CUSTOM_MODEL, custom: "claude-y-2" });
+  });
+
+  it("R393: a name changed after it was sent stays in its input when the save is done", () => {
+    const sent: ModelSettingLocal = { draft: "claude-a-2", pending: { model: "claude-a", typed: true }, sending: true, error: null, saved: null };
+    const done = modelLocalAfterSave(sent, "claude-a", true);
+    expect(modelViewOf("sonnet", done)).toEqual({ select: CUSTOM_MODEL, custom: "claude-a-2" });
+    expect([done.sending, done.saved]).toEqual([false, modelSavedText("claude-a")]);
+    // Spaces around the name are not part of it.
+    expect(modelLocalAfterSave({ ...sent, draft: " claude-a " }, "claude-a", true).draft).toBeNull();
+  });
+
+  it("R219, R393: a refusal is said where what was refused is: a preset's under the select, also with 「직접 입력」 open by now", () => {
+    const sending: ModelSettingLocal = { draft: null, pending: { model: "opus" }, sending: true, error: null, saved: null };
+    const refused = modelLocalAfterRefusal(modelLocalAfterCustom(sending, "sonnet"), "opus", false, "t");
+    expect(refused).toEqual({ draft: "", pending: null, sending: false, error: { at: "select", text: "t" }, saved: null });
+    expect(modelLocalAfterRefusal(sending, "opus", false, "t")).toMatchObject({ draft: null, error: { at: "select", text: "t" } });
+    const typed: ModelSettingLocal = { ...sending, pending: { model: "claude-a", typed: true } };
+    expect(modelLocalAfterRefusal(typed, "claude-a", true, "t")).toMatchObject({ draft: "claude-a", error: { at: "input", text: "t" } });
+    expect(modelLocalAfterRefusal({ ...typed, draft: "claude-a-2" }, "claude-a", true, "t").draft).toBe("claude-a-2");
+    // With the focus in the input already, moving it there says nothing.
+    expect(modelLocalAfterRefusal(typed, "claude-a", true, "t", true).error).toEqual({ at: "input", text: "t", alert: true });
+    expect(modelLocalAfterRefusal(typed, "claude-a", true, "t").error).not.toHaveProperty("alert");
+    expect(modelLocalAfterRefusal(sending, "opus", false, "t", true).error).toEqual({ at: "select", text: "t" });
+  });
+
+  it("R219, R393: a refused name takes the focus to its input, but not from where the user went meanwhile", () => {
+    const where = ["controls", "fell", "input", "elsewhere"] as const;
+    expect(where.map((focus) => refusalMovesFocus(true, focus))).toEqual([true, true, false, false]);
+    expect(where.map((focus) => refusalMovesFocus(false, focus))).toEqual([false, false, false, false]);
   });
 
   it("R219: what a save says, and what a typed name must be", () => {

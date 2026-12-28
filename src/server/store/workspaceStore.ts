@@ -101,6 +101,30 @@ export function listOutsideCopies(db: DatabaseSync): { workspaceId: number; path
   ).map((r) => ({ workspaceId: r.workspace_id, path: r.path, repoKey: r.repo_key }));
 }
 
+/** R377: forgets the outside copies that `gone` says are none. */
+export function deleteOutsideCopies(db: DatabaseSync, gone: (path: string) => boolean): void {
+  const del = db.prepare("DELETE FROM outside_copies WHERE workspace_id = ? AND path = ?");
+  for (const c of listOutsideCopies(db)) if (gone(c.path)) del.run(c.workspaceId, c.path);
+}
+
+/**
+ * R377: takes the copies that `gone` says are none from the repos of a workspace. A default copy among them gives way to
+ * the one `choose` takes of those that stay; a repo without any goes.
+ */
+export function dropRepoCopies(db: DatabaseSync, workspaceId: number, gone: (path: string) => boolean, choose: (repoKey: string, copies: { path: string }[]) => string): void {
+  for (const repo of listRepos(db, workspaceId)) {
+    const stay = repo.copies.filter((c) => !gone(c.path));
+    if (stay.length === repo.copies.length) continue;
+    if (stay.length === 0) {
+      db.prepare("DELETE FROM repos WHERE workspace_id = ? AND key = ?").run(workspaceId, repo.key);
+      continue;
+    }
+    if (gone(repo.defaultCopyPath)) setRepoDefaultCopy(db, workspaceId, repo.key, choose(repo.key, stay), "auto");
+    const del = db.prepare("DELETE FROM repo_copies WHERE workspace_id = ? AND path = ?");
+    for (const c of repo.copies) if (gone(c.path)) del.run(workspaceId, c.path);
+  }
+}
+
 /** R210: deletes the workspace row; its repos, copies, outside copies, runs, map and flows go with it (ON DELETE CASCADE). The caller owns the transaction. */
 export function deleteWorkspace(db: DatabaseSync, id: number): boolean {
   return Number(db.prepare("DELETE FROM workspaces WHERE id = ?").run(id).changes) > 0;

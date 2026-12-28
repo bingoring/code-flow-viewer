@@ -1,3 +1,5 @@
+import { pageHeaders } from "./pageKey";
+
 /** `at`: when the read failed, in milliseconds (R323). */
 export type JsonOutcome<T> = { kind: "ok"; value: T } | { kind: "no_session" } | { kind: "not_found" } | { kind: "error"; at: number };
 
@@ -10,7 +12,7 @@ export const triedAt = (...reads: JsonOutcome<unknown>[]): number => reads.map(f
 /** GET a JSON API path of this server. A network failure, an aborted request and a bad body are all "error". */
 export async function getJson<T>(path: string, signal?: AbortSignal): Promise<JsonOutcome<T>> {
   try {
-    const res = await fetch(path, { credentials: "same-origin", signal });
+    const res = await fetch(path, { credentials: "same-origin", headers: pageHeaders(), signal });
     if (res.status === 401) return { kind: "no_session" };
     if (res.status === 404) return { kind: "not_found" };
     if (!res.ok) return { kind: "error", at: Date.now() };
@@ -27,7 +29,7 @@ export type HttpResult<T> =
   | { ok: false; status: number | null; body: Record<string, unknown> | null };
 
 /**
- * A JSON request to this server (R133: same origin, cookie, no other host). A POST or a DELETE (R210) sends `body` as
+ * A JSON request to this server (R133, R373: same origin, cookie and page key, no other host). A POST or a DELETE (R210) sends `body` as
  * JSON. A success without a JSON body, a network failure and an aborted request are failures.
  */
 export async function requestJson<T>(
@@ -41,7 +43,7 @@ export async function requestJson<T>(
     res = await fetchFn(path, {
       method: init.method ?? "GET",
       credentials: "same-origin",
-      headers: withBody ? { "content-type": "application/json" } : undefined,
+      headers: withBody ? { ...pageHeaders(), "content-type": "application/json" } : pageHeaders(),
       body: withBody ? JSON.stringify(init.body) : undefined,
       signal: init.signal,
     });

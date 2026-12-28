@@ -11,7 +11,10 @@ import { isInsideOrEqual, realPathOrSelf, realPathWithMissingTail } from "../pat
 type Flow = Flows[number];
 type Step = Flow["steps"][number];
 type Activities = ActivityBatchOutput["activities"];
-export type SanitizedFlow = Omit<Flow, "sessionTaskIndex"> & { sessionTaskIndex: number | null };
+type Link = Flow["links"][number];
+/** A link with the places and the keys of those that said the same after it. */
+export type SanitizedLink = Link & { again?: Pick<Link, "evidence" | "linkKey">[] };
+export type SanitizedFlow = Omit<Flow, "sessionTaskIndex" | "links"> & { sessionTaskIndex: number | null; links: SanitizedLink[] };
 
 export interface SanitizeContext {
   /** The session's activity seqs. */
@@ -34,11 +37,10 @@ export interface SanitizeResult {
   warnings: string[];
 }
 
-/** A path with its leading "./" segments removed. */
+/** R363: the one spelling of a relative path: `src/a.ts` for `./src//a.ts` and `src/./a.ts`. A `..` stays, as R108 rejects it. */
 export function stripDot(path: string): string {
-  let p = path;
-  while (p.startsWith("./")) p = p.slice(2);
-  return p;
+  if (!/(?:^|\/)\.?(?:\/|$)/.test(path)) return path;
+  return path.split("/").filter((s, i, all) => s !== "." && (s !== "" || i === 0 || i === all.length - 1)).join("/");
 }
 
 export function relativeOk(rel: string): boolean {
@@ -103,7 +105,7 @@ function locatorFile(node: NonNullable<Step["node"]>): string | null {
 
 function stripLocatorFile(node: NonNullable<Step["node"]>): string {
   const file = locatorFile(node);
-  if (file === null || !file.startsWith("./")) return node.locator;
+  if (file === null || file === stripDot(file)) return node.locator;
   const text = node.locator.trim();
   const stripped = stripDot(file);
   if (node.kind === "send") {
@@ -131,7 +133,7 @@ export async function sanitizeFlows(flows: Flows, activities: Activities, ctx: S
   let triggerLinesOut = 0;
 
   const memo = new Map<string, Promise<boolean>>();
-  /** Returns the path with "./" stripped; records an issue when it fails R108. */
+  /** Returns the path in its one spelling; records an issue when it fails R108. */
   async function checkPath(repo: string, path: string, record = true): Promise<{ path: string; ok: boolean }> {
     const rel = stripDot(path);
     const key = `${repo}\0${rel}`;
@@ -165,7 +167,7 @@ export async function sanitizeFlows(flows: Flows, activities: Activities, ctx: S
     }
 
     // R108: link evidence.
-    let links = [];
+    let links: SanitizedLink[] = [];
     for (const l of flow.links) {
       const evidence = [];
       for (const ev of l.evidence) evidence.push({ ...ev, path: (await checkPath(ev.repo, ev.path)).path });
@@ -216,13 +218,14 @@ export async function sanitizeFlows(flows: Flows, activities: Activities, ctx: S
       counts.triggers++;
     }
 
-    // R110 (1): duplicate links. The one that stays takes the first text of them (R269).
-    const seenLinks = new Map<string, (typeof links)[number]>();
+    // R110 (1): duplicate links. The one that stays takes the first text of them (R269), and the places of the others in case its own does not hold (R409).
+    const seenLinks = new Map<string, SanitizedLink>();
     links = links.filter((l) => {
       const key = `${l.from}\0${l.to}\0${l.kind}`;
       const first = seenLinks.get(key);
       if (first !== undefined) {
         first.why ??= l.why;
+        (first.again ??= []).push({ evidence: l.evidence, linkKey: l.linkKey });
         counts.dupLinks++;
         return false;
       }

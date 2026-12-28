@@ -259,12 +259,21 @@ function collapsedPrefix(s: string, max: number): string {
   return out;
 }
 
+/** What the first `<tag>` holds, trimmed. R374: no regular expression, which reads to the end again from every `<tag>` that is not closed. */
+function inTag(text: string, tag: string): string | undefined {
+  const start = text.indexOf(`<${tag}>`);
+  if (start < 0) return undefined;
+  const from = start + tag.length + 2;
+  const end = text.indexOf(`</${tag}>`, from);
+  return end < 0 ? undefined : text.slice(from, end).trim();
+}
+
 // "/name args" for a complete <command-name> pair; null when the text is not a slash command.
 function slashCommand(text: string): string | null {
   const t = text.trimStart();
   if (!t.startsWith("<command-name>") && !t.startsWith("<command-message>")) return null;
-  const name = /<command-name>([\s\S]*?)<\/command-name>/.exec(t)?.[1]?.trim();
+  const name = inTag(t, "command-name");
   if (!name) return null;
-  const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(t)?.[1]?.trim();
+  const args = inTag(t, "command-args");
   return args ? `${name} ${args}` : name;
 }

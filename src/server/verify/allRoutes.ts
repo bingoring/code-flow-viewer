@@ -1,5 +1,5 @@
 import { isParam, METHODS } from "../../shared/locator";
-import { afterTypes, argumentsOf, firstTokenAt, isMark, languageOf, scanFile, type Scan } from "./codeScan";
+import { afterTypes, argumentsOf, firstTokenAt, isMark, languageOf, scanFile, wholeOf, type Scan, type Token } from "./codeScan";
 
 // R288, R289 (2-10): `router.all("/orders/:id", handler)` takes every method, so its statement holds none to look for.
 
@@ -23,21 +23,33 @@ const STATIC = /^[\p{L}\p{N}_.~%@&=,'!-]+$/u;
 const PARAM = /^:[A-Za-z_]\w*(?:\(.+\))?\??$/;
 
 /** The pieces of a route string, `:` for a parameter; null for one that cannot be compared piece by piece. */
-function routePieces(route: string): string[] | null {
+export function routePieces(route: string): string[] | null {
   if (!route.startsWith("/") || route.includes("${}")) return null;
   const pieces = route.replace(/\$$/, "").split("/").filter((p) => p.length > 0);
   if (!pieces.every((p) => STATIC.test(p) || PARAM.test(p))) return null;
   return pieces.map((p) => (PARAM.test(p) ? ":" : p));
 }
 
+/** The most tokens of a value that is put together in which its first text is looked for. */
+const MAX_BEFORE_TEXT = 200;
+
+/** The text of a value: a string, or one that is put together (R403); null for anything else. */
+export function textOfValue(tokens: Token[], { start, end }: { start: number; end: number }): string | null {
+  if (end === start + 1) return tokens[start]!.kind === "string" ? wholeOf(tokens[start]!) : null;
+  for (let i = start; i < Math.min(end, start + MAX_BEFORE_TEXT); i++) if (tokens[i]!.whole !== undefined) return wholeOf(tokens[i]!);
+  return null;
+}
+
 /**
  * The paths a call registers: strings that are its whole first or second argument (the first may be a name: Koa), the
  * entries of a list that is, or the `url` or `path` of an object (Fastify).
  */
-function pathsOf(scan: Scan, open: number): string[] {
+export const pathsOf = (scan: Scan, open: number): string[] => argumentsOf(scan, open).slice(0, 2).flatMap((a) => pathsIn(scan, a));
+
+/** The texts of one argument of those. */
+export function pathsIn(scan: Scan, argument: { start: number; end: number }): string[] {
   const { tokens, pair } = scan;
-  return argumentsOf(scan, open)
-    .slice(0, 2)
+  return [argument]
     .flatMap((a) => {
       if (pair[a.start] !== a.end - 1 || a.end - 1 === a.start) return [a];
       if (isMark(tokens[a.start], "[")) return argumentsOf(scan, a.start);
@@ -46,8 +58,7 @@ function pathsOf(scan: Scan, open: number): string[] {
         .filter((e) => (tokens[e.start]!.text === "url" || tokens[e.start]!.text === "path") && isMark(tokens[e.start + 1], ":"))
         .map((e) => ({ start: e.start + 2, end: e.end }));
     })
-    .filter((e) => e.end === e.start + 1 && tokens[e.start]!.kind === "string")
-    .map((e) => tokens[e.start]!.text);
+    .flatMap((e) => textOfValue(tokens, e) ?? []);
 }
 
 /** Names of calls that register a route, besides the methods. */
@@ -70,7 +81,7 @@ function hasHandler({ tokens, pair }: Scan, router: string, rest: { start: numbe
 }
 
 /** Whether the pieces of a route are the last ones of a path; a parameter stands against a parameter. */
-function endsPath(pieces: string[], path: string[]): boolean {
+export function endsPath(pieces: string[], path: string[]): boolean {
   if (path.length < pieces.length) return false;
   const tail = path.slice(path.length - pieces.length);
   return pieces.every((p, i) => (p === ":" ? isParam(tail[i]!) : p === tail[i]));

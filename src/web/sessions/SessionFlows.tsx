@@ -4,6 +4,7 @@ import type { FlowListItem } from "../../shared/api";
 import { getJson } from "../api";
 import { Icon } from "../flow/icons";
 import { useKeepFocus } from "../focusKeeper";
+import { NO_SESSION_TEXT } from "../format";
 import { ReadFailed } from "../ReadFailed";
 import { useReread } from "../serverEvents";
 import { readSessionFlows, type FlowsLoad } from "./data";
@@ -53,6 +54,8 @@ function FlowLinks({ flows, label }: { flows: FlowListItem[]; label: string }) {
 export function SessionFlowsView({ state, onRetry }: { state: FlowsLoad; onRetry: () => void }) {
   // Not a live region: one that comes with its words may not be read (R228). 「흐름 보기」 keeps the focus and says it is expanded.
   if (state.kind === "loading") return <p>흐름 목록을 불러오는 중입니다.</p>;
+  // Reading again cannot help without a session (R184).
+  if (state.kind === "no_session") return <p role="alert">{NO_SESSION_TEXT}</p>;
   if (state.kind === "failed") {
     return (
       <div className="run-problem">

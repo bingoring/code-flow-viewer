@@ -22,16 +22,16 @@ async function setup() {
   migrate(db);
   const events: ServerEvent[] = [];
   const app = buildApp({
-    key: KEY, port: () => PORT, tokens: new OpenTokens(), sessions: new WebSessions(),
+    key: KEY, port: () => PORT, tokens: new OpenTokens(), sessions: new WebSessions(), stopping: () => false,
     health: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", pid: 1, port: PORT, startedAt: "s", busy: false }),
     status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 6, sessionStartEvents: 0, probeRunning: false, lastProbe: null, activeRun: null }),
     assets: new Map(), probe: { run: async () => { throw new Error("unused"); } }, onStopRequested: () => {}, log: () => {},
     settings: { db, log: () => {}, notify: (e) => events.push(e) },
   });
-  const { cookie } = await login(app);
+  const { screen } = await login(app);
   const post = (payload?: unknown, headers: Record<string, string> = {}) =>
-    app.inject({ method: "POST", url: "/api/settings", payload: payload as object, headers: { ...HOST, cookie, origin: ORIGIN, ...headers } });
-  const get = () => app.inject({ url: "/api/settings", headers: { ...HOST, cookie } });
+    app.inject({ method: "POST", url: "/api/settings", payload: payload as object, headers: { ...HOST, ...screen, origin: ORIGIN, ...headers } });
+  const get = () => app.inject({ url: "/api/settings", headers: { ...HOST, ...screen } });
   return { app, post, get, db, events };
 }
 

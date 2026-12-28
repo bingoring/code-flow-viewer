@@ -314,9 +314,9 @@ describe("R290-R292: a send that is written over several lines", () => {
 
   it("reads a range that begins in the middle of a chain", async () => {
     const at = async (file: string, lines: string[], start: number, end: number): Promise<string> => said(await repo({ [file]: lines }).node("send", `send:http:POST /orders@${file}#save`, file, start, end));
-    // Neither file is read as a whole: a template, and an apostrophe in JSX text.
+    // Neither file is read as a whole: a template, and a text of JSX with a sign that ends none.
     const vue = ["<script>", "export default { methods: { async save() {", "  await this.$http", "    .post(", "      '/orders', this.form);", "} } };", "</script>"];
-    const jsx = ["const Hint = () => <p>Don't</p>;", "async function save(form) {", "  await axios", "    .post(", "      '/orders', form);", "}"];
+    const jsx = ["const Hint = () => <p>Don't -> b</p>;", "async function save(form) {", "  await axios", "    .post(", "      '/orders', form);", "}"];
     expect([await at("src/A.vue", vue, 3, 5), await at("src/A.vue", vue, 4, 5)]).toEqual(["ok", "not_in_registration"]);
     expect([await at("src/a.tsx", jsx, 3, 5), await at("src/a.tsx", jsx, 4, 5)]).toEqual(["ok", "not_in_registration"]);
   });
@@ -374,8 +374,8 @@ describe("R290-R292: a send that is written over several lines", () => {
     expect(await at(["/*", ...call, "*/"], 2, 5)).toBe("not_in_registration");
     expect(await at(["const s = `", ...call, "`;"], 2, 5)).toBe("not_in_registration");
     // The text in the markup makes the file unsure: only the lines of the range are read then.
-    expect(await at(["const a = <p>Don't</p>;", "/*", ...call, "*/"], 3, 6, "src/a.tsx")).toBe("not_in_registration");
-    expect(await at(["const a = <p>Don't</p>;", "/* b */", ...call], 3, 6, "src/a.tsx")).toBe("ok");
+    expect(await at(["const a = <p>Don't -> b</p>;", "/*", ...call, "*/"], 3, 6, "src/a.tsx")).toBe("not_in_registration");
+    expect(await at(["const add = <p>Don't -> b</p>;", "/* b */", ...call], 3, 6, "src/a.tsx")).toBe("ok");
     const nested = ["/* old /* why */", ...call.map((l) => l.replaceAll("'", '"')), "*/"];
     expect(await at(nested, 1, 6, "src/Api.kt")).toBe("not_in_registration");
   });
@@ -684,8 +684,9 @@ describe("R297: lines after the end of a function are not its lines", () => {
       ["evidence_outside_from", "queue_action", "action:paid", ["on('paid', async (m) => {", "  await check(m);", "});"]],
       // The range begins above the code that runs.
       ["ok", "queue_action", "action:sendMail", ["const QUEUE = 'sendMail';", "consumer.subscribe(QUEUE, async (m) => {", "  await check(m);", "});"]],
-      ["ok", "queue_action", "action:sendMail", ["const sendMail = new Queue('sendMail', {", "  retries: 3,", "});"]],
-      ["ok", "queue_action", "action:paid", ["queue.define('paid', { retries: 3 })", "worker.on('paid', async (m) => {", "  await check(m);", "});"]],
+      // R358 (R-1): a call that makes a queue is a whole statement.
+      ["evidence_outside_from", "queue_action", "action:sendMail", ["const sendMail = new Queue('sendMail', {", "  retries: 3,", "});"]],
+      ["evidence_outside_from", "queue_action", "action:paid", ["queue.define('paid', { retries: 3 })", "worker.on('paid', async (m) => {", "  await check(m);", "});"]],
       ["ok", "queue_action", "action:paid", ["if (m.action !== 'paid') {", "  return;", "}"]],
       ["ok", "socket_event", "socket:chat", ["const EVENT = 'chat';", "io.on(EVENT, async (m) => {", "  await check(m);", "});"]],
       ["ok", "cron", "cron:cleanup", ["export const name = 'cleanup';", "export const run = async () => {", "  await check();", "};"]],

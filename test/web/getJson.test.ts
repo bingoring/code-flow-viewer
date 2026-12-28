@@ -13,7 +13,7 @@ describe("R130: getJson", () => {
     const f = stub(async () => new Response(JSON.stringify({ a: 1 }), { status: 200 }));
     const c = new AbortController();
     expect(await getJson("/api/x", c.signal)).toEqual({ kind: "ok", value: { a: 1 } });
-    expect(f).toHaveBeenCalledWith("/api/x", { credentials: "same-origin", signal: c.signal });
+    expect(f).toHaveBeenCalledWith("/api/x", { credentials: "same-origin", headers: { "x-cfv-page": "" }, signal: c.signal });
   });
   it.each([
     [401, "no_session"],

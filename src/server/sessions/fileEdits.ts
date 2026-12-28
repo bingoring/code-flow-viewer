@@ -1,10 +1,10 @@
-import { constants as fsConstants, promises as fs } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Activity, Content, FileEdit, Hunk, LineRange } from "../../shared/api";
 import { afterRangesOf, mergeRanges } from "../../shared/hunks";
 import { realPathOrSelf } from "../paths";
-import type { RawBackup, RawToolResult, RawToolUse } from "./activities";
+import type { AppliedInput, RawBackup, RawToolResult, RawToolUse } from "./activities";
 import { DIFF_MAX_INPUT_LENGTH, diffContents, diffInputLength, lineCountOf } from "./diff";
+import { isOwnFolder, readRegularFile } from "./regularFile";
 
 const BACKUP_NAME = /^[A-Za-z0-9_-]{1,128}@v[0-9]{1,9}$/;
 const PER_FILE_DIFF_MS = 2000;
@@ -38,11 +38,29 @@ interface Backup {
   name: string | null; // null: the file did not exist then
 }
 
-const known = (text: string | null): Content => ({ state: "known", text });
+/**
+ * R376: contents are replayed and compared with LF line ends. Claude Code changes a file with CRLF line ends in the same
+ * way and writes the file's own ends back, while its records hold LF.
+ */
+export const toLf = (text: string): string => text.replaceAll("\r\n", "\n");
+
+const known = (text: string | null): Content => ({ state: "known", text: text === null ? null : toLf(text) });
 const unknown = (reason: "no_base" | "old_string_missing" | "no_result"): Content => ({ state: "unknown", reason });
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+/** R375: what the result of an edit says was applied, where it is not what the input says; null when it is. */
+export function appliedInput(input: unknown, result: Record<string, unknown>): AppliedInput | null {
+  if (!isObject(input)) return null;
+  const out: AppliedInput = {};
+  if (typeof result.content === "string" && typeof input.content === "string" && result.content !== input.content) out.content = result.content;
+  if (typeof result.oldString === "string" && typeof input.old_string === "string" && result.oldString !== input.old_string) out.old_string = result.oldString;
+  if (typeof result.newString === "string" && typeof input.new_string === "string" && result.newString !== input.new_string) out.new_string = result.newString;
+  if (typeof result.replaceAll === "boolean" && typeof input.new_string === "string" && result.replaceAll !== (input.replace_all === true)) out.replace_all = result.replaceAll;
+  if (Array.isArray(result.edits) && Array.isArray(input.edits) && result.edits.every((e) => stepOf(e) !== null) && JSON.stringify(result.edits.map(stepOf)) !== JSON.stringify(input.edits.map(stepOf))) out.edits = result.edits;
+  return Object.keys(out).length === 0 ? null : out;
 }
 
 /**
@@ -73,10 +91,11 @@ export async function buildFileEdits(input: {
   const opsByKey = new Map<string, EditOp[]>();
   for (const a of input.activities) {
     if (a.result === "error") continue;
-    const parsed = opOf(a.toolName, a.input);
+    const res = a.result === "ok" ? input.results.get(a.toolUseId) : undefined;
+    const applied = a.actor.kind === "main" ? res?.toolUseResult?.applied : undefined;
+    const parsed = opOf(a.toolName, applied && isObject(a.input) ? { ...a.input, ...applied } : a.input);
     if (!parsed) continue;
     const key = await keyOf(resolve("/", cwdOf.get(a.toolUseId) ?? "/", parsed.filePath));
-    const res = a.result === "ok" ? input.results.get(a.toolUseId) : undefined;
     const main = a.actor.kind === "main";
     const at = Date.parse(a.at);
     const resultAt = a.result === "ok" && a.resultAt !== null ? Date.parse(a.resultAt) : NaN;
@@ -128,34 +147,14 @@ export async function buildFileEdits(input: {
   const fileMax = input.backupFileMaxBytes ?? DEFAULT_BACKUP_FILE_MAX_BYTES;
   let totalLeft = input.backupTotalMaxBytes ?? DEFAULT_BACKUP_TOTAL_MAX_BYTES;
   // R69: only a regular file within the per-file cap and the session's remaining total is read;
-  // anything else is treated as absent (undefined). At most the fstat size is read.
+  // anything else is treated as absent (undefined).
+  let ownDir: Promise<boolean> | undefined; // R381: the folder is not a link to another place
   const readBackup = async (name: string): Promise<string | undefined> => {
     const p = join(historyDir, name);
     if (dirname(historyDir) !== historyRoot || dirname(p) !== historyDir) return undefined;
-    let fh: fs.FileHandle;
-    try {
-      // O_NONBLOCK: opening a FIFO for reading must not wait for a writer.
-      fh = await fs.open(p, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
-    } catch {
-      return undefined;
-    }
-    try {
-      const st = await fh.stat();
-      if (!st.isFile() || st.size > fileMax || st.size > totalLeft) return undefined;
-      totalLeft -= st.size;
-      const buf = Buffer.alloc(st.size);
-      let got = 0;
-      while (got < st.size) {
-        const { bytesRead } = await fh.read(buf, got, st.size - got, got);
-        if (bytesRead === 0) break;
-        got += bytesRead;
-      }
-      return buf.toString("utf8", 0, got);
-    } catch {
-      return undefined;
-    } finally {
-      await fh.close().catch(() => undefined);
-    }
+    if (!(await (ownDir ??= isOwnFolder(historyDir)))) return undefined;
+    const bytes = await readRegularFile(p, Math.min(fileMax, totalLeft), (size) => (totalLeft -= size));
+    return bytes?.toString("utf8");
   };
 
   const bashes = input.activities
@@ -305,7 +304,7 @@ function opOf(toolName: string, input: unknown): { filePath: string; body: OpBod
 
 function stepOf(e: unknown): EditStep | null {
   if (!isObject(e) || typeof e.old_string !== "string" || typeof e.new_string !== "string") return null;
-  return { oldString: e.old_string, newString: e.new_string, replaceAll: e.replace_all === true };
+  return { oldString: toLf(e.old_string), newString: toLf(e.new_string), replaceAll: e.replace_all === true };
 }
 
 /** R71: one op over the content. Replacements are literal (a function replacer ignores `$` patterns). */
@@ -324,9 +323,9 @@ function applyOp(op: EditOp, content: Content): Content {
     }
     if (c.text === null) return unknown("no_base");
     if (!c.text.includes(e.oldString)) return unknown("old_string_missing");
-    c = known(
-      e.replaceAll ? c.text.replaceAll(e.oldString, () => e.newString) : c.text.replace(e.oldString, () => e.newString),
-    );
+    // R375: as Claude Code does, text that is taken out goes with its line end when it has one somewhere in the file.
+    const old = e.newString === "" && !e.oldString.endsWith("\n") && c.text.includes(`${e.oldString}\n`) ? `${e.oldString}\n` : e.oldString;
+    c = known(e.replaceAll ? c.text.replaceAll(old, () => e.newString) : c.text.replace(old, () => e.newString));
   }
   return c;
 }

@@ -166,6 +166,17 @@ describe("the results kept for a resume", () => {
     expect(resumeOf("a")).not.toBeNull();
   });
 
+  it("R383: what a later analyzer version kept stays for that version", () => {
+    const { db, ws } = setup();
+    const kept = ["2.9.0-v4", "2.11.0-v1", "2.11.0-v2", "3.0.0-v1"];
+    kept.forEach((analyzerVersion, i) => {
+      addRun(db, ws, analyzerVersion, { sessionId: `s${i}`, analyzerVersion });
+      savePartialFlow(db, { workspaceId: ws, sessionId: `s${i}` }, partial(analyzerVersion));
+    });
+    expect(deletePartialsOfOtherVersions(db, "2.11.0-v1")).toBe(1);
+    expect(kept.filter((id) => loadPartialHead(db, id) !== null)).toEqual(kept.slice(1));
+  });
+
   it("R305: a complete analysis of the session drops what is kept, in the same transaction; a failed save drops nothing", () => {
     const { db, ws } = setup();
     addRun(db, ws, "a");

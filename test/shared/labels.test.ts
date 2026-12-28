@@ -67,8 +67,8 @@ describe("R204: failure text", () => {
     expect([...PROBE_LINK_CODES].sort()).toEqual(["auth_failed", "process_exit", "schema_mismatch", "start_check_failed"]);
   });
 
-  it("R204: SKIP_REASON_TEXT names the three skip reasons", () => {
-    expect(SKIP_REASON_TEXT).toEqual({ no_commits: "커밋이 없음", not_toplevel: "레포의 맨 위 폴더가 아님", git_failed: "git이 읽지 못함" });
+  it("R204: SKIP_REASON_TEXT names the skip reasons", () => {
+    expect(SKIP_REASON_TEXT).toEqual({ no_commits: "커밋이 없음", not_toplevel: "레포의 맨 위 폴더가 아님", git_failed: "git이 읽지 못함", unreadable: "폴더를 읽지 못함" });
   });
 });
 

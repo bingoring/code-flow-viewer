@@ -87,15 +87,15 @@ function setup() {
   };
 
   const deps: AppDeps = {
-    key: KEY, port: () => PORT, tokens: new OpenTokens(), sessions: new WebSessions(),
+    key: KEY, port: () => PORT, tokens: new OpenTokens(), sessions: new WebSessions(), stopping: () => false,
     health: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", pid: 1, port: PORT, startedAt: "s", busy: false }),
     status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 4, sessionStartEvents: 0, probeRunning: false, lastProbe: null, activeRun: null }),
     assets: new Map(), probe: { run: async () => { throw new Error("unused"); } }, onStopRequested: () => {}, log: (l) => logs.push(l),
     flows: { db, log: (l) => void (logs.push(l), routeLogs.push(l)), env: testHome.env },
   };
   const app = buildApp(deps);
-  const ready = login(app).then(({ cookie }) => cookie);
-  const get = async (url: string) => app.inject({ url, headers: { ...HOST, cookie: await ready } });
+  const ready = login(app).then(({ screen }) => screen);
+  const get = async (url: string) => app.inject({ url, headers: { ...HOST, ...(await ready) } });
   const flowId = (runId: string): number => (db.prepare("SELECT id FROM flows WHERE run_id = ?").get(runId) as { id: number }).id;
   const status = async (runId: string) => {
     const r = await get(`/api/flows/${flowId(runId)}/code-status`);

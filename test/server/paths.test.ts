@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach } from "vitest";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { normalizeRoot, pathsOverlap, isInsideOrEqual, realPathOrSelf } from "../../src/server/paths";
+import { dirname, join } from "node:path";
+import { foldersOverlap, normalizeRoot, pathsOverlap, isInsideOrEqual, realPathOrSelf } from "../../src/server/paths";
 import { scratch } from "../helpers/scratch";
 
 const s = scratch();
@@ -46,6 +46,25 @@ describe("overlap (R45)", () => {
     expect(isInsideOrEqual("/a/b/c", "/a/b")).toBe(true);
     expect(isInsideOrEqual("/a/b", "/a/b/c")).toBe(false);
     expect(isInsideOrEqual("/a/bc", "/a/b")).toBe(false);
+  });
+  it("R370: foldersOverlap follows links, keeps siblings apart and takes a missing folder by its path", async () => {
+    const d = s.realDir("cfv-ov-");
+    for (const p of ["a/b", "a/bc", "c"]) mkdirSync(join(d, p), { recursive: true });
+    symlinkSync(join(d, "a"), join(d, "c", "to-a"));
+    const overlap = (x: string, y: string) => foldersOverlap(join(d, x), join(d, y));
+    expect([await overlap("a", "a/b"), await overlap("a/b", "a"), await overlap("a", "a"), await overlap("c/to-a", "a/b"), await overlap("a/b/gone", "a")]).toEqual([true, true, true, true, true]);
+    expect([await overlap("a/b", "a/bc"), await overlap("a", "c"), await overlap("a/gone", "a/b")]).toEqual([false, false, false]);
+  });
+  // The tests' folders are on the data volume, which macOS shows a second time under /System/Volumes/Data.
+  it.runIf(process.platform === "darwin")("R44, R370: the two names of a folder behind a firmlink are one folder", async () => {
+    const d = s.realDir("cfv-fl-");
+    mkdirSync(join(d, "in"));
+    const volume = "/System/Volumes/Data";
+    expect(await normalizeRoot(volume + d)).toEqual({ ok: true, root: d });
+    for (const p of [volume + d, volume + dirname(d), volume, "/System/Volumes"]) {
+      expect([p, await foldersOverlap(p, join(d, "in")), await foldersOverlap(join(d, "in"), p)]).toEqual([p, true, true]);
+    }
+    expect(await foldersOverlap(volume + join(d, "in"), s.realDir("cfv-fl-"))).toBe(false);
   });
   it("R68: realPathOrSelf keeps a missing path as is", async () => {
     expect(await realPathOrSelf("/nonexistent-cfv/x")).toBe("/nonexistent-cfv/x");

@@ -1,16 +1,25 @@
 import { promises as fs } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import type { ScanResult } from "../../shared/api";
 import { GIT_TIMEOUT_MS, runGit } from "../git/git";
-import { isInsideOrEqual, realPathOrSelf } from "../paths";
-import { repoKeyAt } from "./repoKey";
+import { isInsideOrEqual, realPathOrSelf, saysGone } from "../paths";
+import { readRegularFile } from "../sessions/regularFile";
+import { identifyRepoAt, repoKeyAt } from "./repoKey";
 
 export type RepoCopyInfo = { path: string; kind: "checkout" | "worktree"; branch: string | null };
 export type { ScanResult };
 
-export type ScanOptions = { maxDepth?: number; maxDirs?: number; ownerDefaults?: Map<string, string> };
+export type ScanOptions = {
+  maxDepth?: number;
+  maxDirs?: number;
+  ownerDefaults?: Map<string, string>;
+  /** R377: the real path of the folder that holds the app's own temporary worktrees; what lies in it is no copy. */
+  appWorktrees?: string;
+};
 export interface ScanOutcome {
   result: ScanResult;
+  /** R378: the folders of which this scan could not say what is in them, or git what they are. */
+  failed?: string[];
   timedOut: boolean; // R226: the time budget ran out; result.truncated is then true
 }
 
@@ -49,21 +58,146 @@ export function chooseDefaultCopy(
   return { path: [...pool].sort(order)[0]!.path, by: "auto" };
 }
 
-/** R52: breadth-first folder walk; returns the folders that hold a .git entry. */
-async function findCandidates(root: string, maxDepth: number, maxDirs: number): Promise<{ dirs: string[]; truncated: boolean }> {
+const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** R54, R55: one repo of a scan result, its copies in order and its default copy chosen. */
+function repoOf(key: string, found: Iterable<RepoCopyInfo>, opts: { root: string; ownerPath?: string }): ScanResult["repos"][number] {
+  const copies = [...found].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "checkout" ? -1 : 1) || byText(a.path, b.path));
+  const def = chooseDefaultCopy(key, copies, opts);
+  const name = repoNameOf(key) ?? basename(def.path);
+  return { key, displayName: [...name].slice(0, NAME_LIMIT).join(""), defaultCopyPath: def.path, defaultCopyBy: def.by, copies };
+}
+
+const inOrder = (repos: ScanResult["repos"]): ScanResult["repos"] => [...repos].sort((a, b) => byText(a.displayName, b.displayName) || byText(a.key, b.key));
+
+/**
+ * R420: each folder that was not read as a repo is told once, and those whose copies are in the repos all the same apart
+ * from those that were left out. The walk and the worktree list of a repo can both come to a folder.
+ */
+function toldApart(notRead: ScanResult["skipped"], repos: ScanResult["repos"]): Pick<ScanResult, "skipped" | "kept"> {
+  const copies = repos.flatMap((r) => r.copies.map((c) => c.path));
+  const skipped = new Map<string, ScanResult["skipped"][number]>();
+  const kept = new Map<string, NonNullable<ScanResult["kept"]>[number]>();
+  for (const { path, reason } of notRead) {
+    const isThere = copies.some((c) => (reason === "unreadable" ? isInsideOrEqual(c, path) : c === path));
+    if (!isThere) skipped.set(path, skipped.get(path) ?? { path, reason });
+    // The other reasons are no failure: the folder is a copy because its repo lists it.
+    else if (reason === "git_failed" || reason === "unreadable") kept.set(path, kept.get(path) ?? { path, reason });
+  }
+  return { skipped: [...skipped.values()], ...(kept.size > 0 ? { kept: [...kept.values()] } : {}) };
+}
+
+/** The time keepUnread may take to ask git about the copies it keeps; what is not asked by then is kept. */
+const KEEP_BUDGET_MS = 20_000;
+
+/** The git folder that the worktrees of a repo share, from the files that git finds it by: also when git fails there. */
+async function sharedGitDir(copyPath: string): Promise<string> {
+  const lineOf = async (file: string): Promise<string> => (await readRegularFile(file, 64 * 1024))?.toString("utf8").replace(/\n$/, "") ?? "";
+  const dotGit = join(copyPath, ".git");
+  const own = resolve(copyPath, /^gitdir: (.+)$/.exec(await lineOf(dotGit))?.[1] ?? dotGit);
+  return realPathOrSelf(resolve(own, await lineOf(join(own, "commondir"))));
+}
+
+/** R51: the key of a repo without a remote is the first commit below HEAD, which is not the same in all its worktrees. */
+const isByHistory = (key: string): boolean => key.startsWith("root:");
+
+/**
+ * R378: a stored repo with a copy that could not be read this time (git failed on it, the scan did not come to it, or a
+ * folder above it is closed) keeps the copies the scan did not find, and with them the owner's choice, as long as they may
+ * still be copies: one failed call does not tell that a copy is gone. One that git calls another repo is none, unless only
+ * its history tells so and it is a worktree of this one. The scan may have taken such a one for a repo of its own when it
+ * could not list the worktrees of this one.
+ */
+export async function keepUnread(
+  { result, failed = [] }: ScanOutcome,
+  stored: ScanResult["repos"],
+  root: string,
+  git: { env: NodeJS.ProcessEnv; signal?: AbortSignal },
+): Promise<ScanResult> {
+  const until = Date.now() + KEEP_BUDGET_MS;
+  /** Whether the folder is a copy of the repo with `key`, as far as git can tell: "by history" when only that says it is not. */
+  const isCopy = async (path: string, key: string): Promise<boolean | "by history"> => {
+    const id = await identifyRepoAt(path, git.env, { signal: git.signal, remainingMs: () => until - Date.now() });
+    if (!id.ok) return id.reason !== "no_commits" || (isByHistory(key) && "by history");
+    if (id.topLevel !== path) return false;
+    return id.key === key || (isByHistory(key) && isByHistory(id.key) && "by history");
+  };
+  const isWorktreeOf = async (path: string, copies: RepoCopyInfo[]): Promise<boolean> => {
+    const shared = await sharedGitDir(path);
+    for (const c of copies) if ((await sharedGitDir(c.path)) === shared) return true;
+    return false;
+  };
+  const notRead = [...result.skipped, ...(result.kept ?? [])];
+  const isUnread = (path: string): boolean => failed.some((f) => isInsideOrEqual(path, f));
+  const found = new Set(result.repos.flatMap((r) => r.copies.map((c) => c.path)));
+  const repos = new Map(result.repos.map((r) => [r.key, r] as const));
+  for (const old of stored) {
+    const kept: RepoCopyInfo[] = [];
+    let unread = old.copies.some((c) => isUnread(c.path));
+    for (const c of old.copies) {
+      const there = found.has(c.path) ? false : await hasGit(c.path);
+      if (there !== false) kept.push(c);
+      // git calls a worktree in a folder it may not look into prunable, as it does one that is gone.
+      if (there !== null) continue;
+      unread = true;
+      if (!isUnread(c.path)) notRead.push({ path: c.path, reason: "unreadable" });
+    }
+    if (!unread) continue;
+    const copies = [...(repos.get(old.key)?.copies ?? [])];
+    const others: RepoCopyInfo[] = [];
+    for (const c of kept) {
+      const is = await isCopy(c.path, old.key);
+      if (is) (is === true ? copies : others).push(c);
+    }
+    // One that git failed on can be found all the same, in the list of another: nothing says then that it has another key.
+    const sure = [...copies, ...old.copies.filter((c) => failed.includes(c.path) && !kept.includes(c))];
+    for (const c of others) if (await isWorktreeOf(c.path, sure)) copies.push(c);
+    for (const { path } of isByHistory(old.key) ? old.copies : []) {
+      const now = [...repos.values()].find((r) => r.key !== old.key && isByHistory(r.key) && r.copies.some((c) => c.path === path));
+      if (now === undefined || !(await isWorktreeOf(path, sure))) continue;
+      copies.push(now.copies.find((c) => c.path === path)!);
+      const rest = now.copies.filter((c) => c.path !== path);
+      if (rest.length === 0) repos.delete(now.key);
+      else repos.set(now.key, repoOf(now.key, rest, { root, ownerPath: now.defaultCopyBy === "owner" ? now.defaultCopyPath : undefined }));
+    }
+    if (copies.length === 0) continue;
+    const ownerPath = old.defaultCopyBy === "owner" ? old.defaultCopyPath : undefined;
+    repos.set(old.key, repoOf(old.key, copies, { root, ownerPath }));
+  }
+  const all = inOrder([...repos.values()]);
+  return { repos: all, ...toldApart(notRead, all), truncated: result.truncated };
+}
+
+/** Whether the folder has the `.git` of a copy, a folder or a worktree's file; null when that cannot be told. */
+async function hasGit(path: string): Promise<boolean | null> {
+  try {
+    await fs.lstat(join(path, ".git"));
+    return true;
+  } catch (err) {
+    return saysGone(err) ? false : null;
+  }
+}
+
+/**
+ * R52: breadth-first folder walk; returns the folders that hold a .git entry and, for R378, those that are there and
+ * could not be listed (`unread`) and those the walk did not come to (`left`).
+ */
+async function findCandidates(root: string, maxDepth: number, maxDirs: number): Promise<{ dirs: string[]; unread: string[]; left: string[] }> {
   const dirs: string[] = [];
+  const unread: string[] = [];
   let queue: string[] = [root];
   let walked = 0;
   for (let depth = 0; queue.length > 0; depth++) {
     const next: string[] = [];
     for (let i = 0; i < queue.length; i++) {
-      if (walked >= maxDirs) return { dirs, truncated: true };
+      if (walked >= maxDirs) return { dirs, unread, left: [...queue.slice(i), ...next] };
       walked++;
       const dir = queue[i]!;
       let entries;
       try {
         entries = await fs.readdir(dir, { withFileTypes: true });
-      } catch {
+      } catch (err) {
+        if (!saysGone(err)) unread.push(dir);
         continue;
       }
       if (entries.some((e) => e.name === ".git")) {
@@ -78,7 +212,7 @@ async function findCandidates(root: string, maxDepth: number, maxDirs: number): 
     }
     queue = next;
   }
-  return { dirs, truncated: false };
+  return { dirs, unread, left: [] };
 }
 
 /** R53: the paths of the worktrees listed by `git worktree list --porcelain` (bare and prunable entries left out). */
@@ -98,11 +232,12 @@ type GitCall = (cwd: string, args: string[]) => ReturnType<typeof runGit>;
 
 /** R53: --git-dir and --git-common-dir as real paths; null when git fails. */
 async function gitDirsAt(path: string, git: GitCall): Promise<{ gitDir: string; common: string } | null> {
-  const dirs = await git(path, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"]);
+  // Without --path-format: a git before 2.31 prints that back as if it were an answer.
+  const dirs = await git(path, ["rev-parse", "--git-dir", "--git-common-dir"]);
   if (!dirs.ok) return null;
   const [gitDir, common] = dirs.stdout.split("\n");
   if (!gitDir || !common) return null;
-  return { gitDir: await realPathOrSelf(gitDir), common: await realPathOrSelf(common) };
+  return { gitDir: await realPathOrSelf(resolve(path, gitDir)), common: await realPathOrSelf(resolve(path, common)) };
 }
 
 /** R53: checkout when --git-dir equals --git-common-dir, else worktree; branch from symbolic-ref (null when detached). */
@@ -137,15 +272,16 @@ export async function scanWorkspace(
     return r;
   };
   throwIfAborted();
-  const { dirs, truncated: walkTruncated } = await findCandidates(
+  const { dirs, unread, left } = await findCandidates(
     root,
     opts.maxDepth ?? DEFAULT_MAX_DEPTH,
     opts.maxDirs ?? DEFAULT_MAX_DIRS,
   );
   const realRoot = await realPathOrSelf(root);
-  const skipped: ScanResult["skipped"] = [];
+  const skipped: ScanResult["skipped"] = unread.map((path) => ({ path, reason: "unreadable" as const }));
   const byKey = new Map<string, Map<string, RepoCopyInfo>>();
   const seen = new Set<string>();
+  const failed: string[] = [...unread, ...left];
 
   let timedOut = false;
   for (const dir of dirs) {
@@ -158,6 +294,7 @@ export async function scanWorkspace(
     if (seen.has(real)) continue;
     const top = await git(dir, ["rev-parse", "--show-toplevel"]);
     if (!top.ok) {
+      failed.push(real);
       skipped.push({ path: dir, reason: "git_failed" });
       continue;
     }
@@ -169,11 +306,13 @@ export async function scanWorkspace(
     if (!k.ok) {
       if (k.reason === "aborted") throw abortError();
       if (remaining() <= 1) budgetHit = true;
+      if (k.reason === "git_failed") failed.push(real);
       skipped.push({ path: dir, reason: k.reason });
       continue;
     }
     const own = await gitDirsAt(real, git);
     if (!own) {
+      failed.push(real);
       skipped.push({ path: dir, reason: "git_failed" });
       continue;
     }
@@ -184,6 +323,7 @@ export async function scanWorkspace(
 
     const list = await git(real, ["worktree", "list", "--porcelain"]);
     if (!list.ok) {
+      failed.push(real);
       skipped.push({ path: dir, reason: "git_failed" });
       continue;
     }
@@ -192,15 +332,22 @@ export async function scanWorkspace(
       try {
         wtReal = await fs.realpath(wt);
       } catch {
-        continue; // the folder is gone
+        continue; // keepUnread tells a stored copy that cannot be looked at from one that is gone
       }
-      if (seen.has(wtReal)) continue;
-      // A repo made with --separate-git-dir lists its git dir as the main worktree; that folder has no top level, so it is not a copy.
+      if (seen.has(wtReal) || (opts.appWorktrees !== undefined && isInsideOrEqual(wtReal, opts.appWorktrees))) continue;
+      // A repo made with --separate-git-dir lists its git dir as the main worktree; that folder is not a copy.
+      if (wtReal === own.common) continue;
       const wtTop = await git(wtReal, ["rev-parse", "--show-toplevel"]);
-      if (!wtTop.ok || (await realPathOrSelf(wtTop.stdout.replace(/\n$/, ""))) !== wtReal) continue;
+      if (!wtTop.ok) {
+        failed.push(wtReal);
+        skipped.push({ path: wtReal, reason: "git_failed" });
+        continue;
+      }
+      if ((await realPathOrSelf(wtTop.stdout.replace(/\n$/, ""))) !== wtReal) continue;
       const wtDirs = await gitDirsAt(wtReal, git);
       if (!wtDirs) {
-        skipped.push({ path: wt, reason: "git_failed" });
+        failed.push(wtReal);
+        skipped.push({ path: wtReal, reason: "git_failed" });
         continue;
       }
       // R53: a deleted worktree's folder reused by another repo is still listed. It is not a copy and
@@ -212,21 +359,6 @@ export async function scanWorkspace(
   }
 
   timedOut ||= budgetHit;
-  const repos: ScanResult["repos"] = [];
-  for (const [key, map] of byKey) {
-    const copies = [...map.values()].sort(
-      (a, b) => (a.kind === b.kind ? 0 : a.kind === "checkout" ? -1 : 1) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
-    );
-    const def = chooseDefaultCopy(key, copies, { root: realRoot, ownerPath: opts.ownerDefaults?.get(key) });
-    const name = repoNameOf(key) ?? basename(def.path);
-    repos.push({
-      key,
-      displayName: [...name].slice(0, NAME_LIMIT).join(""),
-      defaultCopyPath: def.path,
-      defaultCopyBy: def.by,
-      copies,
-    });
-  }
-  repos.sort((a, b) => (a.displayName < b.displayName ? -1 : a.displayName > b.displayName ? 1 : a.key < b.key ? -1 : 1));
-  return { result: { repos, skipped, truncated: walkTruncated || timedOut }, timedOut };
+  const repos = inOrder([...byKey].map(([key, copies]) => repoOf(key, copies.values(), { root: realRoot, ownerPath: opts.ownerDefaults?.get(key) })));
+  return { result: { repos, ...toldApart(skipped, repos), truncated: left.length > 0 || timedOut }, timedOut, failed };
 }

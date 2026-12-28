@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { closeSync, constants as fsConstants, mkdirSync, openSync, symlinkSync } from "node:fs";
+import { closeSync, constants as fsConstants, mkdirSync, openSync, renameSync, symlinkSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { makeTestHome } from "../../helpers/testHome";
@@ -217,6 +217,55 @@ describe("buildFileEdits", () => {
       source: "edit_input",
       afterRanges: [{ start: 1, end: 2 }],
     });
+  });
+
+  it.each([
+    ["takes the line out", "f();\n  audit();\n  save();\n", { old_string: "  audit();", new_string: "" }, "f();\n  save();\n"],
+    ["and every one of them", "a();\nb();\na();\n", { old_string: "a();", new_string: "", replace_all: true }, "b();\n"],
+    ["but not from a line that goes on", "a(); b();\n", { old_string: "a(); ", new_string: "" }, "b();\n"],
+    ["nor a line end that old_string has itself", "a();\n\nb();\n", { old_string: "a();\n", new_string: "" }, "\nb();\n"],
+    ["nor one that is not there", "a();\nb();", { old_string: "b();", new_string: "" }, "a();\n"],
+    ["and text that is replaced leaves it", "a();\nb();\n", { old_string: "a();", new_string: "c();" }, "c();\nb();\n"],
+  ])("R375: an Edit that takes text out takes its line end too, as Claude Code does: %s", async (_, originalFile, input, text) => {
+    const { home, w, s } = setup();
+    s.toolUse("Edit", { file_path: `${w}/a.ts`, ...input }, { toolUseResult: { type: "update", originalFile } });
+    const e = at((await run(home, s)).fileEdits, `${w}/a.ts`);
+    expect(e.after).toEqual({ state: "known", text });
+  });
+
+  it("R375: where the result says that something else was applied than the input says, the result counts", async () => {
+    const { home, w, s } = setup();
+    s.toolUse("Write", { file_path: `${w}/a.ts`, content: "send('a');\n" }, { toolUseResult: { type: "create", content: "send('b');\n", userModified: true, originalFile: null } });
+    s.toolUse("Edit", { file_path: `${w}/b.ts`, old_string: "one", new_string: "two" }, { toolUseResult: { type: "update", oldString: "one", newString: "three", userModified: true, originalFile: "one one\n" } });
+    s.toolUse("Edit", { file_path: `${w}/c.ts`, old_string: "one", new_string: "two" }, { toolUseResult: { oldString: "one", newString: "two", originalFile: "one\n" } });
+    const { fileEdits } = await run(home, s);
+    expect(["a", "b", "c"].map((n) => at(fileEdits, `${w}/${n}.ts`).after)).toEqual(["send('b');\n", "three one\n", "two\n"].map((text) => ({ state: "known", text })));
+  });
+
+  it("R375: the result counts for the text that was looked for, for replace_all and for the edits of a MultiEdit too", async () => {
+    const { home, w, s } = setup();
+    const originalFile = "x = 1\nx = 1\ny = 1\n";
+    s.toolUse("Edit", { file_path: `${w}/a.ts`, old_string: "z = 1", new_string: "z = 2" }, { toolUseResult: { oldString: "y = 1", newString: "z = 2", replaceAll: false, originalFile } });
+    s.toolUse("Edit", { file_path: `${w}/b.ts`, old_string: "x = 1", new_string: "x = 2", replace_all: true }, { toolUseResult: { oldString: "x = 1", newString: "x = 3", replaceAll: false, originalFile } });
+    s.toolUse("Edit", { file_path: `${w}/c.ts`, old_string: "x = 1", new_string: "x = 2" }, { toolUseResult: { oldString: "x = 1", newString: "x = 2", replaceAll: true, originalFile } });
+    const edits = [{ old_string: "y = 1", new_string: "y = 2" }];
+    s.toolUse("MultiEdit", { file_path: `${w}/d.ts`, edits }, { toolUseResult: { edits: [{ old_string: "y = 1", new_string: "y = 3", replace_all: false }, { old_string: "x = 1", new_string: "", replace_all: true }], originalFile } });
+    s.toolUse("MultiEdit", { file_path: `${w}/e.ts`, edits }, { toolUseResult: { edits: [{ old_string: "y = 1" }], originalFile } });
+    const { fileEdits } = await run(home, s);
+    const texts = ["x = 1\nx = 1\nz = 2\n", "x = 3\nx = 1\ny = 1\n", "x = 2\nx = 2\ny = 1\n", "y = 3\n", "x = 1\nx = 1\ny = 2\n"];
+    expect(["a", "b", "c", "d", "e"].map((n) => at(fileEdits, `${w}/${n}.ts`).after)).toEqual(texts.map((text) => ({ state: "known", text })));
+  });
+
+  it("R376: a file with CRLF line ends is replayed as one with LF, whichever of the two the record holds", async () => {
+    const { home, w, s } = setup();
+    const p = `${w}/a.ts`;
+    s.toolUse("Edit", { file_path: p, old_string: "one\ntwo", new_string: "one\n2\n3" }, { timestamp: T(1), resultTimestamp: T(2) });
+    s.delta({ path: p, version: 1, backupFileName: "aaaa@v1", backupTime: T(1.5) });
+    s.backupFile("aaaa@v1", "one\r\ntwo\r\n");
+    s.toolUse("Edit", { file_path: p, old_string: "3\r\n", new_string: "4\r\n" }, { timestamp: T(3), resultTimestamp: T(4) });
+    const e = at((await run(home, s)).fileEdits, p);
+    expect([e.before, e.after]).toEqual([{ state: "known", text: "one\ntwo\n" }, { state: "known", text: "one\n2\n4\n" }]);
+    expect(e.afterRanges).toEqual([{ start: 2, end: 3 }]);
   });
 
   it("R71: an Edit with an empty old_string on a file that did not exist gives new_string and a diff from empty", async () => {
@@ -537,6 +586,21 @@ describe("buildFileEdits", () => {
     const r = await buildFileEdits({ home, sessionId: "..", uses: scan.uses, results: scan.results, backups: scan.backups, activities });
     expect(r.fileEdits[0]).toMatchObject({ before: { state: "known", text: "orig\n" }, source: "edit_input" });
     expect(r.unusableBackups).toBe(1);
+  });
+
+  it.each(["the backup", "the session's folder"])("R381: a backup is not read when %s is a link to another place", async (which) => {
+    const { home, w, s } = setup();
+    const a = `${w}/a.ts`;
+    editWithV1(s, a, "aaaa@v1", 1);
+    s.backupFile("aaaa@v1", "OTHER\n");
+    s.write();
+    const dir = join(home, ".claude", "file-history", s.sessionId);
+    const moved = which === "the backup" ? join(dir, "aaaa@v1") : dir;
+    renameSync(moved, join(home, "elsewhere"));
+    symlinkSync(join(home, "elsewhere"), moved);
+    const { fileEdits, unusableBackups } = await run(home, s);
+    expect(at(fileEdits, a).before).toEqual({ state: "known", text: "orig\n" });
+    expect(unusableBackups).toBe(1);
   });
 
   it("R69: a FIFO or a folder at the backup path is not read and counts as unusable", async () => {

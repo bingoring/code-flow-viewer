@@ -9,6 +9,7 @@ import { editsForStep, type FlowCause } from "./edits";
 import { Icon } from "./icons";
 import type { CodeMark } from "./lineMarks";
 import { findCard, isSameFile, stepReasons, type FlowCard } from "./model";
+import { isInHunks } from "./causeLines";
 import { marksAfterEdit, nextMarks, stepsAfter, textMarks, type NextStep } from "./nextSteps";
 import { CardName, Chips, PanelFrame, Reasons, Section, stateNow, VerdictFact, type PanelProps } from "./PanelParts";
 import { causesElsewhere } from "./panelRows";
@@ -92,7 +93,7 @@ function NodeSections(props: PanelProps & { step: FlowGraphStep; node: FlowGraph
   const onNext = (stepId: number): void => onSelect({ kind: "step", stepId });
   const code = stepCode(node, causes, next, codeStatus);
   const block = code && <CodeBlock {...code} whole={full} readSnippet={readSnippet} onNext={onNext} />;
-  const hasLines = code !== null || edits.some(({ edit }) => marksAfterEdit([], { edit, node, codeBasis: flow.codeBasis }).length > 0);
+  const hasLines = code !== null || edits.some(({ edit }) => marksAfterEdit([], { edit, node, codeBasis: flow.codeBasis }).some((m) => isInHunks(edit.hunks ?? [], m.line)));
   const showsEdit = edits.some(({ edit, main }) => main.length > 0 && isSameFile(edit, node));
   return (
     <>
@@ -160,7 +161,7 @@ function Values({ node: { kind, inputs, outputs } }: { node: FlowGraphNode }) {
   );
 }
 
-/** R280: said once, at the end of the panel, of everything in it that nobody checked. `hasLines`: there is code or a diff that the notes can stand in. */
+/** R280: said once, at the end of the panel, of everything in it that nobody checked. `hasLines`: there is code, or a line of a diff, that the notes stand at. */
 function Unchecked({ node: { role, notes, inputs, outputs }, next, hasLines }: { node: FlowGraphNode; next: NextStep[]; hasLines: boolean }) {
   const hasTexts = role !== null || (hasLines && notes.length > 0) || next.some((n) => n.why !== null);
   const hasValues = inputs.length > 0 || outputs.length > 0;

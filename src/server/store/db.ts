@@ -16,6 +16,14 @@ export function currentSchemaVersion(db: DatabaseSync): number {
   return r.v ?? 0;
 }
 
+/** R383: the database holds what a later version stored; this one does not know how to read or write it. */
+export class LaterSchemaError extends Error {
+  constructor(version: number) {
+    super(`the database was written by a later version of code-flow-viewer (schema ${version})`);
+    this.name = "LaterSchemaError";
+  }
+}
+
 export function migrate(db: DatabaseSync, migrations: Migration[] = MIGRATIONS): number {
   db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
   version    INTEGER PRIMARY KEY,
@@ -23,6 +31,7 @@ export function migrate(db: DatabaseSync, migrations: Migration[] = MIGRATIONS):
   applied_at TEXT NOT NULL
 ) STRICT`);
   const applied = currentSchemaVersion(db);
+  if (applied > Math.max(...MIGRATIONS.map((m) => m.version))) throw new LaterSchemaError(applied);
   const pending = migrations.filter((m) => m.version > applied).sort((a, b) => a.version - b.version);
   for (const m of pending) {
     db.exec("BEGIN");

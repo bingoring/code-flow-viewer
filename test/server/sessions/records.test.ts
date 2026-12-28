@@ -230,10 +230,20 @@ describe("code point cutting reads only the prefix it needs", () => {
       "<command-name>/review</command-name>\n<command-args>" + "x  y\n".repeat(50) + "</command-args>",
       "  <command-message>review</command-message>\n<command-name>/review</command-name>",
     ];
+    const tags = ["command-name", "command-args", "command-message"].flatMap((t) => [`<${t}>`, `</${t}>`]);
+    for (const picks of strings(11, 400, 14)) inputs.push(`<command-name>${Array.from(picks, (c) => tags[c.codePointAt(0)! % 7] ?? "/x").join("")}`);
     for (const text of inputs) {
       const got = preview(text);
       if (got === undefined) continue; // not an instruction (blank)
       expect([text.slice(0, 40), got]).toEqual([text.slice(0, 40), oldPreview(text)]);
+    }
+  });
+
+  it("R374: a text full of tags that are never closed is read once, not once for each tag", () => {
+    for (const text of ["<command-name>".repeat(100_000), `<command-name>/x</command-name>${"<command-args>".repeat(100_000)}`]) {
+      const started = performance.now();
+      expect(instructionOf(user(text), null)?.preview).toMatch(/^(<command-name>|\/x$)/);
+      expect(performance.now() - started).toBeLessThan(1000);
     }
   });
 });

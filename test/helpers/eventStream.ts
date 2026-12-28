@@ -11,10 +11,10 @@ export interface EventStreamClient {
 }
 
 /** A raw GET /api/events on its own connection that keeps the response open and collects what arrives (R178). */
-export function openEventStream(port: number, cookie?: string): Promise<EventStreamClient> {
+export function openEventStream(port: number, screen?: { cookie: string; "x-cfv-page": string }): Promise<EventStreamClient> {
   return new Promise((resolve, reject) => {
     const req = request(
-      { host: "127.0.0.1", port, path: "/api/events", agent: false, headers: { host: `127.0.0.1:${port}`, ...(cookie ? { cookie } : {}) } },
+      { host: "127.0.0.1", port, path: `/api/events${screen ? `?page=${screen["x-cfv-page"]}` : ""}`, agent: false, headers: { host: `127.0.0.1:${port}`, ...(screen ? { cookie: screen.cookie } : {}) } },
       (res) => {
         let text = "";
         res.setEncoding("utf8");

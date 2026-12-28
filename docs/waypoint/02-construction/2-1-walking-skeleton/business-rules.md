@@ -36,6 +36,8 @@ updated: 2026-12-10
 | R12 | 버전은 `<package.json의 version>+<빌드 id>`다. 빌드 id는 빌드한 UTC 시각 `YYYYMMDDHHmmss`이고, 빌드할 때 esbuild의 `define`으로 `__CFV_BUILD_ID__`에 넣는다. 빌드하지 않고 돌 때(Vitest)는 `dev`다 | `appVersion` | 해당 없음 | 스테이지 문서 「계획 중에 확인한 것」 3 |
 | R13 | 시작할 때의 복구(2-1 범위): `runs/` 안을 비우고, inbox를 읽어 넣는다(R35). 분석 실행 표, 남은 분석기 프로세스 그룹, `worktrees/` 정리는 2-3에서 더한다 | `recoverOnStart` | 지우지 못한 항목은 로그에 남기고 계속한다 | architecture §3.2 |
 
+> R-1 계약 확장: 데이터 폴더 하나에는 서버가 하나만 돌고, 서버가 `server.lock`을 쥐고 있으면 응답하지 않아도 켜져 있는 것으로 본다(R5~R7, R10). 열기 명령은 자기보다 새 버전의 서버를 바꾸지 않는다(R7). 강제가 아닌 멈춤은 서버가 다시 판단해 거절할 수 있다(R7). 출력에 쓰지 못해도 서버는 끝나지 않는다(R11). 남은 임시 worktree의 정리는 요청을 받는 것을 막지 않는다(R13). 포트는 켤 때마다 무작위로 고르고 47310을 먼저 쓰지 않는다(R8). 명령과 서버가 확인 요청을 보내는 코드는 `serverHealth.ts`에 있다(R6). 서버는 `server.json`이 없어지면 다시 쓰고(R9), `server.lock`이 치워지면 스스로 멈추고(R5), 멈추는 동안 `/cli/*`에 503으로 답한다(R6). [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R382~R384, R386, R387, R395~R397
+
 ### 1.3 HTTP 보안
 
 | ID | 규칙 | 적용 대상 | 위반 시 동작 | 근거 |
@@ -51,6 +53,8 @@ updated: 2026-12-10
 | R22 | CORS 헤더를 내지 않고, OPTIONS 요청을 처리하는 라우트를 두지 않는다 | 앱 | OPTIONS는 다른 요청과 같은 검사(R14, R19, R20)를 거쳐 거절되고, 검사를 모두 통과하면 404다. 어느 경우에도 CORS 헤더는 없다 | architecture §8 |
 | R23 | 로그에는 접근 키, 열기 토큰, 쿠키 값을 남기지 않는다. 요청 로그는 한 줄에 메서드, 쿼리를 뺀 경로, 상태 코드, 걸린 ms만 쓴다. Fastify의 기본 로거는 끈다 | 서버 로그 | 해당 없음(테스트로 지킨다) | architecture §8의 취지 |
 
+> R-1 계약 확장: 같은 이름의 쿠키가 여러 개면 하나라도 맞으면 된다(R16, R19). `/open`은 `303`으로 보내지 않고 페이지 열쇠를 실은 화면을 바로 돌려주며 `/api/*`는 그 열쇠도 확인한다(R18, R19). CSP에 세 지시를 더하고 `X-Frame-Options: DENY`를 붙인다(R21). 로그의 크기에 한도가 있다(R23). [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R372, R373, R412
+
 ### 1.4 분석기
 
 | ID | 규칙 | 적용 대상 | 위반 시 동작 | 근거 |
@@ -64,6 +68,8 @@ updated: 2026-12-10
 | R30 | 결과 판정: `type: "result"`이고 `subtype: "success"`이며 `is_error`가 참이 아니고 `structured_output`이 있으면 성공이다. `result` 메시지는 있지만 이 조건에 맞지 않으면 `schema_mismatch`(설명: `subtype`과 `result` 글의 앞 200자). `result` 메시지 없이 프로세스가 끝나면 `process_exit`(설명: 끝 코드나 신호, 표준 오류의 마지막 500자). 시간 초과와 취소가 먼저다: 시간이 지나면 `timeout`, `signal`이 중단되면 `cancelled`이고, 둘 다 프로세스 그룹을 끝낸다. 호출할 때 `signal`이 이미 중단되어 있으면 프로세스를 띄우지 않고 `cancelled`다. 프로세스를 띄우지 못하거나(spawn의 `error`, 예: ENOENT) 표준 입력에 쓰다 오류가 나면(EPIPE) `process_exit`(설명: 오류 코드)이고, 이 오류로 서버가 죽지 않는다 | `runClaude` | 해당 없음 | architecture §4.5 |
 | R31 | 프로세스 그룹을 끝낼 때는 `process.kill(-pid, "SIGTERM")`을 보내고, 3초 뒤에도 살아 있으면 `SIGKILL`을 보낸다 | `runClaude` | 해당 없음 | architecture §4.1 |
 | R32 | 점검 호출은 한 번에 하나다. cwd는 `runs/probe-<uuid>/`(만들고, 끝나면 지운다), 프롬프트는 「Reply via StructuredOutput with ok=true. Do not use any other tool.」, 스키마는 `{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}`, `maxTurns`는 3, 시간 제한은 120초다. 결과는 메모리의 `lastProbe`에만 둔다 | `ProbeRunner` | 돌고 있을 때 또 부르면 409 `{"error":"probe_running"}` | prd §6.4(설정의 서버 상태), 스테이지 문서 확인 1 |
+
+> R-1 계약 확장: 결과를 받은 뒤 5초 안에 프로세스가 끝나지 않으면 받은 결과로 판정한다. 그 뒤의 시간 초과도 결과를 버리지 않는다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R350
 
 ### 1.5 화면 파일
 
@@ -86,6 +92,8 @@ updated: 2026-12-10
 | R37 | 런처 `plugin/bin/cfv`(sh)는 메이저 24 이상인 `node`를 이 순서로 찾는다: `PATH`의 `node`, `$HOME/.nvm/versions/node/*/bin/node` 가운데 버전이 가장 높은 것, `/opt/homebrew/bin/node`, `/usr/local/bin/node`. 찾으면 `exec <node> <플러그인 루트>/dist/server.mjs "$@"` | 런처 | 못 찾으면 「Node.js 24 이상이 필요합니다. https://nodejs.org 에서 설치하거나 Homebrew로 설치하세요(brew install node@24).」, `dist/server.mjs`가 없으면 「빌드 산출물이 없습니다. 레포에서 pnpm install && pnpm build를 실행하세요.」, 둘 다 끝 코드 1 | architecture §3.2, §9 |
 | R38 | 열기 명령의 출력은 첫 줄이 `code-flow-viewer 화면: <주소>`이고, 안내가 있으면 그 아래 줄에 쓴다. 멈춤 명령은 서버가 없으면 「서버가 꺼져 있습니다.」(끝 코드 0), `busy`가 참이고 `--force`가 없으면 「분석이 진행 중입니다. 그래도 멈추려면 다음 명령을 실행하세요: "<런처 절대 경로>" stop --force」(끝 코드 3), 멈추면 「서버를 멈췄습니다.」(끝 코드 0)를 출력한다. 오류는 `code-flow-viewer 오류: <설명>`이고 끝 코드 1이다. <설명>은 한국어다: 데이터 폴더를 만들지 못하면 「데이터 폴더를 만들지 못했습니다(<오류 코드>).」, 서버에 연결하지 못하면 「서버에 연결하지 못했습니다.」, 열기 링크 요청이 실패하면 「서버에 열기 링크를 요청하지 못했습니다(상태 <코드>).」, 멈춤 요청이 실패하면 「서버에 멈춤을 요청하지 못했습니다(상태 <코드>).」, 서버 프로세스를 띄우지 못하면 「서버를 띄우지 못했습니다(<오류 코드>).」 | `openCommand`, `stopCommand` | | architecture §9 |
 | R39 | 열기·멈춤 스킬의 frontmatter에는 `disable-model-invocation: true`와 `allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/cfv:*)`를 둔다. 셸 실행 줄은 줄 맨 앞에서 `` !`"${CLAUDE_PLUGIN_ROOT}/bin/cfv" open` ``(멈춤은 `stop`)으로 쓴다 | 스킬 | | 스테이지 문서 「계획 중에 확인한 것」 4 |
+
+> R-1 계약 확장: 서버가 켜져 있는데 응답하지 않으면 그렇게 알리고 끝 코드 1로 끝난다. 스킬 안의 명령은 `|| true`로 끝난다. [R-1 규칙](../../0R-review/R-1-independent-review/business-rules.md) R382, R384, R385
 
 ### 1.8 테스트
 

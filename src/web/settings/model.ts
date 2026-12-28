@@ -39,6 +39,8 @@ export function registerErrorText(res: HttpResult<unknown>, workspaces: readonly
       return "그 경로에 폴더가 없습니다.";
     case "not_a_directory":
       return "파일 경로입니다. 폴더 경로를 적으세요.";
+    case "data_folder":
+      return "이 프로그램의 데이터 폴더(~/.code-flow-viewer)와 겹치는 폴더는 등록할 수 없습니다. 분석기가 접근 키와 저장된 세션을 읽게 되기 때문입니다. 겹치지 않는 폴더를 적으세요.";
     case "workspace_overlap": {
       const id = res.ok ? undefined : res.body?.conflictId;
       const other = workspaces.find((w) => w.id === id);
@@ -59,13 +61,14 @@ export const foundText = (repos: number): string => `레포 ${repos}개를 찾�
 
 export const SCAN_TIMEOUT_TEXT = "레포를 다 찾기 전에 시간 제한(60초)을 넘었습니다. 앞에 찾은 레포를 그대로 둡니다. 레포가 많으면 더 좁은 폴더를 따로 등록하세요.";
 
-/** R217: the notes of a scan: the folders it left out (named as R190 names a folder), and a scan cut short. */
+/** R217, R420: the notes of a scan: the folders it left out, those of the list it could not read (named as R190 names a folder), and a scan cut short. */
 export function scanMemo(scan: ScanResult, workspace: Named): string[] {
   const notes: string[] = [];
-  if (scan.skipped.length > 0) {
-    const folders = scan.skipped.map((s) => `${startFolderLabel(s.path, workspace)}(${SKIP_REASON_TEXT[s.reason]})`).join(", ");
-    notes.push(`레포로 넣지 않은 폴더 ${scan.skipped.length}개: ${folders}`);
-  }
+  const told = (what: string, folders: ScanResult["skipped"]): void => {
+    if (folders.length > 0) notes.push(`${what} ${folders.length}개: ${folders.map((f) => `${startFolderLabel(f.path, workspace)}(${SKIP_REASON_TEXT[f.reason]})`).join(", ")}`);
+  };
+  told("레포로 넣지 않은 폴더", scan.skipped);
+  told("목록에 있지만 이번에 읽지 못한 폴더", scan.kept ?? []);
   if (scan.truncated) notes.push("폴더가 너무 많거나 오래 걸려 일부만 찾았습니다. 더 좁은 폴더를 등록하세요.");
   return notes;
 }

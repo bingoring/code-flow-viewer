@@ -98,7 +98,9 @@ export interface ScanResult {
     defaultCopyBy: "auto" | "owner";
     copies: { path: string; kind: "checkout" | "worktree"; branch: string | null }[];
   }[];
-  skipped: { path: string; reason: "no_commits" | "not_toplevel" | "git_failed" }[];
+  skipped: { path: string; reason: "no_commits" | "not_toplevel" | "git_failed" | "unreadable" }[];
+  /** R420: folders that could not be read, or not all of them, whose copies are in `repos` all the same. Absent when there is none. */
+  kept?: { path: string; reason: "git_failed" | "unreadable" }[];
   truncated: boolean;
 }
 

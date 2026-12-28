@@ -21,6 +21,10 @@ export function numbersBefore({ oldStart, lines }: Hunk): (number | null)[] {
   return lines.map((text) => (text.startsWith("+") ? null : next++));
 }
 
+/** Whether one of the hunks holds the line that has this number after the edit. A hunk may be cut, so its lines count, not its length. */
+export const isInHunks = (hunks: Hunk[], line: number): boolean =>
+  hunks.some(({ newStart, lines }) => line >= newStart && line < newStart + lines.filter((text) => !text.startsWith("-")).length);
+
 /** The cause lines among lines with these numbers, with their index. */
 const causesAmong = (numbers: (number | null)[], causeLines: number[]): { line: number; at: number }[] =>
   numbers.flatMap((line, at) => (line !== null && causeLines.includes(line) ? [{ line, at }] : []));

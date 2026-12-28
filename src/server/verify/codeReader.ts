@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
-import { maskImports } from "../../shared/locator";
 import { MAX_CONTENT_BYTES } from "../limits";
 import type { FileStateRow } from "./types";
 import { resolveInCopy, stripDot } from "./sanitize";
+import { searchedLines } from "./searchedLines";
 
 // R111, R112, R113: reads files of the code copy once, hashes them as git blobs and splits them into lines.
 
@@ -12,10 +12,16 @@ import { resolveInCopy, stripDot } from "./sanitize";
 class FileLines {
   readonly ok = true;
   #masked: string[] | undefined;
-  constructor(readonly lines: string[]) {}
+  readonly #path: string;
+  constructor(
+    path: string,
+    readonly lines: string[],
+  ) {
+    this.#path = path;
+  }
   /** R113: the lines to search, with module imports blanked. Built once per file, on first use. */
   get masked(): string[] {
-    return (this.#masked ??= maskImports(this.lines));
+    return (this.#masked ??= searchedLines(this.#path, this.lines));
   }
 }
 
@@ -137,7 +143,7 @@ export class CodeReader {
       const blob = await readBlob(abs);
       if (blob.content === null) return { result: { ok: false, reason: "file_unreadable" }, state: "ok", blobSha1: blob.sha1 };
       const text = new TextDecoder("utf-8").decode(blob.content);
-      return { result: new FileLines(splitLines(text)), state: "ok", blobSha1: blob.sha1 };
+      return { result: new FileLines(relPath, splitLines(text)), state: "ok", blobSha1: blob.sha1 };
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
       if (code === "ENOENT" || code === "ENOTDIR") return { result: { ok: false, reason: "file_missing" }, state: "missing", blobSha1: null };

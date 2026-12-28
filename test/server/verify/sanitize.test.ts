@@ -5,6 +5,7 @@ import { chmodSync, closeSync, mkdirSync, openSync, readFileSync, symlinkSync, w
 import { realpath } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { resolveInCopy, sanitizeFlows } from "../../../src/server/verify/sanitize";
 import type { Flows } from "../../../src/server/analysis/merge";
 import type { NodeKind } from "../../../src/shared/analyzerSchema";
@@ -129,6 +130,18 @@ describe("resolveInCopy (R108)", () => {
     symlinkSync(outside, join(root, "dir"));
     execFileSync("chmod", ["-h", "000", join(root, "file.ts"), join(root, "dir")]);
     await expectOutside(root, ["file.ts", "dir", "dir/secret.ts"], "EACCES");
+  });
+  onMacOS("R108: a link that may not be read itself and leads to a FIFO does not keep it waiting for a writer", async () => {
+    const { root, outside } = env();
+    const fifo = join(outside, "fifo");
+    execFileSync("mkfifo", [fifo]);
+    symlinkSync(fifo, join(root, "file.ts"));
+    execFileSync("chmod", ["-h", "000", join(root, "file.ts")]);
+    const asked = resolveInCopy(root, "file.ts");
+    const answer = await Promise.race([asked, setTimeout(5000, "waiting")]);
+    if (answer === "waiting") closeSync(openSync(fifo, "r+")); // lets it go on, so that nothing is left behind
+    await asked;
+    expect(answer).toBeNull();
   });
   onMacOS("R108: a link to an outside file, or in a folder, whose attributes may not be read is null", async () => {
     const { root, outside } = env();

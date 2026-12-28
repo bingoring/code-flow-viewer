@@ -8,6 +8,9 @@ export class CliError extends Error {
   }
 }
 
+/** The server gave no answer, or said that it stops (R397): it may be gone in a moment. */
+export class NoAnswerError extends CliError {}
+
 /** The code shown in parentheses: an errno-style code such as ENOENT, else the error's name. */
 export function errorCode(err: unknown): string {
   const code = (err as { code?: unknown } | null)?.code;

@@ -12,7 +12,7 @@ import { dataDirPaths, ensureDataDir, type DataDir } from "../../../src/server/d
 import { migrate, openDatabase } from "../../../src/server/store/db";
 import { listAnalysisRuns, listAnalysisRunSummaries } from "../../../src/server/store/analysisStore";
 import { listFlowsByRun, saveVerifiedRun } from "../../../src/server/store/mapStore";
-import { removeTempWorktree } from "../../../src/server/analysis/worktree";
+import { removeTempCopy } from "../../../src/server/analysis/worktree";
 import { verifyRun } from "../../../src/server/verify/verifier";
 import { SessionIndex } from "../../../src/server/sessions/sessionIndex";
 import { WorkspaceRegistry } from "../../../src/server/workspaces/registry";
@@ -36,7 +36,7 @@ vi.mock("../../../src/server/verify/verifier", async (importOriginal) => {
 
 vi.mock("../../../src/server/analysis/worktree", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../src/server/analysis/worktree")>();
-  return { ...actual, removeTempWorktree: vi.fn(actual.removeTempWorktree) };
+  return { ...actual, removeTempCopy: vi.fn(actual.removeTempCopy) };
 });
 
 // Pausable session scan (R199, R201): the runner is its only caller outside readSession.ts.
@@ -301,7 +301,7 @@ describe("AnalysisRunner", () => {
     expect(ok.run).toMatchObject({ model: "sonnet", status: "queued" });
     // The call log line is written after the fake records its argv; wait for this run's flow call by its pid.
     expect(await waitFor(() => x.runner.get(ok.run.id)!.pgids.length > 0, 15_000, 20)).toBe(true);
-    const flowPid = x.runner.get(ok.run.id)!.pgids[0];
+    const flowPid = x.runner.get(ok.run.id)!.pgids[0]?.pid;
     expect(await waitFor(() => readFakeAnalyzerCalls(x.t).some((e) => e.pid === flowPid && e.event === "start"), 15_000, 20)).toBe(true);
     const argv = readFakeClaudeLast(x.t)!.argv;
     expect(argv[argv.indexOf("--model") + 1]).toBe("sonnet");
@@ -392,6 +392,84 @@ describe("AnalysisRunner", () => {
     expect(logs).toEqual(["analysis run final write failed ERR_SQLITE_ERROR"]);
   });
 
+  it("R100: a run whose end could not be written at all can be cancelled once the database takes writes again", async () => {
+    const x = await setup({ name: "analyzer" });
+    const sessionId = writeSession(x, 1);
+    x.db.exec("CREATE TRIGGER full BEFORE UPDATE OF status ON analysis_runs WHEN NEW.status IN ('completed', 'failed', 'cancelled') BEGIN SELECT RAISE(FAIL, 'disk is full'); END");
+    const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!r.ok) throw new Error(r.error);
+    await settle(x.runner);
+    expect(x.runner.get(r.run.id)).toMatchObject({ status: "verifying", finishedAt: null });
+    x.db.exec("DROP TRIGGER full");
+    expect(await x.runner.cancel(r.run.id)).toMatchObject({ ok: true, run: { status: "cancelled", stoppedPhase: "verifying" } });
+    expect(await x.runner.cancel(r.run.id)).toEqual({ ok: false, error: "analysis_not_running" });
+  });
+
+  it("R384: is busy from the first moment of a start until the end of its run", async () => {
+    const x = await setup({ name: "analyzer" });
+    const starting = x.runner.start({ workspaceId: x.workspaceId, sessionId: writeSession(x, 1) });
+    expect([x.runner.busy, x.runner.running]).toEqual([true, false]);
+    const r = await starting;
+    if (!r.ok) throw new Error(r.error);
+    expect([x.runner.busy, x.runner.running]).toEqual([true, true]);
+    expect(await waitFor(() => !x.runner.running, 20_000, 20)).toBe(true);
+    expect(x.runner.busy).toBe(false);
+  });
+
+  it("R353: a cancel that cannot be written is no success, and one that is written at the second try is no failed run", async () => {
+    const x = await setup({ name: "analyzer", steps: { flow: ["hang", "hang"] } });
+    const sessionId = writeSession(x, 1);
+    const start = async (): Promise<string> => {
+      const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+      if (!r.ok) throw new Error(r.error);
+      expect(await waitFor(() => x.runner.get(r.run.id)!.pgids.length > 0, 15_000, 20)).toBe(true);
+      return r.run.id;
+    };
+    const first = await start();
+    x.db.exec("CREATE TRIGGER full BEFORE UPDATE OF status ON analysis_runs WHEN NEW.status IN ('completed', 'failed', 'cancelled') BEGIN SELECT RAISE(FAIL, 'disk is full'); END");
+    await expect(x.runner.cancel(first)).rejects.toThrow("disk is full");
+    expect(x.runner.get(first)).toMatchObject({ status: "analyzing", finishedAt: null });
+    x.db.exec("DROP TRIGGER full");
+    expect(await x.runner.cancel(first)).toMatchObject({ ok: true, run: { status: "cancelled" } });
+
+    // The first of the two writes fails, whatever it is.
+    const second = await start();
+    let left = 1;
+    x.db.function("full_once", () => (left-- > 0 ? 1 : 0));
+    x.db.exec("CREATE TEMP TRIGGER once BEFORE UPDATE OF status ON analysis_runs WHEN NEW.status IN ('failed', 'cancelled') AND full_once() BEGIN SELECT RAISE(FAIL, 'disk is full'); END");
+    expect(await x.runner.cancel(second)).toMatchObject({ ok: true, run: { status: "cancelled" } });
+  });
+
+  it("R82: a workspace folder that is gone is named as the reason, not a missing program", async () => {
+    const x = await setup({ name: "analyzer" });
+    const sessionId = writeSession(x, 1);
+    // The repos of the workspace are elsewhere by now; only the root is gone.
+    x.db.prepare("UPDATE workspaces SET root = ? WHERE id = ?").run(join(x.base, "gone"), x.workspaceId);
+    const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!r.ok) throw new Error(r.error);
+    await settle(x.runner);
+    expect(x.runner.get(r.run.id)).toMatchObject({ status: "failed", failureCode: "start_check_failed", failureDetail: "작업 폴더가 없습니다. 지웠거나 옮겼는지 확인하세요." });
+  });
+
+  it("R387: a run prepares its code only after the leftovers of earlier runs are cleared, and a cancel does not wait for that", async () => {
+    let done!: () => void;
+    const x = await setup({ name: "analyzer" }, { cleared: new Promise<void>((r) => (done = r)) });
+    const sessionId = writeSession(x, 1);
+    const start = async (): Promise<string> => {
+      const r = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+      if (!r.ok) throw new Error(r.error);
+      expect(await waitFor(() => x.runner.get(r.run.id)!.status === "preparing_code", 15_000, 20)).toBe(true);
+      return r.run.id;
+    };
+    const first = await start();
+    expect(await waitFor(() => x.runner.get(first)!.status !== "preparing_code", 2000, 20)).toBe(false);
+    expect(await x.runner.cancel(first)).toMatchObject({ ok: true, run: { status: "cancelled" } });
+    const second = await start();
+    done();
+    await settle(x.runner);
+    expect(x.runner.get(second)!.status).toBe("completed");
+  });
+
   it("R91/R92/R103: cleans up runs/ and temp worktrees, and cancel()/shutdown() await full cleanup and cancelled DB state", async () => {
     const x = await setup({ name: "analyzer" });
     // The session wrote src/app.ts on branch "feature"; the main checkout lacks it, so a temp worktree is made.
@@ -421,7 +499,7 @@ describe("AnalysisRunner", () => {
     const c = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
     if (!c.ok) throw new Error(c.error);
     expect(await waitFor(() => x.runner.get(c.run.id)!.pgids.length > 0, 15_000, 20)).toBe(true);
-    const flowPid = x.runner.get(c.run.id)!.pgids[0]!;
+    const flowPid = x.runner.get(c.run.id)!.pgids[0]!.pid;
     expect(readdirSync(x.dataDir.worktrees)).toHaveLength(1);
     expect(x.runner.get(c.run.id)!.status).toBe("analyzing");
     // The session's edit path sits under the base copy, not the temp worktree: file-edits.json still names the repo.
@@ -438,6 +516,17 @@ describe("AnalysisRunner", () => {
     expect(await waitFor(() => !pidAlive(flowPid), 10_000, 50)).toBe(true);
     expect(await x.runner.cancel(c.run.id)).toEqual({ ok: false, error: "analysis_not_running" });
     expect(await x.runner.cancel("00000000-0000-4000-8000-000000000000")).toEqual({ ok: false, error: "analysis_not_found" });
+
+    // (2b) cancel() while the files of the temp copy are being written.
+    const realGit = execFileSync("/bin/sh", ["-c", "command -v git"], { env: x.t.env, encoding: "utf8" }).trim();
+    writeFileSync(join(x.t.fakeBin, "git"), `#!/bin/sh\ncase "$*" in *" checkout "*) sleep 20;; esac\nexec "${realGit}" "$@"\n`, { mode: 0o755 });
+    const w = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
+    if (!w.ok) throw new Error(w.error);
+    expect(await waitFor(() => existsSync(join(x.dataDir.worktrees, `${w.run.id}-0`, ".git", "objects", "info", "alternates")), 15_000, 10)).toBe(true);
+    expect(await x.runner.cancel(w.run.id)).toMatchObject({ ok: true, run: { status: "cancelled" } });
+    expect(readdirSync(x.dataDir.worktrees)).toEqual([]);
+    expect(worktreeCount()).toBe(1);
+    rmSync(join(x.t.fakeBin, "git"));
 
     // (3) shutdown() during a batch call does the same (the stop reaches the batch calls) and refuses later starts.
     resetFake(x, { name: "analyzer", steps: { "batch-0": ["hang"] } });
@@ -571,9 +660,9 @@ describe("AnalysisRunner verifying stage", () => {
       flows: [{ title: "기능", sessionTaskIndex: 1, steps: [{ ref: "s1", node: node(x.shop.api, "onFeature") }], links: [], entries: [{ step: "s1", basis: "none" }] }],
     });
     const real = await vi.importActual<typeof import("../../../src/server/analysis/worktree")>("../../../src/server/analysis/worktree");
-    vi.mocked(removeTempWorktree).mockImplementationOnce(async (...a) => {
+    vi.mocked(removeTempCopy).mockImplementationOnce(async (...a) => {
       void runner!.cancel(runner!.activeRunId!); // verification is done; the cancel comes while the worktree is removed
-      return real.removeTempWorktree(...a);
+      return real.removeTempCopy(...a);
     });
     const started = await x.runner.start({ workspaceId: x.workspaceId, sessionId });
     if (!started.ok) throw new Error(started.error);

@@ -13,10 +13,14 @@ export type FakeScenario = {
   /** With name "script": the exact stdout bytes and exit code. */
   stdout?: string;
   exitCode?: number;
+  /** With name "script": after stdout, the process does not end, or leaves a process in another group that holds stdout for 6 s. */
+  after?: "hang" | "holder";
   /** With name "analyzer": what each call does by key ("flow", "batch-<k>") and attempt number (default "ok"). */
   steps?: Record<string, ("ok" | "mismatch" | "hang" | "auth" | "usage" | "overloaded" | "bad" | "exit")[]>;
   /** With name "analyzer": the flow call's `flows` answer (default []). */
   flows?: unknown[];
+  /** With name "analyzer": files (absolute path to new text) that are written while the flow call runs. */
+  editsDuringFlow?: Record<string, string>;
   /** With name "analyzer": each batch call waits this long before answering. */
   batchDelayMs?: number;
   /** With name "analyzer": fields that replace the default batch answer item of a seq (e.g. kind "edit" with targets). */

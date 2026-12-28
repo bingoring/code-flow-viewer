@@ -11,12 +11,12 @@ export interface RepoTableProps {
   repos: Repo[];
   /** R216: the copy being saved, by repo key, shown until the repos are read again. */
   pending: ReadonlyMap<string, string>;
-  /** R216: a refused change, said under its choice. */
-  error: { repoKey: string; text: string } | null;
+  /** R216: why a change was refused, by repo key, said under its choice. */
+  errors: ReadonlyMap<string, string>;
   onChange(repo: Repo, value: string): void;
 }
 
-export function RepoTable({ workspace, repos, pending, error, onChange }: RepoTableProps) {
+export function RepoTable({ workspace, repos, pending, errors, onChange }: RepoTableProps) {
   return (
     <table className="repos">
       <caption className="visually-hidden">{reposCaptionText(workspace.name)}</caption>
@@ -31,7 +31,7 @@ export function RepoTable({ workspace, repos, pending, error, onChange }: RepoTa
         {repos.map((repo, i) => {
           const id = `dc-${workspace.id}-${i}`;
           const remote = remoteKeyText(repo.key);
-          const refused = error?.repoKey === repo.key ? error.text : null;
+          const refused = errors.get(repo.key) ?? null;
           return (
             <tr key={repo.key}>
               <td>

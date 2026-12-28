@@ -38,7 +38,7 @@ async function setup(registryOverride?: (real: WorkspaceRegistry) => unknown, ru
   const registry = new WorkspaceRegistry({ db, dataDir: d, env: t.env });
   const logs: string[] = [];
   const deps: AppDeps = {
-    key: KEY, port: () => PORT, tokens: new OpenTokens(), sessions: new WebSessions(),
+    key: KEY, port: () => PORT, tokens: new OpenTokens(), sessions: new WebSessions(), stopping: () => false,
     health: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", pid: 1, port: PORT, startedAt: "s", busy: false }),
     status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 2, sessionStartEvents: 0, probeRunning: false, lastProbe: null, activeRun: null }),
     assets: new Map(), probe: { run: async () => { throw new Error("unused"); } }, onStopRequested: () => {}, log: (l) => logs.push(l),
@@ -50,12 +50,12 @@ async function setup(registryOverride?: (real: WorkspaceRegistry) => unknown, ru
     },
   };
   const app = buildApp(deps);
-  const { cookie } = await login(app);
+  const { screen } = await login(app);
   const post = (url: string, payload?: unknown, headers: Record<string, string> = {}) =>
-    app.inject({ method: "POST", url, payload: payload as object, headers: { ...HOST, cookie, origin: ORIGIN, ...headers } });
-  const get = (url: string) => app.inject({ url, headers: { ...HOST, cookie } });
+    app.inject({ method: "POST", url, payload: payload as object, headers: { ...HOST, ...screen, origin: ORIGIN, ...headers } });
+  const get = (url: string) => app.inject({ url, headers: { ...HOST, ...screen } });
   const del = (url: string, payload?: unknown, headers: Record<string, string> = {}) =>
-    app.inject({ method: "DELETE", url, payload: payload as object, headers: { ...HOST, cookie, origin: ORIGIN, ...headers } });
+    app.inject({ method: "DELETE", url, payload: payload as object, headers: { ...HOST, ...screen, origin: ORIGIN, ...headers } });
   return { app, post, get, del, registry, db, logs, base: s.realDir("cfv-routes-") };
 }
 
@@ -98,8 +98,8 @@ describe("workspace routes", () => {
 
   it("2-1 R20: POST /api/workspaces without Origin is 403", async () => {
     const { app, base } = await setup();
-    const { cookie } = await login(app);
-    const res = await app.inject({ method: "POST", url: "/api/workspaces", payload: { path: base }, headers: { ...HOST, cookie } });
+    const { screen } = await login(app);
+    const res = await app.inject({ method: "POST", url: "/api/workspaces", payload: { path: base }, headers: { ...HOST, ...screen } });
     expect([res.statusCode, res.json()]).toEqual([403, { error: "origin_not_allowed" }]);
   });
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { AppHeader } from "./AppHeader";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { FlowScreen } from "./flow/FlowScreen";
+import { focusOnArrival } from "./focusLoss";
 import { ProgressScreen } from "./progress/ProgressScreen";
 import { documentTitleOf, parseRoute, routeKey, type Route } from "./route";
 import { SessionListScreen } from "./sessions/SessionListScreen";
@@ -44,7 +45,7 @@ export function App() {
 export function UnknownPage() {
   return (
     <main className="page">
-      <p role="alert">주소에 맞는 화면이 없습니다.</p>
+      <h1 tabIndex={-1} ref={focusOnArrival}>주소에 맞는 화면이 없습니다.</h1>
       <p><a href="#/">세션 목록</a></p>
     </main>
   );

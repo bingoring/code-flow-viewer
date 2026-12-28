@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from "react";
+import { focusOnArrival } from "./focusLoss";
 
 interface Props {
   /** The session list, the first page itself: a link to it would lead nowhere. */
@@ -20,7 +21,7 @@ export class ErrorBoundary extends Component<Props, { failed: boolean }> {
     if (!this.state.failed) return this.props.children;
     return (
       <main className="page">
-        <p role="alert" className="problem">화면을 그리지 못했습니다.</p>
+        <h1 tabIndex={-1} ref={focusOnArrival}>화면을 그리지 못했습니다.</h1>
         <button type="button" onClick={this.retry}>다시 시도</button>
         {!this.props.home && <p><a href="#/">세션 목록</a></p>}
       </main>

@@ -11,13 +11,17 @@ import { statusCommand } from "./status";
 import { stopCommand } from "./stop";
 
 async function serve(): Promise<number> {
+  // R386: a log line that cannot be written (the disk is full) is lost; it must not end the server and its analysis.
+  for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
   const server = await startServer({
     home: homedir(), // R1: the only place that reads the real home
     version: appVersion(),
     env: process.env,
     webDir: join(dirname(fileURLToPath(import.meta.url)), "web"), // R33
+    onReady: (stop) => {
+      for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => void stop(sig));
+    },
   });
-  for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => void server.stop(sig));
   await server.done;
   // R11: ending on its own, Node closes its signal watchers a few milliseconds before the process is gone, and a
   // SIGTERM in that gap would end it by signal instead of with code 0. beforeExit comes once nothing is left to do

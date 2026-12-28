@@ -2,6 +2,13 @@ import type { DatabaseSync } from "node:sqlite";
 import { ANALYZER_VERSION } from "../analysis/prompts";
 import type { AnalysisRunDetail, AnalysisRunStatus, AnalysisRunSummary, CodeBasis, CodeState, FailureCode, RepoCodeState, SessionRead } from "../../shared/api";
 
+/** R102, R388: the group of an analyzer call: its pid, and when it was started (ms; null in a row of a version that did not store it). */
+export interface RecordedGroup {
+  pid: number;
+  at: number | null;
+}
+const groupsOf = (json: string): RecordedGroup[] => (JSON.parse(json) as (number | RecordedGroup)[]).map((g) => (typeof g === "number" ? { pid: g, at: null } : g));
+
 /** Server-side analysis run record (domain-entities §2.4). Includes sessionFile, which never leaves the server (2-2 R64). */
 export interface AnalysisRunRow {
   id: string;
@@ -21,7 +28,7 @@ export interface AnalysisRunRow {
   totalCalls: number;
   completedCalls: number;
   toolCalls: number;
-  pgids: number[];
+  pgids: RecordedGroup[];
   failureCode: FailureCode | null;
   failureDetail: string | null;
   sessionSnapshot: SessionRead | null;
@@ -103,7 +110,7 @@ const toRow = (r: Raw): AnalysisRunRow => ({
   totalCalls: r.total_calls,
   completedCalls: r.completed_calls,
   toolCalls: r.tool_calls,
-  pgids: JSON.parse(r.pgids_json) as number[],
+  pgids: groupsOf(r.pgids_json),
   failureCode: r.failure_code as FailureCode | null,
   failureDetail: r.failure_detail,
   sessionSnapshot: r.session_snapshot_json === null ? null : (JSON.parse(r.session_snapshot_json) as SessionRead),
@@ -200,7 +207,7 @@ export function updateAnalysisProgress(db: DatabaseSync, id: string, p: { comple
   db.prepare("UPDATE analysis_runs SET completed_calls = ?, tool_calls = ? WHERE id = ?").run(p.completedCalls, p.toolCalls, id);
 }
 
-export function setAnalysisPgids(db: DatabaseSync, id: string, pgids: number[]): void {
+export function setAnalysisPgids(db: DatabaseSync, id: string, pgids: RecordedGroup[]): void {
   db.prepare("UPDATE analysis_runs SET pgids_json = ? WHERE id = ?").run(JSON.stringify(pgids), id);
 }
 
@@ -312,16 +319,16 @@ export function listUnfinishedRuns(db: DatabaseSync): AnalysisRunRow[] {
 }
 
 /** R102 / W4: marks every unfinished run failed with server_restart in one transaction and returns the pgids they held. */
-export function markUnfinishedRunsRestarted(db: DatabaseSync, now: string): { id: string; pgids: number[] }[] {
+export function markUnfinishedRunsRestarted(db: DatabaseSync, now: string): { id: string; startedAt: string; pgids: RecordedGroup[] }[] {
   db.exec("BEGIN");
   try {
-    const rows = db.prepare(`SELECT id, pgids_json FROM analysis_runs WHERE ${UNFINISHED}`).all() as { id: string; pgids_json: string }[];
+    const rows = db.prepare(`SELECT id, started_at, pgids_json FROM analysis_runs WHERE ${UNFINISHED}`).all() as { id: string; started_at: string; pgids_json: string }[];
     const upd = db.prepare(
       `UPDATE analysis_runs SET stopped_phase = status, status = 'failed', failure_code = 'server_restart', failure_detail = ?, pgids_json = '[]', finished_at = ?, duration_ms = NULL WHERE id = ?`,
     );
     for (const r of rows) upd.run(RESTART_DETAIL, now, r.id);
     db.exec("COMMIT");
-    return rows.map((r) => ({ id: r.id, pgids: JSON.parse(r.pgids_json) as number[] }));
+    return rows.map((r) => ({ id: r.id, startedAt: r.started_at, pgids: groupsOf(r.pgids_json) }));
   } catch (e) {
     db.exec("ROLLBACK");
     throw e;

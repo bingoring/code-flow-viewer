@@ -157,6 +157,22 @@ describe("R157: step panel", () => {
       expect(of({}, { why: "w", verdict: { confirmed: false, reason: "string_missing" } })).not.toContain("대조하지");
     });
 
+    it("R280: a line that no diff of the panel holds is not told, and so is not counted", () => {
+      // The step has no code of its own to show: only the diff of its file can hold the line.
+      const flow = (line: number): FlowGraph => ({
+        ...flowGraph({ steps: [step(1, "api", { path: "src/a.ts", lines: [10, 200], reason: "locator_invalid", notes: [{ line, text: "설명 하나" }] })], entries: [entry(1, "main")] }),
+        codeBasis: "session_copy",
+      });
+      const at = (line: number, edit = fileEdit(0, [change(12)])) => textOf(draw(flow(line), 1, { sessionView: came({ edits: [edit] }) }));
+      const told = (text: string) => [text.includes("설명 하나"), text.includes("대조하지")];
+      for (const line of [9, 12, 15]) expect([line, told(at(line))]).toEqual([line, [true, true]]);
+      for (const line of [8, 16, 150]) expect([line, told(at(line))]).toEqual([line, [false, false]]);
+      // A diff that was cut, or that is not there, holds no more than it shows.
+      const cut = { ...change(12), lines: change(12).lines.slice(0, 3) };
+      expect(told(at(15, fileEdit(0, [cut], { omittedLines: 5 })))).toEqual([false, false]);
+      expect(told(at(12, fileEdit(0, null, { activitySeqs: [1], afterRanges: [{ start: 12, end: 12 }] })))).toEqual([false, false]);
+    });
+
     it("R279: what the lines do goes to the code with their numbers", () => {
       const node = step(1, "r", { notes: [{ line: 3, text: "금액을 다시 계산한다" }] }).node!;
       expect(stepCode(node, [], [], null)!.marks).toEqual([{ kind: "text", line: 3, text: "금액을 다시 계산한다" }]);

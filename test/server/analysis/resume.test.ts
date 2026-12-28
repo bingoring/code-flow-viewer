@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { appendFileSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { API_FILE, makeBench, resetFake, settle, writeSession, type Bench } from "../../helpers/analysisBench";
@@ -213,13 +213,13 @@ describe("resuming an analysis", () => {
     const read = (id: string) => ({
       cause: x.db.prepare("SELECT c.verdict, c.reason FROM debug_causes c JOIN flows f ON f.id = c.flow_id WHERE f.run_id = ?").all(id),
       trigger: (x.db.prepare("SELECT e.trigger_json AS t FROM flow_entries e JOIN flows f ON f.id = e.flow_id WHERE f.run_id = ?").all(id) as { t: string }[]).map((r) => JSON.parse(r.t).line?.line ?? null),
-      warned: x.runner.get(id)!.warnings.filter((w) => w.startsWith("흐름을 찾은 뒤")),
+      warned: x.runner.get(id)!.warnings.filter((w) => /^(흐름을 찾은|분석을 시작한) 뒤/.test(w)),
     });
     const sure = { cause: [{ verdict: "confirmed", reason: null }], trigger: [line], warned: [] };
     const moved = {
       cause: [{ verdict: "unconfirmed", reason: "file_changed" }],
       trigger: [null],
-      warned: ["흐름을 찾은 뒤 바뀐 파일의 줄 설명 1개를 뺐습니다."],
+      warned: ["분석을 시작한 뒤 바뀐 파일의 줄 설명 1개를 뺐습니다."],
     };
     const sessionId = writeSession(x, 3);
 
@@ -245,6 +245,31 @@ describe("resuming an analysis", () => {
     expect(read((await run(x, sessionId)).id)).toEqual(moved);
   });
 
+  it("R327: a file that is written while the flow call runs is not confirmed: nobody knows which text the analyzer read", async () => {
+    const x = await setup({ name: "analyzer" });
+    const file = join(x.shop.api, OTHER_FILE);
+    const text = readFileSync(file, "utf8");
+    const causes = (id: string): unknown[] => x.db.prepare("SELECT c.verdict, c.reason FROM debug_causes c JOIN flows f ON f.id = c.flow_id WHERE f.run_id = ?").all(id);
+    const step = (id: string): unknown[] => x.db.prepare("SELECT verdict, reason FROM node_observations WHERE run_id = ?").all(id);
+    const sessionId = writeSession(x, 3);
+
+    resetFake(x, { name: "analyzer", flows: flowsOf(x) });
+    const sure = await run(x, sessionId);
+    expect(causes(sure.id)).toEqual([{ verdict: "confirmed", reason: null }]);
+
+    resetFake(x, { name: "analyzer", flows: flowsOf(x), editsDuringFlow: { [file]: `// a\n${text}` } });
+    const during = await run(x, sessionId);
+    expect(during.status).toBe("completed");
+    expect(causes(during.id)).toEqual([{ verdict: "unconfirmed", reason: "file_changed" }]);
+    expect(step(during.id)).toEqual(step(sure.id)); // the other file is as it was
+
+    // The same after a resume: what the stopped run knew is kept with its flows.
+    resetFake(x, { name: "analyzer", flows: flowsOf(x), editsDuringFlow: { [file]: text }, steps: { "batch-1": ["exit"] } });
+    const first = await run(x, sessionId);
+    resetFake(x, { name: "analyzer" });
+    expect(causes((await resume(x, first.id)).id)).toEqual([{ verdict: "unconfirmed", reason: "file_changed" }]);
+  });
+
   it("R327: so it is between two temporary worktrees, however the path is written", async () => {
     const x = await setup({ name: "analyzer" });
     const { text, git } = onFeature(x);
@@ -268,8 +293,8 @@ describe("resuming an analysis", () => {
     writeFileSync(join(x.shop.api, OTHER_FILE), `// a\n// b\n${readFileSync(join(x.shop.api, OTHER_FILE), "utf8")}`);
     git("commit", "-q", "-am", "two lines more");
     git("checkout", "-q", "main");
-    // git knows the file by one path only, so the way through the link does not show here; no verdict leans on that.
-    expect((await preview(x.runner, first.id)).changedFiles.map((f) => f.path).sort()).toEqual(paths.slice(0, 2).sort());
+    // Two spellings of one path are one file (R363). git knows the file by that path only, so the way through the link does not show here; no verdict leans on that.
+    expect((await preview(x.runner, first.id)).changedFiles.map((f) => f.path).sort()).toEqual([OTHER_FILE]);
     const second = await resume(x, first.id);
     expect(second).toMatchObject({ status: "completed", codeState: { basis: "temp_worktree" } });
     expect(causes(second.id)).toEqual(["file_changed", "file_changed", "file_changed"]);
@@ -363,6 +388,28 @@ describe("resuming an analysis", () => {
     const output = third.output as { activities: { seq: number; targets: { path: string }[] }[] };
     expect(output.activities.find((a) => a.seq === 2)!.targets).toEqual([{ repo: apiKey(x), path: join(x.shop.api, API_FILE) }]);
     expect(third.sessionSnapshot!.fileEdits.map((e) => e.path)).toEqual([join(x.shop.api, API_FILE)]);
+  });
+
+  it("R355: a cancel does not wait for the git that lists the files of a branch, and says nothing of it", async () => {
+    const lines: string[] = [];
+    const x = await setup({ name: "analyzer" }, { log: (l) => lines.push(l) });
+    const { text } = onFeature(x);
+    resetFake(x, { name: "analyzer", flows: flowsOf(x), steps: { "batch-0": ["exit"] } });
+    const first = await run(x, writeSession(x, 1, { branch: "feature", write: text }));
+    expect(first.codeState!.basis).toBe("temp_worktree");
+    const { codeVersion } = await preview(x.runner, first.id);
+    const asked = join(x.t.home, "asked");
+    const git = execFileSync("/bin/sh", ["-c", "command -v git"], { env: x.t.env, encoding: "utf8" }).trim();
+    // The start asks the same of the branch; the run asks it of the commit it prepared.
+    writeFileSync(join(x.t.fakeBin, "git"), `#!/bin/sh\ncase "$*" in *ls-tree*refs/heads/*) ;; *ls-tree*) echo x > '${asked}'; exec sleep 20;; esac\nexec '${git}' "$@"\n`, { mode: 0o755 });
+    lines.length = 0;
+    const r = await x.runner.resume(first.id, codeVersion);
+    if (!r.ok) throw new Error(r.error);
+    expect(await waitFor(() => existsSync(asked), 15_000, 20)).toBe(true);
+    const at = Date.now();
+    await x.runner.cancel(r.run.id);
+    expect(Date.now() - at).toBeLessThan(5000);
+    expect([x.runner.get(r.run.id)!.status, lines]).toEqual(["cancelled", []]);
   });
 
   it("R309: a new commit on the session's branch shows as a changed file", async () => {
