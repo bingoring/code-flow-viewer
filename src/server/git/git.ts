@@ -59,8 +59,9 @@ function execGit(
     const end = (reason: GitFailure["reason"]): void => {
       if (!settle()) return;
       child.stdout?.destroy();
-      if (child.pid !== undefined) signalGroup(child.pid, "SIGKILL");
-      void groupGone(child.pid ?? 0).then(() => resolve({ ok: false, reason, code: null }));
+      if (child.pid === undefined) return resolve({ ok: false, reason, code: null }); // it was not started
+      signalGroup(child.pid, "SIGKILL");
+      void groupGone(child.pid).then(() => resolve({ ok: false, reason, code: null }));
     };
     const onAbort = (): void => end("aborted");
     const timer = setTimeout(() => end("timeout"), opts.timeoutMs ?? GIT_TIMEOUT_MS);
@@ -153,7 +154,7 @@ const FILES_TIMEOUT_MS = 30_000;
 export async function readGitStatus(cwd: string, opts: GitOptions): Promise<GitResult> {
   const off = await withoutRepoCommands(cwd, opts);
   if (!off.ok) return off;
-  return execGitText(["--no-optional-locks", ...NO_WATCHER, "-C", cwd, "status", "--porcelain", "--ignore-submodules=dirty"], { ...opts, timeoutMs: opts.timeoutMs ?? FILES_TIMEOUT_MS }, { ...off.env, GIT_OPTIONAL_LOCKS: "0" });
+  return execGitText(["--no-optional-locks", ...NO_WATCHER, "-C", cwd, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=dirty"], { ...opts, timeoutMs: opts.timeoutMs ?? FILES_TIMEOUT_MS }, { ...off.env, GIT_OPTIONAL_LOCKS: "0" });
 }
 
 /** R49: read-only git call without a shell; failures are returned, never thrown. */
@@ -163,7 +164,8 @@ export function runGit(cwd: string, args: string[], opts: GitOptions): Promise<G
 
 /**
  * R411: a call in the repo of our own in `dir`, which is named instead of looked for, with no settings but the few that
- * git itself wrote there: those of the computer and of the user are left out. HOME is for a git before 2.32, which does not
+ * git itself wrote there: those of the computer and of the user are left out, and so are the attributes of the computer and
+ * the kind of hash that a git may have been built to prefer. HOME is for a git before 2.32, which does not
  * know GIT_CONFIG_GLOBAL; `.git` is the one place where no file of a commit can stand in for them.
  */
 export function runGitInOwnRepo(dir: string, args: string[], opts: GitOptions): Promise<GitResult> {
@@ -171,7 +173,7 @@ export function runGitInOwnRepo(dir: string, args: string[], opts: GitOptions): 
   return execGitText(
     [...NO_WATCHER, "-c", "core.hooksPath=/dev/null", "-C", dir, ...args],
     { ...opts, timeoutMs: opts.timeoutMs ?? FILES_TIMEOUT_MS },
-    { GIT_DIR: gitDir, GIT_WORK_TREE: dir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", HOME: gitDir, XDG_CONFIG_HOME: gitDir },
+    { GIT_DIR: gitDir, GIT_WORK_TREE: dir, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ATTR_NOSYSTEM: "1", GIT_DEFAULT_HASH: "sha1", HOME: gitDir, XDG_CONFIG_HOME: gitDir },
   );
 }
 

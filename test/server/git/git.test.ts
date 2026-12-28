@@ -46,6 +46,15 @@ describe("runGit signal (R225)", () => {
     setTimeout(() => ac.abort(), 50);
     expect(await runGitInOwnRepo(t.home, ["x"], { env: t.env, signal: ac.signal })).toEqual({ ok: false, reason: "aborted", code: null });
   });
+  it("R225: an abort of a call whose git was not found is answered at once", async () => {
+    t = makeTestHome();
+    const ac = new AbortController();
+    const at = Date.now();
+    const asked = runGit(t.home, ["x"], { env: { ...t.env, PATH: t.home }, signal: ac.signal });
+    ac.abort();
+    expect(await asked).toMatchObject({ ok: false, reason: "aborted" });
+    expect(Date.now() - at).toBeLessThan(1000);
+  });
   it("R225: an already aborted signal starts no process", async () => {
     t = makeTestHome();
     const marker = slowGit();
@@ -81,6 +90,12 @@ describe("runGit (R49)", () => {
       ok: true,
       stdout: `-c core.fsmonitor=false -c core.hooksPath=/dev/null -C ${dir} x\n${own}|${dir}|${own}|${own}|/dev/null|1|\n`,
     });
+  });
+  it("R411: a call in a repo of our own reads no attributes of the computer", async () => {
+    t = makeTestHome();
+    const file = ["var", "GIT_ATTR_SYSTEM"];
+    expect(await runGit(t.home, file, { env: t.env })).toMatchObject({ ok: true });
+    expect(await runGitInOwnRepo(t.home, file, { env: t.env })).toMatchObject({ ok: false, code: 1 });
   });
   it("R90: a status has 30 seconds, unless told otherwise", async () => {
     t = makeTestHome();
