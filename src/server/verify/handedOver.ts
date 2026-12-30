@@ -4,6 +4,7 @@ import { functionOf, isErrorHandlerIn } from "./functions";
 import { madeIn, wordsOf } from "./scopes";
 import { wordsOf as partsOf } from "./sendCalls";
 import { holdsOnlyTexts } from "./statementReader";
+import { isInTypes } from "./typeSpans";
 import { isDot } from "./useOrder";
 
 // R337, R407 (R-1): which names of a registration are its handler, and which its filters. Only a name in a place that is known
@@ -101,11 +102,17 @@ const TOLD = new Set([...["log", "logs", "logger", "logging", "reporter", "track
 /** The words of what errors are told to whatever is called of it: `reporter.send`, `errorService.handle`, but not `errors.list`, `trackerController.list`. */
 const HEARS = new Set(["log", "logger", "reporter", "tracker", "notifier", "error", "exception", ...SERVICES]);
 const HANDLES_REQUESTS = /(?:Controller|Router|Routes|Handlers|Api)$/i;
+/** Members that tell even those something: `sentryApi.send`, `errorHandlers.handle`. */
+const TELLS_IT = /^(?:send|push|write|handle|emit|add|publish|post|call|run|apply|dispatch|process|on)/;
 /** Names of what gives the logs, and is told nothing: `listLogs`. */
 const GIVES_LOGS = /^(?:get|fetch|load|read|show|list|find|search|query|download|export|delete|clear)\w*Logs$/;
 /** The first parameter of a function that handles a request, and that of one that gets an answer. */
 const IS_REQUEST = /^_?(?:req|request|ctx|context|c|r)$/i;
 const IS_RESPONSE = /^_?(?:res|resp|response|reply)$/i;
+/** Words of a type or a name that is of an error: `FastifyError`, `ErrorContext`. */
+const IN_ERRORS = new Set(["err", "error", "errors", "exception", "exceptions"]);
+/** What else a function for requests takes beside the request and the response. */
+const IS_NEXT = /^_*(?:next|done|h|cb|callback|_)?$/i;
 const IS_ERROR = /^_?(?:e|er|err|error|ex|exc|exception|cause|reason|thrown|failure)$|(?:^|[a-z\d])(?:Err|Error|Exception)$/;
 const namesError = (t: Token | undefined): boolean => t?.kind === "word" && IS_ERROR.test(t.text);
 /** A handler that a text names: `"OrderController.show"`, `"orders#show"`. */
@@ -370,7 +377,10 @@ export class HandedOver {
     const isPlain = (p: Range): boolean => isWord(tokens[p.start]);
     const at = own.findIndex((p) => isPlain(p) && IS_REQUEST.test(tokens[p.start]!.text));
     if (at > 0 || own.some((p, n) => n !== at && (isPlain(p) || own.length === 1) && this.isError(scan, p))) return "errors";
-    if (at === 0) return own.length > 1 || /^_?req/i.test(tokens[own[0]!.start]!.text) ? "request" : null;
+    // `(req, res, { error })`, `(req, res, problem: Readonly<Error>)` and `(ctx: ErrorContext, next)` do not tell, `(req, { params })` and `(req, res: Response<Page | ApiError>)` do.
+    const isBeside = ({ start }: Range): boolean => IS_RESPONSE.test(tokens[start]!.text) || IS_NEXT.test(tokens[start]!.text) || (isMark(tokens[start], "{") && isWord(tokens[start + 1], "params"));
+    const isKnown = own.every((p, n) => (n === 0 || isBeside(p)) && !tokens.slice(p.start, p.end).some((t, k) => t.kind === "word" && !isInTypes(scan, p.start + k) && partsOf(t.text).some((w) => IN_ERRORS.has(w))));
+    if (at === 0) return isKnown && (own.length > 1 || /^_?req/i.test(tokens[own[0]!.start]!.text)) ? "request" : null;
     return own.length > 0 && IS_RESPONSE.test(tokens[own[0]!.start]!.text) ? "errors" : null;
   }
 
@@ -391,7 +401,7 @@ export class HandedOver {
     for (let i = start; i < end; i = tokens[i]!.kind === "open" ? pair[i]! + 1 : i + 1) if (isWord(tokens[i]) && !(isWord(tokens[i], "bind") && isDot(tokens[i - 1]))) names.push(tokens[i]!.text);
     const last = names.pop() ?? "";
     const words = partsOf(last);
-    return TELLS.has(words[0] ?? "") || (words.some((w) => TOLD.has(w)) && !GIVES_LOGS.test(last)) || names.some((n) => !HANDLES_REQUESTS.test(n) && partsOf(n).some((w) => HEARS.has(w)));
+    return TELLS.has(words[0] ?? "") || (words.some((w) => TOLD.has(w)) && !GIVES_LOGS.test(last)) || names.some((n) => (!HANDLES_REQUESTS.test(n) || TELLS_IT.test(last)) && partsOf(n).some((w) => HEARS.has(w)));
   }
 
   /** Whether an argument only asks for the name: `(a) => a.type === "paid"`. */
