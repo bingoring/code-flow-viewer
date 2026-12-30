@@ -57,14 +57,12 @@ const OF_VALUE = new Set(["const", "let", "var", "return", "function"]);
 
 /** The nearest word in front of the bracket at `at` that says what it is of: `type` for `type Job = {`, `const` for `const job: {`; null for none. */
 function headOf({ tokens, pair }: Scan, at: number): string | null {
-  let signs = 0;
   // `interface Job extends Base, Other {`
   const isDeclared = isWord(tokens[at - 1]) || isMark(tokens[at - 1], ">");
   for (let i = at - 1, n = 0; i >= 0 && n < MAX_HEAD; i--, n++) {
     const t = tokens[i]!;
-    // The second `=` is that of a statement in front: `type A = B` and `job = {`.
-    if (t.kind === "open" || (isMark(t, ",") && !isDeclared) || isMark(t, ";") || (isMark(t, "=") && ++signs > 1)) return null;
-    // A line that begins with a word begins a statement, but not `extends Base {`.
+    if (t.kind === "open" || (isMark(t, ",") && !isDeclared) || isMark(t, ";")) return null;
+    // A line that begins with a word begins a statement: `type A = B` and `job = {`, but not `extends Base {`.
     if (t.line < tokens[i + 1]!.line && isWord(tokens[i + 1]) && !isWord(tokens[i + 1], "extends") && !isWord(tokens[i + 1], "implements") && (t.kind !== "mark" || isMark(t, ">"))) return null;
     if (t.kind === "close") i = pair[i]!;
     else if (t.kind === "word" && (OF_TYPE.has(t.text) || OF_VALUE.has(t.text) || (t.text === "type" && isWord(tokens[i + 1])))) return t.text;

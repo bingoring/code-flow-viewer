@@ -154,6 +154,7 @@ describe("a call with a name for errors around a function (R501)", () => {
   it.each([
     ["a key", "const client = createClient({ onError: (message) => log(message) });"],
     ["a method", "class Poller { onError(message: string) { log(message); } }"],
+    ["a function with a name of its own", "const client = createClient({ onFail: function onError(message) { log(message); } });"],
     ["a variable of a function", "function poll() { const onError = (message) => log(message); return onError; }"],
     ["a member of a type", "type Opts = { onError: (message: string) => void };"],
   ])("is none of a request by another one with its name: %s", async (_, made) => {
@@ -168,7 +169,7 @@ describe("a call with a name for errors around a function (R501)", () => {
     expect([await mayBe.handler("logErrors"), await mayBe.filter("auth"), await mayBe.filter("list")]).toEqual([NOT, OK, "string_missing"]);
   });
 
-  it.each(["(req, res)", "(request: Request, reply)", "(ctx, next)", "(_req, res)", "(request)", "(req: Request<Params, ApiError>, res: Response<Page | ApiError>)"])("is one of a request where that comes first: %s", async (parameters) => {
+  it.each(["(req, res)", "(this: Server, req, res)", "(this: Server, request)", "(request: Request, reply)", "(ctx, next)", "(_req, res)", "(request)", "(req: Request<Params, ApiError>, res: Response<Page | ApiError>)"])("is one of a request where that comes first: %s", async (parameters) => {
     const { handler, filter } = at("auth, guard, handleErrors", [`async function handleErrors${parameters} { await save(1); }`]);
     expect([await handler("handleErrors"), await handler("guard"), await filter("guard")]).toEqual([OK, NOT, OK]);
   });
@@ -288,6 +289,11 @@ describe("a call around names that sound like settings (R505)", () => {
   it.each(["unlessElse(listOptions, makeOptions())", "unlessElse(listOptions, options)", "unlessElse(options, listOptions)", "unlessElse(listOptions as Run, options!)", "wrap(orders.listOptions, orders.options)"])("says none of them: %s", async (call) => {
     const { step, handler } = claim("GET /a", [`app.get('/a', ${call});`]);
     expect([await step(), await handler("listOptions"), await handler("options")]).toEqual([OK, NOT, NOT]);
+  });
+
+  it("says none that is made by a call", async () => {
+    const { step, handler } = claim("GET /a", ["app.get('/a', unlessElse(listOptions, makeOptions()));"]);
+    expect([await step(), await handler("makeOptions")]).toEqual([OK, NOT]);
   });
 
   it.each([

@@ -13,7 +13,7 @@ import { isDot } from "./useOrder";
 const READS = new Set(["includes", "has", "indexOf", "lastIndexOf", "join", "map", "filter", "some", "every", "find", "findIndex", "forEach", "reduce", "slice", "concat", "flatMap", "at", "keys", "values", "entries", "toString", "length", "size"]);
 
 /** Of those the ones that give the list to the function that they are given, and as which of its parameters: `WRITES.forEach((w, i, all) => all.push("GET"))`. */
-const GIVES_LIST: Record<string, number> = { map: 3, filter: 3, some: 3, every: 3, find: 3, findIndex: 3, forEach: 3, flatMap: 3, reduce: 4 };
+const GIVES_LIST: Record<string, number | undefined> = { map: 3, filter: 3, some: 3, every: 3, find: 3, findIndex: 3, forEach: 3, flatMap: 3, reduce: 4 };
 
 /** Calls that only read a list that they are given: `res.setHeader("Allow", WRITES)`, and those of them that are none of an object: `new Set(WRITES)`, `log(WRITES)`. */
 const ONLY_READ = /^(?:setHeader|writeHead|header|set|append|json|send|Set|from|freeze|stringify|String|log|info|warn|error|debug)$/;
@@ -64,7 +64,7 @@ function isSet(scan: Scan, first: number, end: number): boolean {
   if (isMark(tokens[end], "=") || isTwice(end) || isTwice(first - 2) || isWord(tokens[end], "of") || isWord(tokens[end], "in")) return true;
   let i = end;
   while (i < end + 3 && CHANGES.some((m) => isMark(tokens[i], m))) i++;
-  if (i > end && isMark(tokens[i], "=") && tokens[i]!.tight) return true;
+  if (i > end && isMark(tokens[i], "=")) return true;
   for (let open = parent[first]!, n = 0; open !== -1 && !isMark(tokens[open], "("); open = parent[open]!) if (isMark(tokens[pair[open]! + 1], "=") || isWord(tokens[pair[open]! + 1], "of") || ++n > MAX_AROUND) return true;
   return false;
 }
@@ -80,8 +80,8 @@ function isRead(scan: Scan, i: number): boolean {
   if (isDot(next)) {
     const member = tokens[last + 2]?.text ?? "";
     if (!READS.has(member) || isSet(scan, first, last + 3)) return false;
-    const given = isMark(tokens[last + 3], "(") && Object.hasOwn(GIVES_LIST, member) ? functionAt(scan, last + 4) : null;
-    return given === null || parameterCount(scan, given.open) < GIVES_LIST[member]!;
+    const given = isMark(tokens[last + 3], "(") ? functionAt(scan, last + 4) : null;
+    return given === null || parameterCount(scan, given.open) < (GIVES_LIST[member] ?? 0);
   }
   // `WRITES["push"]("GET")`
   if (isMark(next, "[") && next!.tight) return !isSet(scan, first, pair[last + 1]! + 1) && !["?.", ".", "("].some((m) => isMark(tokens[pair[last + 1]! + 1], m));

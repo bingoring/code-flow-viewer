@@ -47,7 +47,7 @@ export function sidesOf(scan: Scan, { start, end }: Range, depth = 0): Range[] {
     // `(a) => a.b ?? c` is a function, but not `a as () => void`.
     if (isMark(tokens[i], "=>") && typed === -1) return [{ start, end }];
     if (i > from && typed === -1 && (isWord(tokens[i], "as") || isWord(tokens[i], "satisfies"))) typed = i;
-    // `a ?: b` in Kotlin
+    // `a ?: b` in Kotlin, between whose marks nothing stands
     const isElvis = isMark(tokens[i], "?") && isMark(tokens[i + 1], ":");
     const isCondition = isMark(tokens[i], "?") && !isElvis;
     if (!isCondition && !isElvis && !(isMark(tokens[i], ":") && from > start) && !CHOOSES.some((m) => isMark(tokens[i], m))) continue;
@@ -55,7 +55,6 @@ export function sidesOf(scan: Scan, { start, end }: Range, depth = 0): Range[] {
     if (isCondition) parts.length = chosen;
     else parts.push({ start: from, end: typed === -1 ? i : typed });
     if (isMark(tokens[i], ":")) chosen = parts.length;
-    if (isElvis) i++;
     typed = -1;
     from = i + 1;
   }

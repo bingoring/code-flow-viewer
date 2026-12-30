@@ -107,7 +107,7 @@ const GIVES_LOGS = /^(?:get|fetch|load|read|show|list|find|search|query|download
 const IS_REQUEST = /^_?(?:req|request|ctx|context|c|r)$/i;
 const IS_RESPONSE = /^_?(?:res|resp|response|reply)$/i;
 const IS_ERROR = /^_?(?:e|er|err|error|ex|exc|exception|cause|reason|thrown|failure)$|(?:^|[a-z\d])(?:Err|Error|Exception)$/;
-const namesError = (t: Token | undefined): boolean => t?.kind === "word" && (IS_ERROR.test(t.text) || IS_ERROR.test(t.text.toLowerCase()));
+const namesError = (t: Token | undefined): boolean => t?.kind === "word" && IS_ERROR.test(t.text);
 /** A handler that a text names: `"OrderController.show"`, `"orders#show"`. */
 const NAMED_IN_TEXT = /^[\w$]+(?:[.@#:][\w$]+)+$/;
 /** Words in front of a bracket that is no call. */
@@ -359,7 +359,7 @@ export class HandedOver {
     const { tokens, parent } = this.file;
     let at = parent[i] !== -1 && isMark(tokens[parent[i]!], "{") ? parent[i]! : i;
     if (parent[at] !== -1) return false;
-    while (["type", "as"].some((w) => isWord(tokens[at - 1], w)) || isMark(tokens[at - 1], ",") || isMark(tokens[at - 1], "*") || (isMark(tokens[at - 1], "}") && isMark(tokens[at], ",")) || (isWord(tokens[at - 1]) && isMark(tokens[at], ","))) at = isMark(tokens[at - 1], "}") ? this.file.pair[at - 1]! : at - 1;
+    while (["type", "as"].some((w) => isWord(tokens[at - 1], w)) || isMark(tokens[at - 1], ",") || isMark(tokens[at - 1], "*") || (isWord(tokens[at - 1]) && isMark(tokens[at], ","))) at--;
     return isWord(tokens[at - 1], "import");
   }
 

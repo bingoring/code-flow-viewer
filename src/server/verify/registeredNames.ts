@@ -292,7 +292,6 @@ export class RegisteredNames {
   private mayShow(value: Range, key: string, depth: number): boolean {
     const { scan } = this.reader;
     const { tokens, pair } = scan;
-    if (isMark(tokens[value.start], "<")) return true;
     if (depth === MAX_LISTS) return false;
     return sidesOf(scan, value).some(({ start, end }) => {
       if (functionAt(scan, start) !== null || isMark(tokens[start], "<")) return true;

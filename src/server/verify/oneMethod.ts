@@ -119,8 +119,7 @@ function standsAlone(scan: Scan, callee: number): boolean {
   const { tokens } = scan;
   let start = firstOf(scan, callee);
   if (start !== callee && METHODS.has(tokens[callee]!.text.toUpperCase()) && isMark(tokens[start + 1], "(")) return true;
-  if (isWord(tokens[start - 1], "new")) start--;
-  while (isWord(tokens[start - 1], "await") || isWord(tokens[start - 1], "void")) start--;
+  if (isWord(tokens[start - 1], "await")) start--;
   return start === 0 || isMark(tokens[start - 1], ";") || isMark(tokens[start - 1], "{") || endsAt(scan, start, "js") || closesHead(scan, start - 1);
 }
 

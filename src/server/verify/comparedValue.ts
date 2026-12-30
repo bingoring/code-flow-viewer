@@ -303,7 +303,7 @@ export function knownMethod(scan: Scan, language: Language, method: string): Kno
       const held = isNamed(i) ? heldAt(subjectOf(scan, i, true) ?? "", i) : null;
       return held === "same" || mayBeIt(held);
     },
-    names: (i) => saysAt(i) !== null && heldAt(chainOf(i), i) !== "other",
+    names: (i) => saysAt(i) !== null,
     is: (i) => tokens[i]!.text.toUpperCase() === method,
     isOwn: (i) => isWord(tokens[i], method),
     isValue: (text, at) => heldAt(text, at) === "same",
@@ -332,7 +332,7 @@ export function knownMethod(scan: Scan, language: Language, method: string): Kno
       // `["post"].includes(req.method)` never holds, whatever was meant, nor does `["POST"].includes(req.method.toLowerCase())`.
       const isLower = / toLowerCase \( \)/.test(asked);
       const isUpper = IS_OF_REQUEST.test(asked) || / toUpperCase \( \)/.test(asked);
-      if (list.some((t) => METHODS.has(t.toUpperCase()) && (METHODS.has(t) ? isLower : isUpper))) return null;
+      if (list.some((t) => METHODS.has(t.toUpperCase()) && (METHODS.has(t) ? isLower : isUpper))) return "unread";
       return list.some((t) => t.toUpperCase() === method) === ((first - start) % 2 === 0);
     },
     says: (start, end) => {

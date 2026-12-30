@@ -86,7 +86,7 @@ export interface Known {
   /** R503: whether a token names the value, or one that may be it, whatever is asked of it there. */
   names?: (i: number) => boolean;
   /** R510: whether the condition between `start` and `end`, which asks a list of the file for the value, holds; null for another one. */
-  isListed?: (start: number, end: number) => boolean | null;
+  isListed?: (start: number, end: number) => Truth;
   /** R416: whether the tokens between `start` and `end` say something of the value. */
   says?: (start: number, end: number) => boolean;
 }
