@@ -1,7 +1,8 @@
 import { METHODS } from "../../shared/locator";
 import { isMark, isWord, type Language, type Scan, type Token } from "./codeScan";
 import { asksList, chainTo, headOf, knownFrom, subjectOf, textBetween, type Known } from "./conditions";
-import { listAt } from "./knownLists";
+import { listAt, valueOf } from "./knownLists";
+import { blockOf, isMember, madeIn, placesIn } from "./scopes";
 import { calleeOf, wordsOf } from "./sendCalls";
 import { afterValue } from "./statementReader";
 import { firstOf } from "./statements";
@@ -28,6 +29,10 @@ const MAX_MEMBERS = 20;
 const withoutCall = (text: string): string => text.replace(/ \( \)$/, "");
 const lastOf = (text: string): string => text.slice(text.lastIndexOf(" ") + 1);
 
+/** The last call of a text that changes its case. */
+const CASE = / to(Lower|Upper)Case \( \)(?!.* to(?:Lower|Upper)Case \( \))/;
+/** The most names in a row whose values are read for that: `a` in `const b = a`. */
+const MAX_NAMES = 5;
 /** Calls that only change how a text is written. */
 const CHANGES = / \. (?:toUpperCase|toLowerCase|trim) \( \)$/;
 
@@ -116,7 +121,7 @@ function plainRange({ tokens, pair }: Scan, { start, end }: Range): Range {
   for (;;) {
     if (isMark(tokens[end - 1], ")") && pair[end - 1] === end - 2 && isDot(tokens[end - 4]) && end - 4 > start && CHANGES.test(` . ${tokens[end - 3]!.text} ( )`)) end -= 4;
     else if (isMark(tokens[start], "(") && pair[start] === end - 1 && end - start > 2) [start, end] = [start + 1, end - 1];
-    else if (isWord(tokens[start], "String") && isMark(tokens[start + 1], "(") && pair[start + 1] === end - 1 && end - start > 3) [start, end] = [start + 2, end - 1];
+    else if ((isWord(tokens[start], "String") || isWord(tokens[start], "Boolean")) && isMark(tokens[start + 1], "(") && pair[start + 1] === end - 1 && end - start > 3) [start, end] = [start + 2, end - 1];
     else return { start, end };
   }
 }
@@ -275,6 +280,26 @@ export function knownMethod(scan: Scan, language: Language, method: string): Kno
     return names(plain, at) ?? heldIn(plain);
   };
   const textOf = ({ start, end }: Range): string => textBetween(tokens, start, end - 1);
+  const cases = new Map<string, string[]>();
+  /** The cases that a value may be written in, as far as the file tells: `Lower` for `verb` of `const verb = req.method.toLowerCase()`, `Upper` for `req.method`. */
+  const casesOf = (text: string, at: number, depth = 0): string[] => {
+    const changed = CASE.exec(text)?.[1];
+    if (changed !== undefined) return [changed];
+    const plain = plainValue(text);
+    if (IS_OF_REQUEST.test(plain)) return ["Upper"];
+    if (!/^[\w$]+$/.test(plain) || depth === MAX_NAMES) return [];
+    const block = blockOf(scan, plain, at);
+    const key = `${block} ${plain}`;
+    let own = cases.get(key);
+    if (own === undefined) {
+      // `a = b; b = a`
+      cases.set(key, []);
+      const values = placesIn(scan, plain, block).map((j) => (isMember(tokens, j) ? -1 : madeIn(scan, j) === block ? valueOf(scan, j) : isMark(tokens[j + 1], "=") ? j + 2 : -1));
+      own = values.filter((j) => j !== -1).flatMap((j) => casesOf(textBetween(tokens, j, afterValue(scan, j, language, MAX_VALUE) - 1), j, depth + 1));
+      cases.set(key, own);
+    }
+    return own;
+  };
   const isNamed = (i: number): boolean => tokens[i]!.kind === "string" && isMethodName(tokens[i]!);
   const isType = (i: number): boolean => {
     const before = tokens[firstOf(scan, i, MAX_MEMBERS) - 1];
@@ -330,9 +355,8 @@ export function knownMethod(scan: Scan, language: Language, method: string): Kno
       const list = held === "same" || mayBeIt(held) ? listAt(scan, name) : null;
       if (list === null || (held !== "same" && !list.some((t) => METHODS.has(t.toUpperCase())))) return null;
       // `["post"].includes(req.method)` never holds, whatever was meant, nor does `["POST"].includes(req.method.toLowerCase())`.
-      const isLower = / toLowerCase \( \)/.test(asked);
-      const isUpper = IS_OF_REQUEST.test(asked) || / toUpperCase \( \)/.test(asked);
-      if (list.some((t) => METHODS.has(t.toUpperCase()) && (METHODS.has(t) ? isLower : isUpper))) return "unread";
+      const written = casesOf(asked, open);
+      if (list.some((t) => METHODS.has(t.toUpperCase()) && written.includes(METHODS.has(t) ? "Lower" : "Upper"))) return "unread";
       return list.some((t) => t.toUpperCase() === method) === ((first - start) % 2 === 0);
     },
     says: (start, end) => {

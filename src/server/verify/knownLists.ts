@@ -53,7 +53,7 @@ function readList(scan: Scan, i: number): { texts: string[]; end: number } | nul
 }
 
 /** The index of the value of the variable that is declared at `i`: behind the `=` of `const a: A = b`; -1 for none. */
-function valueOf({ tokens, pair }: Scan, i: number): number {
+export function valueOf({ tokens, pair }: Scan, i: number): number {
   let j = i + 1;
   if (isMark(tokens[j], ":")) while (j < tokens.length && !isMark(tokens[j], "=") && !isMark(tokens[j], ";") && tokens[j]!.kind !== "close") j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
   return isMark(tokens[j], "=") ? j + 1 : -1;
@@ -86,12 +86,12 @@ function isRead(scan: Scan, i: number): boolean {
     if (most === undefined) return true;
     // `WRITES.forEach(add)`, `WRITES.forEach?.(`, `WRITES.find<string>(`
     const given = isMark(tokens[last + 3], "(") ? functionAt(scan, last + 4) : null;
-    return given !== null && parameterCount(scan, given.open) < most && !tokens.slice(given.open, pair[last + 3]!).some((t, n, all) => (isMark(t, ".") && isMark(all[n + 1], ".")) || isMark(t, "...") || isWord(t, "arguments"));
+    return given !== null && parameterCount(scan, given.open) < most && !tokens.slice(given.open, pair[last + 3]!).some((t, n, all) => (isMark(t, ".") && isMark(all[n + 1], ".")) || isWord(t, "arguments"));
   }
   // `WRITES["push"]("GET")`
   if (isMark(next, "[") && next!.tight) return !isSet(scan, first, pair[last + 1]! + 1) && !["?.", ".", "("].some((m) => isMark(tokens[pair[last + 1]! + 1], m));
   // `[...WRITES]`, `typeof WRITES`
-  if (isMark(before, "...") || (isMark(before, ".") && isMark(tokens[first - 2], ".")) || isWord(before, "typeof") || isWord(before, "of")) return true;
+  if ((isMark(before, ".") && isMark(tokens[first - 2], ".")) || isWord(before, "typeof") || isWord(before, "of")) return true;
   const open = parent[first]!;
   if (open === -1 || !(isMark(before, "(") || isMark(before, ",") || isMark(before, "{"))) return false;
   if (isMark(tokens[open], "{")) return isWord(tokens[open - 1], "export");

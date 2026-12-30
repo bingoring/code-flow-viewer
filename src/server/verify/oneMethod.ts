@@ -60,10 +60,9 @@ function methodsAmong({ tokens }: Scan, start: number, end: number): string[] {
     }
     if (t.kind !== "word") continue;
     if (/(?:methods?|verbs?)$/i.test(t.text) && t.text === t.text.toUpperCase()) out.push("");
-    const isCalled = isMark(tokens[i + 1], "(");
-    const isName = /^[A-Z]/.test(t.text) && (t.text === t.text.toUpperCase() || isDot(tokens[i - 1]) || isCalled);
+    const isName = /^[A-Z]/.test(t.text) && (t.text === t.text.toUpperCase() || isDot(tokens[i - 1]));
     const own = isName ? (partsOf(t.text).at(-1) ?? "") : isMark(tokens[i + 1], ":") && t.text !== "options" ? t.text : "";
-    const like = isCalled ? (OF_METHOD.exec(t.text) ?? LIKE_METHOD.exec(t.text))?.[1] : undefined;
+    const like = isMark(tokens[i + 1], "(") ? (OF_METHOD.exec(t.text) ?? LIKE_METHOD.exec(t.text))?.[1] : undefined;
     const last = (like ?? own).toUpperCase();
     if (METHODS.has(last)) out.push(last);
   }
@@ -104,7 +103,7 @@ function nameOf(scan: Scan, body: number): number {
 function isExportedFor(scan: Scan, i: number, method: string): boolean {
   const { tokens, parent } = scan;
   const [name, other] = wordsOf(scan, method);
-  if (name === undefined || other !== undefined || parent[name] !== -1) return false;
+  if (name === undefined || other !== undefined) return false;
   if (isWord(tokens[name - 1], "const") && isWord(tokens[name - 2], "export")) return valueRanges(scan, method).some((v) => i >= v.start && i < v.end);
   if (!isWord(tokens[name - 1], "function")) return false;
   const first = isWord(tokens[name - 2], "async") ? name - 3 : name - 2;
