@@ -3,7 +3,7 @@ import { ANSWER_RULE, READING_RULES } from "../analysis/prompts";
 
 // R456~R458, R461: what the explaining call is asked. Its version is stored with every explanation.
 
-export const EXPLAINER_VERSION = "2.14.0-v1";
+export const EXPLAINER_VERSION = "2.14.0-v2";
 
 const { how, notes, noteText, sources, sourceText, missing, missingText } = EXPLAIN_LIMITS;
 
@@ -30,12 +30,16 @@ export function buildExplainPrompt(runDir: string, callIndex: number, count: num
     `- notes: { line, text } for the lines a reader would stop at, at most ${notes}, one per line, each at most two sentences and ${noteText} characters. Say what a local variable holds and where it is used below, why a condition is there, what a calculation means. \`line\` lies between lineStart and lineEnd and is not blank.`,
     "  - Good: `holdCounts` is how many people wait for each book; below, a book somebody waits for cannot be renewed (`holdCounts`는 책마다 예약한 사람 수다. 아래에서 예약이 있는 책은 연장을 막는 데 쓴다).",
     "  - Bad: makes a Map with the name `holdCounts` (`holdCounts`라는 Map을 만든다).",
-    `- sources: other code that helps to understand the step, at most ${sources}: { name, repo, path, line, text }. \`line\` is the line where the code begins and \`name\` is written on that line. \`text\`, at most two sentences and ${sourceText} characters, says how the code belongs to the step (its code is called here, it stores the value that is read here, it uses the value that is made here) and what of it matters here. Never the step itself.`,
+    `- sources: other code that helps to understand the step, at most ${sources}: { name, repo, path, line, text }. \`line\` is the line where the code begins and \`name\` is written on that line. \`text\`, at most two sentences and ${sourceText} characters, says what the code does for the step: what it gives back, which value it stores, what it does with the result. Never the step itself.`,
+    "  - Only what the lines of the step touch: what they call or name, what stores a value they read, what takes a value they make. What a called function uses inside belongs to that function: leave it out.",
+    "  - Good: gives back the next day the library is open, the same day when it is open (여는 날이면 그 날을, 아니면 다음 여는 날을 돌려준다).",
+    "  - Bad: is called here; finds a day (여기서 부른다. 날을 찾는다). The reader sees that it belongs here: do not open with words like 여기서.",
     `- missing: what you looked for and did not find, at most ${missing}, each at most ${missingText} characters: for example where a value is stored. Only what you really looked for.`,
     "",
     "Rules for all texts:",
     "- Write what the code, its comments and the places that use it show. When only a name tells you something, begin with words that say so (이름으로 보아). When you did not find it, do not make it up: write it into missing.",
-    "- Between backticks write only names and code that stand letter for letter in the step or in one of your sources; a long one can be shortened with …. Numbers of an example and words of your own go without backticks. In missing you can name anything.",
+    "- What holds only in some case (a mode, a kind of request or user, a setting, a version) is written with that case: not that a loan is renewed by 14 days, but that a member's loan is and a guest's is not (회원의 대출은 14일 늘어나고, 비회원의 대출은 늘어나지 않는다). When there is no room for the case, leave the sentence out.",
+    "- Between backticks write only names and code that stand letter for letter in the lines of the step or in the code of one of your sources, from its line to where that code ends: the whole of a function or a type, but only the one line of a call, a query or a key. The rest of its file does not count: say in plain words what is there. A long name can be shortened with …. Numbers of an example and words of your own go without backticks. In missing you can name anything.",
     "- A text that is over its limit, names code that is not there or points at a wrong line is thrown away whole. Stay well below the limits.",
     ANSWER_RULE,
   ].join("\n");
