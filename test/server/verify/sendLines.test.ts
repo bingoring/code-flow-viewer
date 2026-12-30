@@ -206,6 +206,8 @@ describe("a line that sends an action (R414)", () => {
     ["one of the queues, or of none", [], ["  const { paid } = this.queues ?? undefined;", "  await paid.add(o);"]],
     ["one of the queues of two", [], ["  const { paid } = o.isNew ? this.queues : other.queues;", "  await paid.add(o);"]],
     ["one of the actions", [], ["  const { paid } = useActions();", "  dispatch(paid);"]],
+    // Review 5 of R502
+    ...["useActions<Shop>()", "useQueues<Queues>(Context)", "this.config!.queues", "this.#queues", "new Queues<Redis>(redis)", "<Queues>this.queues", "(this.config as Config).queues", "(await import('./shop')).actions"].map((value): [string, string[], string[]] => [`one out of \`${value}\``, [], [`  const { paid } = ${value};`, "  await paid.add(o);"]]),
     ["one that is taken out of a file", [], ["  const { paid } = require('./shop');", "  dispatch(paid);"]],
     ["a constant with the name", [], ["  const paid = PAID;", "  bus.emit(paid, o);"]],
     ["one that gets the name later", [], ["  let paid;", "  paid = 'paid';", "  bus.emit(paid, o);"]],

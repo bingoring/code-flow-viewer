@@ -1,10 +1,10 @@
-import { argumentsOf, isMark, isWord, type Scan, type Token } from "./codeScan";
+import { afterTypes, argumentsOf, isMark, isWord, type Scan, type Token } from "./codeScan";
 import { functionAt } from "./functionAt";
 import { takes } from "./inlineParameters";
 import { blockOf, madeIn, placesIn } from "./scopes";
 import { calleeOf, wordsOf as partsOf } from "./sendCalls";
 import { afterValue } from "./statementReader";
-import { closesHead, endsAt, firstOf } from "./statements";
+import { closesHead, endsAt } from "./statements";
 import { isDot } from "./useOrder";
 import { sidesOf, type Range } from "./valueSides";
 import { getsValue } from "./variables";
@@ -92,9 +92,20 @@ function isMemberOfNames(owner: string, member: string): boolean {
 }
 
 /** Whether a value is a chain of members and calls from its beginning to its end: `this.queues.get("paid")`, `new Queue("paid")`. */
-function isChain(scan: Scan, { start, end }: Range): boolean {
-  const { tokens, pair } = scan;
-  return firstOf(scan, tokens[end - 1]!.kind === "close" ? pair[end - 1]! : end - 1) === (isWord(tokens[start], "new") ? start + 1 : start);
+function isChain({ tokens, pair }: Scan, { start, end }: Range): boolean {
+  let i = afterTypes(tokens, start);
+  if (isWord(tokens[i], "new")) i++;
+  // `(await import("./shop")).actions`
+  if (!isWord(tokens[i]) && !isMark(tokens[i], "(")) return false;
+  for (i = isWord(tokens[i]) ? i + 1 : pair[i]! + 1; i < end; ) {
+    // `this.config!.queues`, `useQueues<Shop>()`
+    if (isMark(tokens[i], "!") && (i + 1 === end || isDot(tokens[i + 1]) || tokens[i + 1]!.kind === "open")) i++;
+    else if (isDot(tokens[i])) i += isMark(tokens[i + 1], "#") ? 3 : isWord(tokens[i + 1]) ? 2 : 1;
+    else if (isMark(tokens[i], "(") || (isMark(tokens[i], "[") && tokens[i]!.tight)) i = pair[i]! + 1;
+    else if (isMark(tokens[i], "<") && isMark(tokens[afterTypes(tokens, i)], "(")) i = afterTypes(tokens, i);
+    else return false;
+  }
+  return i === end;
 }
 
 /** Whether a value says by itself that it is the name, or what the project calls so. Only the places that are known to say it count: a text, a constant, a member of what holds names, and what makes or gives one by its name. */
