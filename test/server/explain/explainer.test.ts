@@ -157,6 +157,13 @@ describe("what a call answers (R467)", () => {
     expect(countExplained(b.x.db, RUN_ID, null)).toEqual({ total: 8, done: 4, skipped: 0 });
   });
 
+  it("stores no one-word answer, and leaves the step for later", async () => {
+    const b = setup({ explainRaw: answer([{ id: 1, how: "x" }, { id: 3, how: DUE.how }]) });
+    b.explainer.startAfter(RUN_ID);
+    await b.done();
+    expect(b.explained()).toEqual(["dueDate", "rule4", "rule5"]);
+  });
+
   it("calls once more after an answer on none of its steps, and fails when the second is no better, though the other calls go on", async () => {
     const b = setup({ steps: { "explain-0": ["mismatch", "bad"] } });
     b.explainer.startAfter(RUN_ID);

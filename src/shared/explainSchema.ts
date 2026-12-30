@@ -54,6 +54,9 @@ const cleanText = (text: string): string => text.replace(/[\s\p{Cc}\u061c\u200e\
 
 export const lengthOf = (text: string): number => Array.from(text).length;
 
+/** R467: "x" or "placeholder": what an analyzer sends to try the shape of an answer. A script without spaces is no such word. */
+const isOneAsciiWord = (text: string): boolean => /^[!-~]+$/.test(text);
+
 /**
  * The answer without the items that have a wrong shape: one of them does not cost the call. A blank text says nothing and
  * does not count. Only an answer that is no list of steps is an error.
@@ -87,6 +90,7 @@ export function parseExplainOutput(raw: unknown): { ok: true; steps: StepAnswer[
     const notes = items(NoteSchema, "notes", (n) => ({ ...n, text: cleanText(n.text) }), (n) => !isBlank(n.text));
     const sources = items(SourceSchema, "sources", (s) => ({ ...s, name: cleanText(s.name), text: cleanText(s.text) }), (s) => !isBlank(s.name) && !isBlank(s.text));
     const missing = items(MissingSchema, "missing", cleanText, (m) => !isBlank(m));
+    if (how !== null && isOneAsciiWord(how) && notes.length + sources.length + missing.length === 0) return [];
     return [{ id: own.data.id, how, notes, sources, missing, leftOut }];
   });
   return { ok: true, steps };

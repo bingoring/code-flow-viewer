@@ -41,6 +41,12 @@ describe("parseExplainOutput", () => {
     for (const raw of [null, "steps", {}, { steps: {} }, []]) expect(parseExplainOutput(raw)).toMatchObject({ ok: false });
   });
 
+  it("R467: a step whose whole answer is one word of ASCII is a try of the answer's shape, and is as if it was not answered", () => {
+    expect(steps({ steps: [{ id: 1, how: "x" }, { id: 2, how: " placeholder ", notes: [], missing: [""] }, { id: 3, how: "..." }] })).toEqual([]);
+    const said = [{ id: 1, how: "Adds one." }, { id: 2, how: "翻日を返す。" }, { id: 3, how: "x", notes: [{ line: 2, text: "기간" }] }, { id: 4 }];
+    expect(steps({ steps: said }).map((s) => s.id)).toEqual([1, 2, 3, 4]);
+  });
+
   it("R463: a text is one line, without marks that turn its direction", () => {
     const [a] = steps({ steps: [{ id: 1, how: " 첫 줄\r\n\t둘째\u202e줄\u0007 끝 ", missing: ["가\u2028나"] }] });
     expect(a).toMatchObject({ how: "첫 줄 둘째 줄 끝", missing: ["가 나"] });
