@@ -72,7 +72,7 @@ function opensTypes({ tokens, pair }: Scan, i: number): number | null {
     if (n === MAX_HEAD) return null;
     const t = tokens[j]!;
     // `log(n); n > 3 ? { … }`: what stands in no type, or begins a line, stands in front of a comparison.
-    if (isMark(t, ";") || (t.kind === "word" && NO_TYPE_WORD.has(t.text)) || beginsLine(tokens, j + 1)) return -1;
+    if (isMark(t, ";") || beginsLine(tokens, j + 1)) return -1;
     if (t.kind === "close") j = pair[j]!;
     else if (isMark(tokens[j], ">")) depth++;
     else if (isMark(tokens[j], "<") && --depth === 0) return j;

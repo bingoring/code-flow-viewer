@@ -411,6 +411,8 @@ describe("a method that is changed or cast before it is asked for (R503)", () =>
   it("is in no list of the other case, also with a name", async () => {
     const by = (code: string[], asks: string, list: string) => calledByMethod([...code, `if (${asks}) return create(request);`, "list(request);"], [`const WRITES = ['${list}'];`]);
     const NONE = { GET: [], POST: [] };
+    // One that may be in either case.
+    for (const list of ["post", "POST"]) expect.soft(await by(["let verb = request.method;", "if (isOld) verb = verb.toLowerCase();"], "WRITES.includes(verb)", list)).toEqual(NONE);
     for (const code of [["const { method: verb } = request;"], ["const { method: verb = 'GET' } = request;"], ["const { method: verb } = request.raw;"]]) {
       expect.soft(await by(code, "WRITES.includes(verb)", "post")).toEqual(NONE);
       expect.soft(await by(code, "WRITES.includes(verb)", "POST")).toEqual({ GET: ["list"], POST: ["create"] });
@@ -838,6 +840,7 @@ describe("a list of methods that the file holds (R510)", () => {
     ["gives itself to a function that it is given", "const WRITES = ['POST'];", ["WRITES.forEach((w, i, all) => all.push('GET'));"]],
     ["gives itself to a function that puts it together", "const WRITES = ['POST'];", ["WRITES.reduce((sum, w, i, all) => all.push('GET'), 0);"]],
     ["is given to a function of the file with the name of one that reads", "const WRITES = ['POST'];", ["function log(list) { list.push('GET'); }", "log(WRITES);"]],
+    ["is given to one with the name of an object that reads as well", "const WRITES = ['POST'];", ["function log(list) { list.push('GET'); }", "log.info(WRITES);", "log(WRITES);"]],
     ["is given to a call that may add to it", "const WRITES = ['POST'];", ["append(WRITES);"]],
     // Review 5 of R510: what gives the list away in a way that is not read, and a call on something else than what only reads.
     ...["WRITES.forEach(add);", "WRITES.forEach?.((w, i, all) => all.push('GET'));", "WRITES.find<string>((w, i, all) => all.push('GET'));", "WRITES.map(((w, i, all) => all.push('GET')) as any);", "WRITES.forEach((...args) => args[2].push('GET'));", "WRITES.forEach(function () { arguments[2].push('GET'); });", "WRITES[0] >>>= 1;", "Reflect.set(WRITES, 0, 'GET');", "registry.set(WRITES);", "all.append(WRITES);", "queue().append(WRITES);", "this.log(WRITES);"].map((line): [string, string, string[]] => [`stands in \`${line}\``, "const WRITES = ['POST'];", [line]]),
