@@ -175,6 +175,12 @@ describe("a line that sends an action (R414)", () => {
     ["what is taken out of the queues or of an object", ["  const { paid } = this.queues ?? { paid: o };", "  queue.send(paid);"]],
     ["what is taken out of nothing", ["  const { paid } = {};", "  queue.send(paid);"]],
     ["what is taken out of one of two lists", ["  const { paid } = (o.tasks || o.rows);", "  queue.send(paid);"]],
+    // Review 4 of R502
+    ["what is taken out of whether there are queues", ["  const { paid } = !this.queues;", "  queue.send(paid);"]],
+    ["what is taken out of queues that are put together with something else", ["  const { paid } = o.body + this.queues;", "  queue.send(paid);"]],
+    ["what is taken out of the events of a text", ["  const { paid } = tag`x`.events;", "  queue.send(paid);"]],
+    ["what is taken out of what it gets, or of nothing", ["  const { paid } = o.body ?? null;", "  queue.send(paid);"]],
+    ["what is taken out of what it gets, when there is any", ["  const { paid } = o && o.body;", "  queue.send(paid);"]],
     ["a function that may give the name", ["  const paid = (x) => x.kind ?? 'paid';", "  queue.send(paid);"]],
     ["what is made when there is a queue of the name", ["  const paid = queues.paid ? load(o) : null;", "  audit.send(paid);"]],
   ])("%s is none (R502)", async (_, lines) => {
@@ -195,6 +201,9 @@ describe("a line that sends an action (R414)", () => {
     ["one of the queues", [], ["  const { paid } = this.queues;", "  await paid.add(o);"]],
     ["one of the queues, as a member", [], ["  const paid = this.queues.paid;", "  await paid.add(o);"]],
     ["one of the queues, when there are any", [], ["  const { paid } = this.queues ?? {};", "  await paid.add(o);"]],
+    ["one of the queues, when there is something that has them", [], ["  const { paid } = (this.config && this.config.queues) || {};", "  await paid.add(o);"]],
+    ["one of the queues, or of nothing", [], ["  const { paid } = o.isNew ? this.queues : null;", "  await paid.add(o);"]],
+    ["one of the queues, or of none", [], ["  const { paid } = this.queues ?? undefined;", "  await paid.add(o);"]],
     ["one of the queues of two", [], ["  const { paid } = o.isNew ? this.queues : other.queues;", "  await paid.add(o);"]],
     ["one of the actions", [], ["  const { paid } = useActions();", "  dispatch(paid);"]],
     ["one that is taken out of a file", [], ["  const { paid } = require('./shop');", "  dispatch(paid);"]],
