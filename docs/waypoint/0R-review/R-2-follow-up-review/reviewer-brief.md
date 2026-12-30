@@ -19,7 +19,7 @@ git -C "$REPO" archive "$BASE" src test | tar -x -C "$OUT/before"
 - `rules-R-1.md`에서는 「검증」 문단을 뺀다. 작성자의 결론이기 때문이다.
 - `domain-model.md` §5.7의 「(R-1)」과 「(2-15)」 항목은 오너가 이미 받아들였다. R-1에서 쓴 「(이번에 새로 적음)」 표시로 바꾸지 않는다.
 - V2의 사본에는 실제로 실행할 `express`와 `socket.io`를 `$OUT/oracle/`에 따로 설치한다.
-- diff에는 커밋 메시지를 넣지 않는다. 모두 `src`, `test`, `scripts`만 넣는다.
+- diff에는 커밋 메시지를 넣지 않는다. `src`, `test`, `scripts`만 넣고, C에게만 `tsconfig.json`(한 줄이 바뀌었다)을 더한다.
 
 | 파일 | 만드는 명령 | 받는 리뷰어 |
 |---|---|---|
@@ -29,7 +29,7 @@ git -C "$REPO" archive "$BASE" src test | tar -x -C "$OUT/before"
 | `focus/4.diff` | `git diff 77106d5 e3d0601 -- src/web test/web scripts/demo` | W, X |
 | `focus/5.diff` | `git diff 77106d5 e3d0601 -- src/server src/shared scripts/explain scripts/explain.mjs test/server test/shared test/scripts ':!src/server/verify' ':!test/server/verify'` | E, X |
 | `focus/6.diff` | 두 스테이지가 함께 고친 파일 8개의 `git diff 77106d5 e3d0601` | C |
-| `focus/7.diff` | `git diff 77106d5 e3d0601 -- src scripts test` | C |
+| `focus/7.diff` | `git diff 77106d5 e3d0601 -- src scripts test tsconfig.json` | C |
 
 리뷰가 끝나면 R-1과 같이 도구 호출 기록에서 사본 밖의 경로와 `git log`를 찾는다. 원본 레포의 문서나 커밋 기록, 오너의 DB, 다른 레포를 읽었으면 그 리뷰는 세지 않고 새 리뷰어로 다시 한다.
 
@@ -104,7 +104,7 @@ git -C "$REPO" archive "$BASE" src test | tar -x -C "$OUT/before"
   3. 코드를 읽는 함수와 글을 다듬는 함수에 더한 것이 검증기의 판정을 바꾸는가?
   4. `flow.css`의 규칙이 서로를 덮는 곳이 있는가? 좁은 화면, 낮은 화면, 고대비, 밝은 테마, 크게 보기에서 본다.
   5. 설명이 도착하거나 끝나는 동안 묶음의 배치, 보던 자리, 포커스가 그대로인가?
-  6. 합칠 때 빠지거나 두 번 들어간 줄, 어느 쪽의 테스트도 보지 않는 줄이 있는가?
+  6. 합칠 때 빠지거나 두 번 들어간 줄, 어느 쪽의 테스트도 보지 않는 줄이 있는가? `tsconfig.json`의 바뀐 한 줄도 본다.
 - **함께 볼 것:** 이 물음에 없는 만나는 곳. 스스로 목록을 만들고, 본 것과 보지 못한 것을 모두 적는다.
 
 ## §4. 2회차와 확인
