@@ -272,14 +272,17 @@ export class RegisteredNames {
   /** Whether a value is what a route shows: an element, a component or what loads one, or more routes. `page: query.page` is none. A name alone counts only for `component: Orders`: that of `view: Compact` or `element: Element` may be of anything. */
   private mayShow({ start, end }: { start: number; end: number }, key: string): boolean {
     const { scan } = this.reader;
-    const { tokens } = scan;
+    const { tokens, parent } = scan;
     const mayBeValue = MAY_BE_VALUE.has(key);
     if (functionAt(scan, start) !== null || isMark(tokens[start], "<") || (isMark(tokens[start], "[") && !mayBeValue)) return true;
     const loader = isDot(tokens[start + 1]) ? start + 2 : start;
     if (isWord(tokens[start]) && LOADS.test(tokens[loader]?.text ?? "") && (isMark(tokens[loader + 1], "(") || isMark(tokens[loader + 1], "<"))) return true;
-    if (mayBeValue || (end === start + 1 && !NAMES_SHOWN.has(key))) return false;
+    // `Orders as FC`: a type says nothing of the value
+    const typed = tokens.slice(start, end).findIndex((t, n) => parent[start + n] === parent[start] && (isWord(t, "as") || isWord(t, "satisfies") || isMark(t, "!")));
+    const last = typed < 1 ? end : start + typed;
+    if (mayBeValue || (last === start + 1 && !NAMES_SHOWN.has(key))) return false;
     // `Orders`, `Views.Orders`, `withAuth(Orders)`, but not `Number(page)`, `View.LIST`
-    return tokens.slice(start, end).some((t, n, all) => isWord(t) && /^[A-Z]\w*[a-z]/.test(t.text) && !isMark(all[n + 1], "(") && !isDot(all[n + 1]));
+    return tokens.slice(start, last).some((t, n, all) => isWord(t) && /^[A-Z]\w*[a-z]/.test(t.text) && !isMark(all[n + 1], "(") && !isDot(all[n + 1]));
   }
 
   /** Whether the object at `open` is one that a framework reads from the file: `export const config = {`. */
