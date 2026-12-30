@@ -21,7 +21,7 @@
 | 2-10 | Trial Follow-ups | MERGED | | | | [2-10](02-construction/2-10-trial-follow-ups.md) · [PR #30](https://github.com/bingoring/code-flow-viewer/pull/30) · [PR #32](https://github.com/bingoring/code-flow-viewer/pull/32) |
 | 2-11 | Unnamed Filters | MERGED | | | | [2-11](02-construction/2-11-unnamed-filters.md) · [PR #33](https://github.com/bingoring/code-flow-viewer/pull/33) |
 | 2-12 | Named Filters | MERGED | | | | [2-12](02-construction/2-12-named-filters.md) · [PR #35](https://github.com/bingoring/code-flow-viewer/pull/35) |
-| 2-13 | Separate Flow Parts | AI_PROPOSED | 흐름도 묶음 | 결과 검토: 이어지지 않은 단계를 묶음으로 나눈 화면(PR #41, 사진은 이슈 #38) | | [PR #41](https://github.com/bingoring/code-flow-viewer/pull/41) |
+| 2-13 | Separate Flow Parts | MERGED | 흐름도 묶음 | | | [2-13](02-construction/2-13-separate-flow-parts.md) · [PR #41](https://github.com/bingoring/code-flow-viewer/pull/41) |
 | 2-14 | Code Explanations | MERGED | 코드 설명 | | | [2-14](02-construction/2-14-code-explanations.md) · [PR #42](https://github.com/bingoring/code-flow-viewer/pull/42) |
 | 2-15 | Review Follow-ups | MERGED | | | | [2-15](02-construction/2-15-review-follow-ups.md) · [PR #44](https://github.com/bingoring/code-flow-viewer/pull/44) |
 | R-1 | Independent Code Review 🔍 | MERGED | | | | [R-1](0R-review/R-1-independent-review.md) · [PR #37](https://github.com/bingoring/code-flow-viewer/pull/37) |
