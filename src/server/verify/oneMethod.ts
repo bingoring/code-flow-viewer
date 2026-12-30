@@ -20,6 +20,8 @@ const MAX_HEAD = 300;
 const FOR_MORE = /^(?:all|any|use|on|match|methods|add|map|push|unshift|concat|splice|set|append|assign|freeze|define\w*)$/;
 /** Names of what keeps things or asks for them, which is given a function for another reason: `cache.get("/orders", load)`. */
 const NO_ROUTER = /(?:cache|client|store|storage|repository|service)$/i;
+/** Calls that make a router, which every call of a method on it gives back: `nc().get(run)`. */
+const MAKES_ROUTER = /^(?:nc|nextconnect|express|hono|fastify|elysia|koa|\w*router)$/i;
 /** Annotations that name a method, and those that hold some, or are for all of them without. */
 const OF_METHOD = /^(get|post|put|patch|delete|head|options)(?:mapping)?$/i;
 const OF_METHODS = /^(?:all|any|requestmapping|\w*route|\w*methods?|\w*endpoint)$/i;
@@ -45,13 +47,24 @@ function methodsOf(scan: Scan, open: number): string[] {
   return [];
 }
 
-/** The methods that what an annotation with another name is given may be: `"post"`, `HttpMethod.Post`, `METHOD_POST`, `Post("/orders")`, but not the `Post` of a blog. */
+/** The methods that what an annotation with another name is given may be: `"post"`, `"GET,POST"`, `{ post: true }`, `HttpMethod.Post`, `METHOD_POST`, `httpPost("/orders")`, but not the `Post` of a blog. One that is not known is `""`: `WRITE_METHODS`. */
 function methodsAmong({ tokens }: Scan, start: number, end: number): string[] {
   const out: string[] = [];
   for (let i = start; i < end; i++) {
     const t = tokens[i]!;
-    const isName = t.kind === "word" && /^[A-Z]/.test(t.text) && (t.text === t.text.toUpperCase() || isDot(tokens[i - 1]) || isMark(tokens[i + 1], "("));
-    const last = (t.kind === "string" ? t.text : isName ? (partsOf(t.text).at(-1) ?? "") : "").toUpperCase();
+    if (t.kind === "string") {
+      // `"GET, POST"` and `"POST /orders"` tell methods, `"same as POST"` tells none.
+      const words = t.text.trim().replace(/\s+\/.*$/, "").split(/[\s,|]+/).map((w) => w.toUpperCase());
+      if (words.every((w) => METHODS.has(w))) out.push(...words);
+      continue;
+    }
+    if (t.kind !== "word") continue;
+    if (/(?:methods?|verbs?)$/i.test(t.text) && t.text === t.text.toUpperCase()) out.push("");
+    const isCalled = isMark(tokens[i + 1], "(");
+    const isName = /^[A-Z]/.test(t.text) && (t.text === t.text.toUpperCase() || isDot(tokens[i - 1]) || isCalled);
+    const own = isName ? (partsOf(t.text).at(-1) ?? "") : isMark(tokens[i + 1], ":") && t.text !== "options" ? t.text : "";
+    const like = isCalled ? (OF_METHOD.exec(t.text) ?? LIKE_METHOD.exec(t.text))?.[1] : undefined;
+    const last = (like ?? own).toUpperCase();
     if (METHODS.has(last)) out.push(last);
   }
   return out;
@@ -113,12 +126,12 @@ function isRoute(scan: Scan, open: number, at: number): boolean {
 
 /**
  * Whether the call of the name at `callee` is a statement by itself, so that nothing keeps what it gives: not `const run = app.get(…)`,
- * `routes = [route({ … })]`. Of `new Hono().get(…)`, `nc().get(…)` what is kept is the router.
+ * `routes = [route({ … })]`. Of `new Hono().get(…)`, `nc().get(…)` what is kept is the router, but not of `route("/orders").get(…)`.
  */
 function standsAlone(scan: Scan, callee: number): boolean {
   const { tokens } = scan;
   let start = firstOf(scan, callee);
-  if (start !== callee && METHODS.has(tokens[callee]!.text.toUpperCase()) && isMark(tokens[start + 1], "(")) return true;
+  if (start !== callee && METHODS.has(tokens[callee]!.text.toUpperCase()) && isMark(tokens[start + 1], "(") && (isWord(tokens[start - 1], "new") || MAKES_ROUTER.test(tokens[start]!.text))) return true;
   if (isWord(tokens[start - 1], "await")) start--;
   return start === 0 || isMark(tokens[start - 1], ";") || isMark(tokens[start - 1], "{") || endsAt(scan, start, "js") || closesHead(scan, start - 1);
 }

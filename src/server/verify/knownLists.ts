@@ -3,7 +3,7 @@ import { functionAt, parameterCount } from "./functionAt";
 import { blockOf, isMember, madeIn, placesIn, wordsOf } from "./scopes";
 import { isMadeAround } from "./receivedValues";
 import { calleeOf } from "./sendCalls";
-import { endsAt } from "./statements";
+import { endsAt, firstOf } from "./statements";
 import { isDot } from "./useOrder";
 
 // R510 (2-15): the lists of texts that a JS or TS file keeps in a `const`: `const WRITES = ["POST", "PUT"]`. A list that holds
@@ -18,6 +18,8 @@ const GIVES_LIST: Record<string, number | undefined> = { map: 3, filter: 3, some
 /** Calls that only read a list that they are given: `res.setHeader("Allow", WRITES)`, and those of them that are none of an object: `new Set(WRITES)`, `log(WRITES)`. */
 const ONLY_READ = /^(?:setHeader|writeHead|header|set|append|json|send|Set|from|freeze|stringify|String|log|info|warn|error|debug)$/;
 const READS_ALONE = /^(?:Set|String|log|info|warn|error|debug)$/;
+/** What those are of: `res.json(WRITES)`, `console.log(WRITES)`. Of another object, as `registry.set(WRITES)`, they may keep the list. */
+const READERS = /^(?:_?(?:res|resp|response|reply|ctx|context|c)|headers|console|log|logger|JSON|Object|Array)$/;
 /** Signs that change a value with a `=` behind them: `WRITES.length *= 0`. */
 const CHANGES = ["+", "-", "*", "/", "%", "&", "|", "^", "<", ">", "&&", "||", "??"];
 
@@ -64,7 +66,7 @@ function isSet(scan: Scan, first: number, end: number): boolean {
   if (isMark(tokens[end], "=") || isTwice(end) || isTwice(first - 2) || isWord(tokens[end], "of") || isWord(tokens[end], "in")) return true;
   let i = end;
   while (i < end + 3 && CHANGES.some((m) => isMark(tokens[i], m))) i++;
-  if (i > end && isMark(tokens[i], "=")) return true;
+  if (i > end && ["=", ">=", "<="].some((m) => isMark(tokens[i], m))) return true;
   for (let open = parent[first]!, n = 0; open !== -1 && !isMark(tokens[open], "("); open = parent[open]!) if (isMark(tokens[pair[open]! + 1], "=") || isWord(tokens[pair[open]! + 1], "of") || ++n > MAX_AROUND) return true;
   return false;
 }
@@ -80,8 +82,11 @@ function isRead(scan: Scan, i: number): boolean {
   if (isDot(next)) {
     const member = tokens[last + 2]?.text ?? "";
     if (!READS.has(member) || isSet(scan, first, last + 3)) return false;
+    const most = GIVES_LIST[member];
+    if (most === undefined) return true;
+    // `WRITES.forEach(add)`, `WRITES.forEach?.(`, `WRITES.find<string>(`
     const given = isMark(tokens[last + 3], "(") ? functionAt(scan, last + 4) : null;
-    return given === null || parameterCount(scan, given.open) < (GIVES_LIST[member] ?? 0);
+    return given !== null && parameterCount(scan, given.open) < most && !tokens.slice(given.open, pair[last + 3]!).some((t, n, all) => (isMark(t, ".") && isMark(all[n + 1], ".")) || isMark(t, "...") || isWord(t, "arguments"));
   }
   // `WRITES["push"]("GET")`
   if (isMark(next, "[") && next!.tight) return !isSet(scan, first, pair[last + 1]! + 1) && !["?.", ".", "("].some((m) => isMark(tokens[pair[last + 1]! + 1], m));
@@ -93,7 +98,12 @@ function isRead(scan: Scan, i: number): boolean {
   const callee = isMark(tokens[open], "(") ? calleeOf(scan, open) : null;
   if (callee === null || !ONLY_READ.test(tokens[callee]!.text)) return false;
   // `log(WRITES)`, but not that of `function log(list) { list.push("GET"); }`
-  return isDot(tokens[callee - 1]) || (READS_ALONE.test(tokens[callee]!.text) && !wordsOf(scan, tokens[callee]!.text).some((j) => madeIn(scan, j) !== undefined));
+  if (isDot(tokens[callee - 1])) {
+    // `res.status(405).set("Allow", WRITES)`
+    const owner = tokens[callee - 2]!.kind === "close" ? tokens[firstOf(scan, callee)] : tokens[callee - 2];
+    return isWord(owner) && READERS.test(owner!.text) && !wordsOf(scan, owner!.text).some((j) => isMark(tokens[j + 1], "=") && isMark(tokens[j + 2], "{"));
+  }
+  return (READS_ALONE.test(tokens[callee]!.text) && !wordsOf(scan, tokens[callee]!.text).some((j) => madeIn(scan, j) !== undefined));
 }
 
 function readVariable(scan: Scan, name: string, block: number): string[] | null {

@@ -130,8 +130,10 @@ class OtherRuns {
     if (!isMark(tokens[body], "{")) return;
     const close = pair[body]!;
     if (body - at > MAX_HEAD) return this.add(body + 1, close);
-    const head = textBetween(tokens, at + 1, body - 2);
-    const chosen = body > at ? (known.chooses?.(at + 1, body - 1) ?? null) : null;
+    // `when (val method = payment.method)`
+    const from = isWord(tokens[at + 1], "val") && isMark(tokens[at + 3], "=") ? at + 4 : at + 1;
+    const head = textBetween(tokens, from, body - 2);
+    const chosen = body > at ? (known.chooses?.(from, body - 1) ?? null) : null;
     // R511: that of a payment is none, unless a branch names a method.
     const isAnother = chosen === null ? isOfAnother(head) : chosen === "other";
     let asks = body > at && ((!isAnother && (known.isValue?.(head, at) === true || known.mayBe?.(head, at) === true || chosen !== null)) || known.says?.(at + 1, body - 1) === true);

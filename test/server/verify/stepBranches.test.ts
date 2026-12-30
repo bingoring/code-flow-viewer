@@ -537,7 +537,8 @@ describe("the labels of a `switch`", () => {
     // R511: a branch of a payment that names a method
     expect(await calledInKotlin("when (order.method) {", "  Method.GET -> charge(request)", "  else -> refund(request)", "}", "audit(request)")).toEqual([["audit"], ["audit"]]);
     expect(await calledInKotlin("when (stateOf(request)) {", "  Post.DRAFT -> charge(request)", "  else -> refund(request)", "}")).toEqual([["charge", "refund"], ["charge", "refund"]]);
-    for (const value of ["order.method", "override ?: order.method", "order.method ?: CARD"]) {
+    expect(await calledInKotlin("when (val verb = request.method) {", "  READ -> list(request)", "  else -> create(request)", "}", "audit(request)")).toEqual([["audit"], ["audit"]]);
+    for (const value of ["order.method", "override ?: order.method", "order.method ?: CARD", "val kind = order.method"]) {
       expect.soft(await calledInKotlin(`when (${value}) {`, "  CARD -> charge(request)", "  else -> refund(request)", "}")).toEqual([["charge", "refund"], ["charge", "refund"]]);
     }
     expect(await calledInKotlin("when (request.kind) {", "  \"card\" -> charge(request)", "  else -> refund(request)", "}")).toEqual([["charge", "refund"], ["charge", "refund"]]);
@@ -709,6 +710,7 @@ describe("a list of methods that the file holds (R510)", () => {
     ["a list whose length is asked for", "const WRITES = ['POST', 'PUT']; if (WRITES.length >= 1 || WRITES[0] <= '') log(WRITES.length === 2);", "!WRITES.includes(request.method)"],
     ["a list that another one is made of", "const WRITES = ['POST', 'PUT']; const all = new Set(WRITES); type Write = (typeof WRITES)[number]; export { WRITES };", "!WRITES.includes(request.method)"],
     ["a list with the name of another one", "const WRITES = ['POST', 'PUT']; LISTS.WRITES.push('GET');", "!WRITES.includes(request.method)"],
+    ["a list that is told", "const WRITES = ['POST', 'PUT']; const no = (res) => res.status(405).set('Allow', WRITES).end(); class A { run() { this.logger.info(WRITES); } }", "!WRITES.includes(request.method)"],
     ["a list that others are made of", "const WRITES = ['POST', 'PUT']; const all = WRITES.map((w, i) => w + i); const n = WRITES.reduce((sum, w) => sum + w.length, 0); if (WRITES.length === 2 || WRITES[0] == all[0]) log(WRITES);", "!WRITES.includes(request.method)"],
     ["a list that is read elsewhere", "const WRITES = ['POST', 'PUT']; log(WRITES.join(', '), WRITES.length, WRITES[0], [...WRITES]);", "!WRITES.includes(request.method)"],
   ])("tells it for %s", async (_, list, condition) => {
@@ -784,6 +786,9 @@ describe("a list of methods that the file holds (R510)", () => {
     ["gives itself to a function that puts it together", "const WRITES = ['POST'];", ["WRITES.reduce((sum, w, i, all) => all.push('GET'), 0);"]],
     ["is given to a function of the file with the name of one that reads", "const WRITES = ['POST'];", ["function log(list) { list.push('GET'); }", "log(WRITES);"]],
     ["is given to a call that may add to it", "const WRITES = ['POST'];", ["append(WRITES);"]],
+    // Review 5 of R510: what gives the list away in a way that is not read, and a call on something else than what only reads.
+    ...["WRITES.forEach(add);", "WRITES.forEach?.((w, i, all) => all.push('GET'));", "WRITES.find<string>((w, i, all) => all.push('GET'));", "WRITES.map(((w, i, all) => all.push('GET')) as any);", "WRITES.forEach((...args) => args[2].push('GET'));", "WRITES.forEach(function () { arguments[2].push('GET'); });", "WRITES[0] >>>= 1;", "Reflect.set(WRITES, 0, 'GET');", "registry.set(WRITES);", "all.append(WRITES);", "queue().append(WRITES);", "this.log(WRITES);"].map((line): [string, string, string[]] => [`stands in \`${line}\``, "const WRITES = ['POST'];", [line]]),
+    ["is given to an object of the file with the name of one that reads", "const WRITES = ['POST'];", ["const logger = { log(list) { list.push('GET'); } };", "logger.log(WRITES);"]],
   ])("is not read where it %s", async (_, list, below) => {
     expect(await under(list, ...below)).toEqual({ GET: [], POST: [] });
   });
@@ -818,6 +823,8 @@ describe("a condition that is not read, in the handler of one method (R510)", ()
     ["one of a chain", "GET /orders", ["app.route('/orders').get(function (req, res) {", ...BODY, "}).post(create);"]],
     ["one of a router that is kept", "GET /orders", ["const app = new Hono().get('/orders', async (req) => {", ...BODY, "}).post('/orders', create);"]],
     ["one below an `if`", "GET /orders", ["if (isOpen) app.get('/orders', async (req, res) => {", ...BODY, "});"]],
+    ["one of a router that a call makes, and that is kept", "GET /orders", ["const app = createRouter().get('/orders', async (req) => {", ...BODY, "}).post('/orders', create);"]],
+    ...["@ApiOperation({ summary: 'same as POST' })", "@ApiOperation({ summary: 'Get the orders' })", "@Validate({ options: true })"].map((line): [string, string, string[], string, number] => [`a method below \`${line}\``, "GET /orders", ["class Orders {", "  @Get('/orders')", `  ${line}`, "  async handle(@Req() req) {", ...BODY, "  }", "}"], "src/a.ts", 2]),
     ["a method below an annotation that asks for a right", "GET /orders", ["class Orders {", "  @Get('/orders')", "  @Roles('admin')", "  @ApiTags(Post)", "  async handle(@Req() req) {", ...BODY, "  }", "}"], "src/a.ts", 2],
     ["an object", "GET /orders", ["app.route({ method: 'GET', url: '/orders', handler: async (req, res) => {", ...BODY, "} });"]],
     ["an object that is waited for", "GET /orders", ["export default async (app) => {", "  await app.route({", "    method: 'GET',", "    url: '/orders',", "    handler: async (req, res) => {", ...BODY, "    },", "  });", "};"], "src/a.ts", 3],
@@ -866,9 +873,11 @@ describe("a condition that is not read, in the handler of one method (R510)", ()
     ...([["is made with `new`", "const route = new Route({", "});"], ["is waited for", "const route = await make({", "});"], ["is one of two", "const route = isOpen && make({", "});"], ["is chosen", "const route = isOpen ? make({", "}) : null;"], ["an object holds", "const routes = { list: make({", "}) };"], ["a list holds", "const routes = [make({", "})];"], ["a function gives", "return make({", "});"], ["a file gives", "export default make({", "});"], ["stands in brackets", "const route = (make({", "}));"], ["has a cast", "const route = <Route>make({", "});"], ["is put into a list", "routes.push({", "});"], ["is put into an object", "Object.assign(route, {", "});"]] as const).map(([name, open, close]): [string, string, string[], string, number] => [`an object that ${name}`, "GET /orders", ["function orders(app) {", `  ${open}`, "    method: 'GET',", "    url: '/orders',", "    handler: async (req) => {", ...BODY, "    },", `  ${close}`, "}"], "src/a.ts", 3]),
     ["what a call of a builder makes, with a name", "GET /orders", ["const route = builder().make({", "  method: 'GET',", "  url: '/orders',", "  handler: async (req) => {", ...BODY, "  },", "});", "app.route({ ...route, method: 'POST' });"], "src/a.ts", 2],
     ["what a call makes of a registration, with a name", "GET /orders", ["const run = wrap(app.get('/orders', async (req) => {", ...BODY, "}));", "app.post('/orders', run);"]],
+    // Review 5 of R510: only what makes a router gives it back.
+    ...["route('/orders')", "createRoute()", "withAuth()", "getApp()"].map((call): [string, string, string[]] => [`what \`${call}\` registers, with a name`, "GET /orders", [`const list = ${call}.get('/orders', async (req) => {`, ...BODY, "});", "app.post('/orders', list);"]]),
     ["what a route of a chain gives, with a name", "GET /orders", ["const list = app.route('/orders').get(async (req) => {", ...BODY, "});", "app.post('/orders', list);"]],
     ["what is registered when it is open", "GET /orders", ["const list = isOpen && app.get('/orders', async (req) => {", ...BODY, "});"]],
-    ...["@AlsoOn('post')", "@AlsoOn(HttpMethod.Post)", "@AlsoOn(METHOD_POST)", "@Verbs('get', 'post')", "@AlsoOn({ method: 'post' })", "@applyDecorators(Post('/orders'))"].map((line): [string, string, string[], string, number] => [`another annotation, \`${line}\``, "GET /orders", ["class Orders {", "  @Get('/orders')", `  ${line}`, "  handle(@Req() req) {", ...BODY, "  }", "}"], "src/a.ts", 2]),
+    ...["@AlsoOn('post')", "@AlsoOn(HttpMethod.Post)", "@AlsoOn(METHOD_POST)", "@Verbs('get', 'post')", "@AlsoOn({ method: 'post' })", "@AlsoOn('GET,POST')", "@AlsoOn('POST /orders')", "@AlsoOn({ post: true })", "@AlsoOn(httpPost('/orders'))", "@AlsoOn(PostMapping('/orders'))", "@AlsoOn(WRITE_METHODS)", "@applyDecorators(Post('/orders'))"].map((line): [string, string, string[], string, number] => [`another annotation, \`${line}\``, "GET /orders", ["class Orders {", "  @Get('/orders')", `  ${line}`, "  handle(@Req() req) {", ...BODY, "  }", "}"], "src/a.ts", 2]),
     ["a method that a call gets by its key", "GET /orders", ["class Orders {", "  @Get('/orders')", "  handle(@Req() req) {", ...BODY, "  }", "  @Post('/orders')", "  add(@Req() req) { return call(this, 'handle', req); }", "}"], "src/a.ts", 2],
     ["a method whose key has a name", "GET /orders", ["class Orders {", "  static KEY = 'handle';", "  @Get('/orders')", "  handle(@Req() req) {", ...BODY, "  }", "  @Post('/orders')", "  add(@Req() req) { return this[Orders.KEY](req); }", "}"], "src/a.ts", 3],
     ["what a client is given", "GET /orders", ["const load = apiClient.get('/orders', (req, res) => {", ...BODY, "});"]],
