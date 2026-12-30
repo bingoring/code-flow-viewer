@@ -730,6 +730,7 @@ describe("what runs for a name below other entries of its object (R512)", () => 
     ["with a cast in front", ["const job = <Job>{", ...JOB, "};"]],
     ["with a cast behind", ["export default {", ...JOB, "} satisfies Job;"]],
     ["below a type", ["type Name = string", "job = {", ...JOB, "}"]],
+    ...["", ";"].map((end): [string, string[]] => [`that is one of two, far below, where lines end with \`${end}\``, [...Array.from({ length: 600 }, (_, i) => `log(${i})${end}`), `n > 3 ? {`, ...JOB, "} : null"]]),
     ["behind a type on its line", ["type Name = string; job = {", ...JOB, "};"]],
     ["that a field of a class gives", ["class A {", "  jobOf = () => ({", ...JOB, "  });", "}"]],
     ["below an interface", ["interface A {", "  b: string", "}", "add({", ...JOB, "})"]],

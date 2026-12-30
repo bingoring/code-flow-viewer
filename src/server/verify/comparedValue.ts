@@ -356,7 +356,7 @@ export function knownMethod(scan: Scan, language: Language, method: string): Kno
       if (list === null || (held !== "same" && !list.some((t) => METHODS.has(t.toUpperCase())))) return null;
       // `["post"].includes(req.method)` never holds, whatever was meant, nor does `["POST"].includes(req.method.toLowerCase())`.
       const written = casesOf(asked, open);
-      if (list.some((t) => METHODS.has(t.toUpperCase()) && written.includes(METHODS.has(t) ? "Lower" : "Upper"))) return "unread";
+      if (list.some((t) => METHODS.has(t.toUpperCase()) && (METHODS.has(t) ? written.includes("Lower") : written.includes("Upper") || !written.includes("Lower")))) return "unread";
       return list.some((t) => t.toUpperCase() === method) === ((first - start) % 2 === 0);
     },
     says: (start, end) => {

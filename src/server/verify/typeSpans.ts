@@ -59,11 +59,21 @@ const BEFORE_TYPE = ["as", "satisfies", "is", "readonly", "keyof"];
 /** Words behind which the names of other types stand, on the next lines as well. */
 const BEFORE_BASES = ["extends", "implements"];
 
+/** Whether a line that begins with the word at `i` begins a statement: `type A = B` and `job = {`, but not `extends Base {`. */
+function beginsLine(tokens: Token[], i: number): boolean {
+  const before = tokens[i - 1];
+  if (before === undefined || !isWord(tokens[i]) || before.line === tokens[i]!.line) return false;
+  return !BEFORE_BASES.some((w) => isWord(tokens[i], w) || isWord(before, w)) && (before.kind !== "mark" || isMark(before, ">"));
+}
+
 /** The `<` of the types that the `>` at `i` ends; -1 for a `>` that compares, and null when it is not read to its beginning. */
 function opensTypes({ tokens, pair }: Scan, i: number): number | null {
   for (let j = i, depth = 0, n = 0; j >= 0 && tokens[j]!.kind !== "open"; j--, n++) {
     if (n === MAX_HEAD) return null;
-    if (tokens[j]!.kind === "close") j = pair[j]!;
+    const t = tokens[j]!;
+    // `log(n); n > 3 ? { … }`: what stands in no type, or begins a line, stands in front of a comparison.
+    if (isMark(t, ";") || (t.kind === "word" && NO_TYPE_WORD.has(t.text)) || beginsLine(tokens, j + 1)) return -1;
+    if (t.kind === "close") j = pair[j]!;
     else if (isMark(tokens[j], ">")) depth++;
     else if (isMark(tokens[j], "<") && --depth === 0) return j;
   }
@@ -80,8 +90,7 @@ function headOf(scan: Scan, at: number): string | null {
     if (n === MAX_HEAD) return "type";
     const t = tokens[i]!;
     if (t.kind === "open" || (isMark(t, ",") && !isDeclared) || isMark(t, ";")) return null;
-    // A line that begins with a word begins a statement: `type A = B` and `job = {`, but not `extends Base {`.
-    if (t.line < tokens[i + 1]!.line && isWord(tokens[i + 1]) && !BEFORE_BASES.some((w) => isWord(tokens[i + 1], w) || isWord(t, w)) && (t.kind !== "mark" || isMark(t, ">"))) return null;
+    if (beginsLine(tokens, i + 1)) return null;
     // `type Job<`, `  T,`, `> = {`
     if (isMark(t, ">")) {
       const open = opensTypes(scan, i);

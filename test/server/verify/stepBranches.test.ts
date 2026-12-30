@@ -411,6 +411,11 @@ describe("a method that is changed or cast before it is asked for (R503)", () =>
   it("is in no list of the other case, also with a name", async () => {
     const by = (code: string[], asks: string, list: string) => calledByMethod([...code, `if (${asks}) return create(request);`, "list(request);"], [`const WRITES = ['${list}'];`]);
     const NONE = { GET: [], POST: [] };
+    for (const code of [["const { method: verb } = request;"], ["const { method: verb = 'GET' } = request;"], ["const { method: verb } = request.raw;"]]) {
+      expect.soft(await by(code, "WRITES.includes(verb)", "post")).toEqual(NONE);
+      expect.soft(await by(code, "WRITES.includes(verb)", "POST")).toEqual({ GET: ["list"], POST: ["create"] });
+      expect.soft(await by(code, "WRITES.includes(verb.toLowerCase())", "post")).toEqual({ GET: ["list"], POST: ["create"] });
+    }
     for (const code of [["const verb = request.method.toLowerCase();"], ["const verb: string = request.method.toLowerCase();"], ["const own = request.method.toLowerCase();", "const verb = own;"]]) {
       expect.soft(await by(code, "WRITES.includes(verb)", "POST")).toEqual(NONE);
       expect.soft(await by(code, "WRITES.includes(verb)", "post")).toEqual({ GET: ["list"], POST: ["create"] });
@@ -965,6 +970,15 @@ describe("a condition that is not read, in the handler of one method (R510)", ()
     const start = performance.now();
     const from = await repo.node("endpoint", "GET /orders", `src/a.ts:3-${lines.length - 1}`);
     expect(await repo.link("call", from, await repo.node("function", "src/shop.ts#list", "src/shop.ts:5"), `src/a.ts:${lines.length - 2}`)).toBe(OK);
+    expect(performance.now() - start).toBeLessThan(1_500);
+  });
+
+  it("is read in time where a list is given away many times", async () => {
+    const lines = ["const WRITES = ['POST'];", "app.all('/orders', (req, res) => {", ...Array.from({ length: 30_000 }, () => "  res.json(WRITES);"), "  if (WRITES.includes(req.method)) return create(req);", "  list(req);", "});"];
+    const repo = codeRepo(s, { "src/a.ts": lines, ...SHOP });
+    const start = performance.now();
+    const from = await repo.node("endpoint", "GET /orders", `src/a.ts:2-${lines.length}`);
+    expect(await repo.link("call", from, await repo.node("function", "src/shop.ts#list", "src/shop.ts:5"), `src/a.ts:${lines.length - 1}`)).toBe(OK);
     expect(performance.now() - start).toBeLessThan(1_500);
   });
 

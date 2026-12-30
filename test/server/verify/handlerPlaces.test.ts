@@ -223,7 +223,7 @@ describe("a call with a name for errors around a function (R501)", () => {
     ...["reporter.send", "this.reporter.send", "sentryClient.send", "logger.child()", "notify.bind(null)", "reporter.send.bind(reporter)", "[notify]"],
     ...["handleErrorResponse", "handleErrorWith", "onerror"],
     // Review 4
-    ...["handleException", "exceptionFilter", "handleFailure", "errorService.handle", "appLog.write", "rollbar", "winston", "console", "sentryApi.send", "loggerApi.write", "trackerRouter.push", "errorHandlers.handle", "logHandlers.write", "this.errorApi.push"],
+    ...["handleException", "exceptionFilter", "handleFailure", "errorService.handle", "appLog.write", "rollbar", "winston", "console", "sentryApi.send", "loggerApi.write", "trackerRouter.push", "errorHandlers.handle", "errorHandlers.json", "exceptionHandlers.reply", "errorApi.create", "sentryApi.forward", "logHandlers.write", "this.errorApi.push"],
   ])("may be told the errors by what its name says: catchErrors(%s)", async (name) => {
     const { step, handler, filter } = at(`auth, list, catchErrors(${name})`);
     expect([await step(), await handler("list"), await handler(name.split(".").at(-1)!), await filter("auth"), await filter("list")]).toEqual([OK, NOT, NOT, OK, "string_missing"]);
@@ -234,7 +234,7 @@ describe("a call with a name for errors around a function (R501)", () => {
     expect([await step(), await handler("list"), await handler("notify"), await filter("auth"), await filter("list")]).toEqual([OK, NOT, NOT, OK, "string_missing"]);
   });
 
-  it.each(["listLogs", "getErrorLogs", "trackerController.list", "errors.list", "errorsController.create", "logsApi.list", "ordersApi.send"])("holds the handler that gives what was logged: catchErrors(%s)", async (name) => {
+  it.each(["listLogs", "getErrorLogs", "trackerController.list", "trackerController.oneById", "errors.list", "errorsController.create", "logsApi.list", "ordersApi.send"])("holds the handler that gives what was logged: catchErrors(%s)", async (name) => {
     const { handler, filter } = at(`auth, guard, catchErrors(${name})`);
     expect([await handler(name.split(".").at(-1)!), await handler("guard"), await filter("guard")]).toEqual([OK, NOT, OK]);
   });

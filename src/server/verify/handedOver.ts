@@ -101,9 +101,9 @@ const SERVICES = ["sentry", "bugsnag", "rollbar", "airbrake", "honeybadger", "ra
 const TOLD = new Set([...["log", "logs", "logger", "logging", "reporter", "tracker", "notifier", ...SERVICES], ...["err", "errs", "error", "errors", "onerror", "exception", "exceptions", "failure", "failures"]]);
 /** The words of what errors are told to whatever is called of it: `reporter.send`, `errorService.handle`, but not `errors.list`, `trackerController.list`. */
 const HEARS = new Set(["log", "logger", "reporter", "tracker", "notifier", "error", "exception", ...SERVICES]);
-const HANDLES_REQUESTS = /(?:Controller|Router|Routes|Handlers|Api)$/i;
-/** Members that tell even those something: `sentryApi.send`, `errorHandlers.handle`. */
-const TELLS_IT = /^(?:send|push|write|handle|emit|add|publish|post|call|run|apply|dispatch|process|on)/;
+const HANDLES_REQUESTS = /(?:Controller|Router|Routes)$/i;
+/** Members that tell even those something: `trackerRouter.push`, but not `trackerController.oneById`. */
+const TELLS_IT = /^(?:send|push|write|handle|emit|add|publish|post|call|run|apply|dispatch|process|on)(?![a-z])/;
 /** Names of what gives the logs, and is told nothing: `listLogs`. */
 const GIVES_LOGS = /^(?:get|fetch|load|read|show|list|find|search|query|download|export|delete|clear)\w*Logs$/;
 /** The first parameter of a function that handles a request, and that of one that gets an answer. */

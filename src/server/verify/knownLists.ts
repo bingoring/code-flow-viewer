@@ -59,6 +59,16 @@ export function valueOf({ tokens, pair }: Scan, i: number): number {
   return isMark(tokens[j], "=") ? j + 1 : -1;
 }
 
+/** What a file says of a name wherever it stands, which is asked for again at each list that it is given. */
+const said = new WeakMap<Scan, Map<string, boolean>>();
+function saysOnce(scan: Scan, key: string, read: () => boolean): boolean {
+  const known = said.get(scan) ?? new Map<string, boolean>();
+  said.set(scan, known);
+  const own = known.get(key) ?? read();
+  known.set(key, own);
+  return own;
+}
+
 /** Whether the member of the list from `first` to in front of `end` gets a value: `WRITES.length = 0`, `--WRITES.length`, `[WRITES[0]] = ["GET"]`, `for (WRITES[0] of all)`. */
 function isSet(scan: Scan, first: number, end: number): boolean {
   const { tokens, pair, parent } = scan;
@@ -101,9 +111,10 @@ function isRead(scan: Scan, i: number): boolean {
   if (isDot(tokens[callee - 1])) {
     // `res.status(405).set("Allow", WRITES)`
     const owner = tokens[callee - 2]!.kind === "close" ? tokens[firstOf(scan, callee)] : tokens[callee - 2];
-    return isWord(owner) && READERS.test(owner!.text) && !wordsOf(scan, owner!.text).some((j) => isMark(tokens[j + 1], "=") && isMark(tokens[j + 2], "{"));
+    return isWord(owner) && READERS.test(owner!.text) && !saysOnce(scan, `${owner!.text} = {`, () => wordsOf(scan, owner!.text).some((j) => isMark(tokens[j + 1], "=") && isMark(tokens[j + 2], "{")));
   }
-  return (READS_ALONE.test(tokens[callee]!.text) && !wordsOf(scan, tokens[callee]!.text).some((j) => madeIn(scan, j) !== undefined));
+  const name = tokens[callee]!.text;
+  return READS_ALONE.test(name) && !saysOnce(scan, name, () => wordsOf(scan, name).some((j) => madeIn(scan, j) !== undefined));
 }
 
 function readVariable(scan: Scan, name: string, block: number): string[] | null {
