@@ -594,6 +594,7 @@ describe("what runs for a name below other entries of its object (R512)", () => 
     ["routes below it by their names", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  children: [orders],", "}];"], 2],
     ...["children: []", "children: [{ path: '/orders/new', icon: NewIcon }]", "children: [{ path: '/a', children: [{ path: '/b', icon: <New /> }] }]", "children: [Tab.New, Tab.Old]", "components: []", "loader: [spinner]", "routes: [{ path: '/a', onClick: () => go() }]"].map((entry): [string, string, string[], number] => [`an entry of a menu, \`${entry}\``, "screen:/orders", ["const menu = [{", "  path: '/orders',", ...META, `  ${entry},`, "}];"], 2]),
     ...["element: (el as Element)", "element: [el as Element]", "element: Kind.List", "loader: Loaders.Bar", "redirect: isOn && Routes.Home", "loader: asyncTimeout(5)", "loader: lazy(cfg)", "component: (value as Component)", "component: getKind(value as Component)", "component: pick(() => { go(); })", "element: el instanceof Element", "component: el instanceof Element", "element: document.querySelector(Selector)", "components: Kind.List", "component: { a: Kind }"].map((entry): [string, string, string[], number] => [`none of a screen, \`${entry}\``, "screen:/orders", ["request({", "  url: '/orders',", ...META, `  ${entry},`, "});"], 2]),
+    ...["component: NavLink", "loader: <Spinner />", "components: { Row: TableRow }", "components: { Row: () => cell() }"].map((entry): [string, string, string[], number] => [`what is shown beside it, \`${entry}\``, "screen:/orders", ["request({", "  url: '/orders',", ...META, `  ${entry},`, "});"], 2]),
     ["the parts of a view", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  view: [{ component: Order }],", "});"], 2],
     ["what a route shows, by its name in short", "screen:/orders", ["import component from './orders';", "const routes = [{", "  path: '/orders',", ...META, "  component, Orders,", "}];"], 3],
     ["what only an entry of it shows", "screen:/orders", ["const routes = [{", "  path: '/orders',", "  meta: {", "    title: 'x',", "    component: Orders,", "  },", "}];"], 2],
@@ -698,6 +699,17 @@ describe("what runs for a name below other entries of its object (R512)", () => 
     ["the type of a cast", ["const job = load() as {", ...MEMBERS, "};"]],
     ["the type of a guard", ["function isJob(a: any): a is {", ...MEMBERS, "} { return true; }"]],
     ["the type of a call", ["defineProps<{", ...MEMBERS, "}>();"]],
+    // Review 5 of R512
+    ["a type with parameters over some lines", ["type Job<", "  T,", "  U extends A,", "> = {", ...MEMBERS, "};"]],
+    ["an interface of others over some lines", ["interface Job extends", "  Base<Order>,", "  Other {", ...MEMBERS, "}"]],
+    ["a class of others over some lines", ["class Job implements", "  Base,", "  Other {", ...MEMBERS, "}"]],
+    ["the type of what a method of an object gives", ["const a = {", "  get(): {", ...MEMBERS, "  } { return job; },", "};"]],
+    ["the type of what a function of an object gives", ["const a = {", "  get: (): {", ...MEMBERS, "  } => job,", "};"]],
+    ["the type of a second variable", ["let a = 1, job: {", ...MEMBERS, "};"]],
+    ["a type of what stays as it is", ["const jobs: readonly {", ...MEMBERS, "}[] = [];"]],
+    ["the keys of a type", ["type Keys = keyof {", ...MEMBERS, "};"]],
+    ["a type with a long head", [`type Job<${Array.from({ length: 300 }, (_, i) => `A${i}`).join(", ")}> = {`, ...MEMBERS, "};"]],
+    ["an interface of many others", [`interface Job extends ${Array.from({ length: 300 }, (_, i) => `A${i}`).join(", ")} {`, ...MEMBERS, "}"]],
     ["the fields of a class", ["class Job {", ...MEMBERS, "}"]],
     ["the type of a field", ["class Jobs {", "  private job?: {", ...MEMBERS, "  };", "}"]],
   ])("is none of %s", async (_, lines) => {
@@ -722,6 +734,13 @@ describe("what runs for a name below other entries of its object (R512)", () => 
     ["on the other side of a choice", ["const job = isOld ? old : {", ...JOB, "};"]],
     ["in the choice of a call", ["add(isOld ? old : {", ...JOB, "});"]],
     ["in a function that gives it", ["const jobOf = (type: Type): Job => ({", ...JOB, "});"]],
+    ["below a type that ends with others", ["type A = B<string>", "add({", ...JOB, "})"]],
+    ["behind the type of a list", ["const jobs: Array<Job> = [{", ...JOB, "}];"]],
+    ["when something is greater", ["const job = n > 1 ? {", ...JOB, "} : null;"]],
+    ["when something is in between", ["const job = n < 1 && m > 1 ? {", ...JOB, "} : null;"]],
+    ["on the other side of a choice of calls", ["const job = isOld ? jobOf(a) : {", ...JOB, "};"]],
+    ["at the end of a long chain", ["new Jobs()", ...Array.from({ length: 60 }, (_, i) => `  .add({ name: 'a${i}', run })`), "  .add({", ...JOB, "});"]],
+    ...["function", "class", "interface", "return"].map((key): [string, string[]] => [`by the key \`${key}\``, ["const tools = [{", `  ${key}: {`, ...JOB, "  },", "}];"]]),
   ])("is read of an object %s", async (_, lines) => {
     expect(await claim("action:paid", lines, "src/a.ts", lines.findIndex((l) => l.includes("'paid'")) + 1).step()).toBe(OK);
   });

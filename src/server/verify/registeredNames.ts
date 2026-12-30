@@ -60,6 +60,8 @@ const ALWAYS_RUNS = new Set([...["handler", "handlers", "handle", "controller", 
 const RUNS_BESIDE = new Set(["resolve", "effect"]);
 /** Calls that load what a route shows: `lazy(() => import("./orders"))`. Of others the function is none that is shown. */
 const LOADS = /^(?:\w*lazy\w*|dynamic|loadable|import|\w*async\w*)$/i;
+/** The component of an entry of a menu that leads to a screen: `component: NavLink`. */
+const IS_LINK = /^\w*Link$/;
 /** Calls that look for something by the name of its kind. */
 const LOOKS_UP = /^(?:query|get|find|select)/;
 /** Keys of an object in an annotation that say more of the same start point: `@Consume({ from: { topic: "paid" } })`. */
@@ -294,11 +296,12 @@ export class RegisteredNames {
     const { tokens, pair } = scan;
     if (depth === MAX_LISTS) return false;
     return sidesOf(scan, value).some(({ start, end }) => {
-      if (functionAt(scan, start) !== null || isMark(tokens[start], "<")) return true;
+      // `loader: <Spinner />` is what is shown until then.
+      if (functionAt(scan, start) !== null || (isMark(tokens[start], "<") && key !== "loader")) return true;
       const entries = tokens[start]!.kind === "open" ? argumentsOf(scan, start) : [];
       if (isMark(tokens[start], "[")) return !MAY_BE_VALUE.has(key) && entries.some((e) => isMark(tokens[e.start], "<") || (isMark(tokens[e.start], "{") && this.hasRunningEntry(e.start + 1, depth + 1)));
-      // `components: { default: Orders, side: Menu }`
-      if (key === "components" && isMark(tokens[start], "{")) return entries.some((e) => isMark(tokens[e.start + 1], ":") && this.mayShow({ start: e.start + 2, end: e.end }, "component", depth + 1));
+      // `components: { default: Orders, side: Menu }`, but not `components: { Row: TableRow }`
+      if (key === "components" && isMark(tokens[start], "{")) return entries.some((e) => isWord(tokens[e.start], "default")) && entries.some((e) => isMark(tokens[e.start + 1], ":") && this.mayShow({ start: e.start + 2, end: e.end }, "component", depth + 1));
       const isNamed = NAMES_SHOWN.has(key);
       return (isNamed && this.namesComponent({ start, end })) || this.isShownByCall({ start, end }, isNamed || key === "element");
     });
@@ -320,7 +323,7 @@ export class RegisteredNames {
   /** Whether a value is the name of a component: `Orders`, `Views.Orders as FC`, but not `View.LIST`, `value as Component`. */
   private namesComponent(value: Range): boolean {
     const { tokens } = this.reader.scan;
-    return sidesOf(this.reader.scan, value).some(({ start, end }) => tokens.slice(start, end).every((t, n) => (n % 2 === 0 ? isWord(t) : isDot(t))) && /^[A-Z]\w*[a-z]/.test(tokens[end - 1]!.text));
+    return sidesOf(this.reader.scan, value).some(({ start, end }) => tokens.slice(start, end).every((t, n) => (n % 2 === 0 ? isWord(t) : isDot(t))) && /^[A-Z]\w*[a-z]/.test(tokens[end - 1]!.text) && !IS_LINK.test(tokens[end - 1]!.text));
   }
 
   /** Whether the object at `open` is one that a framework reads from the file: `export const config = {`. */
