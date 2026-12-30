@@ -282,7 +282,7 @@ describe("R130: openFlow", () => {
   });
 });
 
-describe("R477, R488: the explanations while the flow is on the screen", () => {
+describe("R484, R488: the explanations while the flow is on the screen", () => {
   const PATH = "/api/flows/5/explanations";
   const some = (done: number, job: object | null = null): Outcome => ok({ explanations: [], steps: { total: 3, done, skipped: 0 }, job });
   const RUNNING = { status: "running", covers: true, failureCode: null };
