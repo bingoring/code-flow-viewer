@@ -207,14 +207,12 @@ function endByIndent(lines: string[], lineStart: number): number {
 }
 
 /**
- * The last line of the code that begins at `lineStart`, for a reader: `bodyEnd`, and by the indentation in a language that
- * is not read. null when nothing is known to begin there: a call in a body has no lines of its own.
+ * The last line that belongs to `lineStart` in a language that is not read, by the indentation; the line itself in the
+ * others. Good enough to look for a name in, but a guess: a reader is not told that the code ends there. A line that begins
+ * with `@` can be a decorator or a variable, so it is taken alone.
  */
-export function codeEnd(file: string, lines: string[], lineStart: number): number | null {
-  if (languageOf(file) !== null) return bodyEnd(file, lines, lineStart);
-  const end = endByIndent(lines, lineStart);
-  return end > lineStart ? end : null;
-}
+export const guessedEnd = (file: string, lines: string[], lineStart: number): number =>
+  languageOf(file) !== null || /^\s*@/.test(lines[lineStart - 1] ?? "") ? lineStart : endByIndent(lines, lineStart);
 
 /** The last line of the `case` at `start`: in front of the next one, or of the bracket of the `switch`. A `case` right below another one is the same. */
 function caseEnd({ tokens, pair }: Scan, start: number): number | null {

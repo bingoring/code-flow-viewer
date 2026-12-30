@@ -31,6 +31,7 @@ const FILES: Record<string, Record<string, string[]>> = {
     "src/routes.ts": [`router.post("/loans/due$", listDue);`, `router.post("/loans/dueSoon", listSoon);`, `loans.due$.subscribe(show);`],
     "src/days.py": [`def next_open_day(day, closed_days):`, `    while day in closed_days:`, `        day = add_one(day)`, ``, `    return day`, ``, `def is_late(day):`, `    return day < today()`],
     "src/days.go": [`func NextOpenDay(`, `\tday Day,`, `) Day {`, `\treturn skip(day)`, `}`, ``, `var first = open(1)`],
+    "src/Days.swift": [`class Days {`, `  @Published var closed: [Day] = []`, `  func purge() {`, `    deleteAll()`, `  }`, `}`],
   },
 };
 
@@ -129,18 +130,22 @@ describe("checkStep", () => {
       expect(await check({ sources: [next({ path: "src/link.ts", name: "saveClosedDays", line: 1 })] })).toMatchObject({ explanation: { sources: [] }, dropped: 1 });
     });
 
-    // The app reads only some languages. In a file of another one the lines that are indented more belong to the first.
-    it.each<[string, Partial<SourceAnswer>, string, number | null]>([
-      ["a function of Python", { path: "src/days.py", name: "next_open_day", line: 1 }, "`add_one`", 5],
-      ["a function of Go whose head has several lines", { path: "src/days.go", name: "NextOpenDay", line: 1 }, "`skip(day)`", 5],
-      ["a line in a function", { path: "src/days.py", name: "add_one", line: 3 }, "`add_one`", null],
-    ])("R460: %s ends where its body does", async (_, at, named, lineEnd) => {
+    // The app reads only some languages. In a file of another one the lines that are indented more belong to the first:
+    // that is good enough to look for a name in, but no end to show.
+    it.each<[string, Partial<SourceAnswer>, string]>([
+      ["a function of Python", { path: "src/days.py", name: "next_open_day", line: 1 }, "`add_one`"],
+      ["a function of Go whose head has several lines", { path: "src/days.go", name: "NextOpenDay", line: 1 }, "`skip(day)`"],
+      ["a line in a function", { path: "src/days.py", name: "add_one", line: 3 }, "`add_one`"],
+    ])("R461: a text can name what is in %s", async (_, at, named) => {
       const r = await library().check({ sources: [next({ repo: "desk", text: `${named}로 하루를 더한다`, ...at })] });
-      expect(r).toMatchObject({ explanation: { sources: [{ ...at, lineEnd }] }, dropped: 0 });
+      expect(r).toMatchObject({ explanation: { sources: [{ ...at, lineEnd: null }] }, dropped: 0 });
     });
 
-    it("R461: a name behind the end of a function of Python is not in its code", async () => {
-      const r = await library().check({ sources: [next({ repo: "desk", path: "src/days.py", name: "next_open_day", line: 1, text: "`today()`와 견준다" })] });
+    it.each<[string, Partial<SourceAnswer>]>([
+      ["a function of Python", { path: "src/days.py", name: "next_open_day", line: 1, text: "`today()`와 견준다" }],
+      ["a variable of Swift that begins like a decorator", { path: "src/Days.swift", name: "closed", line: 2, text: "`deleteAll`이 비운다" }],
+    ])("R461: a name behind the end of %s is not in its code", async (_, at) => {
+      const r = await library().check({ sources: [next({ repo: "desk", ...at })] });
       expect(r).toMatchObject({ explanation: { sources: [] }, dropped: 1 });
     });
 
@@ -201,6 +206,8 @@ describe("checkStep", () => {
         expect(await withLink([read("src/again.ts", same)]).check({ sources: [next({ path })] })).toMatchObject({ explanation: { sources: [{ path: "src/again.ts" }] }, sourceFiles: [{ path: "src/again.ts" }] });
         expect(await withLink([read("src/again.ts", same), read("src/days.ts", same)]).check({ sources: [next({ path })] })).toMatchObject({ explanation: { sources: [{ path }] } });
         expect(await withLink([read("src/again.ts")]).check({ sources: [next({ path })] })).toMatchObject({ explanation: { sources: [] }, dropped: 1 });
+        for (const known of [[read("src/again.ts"), read("src/days.ts", same)], [read("src/again.ts", same), read("src/days.ts")]])
+          expect(await withLink(known).check({ sources: [next({ path })] })).toMatchObject({ explanation: { sources: [] }, dropped: 1 });
       }
     });
 

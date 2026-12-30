@@ -2,7 +2,7 @@ import type { ExplainedSource, LineText } from "../../shared/api";
 import { EXPLAIN_LIMITS, lengthOf, SOURCE_NAME_MAX, type SourceAnswer, type StepAnswer } from "../../shared/explainSchema";
 import { normalizeRepo } from "../analysis/merge";
 import type { CodeStep, ExplainedStep, KnownFile } from "../store/explainStore";
-import { codeEnd } from "../verify/bodyEnd";
+import { bodyEnd, guessedEnd } from "../verify/bodyEnd";
 import type { CodeReader, ReadFile } from "../verify/codeReader";
 import { pathOnDisk, stripDot } from "../verify/sanitize";
 import type { FileStateRow } from "../verify/types";
@@ -139,8 +139,8 @@ export async function checkStep(step: CodeStep, answer: StepAnswer, { repos, rea
     const at = JSON.stringify([repoKey, onDisk, s.line]);
     if (places.has(at)) return "place";
     places.add(at);
-    const lineEnd = codeEnd(path, read.lines, s.line);
-    const range = evenly(rangeOf(read.lines, s.line, lineEnd ?? s.line));
+    const lineEnd = bodyEnd(path, read.lines, s.line);
+    const range = evenly(rangeOf(read.lines, s.line, lineEnd ?? guessedEnd(path, read.lines, s.line)));
     // `PicksCache.read` is written nowhere, but its words are: in the file that defines it, or in the step that calls it.
     const isCode = wordsOf(name).every((word) => hasWord(own, word) || hasWord(evenFile(read.lines), word));
     return { source: { name, text, repoKey, path, line: s.line, lineEnd }, code: isCode ? `${name}\n${range}` : range, file };
