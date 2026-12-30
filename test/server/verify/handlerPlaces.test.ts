@@ -168,14 +168,32 @@ describe("a call with a name for errors around a function (R501)", () => {
     expect([await mayBe.handler("logErrors"), await mayBe.filter("auth"), await mayBe.filter("list")]).toEqual([NOT, OK, "string_missing"]);
   });
 
-  it.each(["(req, res)", "(request: Request, reply)", "(ctx)", "(c)", "(_req, res)"])("is one of a request where that comes first: %s", async (parameters) => {
+  it.each(["(req, res)", "(request: Request, reply)", "(ctx, next)", "(_req, res)", "(request)", "(req: Request<Params, ApiError>, res: Response<Page | ApiError>)"])("is one of a request where that comes first: %s", async (parameters) => {
     const { handler, filter } = at("auth, guard, handleErrors", [`async function handleErrors${parameters} { await save(1); }`]);
     expect([await handler("handleErrors"), await handler("guard"), await filter("guard")]).toEqual([OK, NOT, OK]);
   });
 
-  it("is one of a request where that is all it takes", async () => {
-    const { handler, filter } = at("auth, guard, logError", ["const logError = ctx => save(ctx);"]);
-    expect([await handler("logError"), await handler("guard"), await filter("guard")]).toEqual([OK, NOT, OK]);
+  // Review 4 of R501: what does not say that it takes errors, nor a request, may take either.
+  it.each(["(_, res)", "({ query }, res)", "({ body }: Request, reply)", "(rq, rs)", "()", "({ req, res })", "(httpReq, httpRes)", "(ctx)", "(c)", "({ body: { reason } }, res)"])("may be either where its parameters do not say it: %s", async (parameters) => {
+    const { step, handler, filter } = at("auth, guard, handleErrors", [`async function handleErrors${parameters} { await save(1); }`]);
+    expect([await step(), await handler("handleErrors"), await handler("guard"), await filter("auth"), await filter("guard")]).toEqual([OK, NOT, NOT, OK, "string_missing"]);
+  });
+
+  it.each(["(request, error)", "(req, res, err)", "(res, err)", "(req, thrown: Error)", "(response)", "({ error })", "([err])"])("is none of a request where it takes an error, too: %s", async (parameters) => {
+    const { handler, filter } = at("auth, list, handleErrors", [`function handleErrors${parameters} { report(1); }`]);
+    expect([await handler("list"), await handler("handleErrors"), await filter("auth"), await filter("list")]).toEqual([OK, NOT, OK, "string_missing"]);
+  });
+
+  it("may be either where it is imported, and another function has one of a request with the name", async () => {
+    for (const line of ["import { onError } from './errors';", "import log, { type A, onError } from './errors';", "import onError from './errors';", "import * as onError from './errors';"]) {
+      const { handler, filter } = at("auth, list, onError", [line, "function admin(app) { const onError = (req, res) => res.redirect('/'); app.use(onError); }"]);
+      expect.soft([await handler("onError"), await handler("list"), await filter("auth"), await filter("list")]).toEqual([NOT, NOT, OK, "string_missing"]);
+    }
+  });
+
+  it("is one of a request with the types of more than one call", async () => {
+    const { handler, filter } = at("auth, guard, handleErrors", ["function handleErrors(req: Request): void;", "function handleErrors(req: any) { save(req.body); }"]);
+    expect([await handler("handleErrors"), await handler("guard"), await filter("guard")]).toEqual([OK, NOT, OK]);
   });
 
   it("may be either where the file has one of both", async () => {
@@ -203,9 +221,21 @@ describe("a call with a name for errors around a function (R501)", () => {
     ...["reporter", "tracker", "notifier", "logs", "logging", "sentryClient", "sentryReporter", "bugsnag", "errorReporter", "errorTracker", "this.reporter"],
     ...["reporter.send", "this.reporter.send", "sentryClient.send", "logger.child()", "notify.bind(null)", "reporter.send.bind(reporter)", "[notify]"],
     ...["handleErrorResponse", "handleErrorWith", "onerror"],
+    // Review 4
+    ...["handleException", "exceptionFilter", "handleFailure", "errorService.handle", "appLog.write", "rollbar", "winston", "console"],
   ])("may be told the errors by what its name says: catchErrors(%s)", async (name) => {
     const { step, handler, filter } = at(`auth, list, catchErrors(${name})`);
     expect([await step(), await handler("list"), await handler(name.split(".").at(-1)!), await filter("auth"), await filter("list")]).toEqual([OK, NOT, NOT, OK, "string_missing"]);
+  });
+
+  it.each(["(ctx, err) => notify(err)", "function (this: Server, err: Error) { notify(err); }", "([err]) => notify(err)", "(thrown) => notify(thrown)", "(failure) => notify(failure)", "(a, b: HttpError) => notify(b)"])("may be told the errors by a function that takes one: catchErrors(%s)", async (fn) => {
+    const { step, handler, filter } = at(`auth, list, catchErrors(${fn})`);
+    expect([await step(), await handler("list"), await handler("notify"), await filter("auth"), await filter("list")]).toEqual([OK, NOT, NOT, OK, "string_missing"]);
+  });
+
+  it.each(["listLogs", "getErrorLogs", "trackerController.list", "errors.list"])("holds the handler that gives what was logged: catchErrors(%s)", async (name) => {
+    const { handler, filter } = at(`auth, guard, catchErrors(${name})`);
+    expect([await handler(name.split(".").at(-1)!), await handler("guard"), await filter("guard")]).toEqual([OK, NOT, OK]);
   });
 
   it("that is made first holds the handler", async () => {

@@ -1,5 +1,5 @@
 import { afterTypes, argumentsOf, isMark, isWord, readAnnotation, type Language, type Scan, type Token } from "./codeScan";
-import { functionAt, methodEnd, parameterCount, textOf } from "./functionAt";
+import { functionAt, methodEnd, parameterCount, parametersOf, textOf } from "./functionAt";
 import { functionOf, isErrorHandlerIn } from "./functions";
 import { madeIn, wordsOf } from "./scopes";
 import { wordsOf as partsOf } from "./sendCalls";
@@ -96,12 +96,18 @@ const MAY_BE_FOR_ERRORS = /^(?:log|render|track|capture)Err(?:or)?s?(?:Handler|M
 const CATCHES = /^catch(?:err|errors?)$/i;
 /** The words that a name begins with, and those anywhere in one, that say that such a call tells the errors to it: `catchErrors(reportTo)`, `catchErrors(sentryClient)`. */
 const TELLS = new Set(["report", "notify", "capture", "track", "on"]);
-const TOLD = new Set([...["log", "logs", "logger", "logging", "reporter", "tracker", "notifier", "sentry", "bugsnag"], ...["err", "errs", "error", "errors", "onerror"]]);
-/** The words of what errors are told to whatever is called of it: `reporter.send`, but not `errors.list`. */
-const HEARS = new Set(["logger", "reporter", "tracker", "notifier", "sentry", "bugsnag"]);
-/** The first parameter of a function that handles a request. */
+const SERVICES = ["sentry", "bugsnag", "rollbar", "airbrake", "honeybadger", "raygun", "newrelic", "datadog", "winston", "pino", "telemetry", "console"];
+const TOLD = new Set([...["log", "logs", "logger", "logging", "reporter", "tracker", "notifier", ...SERVICES], ...["err", "errs", "error", "errors", "onerror", "exception", "exceptions", "failure", "failures"]]);
+/** The words of what errors are told to whatever is called of it: `reporter.send`, `errorService.handle`, but not `errors.list`, `trackerController.list`. */
+const HEARS = new Set(["log", "logger", "reporter", "tracker", "notifier", "error", "exception", ...SERVICES]);
+const HANDLES_REQUESTS = /(?:Controller|Router|Routes|Handlers|Api)$/i;
+/** Names of what gives the logs, and is told nothing: `listLogs`. */
+const GIVES_LOGS = /^(?:get|fetch|load|read|show|list|find|search|query|download|export|delete|clear)\w*Logs$/;
+/** The first parameter of a function that handles a request, and that of one that gets an answer. */
 const IS_REQUEST = /^_?(?:req|request|ctx|context|c|r)$/i;
-const IS_ERROR = /^_?(?:e|er|err|error|ex|exc|exception|cause|reason)$/i;
+const IS_RESPONSE = /^_?(?:res|resp|response|reply)$/i;
+const IS_ERROR = /^_?(?:e|er|err|error|ex|exc|exception|cause|reason|thrown|failure)$|(?:^|[a-z\d])(?:Err|Error|Exception)$/;
+const namesError = (t: Token | undefined): boolean => t?.kind === "word" && (IS_ERROR.test(t.text) || IS_ERROR.test(t.text.toLowerCase()));
 /** A handler that a text names: `"OrderController.show"`, `"orders#show"`. */
 const NAMED_IN_TEXT = /^[\w$]+(?:[.@#:][\w$]+)+$/;
 /** Words in front of a bracket that is no call. */
@@ -333,33 +339,59 @@ export class HandedOver {
     return /^async/i.test(text) || (CATCHES.test(text) && !taken.some((a) => this.tellsErrors(a))) ? false : null;
   }
 
-  /** Whether the file makes the name a function that takes a request first: `async function logError(req, res) {`; null when it makes others with the name, too. */
+  /** Whether the file makes the name a function that takes a request: `async function logError(req, res) {`. False when it is one for errors by all that the file says, null when that is not known. */
   private madeForRequests(name: string): boolean | null {
     const { tokens } = this.file;
-    const made = wordsOf(this.file, name).filter((i) => (madeIn(this.file, i) ?? null) !== null);
-    const forRequests = made.filter((i) => {
+    const own = wordsOf(this.file, name);
+    // `function logError(req: Request): void;` above the one with a body
+    const made = own.filter((i) => (madeIn(this.file, i) ?? null) !== null && !(isWord(tokens[i - 1], "function") && functionOf(this.file, i) === null));
+    const taken = made.map((i) => {
       const fn = functionOf(this.file, i);
-      return fn !== null && IS_REQUEST.test(tokens[isMark(tokens[fn.open], "(") ? fn.open + 1 : fn.open]!.text);
+      return fn === null ? "errors" : this.takenBy(this.file, fn.open);
     });
-    return forRequests.length === 0 ? false : forRequests.length === made.length ? true : null;
+    const isImported = own.some((i) => this.isImported(i));
+    if (taken.includes("request")) return !isImported && taken.every((t) => t === "request") ? true : null;
+    return !isImported && taken.includes(null) ? null : false;
   }
 
-  /** Whether the first parameter of the function whose parameters begin at `open` is an error, or holds one: `(err) =>`, `({ error }) =>`. */
-  private takesError({ tokens, pair }: Scan, open: number): boolean {
-    const first = isMark(tokens[open], "(") ? open + 1 : open;
-    return tokens.slice(first, isMark(tokens[first], "{") ? pair[first]! : first + 1).some((t) => isWord(t) && IS_ERROR.test(t.text));
+  /** `import { onError } from "./errors"`, `import onError, { log } from "./errors"` */
+  private isImported(i: number): boolean {
+    const { tokens, parent } = this.file;
+    let at = parent[i] !== -1 && isMark(tokens[parent[i]!], "{") ? parent[i]! : i;
+    if (parent[at] !== -1) return false;
+    while (["type", "as"].some((w) => isWord(tokens[at - 1], w)) || isMark(tokens[at - 1], ",") || isMark(tokens[at - 1], "*") || (isMark(tokens[at - 1], "}") && isMark(tokens[at], ",")) || (isWord(tokens[at - 1]) && isMark(tokens[at], ","))) at = isMark(tokens[at - 1], "}") ? this.file.pair[at - 1]! : at - 1;
+    return isWord(tokens[at - 1], "import");
+  }
+
+  /** What the function whose parameters begin at `open` takes by their names: `(req, res)`, `(err) =>`. One that takes only a `ctx` may be either: `onError(ctx) { log(ctx.error); }`. */
+  private takenBy(scan: Scan, open: number): "request" | "errors" | null {
+    const { tokens } = scan;
+    const own = parametersOf(scan, open);
+    const isPlain = (p: Range): boolean => isWord(tokens[p.start]);
+    const at = own.findIndex((p) => isPlain(p) && IS_REQUEST.test(tokens[p.start]!.text));
+    if (at > 0 || own.some((p, n) => n !== at && (isPlain(p) || own.length === 1) && this.isError(scan, p))) return "errors";
+    if (at === 0) return own.length > 1 || /^_?req/i.test(tokens[own[0]!.start]!.text) ? "request" : null;
+    return own.length > 0 && IS_RESPONSE.test(tokens[own[0]!.start]!.text) ? "errors" : null;
+  }
+
+  /** Whether a parameter is an error by its name or type, or holds one: `err`, `thrown: Error`, `{ error }`. */
+  private isError({ tokens, pair }: Scan, { start }: Range): boolean {
+    if (tokens[start]!.kind === "open") return tokens.slice(start, pair[start]!).some(namesError);
+    const colon = isMark(tokens[start + 1], "?") ? start + 2 : start + 1;
+    return namesError(tokens[start]) || (isMark(tokens[colon], ":") && namesError(tokens[colon + 1]));
   }
 
   /** Whether an argument is what errors are told to: a name that says so, or a function that takes one. */
   private tellsErrors({ start, end }: Range): boolean {
     const { tokens, pair } = this.scan;
     const fn = functionAt(this.scan, start);
-    if (fn !== null) return this.takesError(this.scan, fn.open);
+    if (fn !== null) return parametersOf(this.scan, fn.open).some((p) => this.isError(this.scan, p));
     if (isMark(tokens[start], "[")) return argumentsOf(this.scan, start).some((a) => this.tellsErrors(a));
-    const names: string[][] = [];
-    for (let i = start; i < end; i = tokens[i]!.kind === "open" ? pair[i]! + 1 : i + 1) if (isWord(tokens[i]) && !(isWord(tokens[i], "bind") && isDot(tokens[i - 1]))) names.push(partsOf(tokens[i]!.text));
-    const words = names.at(-1) ?? [];
-    return TELLS.has(words[0] ?? "") || words.some((w) => TOLD.has(w)) || names.some((n) => n.some((w) => HEARS.has(w)));
+    const names: string[] = [];
+    for (let i = start; i < end; i = tokens[i]!.kind === "open" ? pair[i]! + 1 : i + 1) if (isWord(tokens[i]) && !(isWord(tokens[i], "bind") && isDot(tokens[i - 1]))) names.push(tokens[i]!.text);
+    const last = names.pop() ?? "";
+    const words = partsOf(last);
+    return TELLS.has(words[0] ?? "") || (words.some((w) => TOLD.has(w)) && !GIVES_LOGS.test(last)) || names.some((n) => !HANDLES_REQUESTS.test(n) && partsOf(n).some((w) => HEARS.has(w)));
   }
 
   /** Whether an argument only asks for the name: `(a) => a.type === "paid"`. */
