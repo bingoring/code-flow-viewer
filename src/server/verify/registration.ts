@@ -192,7 +192,7 @@ function readPlaces(from: StartPoint, lines: string[], masked: string[]): Read |
   const isCode = (t: Token): boolean => masked[t.line - 1] !== "" && !others.has(t);
   const name = registrationStrings(locator, "receive")[0];
   const route = locator.kind === "screen" ? locator.route : null;
-  const places = locator.kind === "endpoint" ? new EndpointPlaces(reader, locator, lines, isCode, pathsAbove(file, statement)).read() : name === undefined ? [] : namedPlaces(reader, from.kind, name, route, file, isCode);
+  const places = locator.kind === "endpoint" ? new EndpointPlaces(reader, locator, lines, isCode, pathsAbove(file, statement)).read() : name === undefined ? [] : namedPlaces(reader, from.kind, name, route, file, statement.offset, isCode);
   return { reader, offset: statement.offset, places, isCode };
 }
 

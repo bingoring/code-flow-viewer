@@ -35,22 +35,24 @@ export function functionAt(scan: Scan, i: number): FunctionAt | null {
   return { name: null, open: start, body: arrow + 1, end: isMark(tokens[arrow + 1], "{") ? pair[arrow + 1]! + 1 : afterExpression(scan, arrow + 1) };
 }
 
-/** The number of parameters; a comma in a type (`Request<A, B>`) parts none, and `this: Server` is no parameter. */
-export function parameterCount({ tokens, pair }: Scan, open: number): number {
-  if (!isMark(tokens[open], "(")) return 1;
-  let count = 0;
-  let any = false;
-  for (let i = open + 1; i < pair[open]!; i++) {
-    if (isMark(tokens[i], ",")) {
-      if (any) count++;
-      any = false;
-      continue;
-    }
-    any = true;
-    i = tokens[i]!.kind === "open" ? pair[i]! : Math.max(i, afterTypes(tokens, i) - 1);
+/** The parameters of the function whose parameters begin at `open`; a comma in a type (`Request<A, B>`) parts none, and `this: Server` is no parameter. */
+export function parametersOf(scan: Scan, open: number): { start: number; end: number }[] {
+  const { tokens, pair } = scan;
+  if (!isMark(tokens[open], "(")) return [{ start: open, end: open + 1 }];
+  const out: { start: number; end: number }[] = [];
+  const close = pair[open]!;
+  let start = open + 1;
+  for (let i = start; i <= close; i++) {
+    if (i === close || isMark(tokens[i], ",")) {
+      if (i > start && !(out.length === 0 && isWord(tokens[start], "this"))) out.push({ start, end: i });
+      start = i + 1;
+    } else i = tokens[i]!.kind === "open" ? pair[i]! : Math.max(i, afterTypes(tokens, i) - 1);
   }
-  return (any ? count + 1 : count) - (isWord(tokens[open + 1], "this") ? 1 : 0);
+  return out;
 }
+
+/** The number of those. */
+export const parameterCount = (scan: Scan, open: number): number => parametersOf(scan, open).length;
 
 /** The index of the bracket that closes the method of an object at `i` (`handle(req, next) { … }`); -1 when none starts there. */
 export function methodEnd(scan: Scan, i: number): number {

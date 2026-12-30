@@ -382,6 +382,14 @@ describe("what a name leads to (R406)", () => {
     ["action:paid", ["{ name: 'created', next: 'paid', run: onOther },"]],
     ["action:paid", ["{ name: 'created', emits: ['paid'], run: onOther },"]],
     ["action:paid", ["worker.on('created', onOther, { deadLetter: 'paid' });"]],
+    // R505: also in an annotation.
+    ["action:paid", ["@SqsConsumer({ queue: 'orders', deadLetter: { queue: 'paid' } })", "async run(m) { await onOther(m); }"]],
+    ["action:paid", ["@Processor({ name: 'orders', onSuccess: { queue: 'paid' } })", "async run(m) { await onOther(m); }"]],
+    ["action:paid", ["@OnEvent('created', { emits: { event: 'paid' } })", "async run(m) { await onOther(m); }"]],
+    ["action:paid", ["@SqsConsumer({ queue: 'orders', dlq: { queue: 'paid' } })", "async run(m) { await onOther(m); }"]],
+    ["action:paid", ["@SqsConsumer({ queue: 'orders', retry: [{ queue: 'paid' }] })", "async run(m) { await onOther(m); }"]],
+    ...["redrivePolicy", "errorQueue", "retryTopic", "'dead-letter'", "failure"].map((key): [string, string[]] => ["action:paid", [`@SqsConsumer({ queue: 'orders', ${key}: { queue: 'paid' } })`, "async run(m) { await onOther(m); }"]]),
+    ...["dlq", "fallback", "retry", "replyTo", "output", "errorQueue"].map((key): [string, string[]] => ["action:paid", [`consumer.subscribe({ topic: 'orders', ${key}: { queue: 'paid' }, run: onOther });`]]),
     ["action:paid", ["{ name: 'created', onSuccess: { type: 'paid' }, run: onOther },"]],
     ["action:paid", ["const labels = { paid: 'Paid', refunded: 'Refunded' };"]],
     ["screen:/orders", ["{ path: '/checkout', component: Checkout, meta: { back: '/orders' } },"]],
@@ -429,6 +437,9 @@ describe("what a name leads to (R406)", () => {
     ["action:paid", ["eventQueue.add('paid', { id }, { delay: 5 });"]],
     ["action:paid", ["const data = { id: 1 };", "jobQueue.add('paid', data);"]],
     ["action:paid", ["helpers.addJob('paid', { id });"]],
+    ["action:paid", ["jobRow('paid', 'today', true);"]],
+    ["action:paid", ["createJob('paid', null);"]],
+    ["action:paid", ["queueAll('paid', undefined, 2);"]],
     ["action:paid", ["agenda.schedule('in 1 hour', 'paid', { id });"]],
     ["action:paid", ["createTask('paid', { id });"]],
     ["action:paid", ["queueJob('paid', { id });"]],
@@ -493,6 +504,8 @@ describe("what a name leads to (R406)", () => {
     ["action:paid", ["class Paid extends Job { queue = 'paid'; }"]],
     ["action:paid", ["const paid = {"]],
     ["action:paid", ["epic$.pipe(ofType('paid'), map(onPaid));"]],
+    // R505: the keys of an annotation that say more of what it registers.
+    ...["from", "source", "input", "on", "options", "config"].map((key): Shape => ["action:paid", [`@SqsConsumer({ ${key}: { queue: 'paid' } })`, "async run(m) { await onPaid(m); }"]]),
   ])("registers it, though the handler may stand elsewhere: %s of %j", async (start, lines, path) => {
     expect(await claim(start, lines, path).step()).toBe(OK);
   });
@@ -511,6 +524,244 @@ describe("what a name leads to (R406)", () => {
     const { handler } = claim("action:paid", ["export default onPaid;", "export const undo = onRefunded;"], "src/actions/paid.ts");
     expect([await handler("onPaid"), await handler("onRefunded")]).not.toEqual([OK, OK]);
     expect(await handler("onRefunded")).not.toBe(OK);
+  });
+});
+
+describe("what runs for a name below other entries of its object (R512)", () => {
+  const META = ["  meta: {", "    title: 'x',", "    auth: true,", "    level: 1,", "    size: 2,", "  },"];
+  const at = (start: string, lines: string[], first: number) => claim(start, lines, "src/a.ts", first).step();
+
+  it.each<[string, string, string[], number]>([
+    ["what a route shows", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  component: Orders,", "}];"], 2],
+    ["what a route shows, from its bracket on", "screen:/orders", ["const routes = [", "  { path: '/orders', meta: {", "    title: 'x',", "    auth: true,", "  }, component: Orders },", "];"], 2],
+    ["what a route shows, in a call", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  component: withAuth(Orders),", "}];"], 2],
+    ["what a route shows, of some", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  component: Views.Orders,", "}];"], 2],
+    ["the routes below it", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  children: [{ path: 'new', component: NewOrder }],", "}];"], 2],
+    ["the routes below it, and below those", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  children: [{ path: 'new', children: [{ path: 'a', lazy: () => import('./a') }] }],", "}];"], 2],
+    ...["element: withAuth(<Orders />)", "component: import('./orders')", "component: lazy(async () => { return load('./orders'); })"].map((entry): [string, string, string[], number] => [`what a call gives, \`${entry}\``, "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, `  ${entry},`, "}];"], 2]),
+    ["the elements themselves", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  children: [<Order key=\"a\" />],", "}];"], 2],
+    ["the element that is chosen", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  element: isOpen ? <Orders /> : null,", "}];"], 2],
+    ["the elements below it", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  children: [{ index: true, element: <Orders /> }],", "}];"], 2],
+    ["what a route shows in each place", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  components: { default: Orders, side: () => import('./side') },", "}];"], 2],
+    ["what a route shows, in two calls", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  component: connect(mapState)(Loadable(lazy(() => import('./orders')))),", "}];"], 2],
+    ["what a route shows, with a type that it is", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  component: Orders satisfies FC,", "}];"], 2],
+    ["what a route shows, with the type of a function", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  component: Orders as () => Element,", "}];"], 2],
+    ["what a route shows, with a cast", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  component: (withAuth(Orders as FC) as FC),", "}];"], 2],
+    ["what a route loads, in a function", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  component: () => import('./orders'),", "}];"], 2],
+    ["what a route loads", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  component: lazy(() => import('./orders')),", "}];"], 2],
+    ["what a job runs", "action:paid", ["job({", "  id: 'paid',", ...META, "  run: async (p) => { await onPaid(p); },", "});"], 2],
+    ["the handler of a table", "action:paid", ["export const jobs = [{", "  name: 'paid',", ...META, "  handler(p) { return onPaid(p); },", "}];"], 2],
+    ["what a route loads, by a member", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  component: React.lazy(() => import('./orders')),", "}];"], 2],
+    ["what a route loads, with its type", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  component: lazy<any>(() => import('./orders')),", "}];"], 2],
+    ["what a job runs, by a function with a name", "action:paid", ["job({", "  id: 'paid',", ...META, "  run: async function pay(p) { await onPaid(p); },", "});"], 2],
+    ["what a route shows when it is open, with a cast", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  component: isOpen ? Orders as FC : null,", "}];"], 2],
+    ["what a route shows, with its type", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  component: Orders as FC<Props>,", "}];"], 2],
+    ["the element of a route", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  element: <Orders />,", "}];"], 2],
+    ["the element of a route, in a call", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  element: withAuth(Orders),", "}];"], 2],
+    ["the screen of a route, in a function", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  screen: () => show(Orders),", "}];"], 2],
+    ["what a tool runs, by a function", "action:paid", ["const tools = [{", "  name: 'paid',", ...META, "  resolve: (a) => ({ path: pathOf(a) }),", "}];"], 2],
+    ["what a tool runs, by a method", "action:paid", ["const tools = [{", "  name: 'paid',", ...META, "  resolve(a) { return onPaid(a); },", "}];"], 2],
+    ["the handler of a table, with `async`", "action:paid", ["export const jobs = [{", "  name: 'paid',", ...META, "  async handler(p) { return onPaid(p); },", "}];"], 2],
+  ])("is read: %s", async (_, start, lines, first) => {
+    expect(await at(start, lines, first)).toBe(OK);
+  });
+
+  it("is none: what a call gives, without a key", async () => {
+    expect(await claim("action:paid", ["val card = Card(", "  kind = \"paid\",", "  meta = mapOf(", "    \"a\" to 1,", "    \"b\" to 2,", "    \"c\" to 3,", "    \"d\" to 4,", "  ),", "  run(o),", ")"], "src/A.kt", 2).step()).not.toBe(OK);
+  });
+
+  it.each<[string, string, string[], number]>([
+    ["an imported name", "action:paid", ["import { onPaid } from './paid';", "job({", "  id: 'paid',", ...META, "  run: onPaid,", "});"], 3],
+    ["an imported name in short", "action:paid", ["import run, { log } from './paid';", "job({", "  id: 'paid',", ...META, "  run,", "});"], 3],
+    ["one imported name of some", "action:paid", ["import log, { onPaid } from './paid';", "job({", "  id: 'paid',", ...META, "  run: onPaid,", "});"], 3],
+    ["all of a file by its name", "action:paid", ["import * as onPaid from './paid';", "job({", "  id: 'paid',", ...META, "  run: onPaid,", "});"], 3],
+    ["the name of a function of the file", "action:paid", ["job({", "  id: 'paid',", ...META, "  run: onPaid,", "});", "async function onPaid(p) {}"], 2],
+    ["the name of a screen", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  screen: OrdersScreen,", "}];"], 2],
+    ["the name of a method", "action:paid", ["class Jobs {", "  start() {", "    job({", "      id: 'paid',", ...META, "      run: this.onPaid,", "    });", "  }", "  onPaid(p) {}", "}"], 4],
+    ["a function by the name of the key", "action:paid", ["const run = (p) => onPaid(p);", "job({", "  id: 'paid',", ...META, "  run,", "});"], 3],
+    ["the name of a function beside it", "action:paid", ["export function start() {", "  const onPaid = (p) => log(p);", "  job({", "    id: 'paid',", ...META, "    run: onPaid,", "  });", "}"], 4],
+    ["the name of a function around it", "action:paid", ["export function start(log) {", "  function onPaid(p) { log(p); }", "  return [1].map(() => {", "    job({", "      id: 'paid',", ...META, "      run: onPaid,", "    });", "  });", "}"], 5],
+    ["a value that is imported", "action:paid", ["import { hours } from './time';", "add({", "  name: 'paid',", ...META, "  work: hours,", "});"], 3],
+    ["a method of the class with what it is of", "action:paid", ["class Jobs {", "  start() {", "    job({", "      id: 'paid',", ...META, "      run: this.onPaid.bind(this),", "    });", "  }", "  onPaid(p) {}", "}"], 4],
+    ["a name of a screen, `view: Compact`", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  view: Compact,", "});"], 2],
+    ["a name of a screen, `page: Paging`", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  page: Paging,", "});"], 2],
+    ["a name of a screen, `render: Compact`", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  render: Compact,", "});"], 2],
+    ["a name of a screen, `element: Element`", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  element: Element,", "});"], 2],
+    ["a name of a screen, `loader: Spinner`", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  loader: Spinner,", "});"], 2],
+    ["a name of a screen, `lazy: Orders`", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  lazy: Orders,", "});"], 2],
+    ["a name of a screen, `children: Orders`", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  children: Orders,", "});"], 2],
+    ...["element: el as Element", "loader: spinner as Spinner", "component: value as Component", "element: Element as ReactNode", "loader: Spinner!", "component: Kind.LIST satisfies Kinds"].map((entry): [string, string, string[], number] => [`a name with its type, \`${entry}\``, "screen:/orders", ["request({", "  url: '/orders',", ...META, `  ${entry},`, "});"], 2]),
+    // Review 4 of R512: a list counts by what it shows, a name only for a `component`, and a type runs nothing.
+    ["routes below it by their names", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "  children: [orders],", "}];"], 2],
+    ...["children: []", "children: [{ path: '/orders/new', icon: NewIcon }]", "children: [{ path: '/a', children: [{ path: '/b', icon: <New /> }] }]", "children: [Tab.New, Tab.Old]", "components: []", "loader: [spinner]", "routes: [{ path: '/a', onClick: () => go() }]"].map((entry): [string, string, string[], number] => [`an entry of a menu, \`${entry}\``, "screen:/orders", ["const menu = [{", "  path: '/orders',", ...META, `  ${entry},`, "}];"], 2]),
+    ...["element: (el as Element)", "element: [el as Element]", "element: Kind.List", "loader: Loaders.Bar", "redirect: isOn && Routes.Home", "loader: asyncTimeout(5)", "loader: lazy(cfg)", "component: (value as Component)", "component: getKind(value as Component)", "component: pick(() => { go(); })", "element: el instanceof Element", "component: el instanceof Element", "element: document.querySelector(Selector)", "components: Kind.List", "component: { a: Kind }"].map((entry): [string, string, string[], number] => [`none of a screen, \`${entry}\``, "screen:/orders", ["request({", "  url: '/orders',", ...META, `  ${entry},`, "});"], 2]),
+    ...["component: NavLink", "loader: <Spinner />", "components: { Row: TableRow }", "components: { Row: () => cell() }"].map((entry): [string, string, string[], number] => [`what is shown beside it, \`${entry}\``, "screen:/orders", ["request({", "  url: '/orders',", ...META, `  ${entry},`, "});"], 2]),
+    ...["view", "render", "page", "screen"].map((key): [string, string, string[], number] => [`the parts of a ${key}`, "screen:/orders", ["request({", "  url: '/orders',", ...META, `  ${key}: [{ component: Order }],`, "});"], 2]),
+    ["what a route shows, by its name in short", "screen:/orders", ["import component from './orders';", "const routes = [{", "  path: '/orders',", ...META, "  component, Orders,", "}];"], 3],
+    ["what only an entry of it shows", "screen:/orders", ["const routes = [{", "  path: '/orders',", "  meta: {", "    title: 'x',", "    component: Orders,", "  },", "}];"], 2],
+    ["what the next one shows", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "}, {", "  path: '/checkout',", "  component: Checkout,", "}];"], 2],
+    ["what is no more than a text", "action:paid", ["const jobs = [{", "  name: 'paid',", ...META, "  action: 'none',", "}];"], 2],
+    ["what is sent", "action:paid", ["import { onPaid } from './paid';", "queue.add({", "  name: 'other',", "  payload: {", "    name: 'paid',", ...META, "    run: (p) => onPaid(p),", "  },", "});"], 5],
+    ["what is told", "action:paid", ["socket.emit({", "  name: 'paid',", ...META, "  run: (p) => onPaid(p),", "});"], 2],
+    ["what is told with its handler", "action:paid", ["import { onPaid } from './paid';", "socket.emit({", "  name: 'paid',", ...META, "  handler(p) { return onPaid(p); },", "});"], 3],
+    ["what is loaded by the name", "action:paid", ["const load = () => import(onPaid);", "job({", "  id: 'paid',", ...META, "  run: onPaid,", "});"], 3],
+    ["what is told in a function", "action:paid", ["import { onPaid } from './paid';", "const run = () => emitter.emit([{", "  name: 'paid',", ...META, "  handler: (p) => onPaid(p),", "}]);"], 3],
+    ["what runs for the answer to a request", "action:paid", ["$.ajax({", "  type: 'paid',", ...META, "  success: function (res) { show(res); },", "});"], 2],
+    ["what runs for the answer, by its name", "action:paid", ["$.ajax({", "  type: 'paid',", ...META, "  success: resolve,", "  error: callback,", "});"], 2],
+    ["what runs for the answer, by one of two names", "action:paid", ["$.ajax({", "  type: 'paid',", ...META, "  success: isNew ? handler : new job(x),", "});"], 2],
+    ["what a call gives", "action:paid", ["const cards = [{", "  kind: 'paid',", ...META, "  action: linkOf(card),", "}];"], 2],
+    ["what a call gives, or none", "action:paid", ["const cards = [{", "  kind: 'paid',", ...META, "  action: card.link ? linkOf(card) : undefined,", "}];"], 2],
+    ["what a member holds", "action:paid", ["const cards = [{", "  kind: 'paid',", ...META, "  action: card.action,", "}];"], 2],
+    ["a constant", "action:paid", ["const cards = [{", "  kind: 'paid',", ...META, "  action: DEFAULT_ACTION,", "}];"], 2],
+    ["some settings", "action:paid", ["const cards = [{", "  kind: 'paid',", ...META, "  action: options,", "}];"], 2],
+    ["what a function gets", "action:paid", ["const cardOf = ({ action }) => ({", "  kind: 'paid',", ...META, "  action,", "});"], 2],
+    ["what ends a promise", "action:paid", ["waiting.set(id, {", "  type: 'paid',", ...META, "  resolve,", "});"], 2],
+    ["what ends a promise, by a function", "action:paid", ["waiting.set(id, {", "  type: 'paid',", ...META, "  resolve: (v) => done(v),", "  reject: (e) => fail(e),", "});"], 2],
+    ["what is done beside it, or fails", "action:paid", ["wait({", "  type: 'paid',", ...META, "  effect: (v) => done(v),", "  reject: (e) => fail(e),", "});"], 2],
+    ["what is done beside it, by its name", "action:paid", ["wait({", "  type: 'paid',", ...META, "  effect: 'fade',", "});"], 2],
+    ["what runs when it is done", "action:paid", ["jobs({", "  name: 'paid',", ...META, "  callback: () => onQueued(),", "});"], 2],
+    ["the type of a job", "action:paid", ["type Job = {", "  name: 'paid',", ...META, "  run(o: Order): void,", "};"], 2],
+    ["what ends a promise, by an imported name", "action:paid", ["import { resolve } from './paths';", "waiting.set(id, {", "  type: 'paid',", ...META, "  resolve,", "});"], 3],
+    ["one kind of what is shown", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  component: Kind.LIST,", "});"], 2],
+    ["what a call makes of a kind", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  component: Number(kind),", "});"], 2],
+    ["what a button does", "action:paid", ["toast.show({", "  type: 'paid',", ...META, "  action: () => open(),", "});"], 2],
+    ["the number of a page", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  page: query.page,", "});"], 2],
+    ["the number of a page, by a call", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  page: Number(query.page),", "});"], 2],
+    ["one of a type", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  page: query.page as PageNumber,", "});"], 2],
+    ["one of some views", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  view: ViewMode.Compact,", "});"], 2],
+    ["one of some modes", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  render: Mode.Compact,", "});"], 2],
+    ["the numbers of pages", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  page: [1, 2],", "});"], 2],
+    ["the first page", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  page: Page.First,", "});"], 2],
+    ["what a call makes of a view", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  view: viewOf(Order),", "});"], 2],
+    ...["controller: abort", "controller", "listener: el", "work: hours", "worker: worker", "fn: load", "process: process"].map((entry): [string, string, string[], number] => [`a name that the file does not make, \`${entry}\``, "action:paid", ["add({", "  name: 'paid',", ...META, `  ${entry},`, "});"], 2]),
+    ["a name that another function makes", "action:paid", ["function stop() { const abort = () => end(); }", "add({", "  name: 'paid',", ...META, "  controller: abort,", "});"], 3],
+    ["a name that a type has a member with", "action:paid", ["type Shop = { hours: (day: Day) => void };", "add({", "  name: 'paid',", ...META, "  work: hours,", "});"], 3],
+    ["a name that an object has a method with", "action:paid", ["const shop = { hours(day) { return day; } };", "add({", "  name: 'paid',", ...META, "  work: hours,", "});"], 3],
+    ["a name of what the function gets", "action:paid", ["function hours() {}", "const cardOf = (hours) => ({", "  name: 'paid',", ...META, "  work: hours,", "});"], 3],
+    ["a view by a name that sounds like one that loads", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  view: lazyView,", "});"], 2],
+    ["a page by a name that sounds like one that loads", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  page: asyncPage,", "});"], 2],
+    ["what stands beside an import", "action:paid", ["import { log } from './log';", "add({", "  name: 'paid',", ...META, "  controller: abort,", "});"], 3],
+    ["one of some words", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  view: View.LIST,", "});"], 2],
+    ["none at all", "action:paid", ["const cards = [{", "  kind: 'paid',", ...META, "  action: undefined,", "}];"], 2],
+    ["an object", "action:paid", ["const cards = [{", "  kind: 'paid',", ...META, "  action: { open: linkOf },", "}];"], 2],
+    ["a value with the name of the key", "action:paid", ["const action = linkOf(card);", "const card = {", "  kind: 'paid',", ...META, "  action,", "};"], 3],
+    ["what it takes over from a table of handlers", "action:paid", ["const jobs = [{", "  name: 'paid',", ...META, "  ...handlers,", "}];"], 2],
+  ])("is none: %s", async (_, start, lines, first) => {
+    expect(await at(start, lines, first)).toBe(NOT);
+  });
+
+  // Review 4 of R512: a menu on its line, or over some, is none of a screen.
+  it.each<[string, string[]]>([
+    ["on one line", ["const menu = [{ path: '/orders', title: 'Orders', children: [{ path: '/orders/new', icon: NewIcon }] }];"]],
+    ["on one line, with many in one another", [`const menu = [{ path: '/orders', title: 'Orders', children: ${"[{ path: '/a', children: ".repeat(3_000)}[{ path: '/b', icon: NewIcon }]${" }]".repeat(3_000)} }];`]],
+    ["on one line, without any below it", ["const menu = [{ path: '/orders', title: 'Orders', children: [] }];"]],
+    ["on one line, with the paths below it", ["const menu = [{ path: '/orders', title: 'Orders', children: ['/orders/new', '/orders/old'] }];"]],
+    ["on one line, with a path and an entry below it", ["const menu = [{ path: '/orders', title: 'Orders', children: ['/orders/new', { path: '/orders/old', icon: OldIcon }] }];"]],
+    ["in an element", ["<Menu items={[{ path: '/orders', children: [{ path: '/orders/new', title: 'New' }] }]} />"]],
+    ["over some lines", ["const menu = [", "  {", "    path: '/orders',", "    children: [", "      { path: '/orders/new', icon: NewIcon },", "    ],", "  },", "];"]],
+    ["over some lines, without any below it", ["const menu = [", "  {", "    path: '/orders',", "    children: [", "    ],", "  },", "];"]],
+  ])("is none of a menu %s", async (_, lines) => {
+    expect(await claim("screen:/orders", lines, "src/a.tsx", lines.findIndex((l) => l.includes("'/orders'")) + 1).step()).toBe(NOT);
+  });
+
+  it.each<[string, string[]]>([
+    ["on one line", ["const routes = [{ path: '/orders', title: 'Orders', children: [{ path: 'new', component: NewOrder }] }];"]],
+    ["on one line, with some that are not read", ["const routes = [{ path: '/orders', title: 'Orders', children: [...more] }];"]],
+    ["over some lines, with some that are not read", ["const routes = [", "  {", "    path: '/orders',", "    children: [", "      ...more,", "    ],", "  },", "];"]],
+    ["over some lines", ["const routes = [", "  {", "    path: '/orders',", "    children: [", "      { path: 'new', component: NewOrder },", "    ],", "  },", "];"]],
+  ])("is read of routes %s", async (_, lines) => {
+    expect(await claim("screen:/orders", lines, "src/a.tsx", lines.findIndex((l) => l.includes("'/orders'")) + 1).step()).toBe(OK);
+  });
+
+  it("is read of a list of handlers, by whatever names them", async () => {
+    expect(await claim("action:paid", ["const jobs = [{ name: 'paid', handlers: [{ target: onPaid }] }];"]).step()).toBe(OK);
+  });
+
+  const MEMBERS = ["  run: (o: Order) => void;", "  name: 'paid';"];
+  it.each<[string, string[]]>([
+    ["a type", ["type Job = {", ...MEMBERS, "};"]],
+    ["a type on one line", ["type Job = { run: (o: Order) => void; name: 'paid' };"]],
+    ["a type with commas", ["type Job = { name: 'paid', run: (o: Order) => void };"]],
+    ["an interface", ["interface Job extends Base<Order> {", ...MEMBERS, "}"]],
+    ["an interface over some lines", ["export interface Job", "  extends Base,", "    Other {", ...MEMBERS, "}"]],
+    ["one of some types", ["type Job =", "  | { a: 1 }", "  | {", ...MEMBERS, "  };"]],
+    ["one of two types", ["type Job = Base & {", ...MEMBERS, "};"]],
+    ["a type in another one", ["type Jobs = {", "  a: {", ...MEMBERS, "  };", "};"]],
+    ["a type in a list of them", ["type Jobs = [{", ...MEMBERS, "}];"]],
+    ["what a member of a type gives", ["interface Jobs {", "  make: () => {", ...MEMBERS, "  };", "}"]],
+    ["the type of a type", ["type Job = Extract<Jobs, {", ...MEMBERS, "}>;"]],
+    ["what a type gives", ["type Make = () => {", ...MEMBERS, "};"]],
+    ["the other side of a type", ["type Job<T> = T extends A ? never : {", ...MEMBERS, "};"]],
+    ["the type of a parameter", ["const f = (job?: {", ...MEMBERS, "}) => job;"]],
+    ["one of the types of a parameter", ["const f = (job: Name | {", ...MEMBERS, "}) => job;"]],
+    ["both types of a parameter", ["const f = (job: Name & {", ...MEMBERS, "}) => job;"]],
+    ["the type of a pattern", ["function f({ run }: {", ...MEMBERS, "}) {}"]],
+    ["the type of what a function gives", ["function f(): {", ...MEMBERS, "} { return job; }"]],
+    ["the type of a variable", ["let job: {", ...MEMBERS, "};"]],
+    ["the type of a list", ["const jobs: {", ...MEMBERS, "}[] = [];"]],
+    ["the type of a cast", ["const job = load() as {", ...MEMBERS, "};"]],
+    ["the type that a value has to have", ["const job = load() satisfies {", ...MEMBERS, "};"]],
+    ["the type of a variable of a function", ["function start() {", "  const job: {", ...MEMBERS, "  } = load();", "}"]],
+    ["the type of a guard", ["function isJob(a: any): a is {", ...MEMBERS, "} { return true; }"]],
+    ["the type of a call", ["defineProps<{", ...MEMBERS, "}>();"]],
+    // Review 5 of R512
+    ["a type with parameters over some lines", ["type Job<", "  T,", "  U extends A,", "> = {", ...MEMBERS, "};"]],
+    ["a type with a type in a type over some lines", ["type Job<", "  T extends Map<string, List<Order>>,", "> = {", ...MEMBERS, "};"]],
+    ["a type with that of a function over some lines", ["type Job<", "  T = (o: Order) => void,", "> = {", ...MEMBERS, "};"]],
+    ["the keys of a cast", ["const key = name as keyof {", ...MEMBERS, "};"]],
+    ["an interface of others over some lines", ["interface Job extends", "  Base<Order>,", "  Other {", ...MEMBERS, "}"]],
+    ["a class of others over some lines", ["class Job implements", "  Base,", "  Other {", ...MEMBERS, "}"]],
+    ["the type of what a method of an object gives", ["const a = {", "  get(): {", ...MEMBERS, "  } { return job; },", "};"]],
+    ["the type of what a function of an object gives", ["const a = {", "  get: (): {", ...MEMBERS, "  } => job,", "};"]],
+    ["the type of a second variable", ["let a = 1, job: {", ...MEMBERS, "};"]],
+    ["a type of what stays as it is", ["const jobs: readonly {", ...MEMBERS, "}[] = [];"]],
+    ["the keys of a type", ["type Keys = keyof {", ...MEMBERS, "};"]],
+    ["a type with a long head", [`type Job<${Array.from({ length: 300 }, (_, i) => `A${i}`).join(", ")}> = {`, ...MEMBERS, "};"]],
+    ["an interface of many others", [`interface Job extends ${Array.from({ length: 300 }, (_, i) => `A${i}`).join(", ")} {`, ...MEMBERS, "}"]],
+    ["the fields of a class", ["class Job {", ...MEMBERS, "}"]],
+    ["the type of a field", ["class Jobs {", "  private job?: {", ...MEMBERS, "  };", "}"]],
+  ])("is none of %s", async (_, lines) => {
+    expect(await claim("action:paid", lines, "src/a.ts", lines.findIndex((l) => l.includes("'paid'")) + 1).step()).toBe(NOT);
+  });
+
+  const JOB = ["  name: 'paid',", ...META, "  run: (o: Order) => onPaid(o),"];
+  it.each<[string, string[]]>([
+    ["with a type", ["const job: Job<Order> = {", ...JOB, "};"]],
+    ["with a cast in front", ["const job = <Job>{", ...JOB, "};"]],
+    ["with a cast behind", ["export default {", ...JOB, "} satisfies Job;"]],
+    ["below a type", ["type Name = string", "job = {", ...JOB, "}"]],
+    ...["", ";"].map((end): [string, string[]] => [`that is one of two, far below, where lines end with \`${end}\``, [...Array.from({ length: 600 }, (_, i) => `log(${i})${end}`), `n > 3 ? {`, ...JOB, "} : null"]]),
+    ["behind a type on its line", ["type Name = string; job = {", ...JOB, "};"]],
+    ["that a field of a class gives", ["class A {", "  jobOf = () => ({", ...JOB, "  });", "}"]],
+    ["below an interface", ["interface A {", "  b: string", "}", "add({", ...JOB, "})"]],
+    ["below a class", ["class A {}", "jobs = [{", ...JOB, "}]"]],
+    ["in a variable that is named `type`", ["const type = {", ...JOB, "};"]],
+    ["in a class", ["class A extends B<C> {", "  jobs: Job[] = [{", ...JOB, "  }];", "}"]],
+    ["for what a class is made of", ["class Paid extends on({", ...JOB, "}) {}"]],
+    ["in an entry of a class", ["class A {", "  jobs = {", "    a: {", ...JOB, "    },", "  };", "}"]],
+    ["in a method", ["class A {", "  start(): void {", "    add({", ...JOB, "    });", "  }", "}"]],
+    ["for a parameter", ["function f(job: Job = {", ...JOB, "}) {}"]],
+    ["on the other side of a choice", ["const job = isOld ? old : {", ...JOB, "};"]],
+    ["in the choice of a call", ["add(isOld ? old : {", ...JOB, "});"]],
+    ["in a function that gives it", ["const jobOf = (type: Type): Job => ({", ...JOB, "});"]],
+    ["below a type that ends with others", ["type A = B<string>", "add({", ...JOB, "})"]],
+    ["behind the type of a list", ["const jobs: Array<Job> = [{", ...JOB, "}];"]],
+    ["when something is greater", ["const job = n > 1 ? {", ...JOB, "} : null;"]],
+    ["when something is in between", ["const job = n < 1 && m > 1 ? {", ...JOB, "} : null;"]],
+    ["on the other side of a choice of calls", ["const job = isOld ? jobOf(a) : {", ...JOB, "};"]],
+    ["at the end of a long chain", ["new Jobs()", ...Array.from({ length: 60 }, (_, i) => `  .add({ name: 'a${i}', run })`), "  .add({", ...JOB, "});"]],
+    ...["function", "class", "interface", "return"].map((key): [string, string[]] => [`by the key \`${key}\``, ["const tools = [{", `  ${key}: {`, ...JOB, "  },", "}];"]]),
+  ])("is read of an object %s", async (_, lines) => {
+    expect(await claim("action:paid", lines, "src/a.ts", lines.findIndex((l) => l.includes("'paid'")) + 1).step()).toBe(OK);
+  });
+
+  it.each<[string, string[]]>([
+    ["many names", ["const jobs = {", ...Array.from({ length: 3_000 }, () => "  name: 'paid', meta: {},"), "};"]],
+    ["many functions that may end a promise", ["add({", "  name: 'paid',", ...META, ...Array.from({ length: 8_000 }, () => "  resolve: (a) => a,"), "  reject: 1,", "});"]],
+  ])("is read in time in an object with %s", async (_, lines) => {
+    const start = performance.now();
+    expect(await at("action:paid", lines, 2)).toBe(NOT);
+    expect(performance.now() - start).toBeLessThan(1_000);
   });
 });
 

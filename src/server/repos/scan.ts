@@ -115,10 +115,10 @@ export async function keepUnread(
   git: { env: NodeJS.ProcessEnv; signal?: AbortSignal },
 ): Promise<ScanResult> {
   const until = Date.now() + KEEP_BUDGET_MS;
-  /** Whether the folder is a copy of the repo with `key`, as far as git can tell: "by history" when only that says it is not. */
-  const isCopy = async (path: string, key: string): Promise<boolean | "by history"> => {
+  /** Whether the folder is a copy of the repo with `key`: "unknown" when git cannot tell, and "by history" when only that says it is not. */
+  const isCopy = async (path: string, key: string): Promise<boolean | "unknown" | "by history"> => {
     const id = await identifyRepoAt(path, git.env, { signal: git.signal, remainingMs: () => until - Date.now() });
-    if (!id.ok) return id.reason !== "no_commits" || (isByHistory(key) && "by history");
+    if (!id.ok) return id.reason !== "no_commits" ? "unknown" : isByHistory(key) && "by history";
     if (id.topLevel !== path) return false;
     return id.key === key || (isByHistory(key) && isByHistory(id.key) && "by history");
   };
@@ -147,10 +147,19 @@ export async function keepUnread(
     const others: RepoCopyInfo[] = [];
     for (const c of kept) {
       const is = await isCopy(c.path, old.key);
-      if (is) (is === true ? copies : others).push(c);
+      if (is !== false) (is === "by history" ? others : copies).push(c);
     }
     // One that git failed on can be found all the same, in the list of another: nothing says then that it has another key.
-    const sure = [...copies, ...old.copies.filter((c) => failed.includes(c.path) && !kept.includes(c))];
+    // R513: unless git does. While git cannot tell, it has to be found with another copy of this repo: a folder that is another
+    // repo now, or a worktree of one, is a worktree of itself and would lead itself back here.
+    const isFoundWithAnother = (path: string): boolean =>
+      [...repos.values()].some((r) => r.copies.some((c) => c.path === path) && r.copies.some((c) => c.path !== path && old.copies.some((o) => o.path === c.path)));
+    const sure = [...copies];
+    for (const c of old.copies) {
+      if (!failed.includes(c.path) || kept.includes(c)) continue;
+      const is = await isCopy(c.path, old.key);
+      if (is === true || (is === "unknown" && isFoundWithAnother(c.path))) sure.push(c);
+    }
     for (const c of others) if (await isWorktreeOf(c.path, sure)) copies.push(c);
     for (const { path } of isByHistory(old.key) ? old.copies : []) {
       const now = [...repos.values()].find((r) => r.key !== old.key && isByHistory(r.key) && r.copies.some((c) => c.path === path));

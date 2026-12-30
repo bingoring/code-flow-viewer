@@ -20,7 +20,7 @@
 
 - R352는 파일 시각에 기댄다. 다음 셋은 알아채지 못한다: 심볼릭 링크가 더 오래된 다른 파일을 가리키게 바뀐 것, 위의 폴더가 통째로 바뀐 것, 시각을 1초나 2초 단위로만 적는 파일 시스템에서 호출을 시작한 바로 그 초에 쓰인 것.
 - R387: 서버를 강제로 끝내면(`kill -9`) 임시 사본을 적던 git은 다 적을 때까지 계속 돈다. 그동안 서버를 다시 켜면 그 사본을 다 지우지 못하고 로그에 남긴다. 남은 사본은 다음 시작 때 지운다.
-- R410: `gitdir`가 빈 등록은 어느 폴더의 것인지 알 수 없어 이름으로만 가린다. 다른 도구가 `<UUID>-<번호>` 이름으로 만든 worktree의 등록에서 `gitdir`만 비면, 스테이징한 내용이 든 그 등록도 지운다. git도 이런 등록은 `git worktree prune`과 `git gc`에서 지운다(5회차 A-2).
+- R410: `gitdir`가 빈 등록은 어느 폴더의 것인지 알 수 없어 이름으로만 가린다. 다른 도구가 `<UUID>-<번호>` 이름으로 만든 worktree의 등록에서 `gitdir`만 비면, 스테이징한 내용이 든 그 등록도 지운다. git도 이런 등록은 `git worktree prune`과 `git gc`에서 지운다(5회차 A-2). → 2-15 R514에서 고쳤다. `index`가 있으면 남긴다.
 - R351의 모양은 SDK의 타입에서 확인했다(2-3 「계획 중 확인」). 실제 계정에서 `allowed`와 `overageStatus: rejected`가 함께 오는 것은 보지 못했다.
 
 ## §2. 검증기
@@ -76,26 +76,26 @@
 - R402: 매개변수의 수도 이름도 오류를 받는다고 말하지 않는 다른 파일의 함수가 라우트의 마지막 인자이면 핸들러로 본다.
 - R414: 이름은 보내는 것 같지만 보내지 않는 호출(`sendEmail("paid", o)`, `track({ event: "paid" })`, `save({ type: "paid" })`)과, 글로만 견주는 언어와 파일의 줄은 구별하지 못한다. 라우트를 등록하는 줄(`router.post("/orders", …)`)과 이름이 HTTP 메서드인 다른 객체의 멤버(`` cache.delete(`/orders/${id}`) ``)도 모양이 같아 통과한다.
 - R414: 보낸다고 말하지 않는 함수(`tell("paid", o)`), 한 겹 감싼 이름(`dispatch(createAction("paid"))`), 변수에 담은 이름은 「확인 안 됨」이다. 받는 쪽을 만드는 호출이나 색인에 든 이름(`topic("paid").publishMessage(o)`, `new Queue("paid").add(o)`, `queues["paid"].add(o)`), 둘째 인자의 이름(`pusher.trigger("orders", "paid", o)`), 보낸다고 말하지 않는 라이브러리의 호출(`put(paid(o))`, `commandBus.execute(new PayOrder(o))`, `agenda.now("paid", o)`, `redis.lpush("paid", o)`)도 그렇다. 주소를 `query` 키의 함수가 돌려주는 요청(RTK Query의 `query: () => "/orders"`)도 보내기로 보지 못한다(5회차 V1-4, V1-5, V2-5).
-- R414: 보내는 줄에 이름과 같은 글이 따로 있으면 글의 자리만 보므로, 멤버로 적은 이름(`bus.emit(Events.paid, { status: "paid" })`, `queues.paid.add(o, { jobId: "paid" })`)은 「확인 안 됨」이다(5회차 F-8). 반대로 듣는 줄과 보내는 줄이 다르거나 줄에 이름의 글이 없으면, 받은 값의 변수 이름이 이벤트 이름과 같을 때(`socket.on("paid", (paid) => {` 아래의 `queue.send(paid)`) 그 이름의 보내기로 통과한다(5회차 「전과 같음」).
-- R415: 앞 인자가 이름 하나인 감싸개(`validate(OrderDto, createOrder)`, `requireRole(Role.Admin, list)`)의 핸들러는 「확인 안 됨」이다. 뒤 인자의 이름이 설정이면(`unlessElse(listOptions, options)`) 앞 인자를 핸들러로 인정한다(5회차 V2-2, V2-3, V3-10).
-- R415: 마지막 인자가 함수인지 읽지 못하는 등록은 핸들러를 정하지 못한다. 오류를 받는 함수의 이름으로 감싼 핸들러(`app.get("/orders", guard, catchErrors(list))`, `handleErrors(list)`)는 오류를 받는 함수로 보므로, `list`는 「확인 안 됨」이고 앞의 `guard`가 핸들러로 통과한다. 이름이 그렇게 끝나지 않는 `catchAsync`, `asyncHandler`, `withErrorHandling`은 맞게 읽는다. `{ list }`처럼 함수가 아닌 것이 마지막이어도 앞의 함수가 핸들러가 된다(5회차 「전과 같음」). 응답을 스스로 끝내거나 `next("route")`를 부르는 함수 뒤의 핸들러는 실행되지 않지만 핸들러로 인정한다.
+- R414: 보내는 줄에 이름과 같은 글이 따로 있으면 글의 자리만 보므로, 멤버로 적은 이름(`bus.emit(Events.paid, { status: "paid" })`, `queues.paid.add(o, { jobId: "paid" })`)은 「확인 안 됨」이다(5회차 F-8). 반대로 듣는 줄과 보내는 줄이 다르거나 줄에 이름의 글이 없으면, 받은 값의 변수 이름이 이벤트 이름과 같을 때(`socket.on("paid", (paid) => {` 아래의 `queue.send(paid)`) 그 이름의 보내기로 통과한다(5회차 「전과 같음」). → 뒤의 것은 2-15 R502에서 고쳤다.
+- R415: 앞 인자가 이름 하나인 감싸개(`validate(OrderDto, createOrder)`, `requireRole(Role.Admin, list)`)의 핸들러는 「확인 안 됨」이다. 뒤 인자의 이름이 설정이면(`unlessElse(listOptions, options)`) 앞 인자를 핸들러로 인정한다(5회차 V2-2, V2-3, V3-10). → 뒤의 것(V2-2)은 2-15 R505에서 고쳤다.
+- R415: 마지막 인자가 함수인지 읽지 못하는 등록은 핸들러를 정하지 못한다. 오류를 받는 함수의 이름으로 감싼 핸들러(`app.get("/orders", guard, catchErrors(list))`, `handleErrors(list)`)는 오류를 받는 함수로 보므로, `list`는 「확인 안 됨」이고 앞의 `guard`가 핸들러로 통과한다. 이름이 그렇게 끝나지 않는 `catchAsync`, `asyncHandler`, `withErrorHandling`은 맞게 읽는다. `{ list }`처럼 함수가 아닌 것이 마지막이어도 앞의 함수가 핸들러가 된다(5회차 「전과 같음」). 응답을 스스로 끝내거나 `next("route")`를 부르는 함수 뒤의 핸들러는 실행되지 않지만 핸들러로 인정한다. → 감싼 핸들러(`catchErrors(list)`, `handleErrors(list)`)의 `guard`는 2-15 R501에서 고쳤다.
 - R416: 다른 함수에 맡긴 비교(`if (isPost(req))`)는 메서드를 가르는 것으로 보지 않으므로, 다른 메서드의 가지에 있는 호출이 통과한다. 원래 이름으로 되돌아가는 별명도 그렇다. Kotlin의 `when`으로 시작하는 함수의 첫 줄을 시작점으로 적으면 「확인 안 됨」이다.
-- R416: 메서드를 인자로 넘긴 조건(`if (!ALLOWED.includes(req.method)) return;`, `if (!csrf.verify(req.method)) return;`)은 메서드를 가르는 것과 구별하지 못해서, 그 아래의 부름이 모두 「확인 안 됨」이다. 결과를 변수에 담아 견주면 확인된다. 요청이 아닌 `method`(결제 수단 따위)를 상수나 함수로 견주는 조건, 견주는 값과 이름이 같은 다른 객체의 멤버(`status`로 가른 뒤의 `order.status`), 보내는 내용에서 이름을 가르는 삼항(`{ kind: msg.action === "paid" ? "a" : "b" }`)도 같다(5회차 V2-1, V2-4, V3-6~V3-9).
-- R416: 세미콜론이 없는 코드에서 조건문의 `}` 다음 줄이 `[`로 시작하면 그 조건을 읽지 못하고, 다른 메서드의 가지에 있는 부름이 통과한다(5회차 V3-3).
-- R416: 요청이 아닌 `….method`를 열거형으로 가르는 `switch`(`switch (payment.method) { case PaymentMethod.CARD: …`, Java의 `switch (payment.getMethod())`)는 메서드를 가르는 것과 구별하지 못해서 그 안의 호출이 모두 「확인 안 됨」이다. 라벨이 글이면(`case "card":`) JS·TS에서는 확인된다. 함수 밖에서 꺼낸 핸들러(`handler: Container.get(create)`)는 `GET` 라우터의 핸들러로 보아 「확인 안 됨」이다. 세미콜론이 없고 약 300토큰을 넘는 핸들러에서는 `.get(…)`, `.put(…)`, `.delete(…)`의 인자 안에 있는 호출(`cache.get(keyOf(req))`)도 그렇다(5회차 F-4, F-6, F-7).
-- R416: `switch`에 글과 상수의 라벨을 섞어 쓰고 상수 쪽이 찾는 메서드이면(`case "GET": … case CREATE_METHOD: … default: …`) `default`의 호출이 통과한다. `switch (request.raw.method.toUpperCase())`처럼 두 겹 안의 메서드를 함수나 괄호로 감싼 머리와, Java의 `case "GET" ->`는 가지를 가려내지 못한다. 함수 안에서 만든 라우터(`function make() { return withSession(nc().get(…).post(…)); }`)와, 세미콜론이 없고 위에 식으로 끝나는 화살표 함수가 있는 감싼 라우터도 다른 메서드의 핸들러에 있는 호출이 통과한다(5회차 F-3과 「전과 같음」).
+- R416: 메서드를 인자로 넘긴 조건(`if (!ALLOWED.includes(req.method)) return;`, `if (!csrf.verify(req.method)) return;`)은 메서드를 가르는 것과 구별하지 못해서, 그 아래의 부름이 모두 「확인 안 됨」이다. 결과를 변수에 담아 견주면 확인된다. 요청이 아닌 `method`(결제 수단 따위)를 상수나 함수로 견주는 조건, 견주는 값과 이름이 같은 다른 객체의 멤버(`status`로 가른 뒤의 `order.status`), 보내는 내용에서 이름을 가르는 삼항(`{ kind: msg.action === "paid" ? "a" : "b" }`)도 같다(5회차 V2-1, V2-4, V3-6~V3-9). → V2-1과 V3-6은 2-15 R510에서 되찾았다. 여러 메서드를 받는 핸들러가 다른 파일의 목록이나 함수에 묻는 것은 남는다.
+- R416: 세미콜론이 없는 코드에서 조건문의 `}` 다음 줄이 `[`로 시작하면 그 조건을 읽지 못하고, 다른 메서드의 가지에 있는 부름이 통과한다(5회차 V3-3). → 2-15 R506에서 고쳤다.
+- R416: 요청이 아닌 `….method`를 열거형으로 가르는 `switch`(`switch (payment.method) { case PaymentMethod.CARD: …`, Java의 `switch (payment.getMethod())`)는 메서드를 가르는 것과 구별하지 못해서 그 안의 호출이 모두 「확인 안 됨」이다. 라벨이 글이면(`case "card":`) JS·TS에서는 확인된다. 함수 밖에서 꺼낸 핸들러(`handler: Container.get(create)`)는 `GET` 라우터의 핸들러로 보아 「확인 안 됨」이다. 세미콜론이 없고 약 300토큰을 넘는 핸들러에서는 `.get(…)`, `.put(…)`, `.delete(…)`의 인자 안에 있는 호출(`cache.get(keyOf(req))`)도 그렇다(5회차 F-4, F-6, F-7). → F-4는 2-15 R511에서 되찾았다.
+- R416: `switch`에 글과 상수의 라벨을 섞어 쓰고 상수 쪽이 찾는 메서드이면(`case "GET": … case CREATE_METHOD: … default: …`) `default`의 호출이 통과한다. `switch (request.raw.method.toUpperCase())`처럼 두 겹 안의 메서드를 함수나 괄호로 감싼 머리와, Java의 `case "GET" ->`는 가지를 가려내지 못한다. 함수 안에서 만든 라우터(`function make() { return withSession(nc().get(…).post(…)); }`)와, 세미콜론이 없고 위에 식으로 끝나는 화살표 함수가 있는 감싼 라우터도 다른 메서드의 핸들러에 있는 호출이 통과한다(5회차 F-3과 「전과 같음」). → 섞어 쓴 라벨, 감싼 머리, Java의 `->`는 2-15 R503, R504, R509에서 고쳤다. 함수 안에서 만든 라우터와 세미콜론이 없는 감싼 라우터는 남는다.
 - R417: Express 5의 `/orders{.:format}`, `/orders{.json}`은 `GET /orders`와 맞추지 못한다(5회차 V2-7).
-- R418: 데코레이터의 인자 안에 다른 큐를 가리키는 객체(`@SqsConsumer({ queue: "orders", deadLetter: { queue: "paid" } })`)가 있으면 그 이름의 등록으로도 통과한다. 이름과 핸들러 사이에 여러 줄의 객체가 있는 항목(`meta: {` … `},` 뒤의 `component`), `topic("paid").onPublish(…)`, `addJob("paid", h.onPaid)`는 「확인 안 됨」이다(5회차 V1-3, V1-6, V1-8, V2-6).
+- R418: 데코레이터의 인자 안에 다른 큐를 가리키는 객체(`@SqsConsumer({ queue: "orders", deadLetter: { queue: "paid" } })`)가 있으면 그 이름의 등록으로도 통과한다. 이름과 핸들러 사이에 여러 줄의 객체가 있는 항목(`meta: {` … `},` 뒤의 `component`), `topic("paid").onPublish(…)`, `addJob("paid", h.onPaid)`는 「확인 안 됨」이다(5회차 V1-3, V1-6, V1-8, V2-6). → V1-3은 2-15 R505에서 고치고, V1-6은 R512에서 되찾았다.
 - R419: 받을 메서드를 변수에 담아 견주거나(`allowed.includes(req.method)`) 옵션으로 넘기는(`createHandler({ methods: ["POST"], handler })`) 파일은 그 메서드를 처리한다고 보지 못한다(5회차 V1-9).
 - R419: 메서드를 처리한다는 뜻이 아닌 자리도 받는다. `pages/api` 파일에서 `log(req, "POST")`, 색을 고르는 표 `{ POST: "red" }`, 요청이 아닌 것을 가르는 `case "POST":`가 있으면 `POST` 시작점이 통과한다. 세미콜론 없이 쓴 `const POST = handler`는 내보내지 않아도 앞 문장의 `export`에 이어진 것으로 본다(5회차 「전과 같음」).
-- R416: `const verb = request.raw.method`처럼 두 겹 안의 메서드를 담은 변수와, 대괄호로 부른 라우터(`nc()["get"](list)["post"](create)`)는 다른 메서드의 호출과 핸들러를 가려내지 못한다(5회차 「전과 같음」).
-- R419: `pages/api` 파일에서는 함수 밖에 있는 `.post(…)`와 `.delete(…)`가 라우터의 것인지 보지 않는다. `seen.delete("x")`, `const warm = api.post("/warmup")`, 타입 인자가 둘 이상인 호출로 감싼 화살표 함수(`(o) => unwrap<Order, ApiError>(api.post("/audit", o))`)가 있으면 그 메서드의 시작점이 통과한다(5회차 F-1, F-2).
+- R416: `const verb = request.raw.method`처럼 두 겹 안의 메서드를 담은 변수와, 대괄호로 부른 라우터(`nc()["get"](list)["post"](create)`)는 다른 메서드의 호출과 핸들러를 가려내지 못한다(5회차 「전과 같음」). → 변수에 담은 것은 2-15 R503에서 고쳤다.
+- R419: `pages/api` 파일에서는 함수 밖에 있는 `.post(…)`와 `.delete(…)`가 라우터의 것인지 보지 않는다. `seen.delete("x")`, `const warm = api.post("/warmup")`, 타입 인자가 둘 이상인 호출로 감싼 화살표 함수(`(o) => unwrap<Order, ApiError>(api.post("/audit", o))`)가 있으면 그 메서드의 시작점이 통과한다(5회차 F-1, F-2). → 2-15 R507, R508에서 고쳤다. 내보내는 값의 인자에 든 호출은 남는다.
 - R418: 이름과 함께 놓인 값이 함수인지 확인하지 않는 모양이 있다. `{ type: "paid", payload: task }`, `jobQueue.add({ name: "paid", data: job })`, `{ name: "paid", action: track }`, 다른 파일에서 가져온 값을 넘기는 `addJob("paid", payload)`가 시작점으로 통과한다(5회차 「전과 같음」).
 - R417: `/orders/:id:cancel`은 `POST /orders/:id`로도 통과한다(5회차 「전과 같음」).
 - R418: `new Queue("paid")`처럼 큐를 만드는 문장은 시작점으로 본다. 핸들러가 아닌 함수나 컴포넌트를 값으로 둔 표(`{ paid: CheckIcon }`)와, 건너뛸 경로를 견주는 조건문(`if (["/orders"].includes(req.path)) return next();`)도 등록과 모양이 같아 통과한다.
 - R418: 클래스에 붙인 어노테이션(`@KafkaListener` 아래의 클래스)은 클래스 전체를 한 단계로 보므로, 메시지를 받지 않는 메서드의 호출도 그 단계의 것이 된다.
 - R366: `orUnread`는 이 앱의 결함으로 난 오류도 「확인 안 됨」으로 바꾼다. 실행은 끝나지만 결함이 드러나지 않을 수 있다.
-- R366: 다음은 시간이 크기의 제곱으로 늘어난다. 핸들러 하나에 `return null;`이나 상수 인자가 수천 개 있는 것(1,000줄에 0.4초, 2,000줄에 1.3초), JSX 요소가 수천 개 이어진 파일(4,000개에 1.1초), 같은 이름이 수천 줄 되풀이되는 객체(8,000줄에 2.1초), `.put(…)`이 수천 겹으로 겹친 파일(8,000겹에 0.8초)이다(5회차 V1-7, V3-4, V3-5, F-5).
+- R366: 다음은 시간이 크기의 제곱으로 늘어난다. 핸들러 하나에 `return null;`이나 상수 인자가 수천 개 있는 것(1,000줄에 0.4초, 2,000줄에 1.3초), JSX 요소가 수천 개 이어진 파일(4,000개에 1.1초), 같은 이름이 수천 줄 되풀이되는 객체(8,000줄에 2.1초), `.put(…)`이 수천 겹으로 겹친 파일(8,000겹에 0.8초)이다(5회차 V1-7, V3-4, V3-5, F-5). → 2-15 R515에서 고쳤다.
 
 ## §3. git과 파일 읽기
 
@@ -170,7 +170,7 @@
 - R391: 다른 분석이 돌고 있어서 막혔다는 글은 그 분석의 제목을 읽은 뒤 한 번 바뀐다. 화면 낭독기가 같은 알림을 두 번 읽을 수 있다(5회차 W-1).
 - R394: 파일에 `⟨U+202E⟩`라는 글자가 그대로 적혀 있으면 실제 제어 문자와 구별되지 않는다.
 - 2-1 R23: 주소의 물음표를 두 번 인코딩한 요청(`/open%253Ftoken=…`)은 물음표 뒤의 토큰까지 로그에 남는다. 열기 명령은 이런 주소를 만들지 않는다(5회차 「전과 같음」).
-- R378: 원격이 없는 레포의 폴더가 다른 레포가 되었거나 첫 커밋이 바뀐 뒤, 다시 찾기에서 그 폴더의 git 호출 하나가 실패하면 새로 찾은 레포를 지우고 옛 레포의 키로 되돌린다. `git worktree list`가 늘 실패하는 레포(`.git/worktrees/` 안에 `commondir`가 빈 등록이 남은 것)에서는 저절로 풀리지 않는다. 그동안 그 레포의 분석에는 「세션의 수정이 이 코드에 없음」이 사실과 다르게 나올 수 있다(5회차 A-1).
+- R378: 원격이 없는 레포의 폴더가 다른 레포가 되었거나 첫 커밋이 바뀐 뒤, 다시 찾기에서 그 폴더의 git 호출 하나가 실패하면 새로 찾은 레포를 지우고 옛 레포의 키로 되돌린다. `git worktree list`가 늘 실패하는 레포(`.git/worktrees/` 안에 `commondir`가 빈 등록이 남은 것)에서는 저절로 풀리지 않는다. 그동안 그 레포의 분석에는 「세션의 수정이 이 코드에 없음」이 사실과 다르게 나올 수 있다(5회차 A-1). → 2-15 R513에서 고쳤다.
 - R378: 이력이 따로인 worktree(`git worktree add --orphan`)가 있는 레포에서 git이 실패하면, 새로 더한 worktree가 다음 찾기까지 다른 레포로 보이거나, git이 실패한 사본이 다음 찾기까지 목록에서 빠질 수 있다. 경로가 앞서는 그런 worktree가 새로 생기면 git이 실패하지 않아도 레포의 키가 바뀌고, 오너가 고른 기본 사본은 자동 선택으로 돌아간다(5회차 A-3과 「전과 같음」).
 - R376: UTF-16으로 저장한 파일은 디스크가 세션이 남긴 그대로여도 「세션의 수정이 이 코드에 없음」으로 본다.
 - R382: 서버가 켜진 채 `server.lock`만 지우면, 앞 서버가 그것을 알아차릴 때까지(많아야 2초와 멈추는 시간) 새 서버와 함께 돌 수 있다. 그 사이에 실행한 열기는 곧 멈출 앞 서버의 링크를 줄 수 있다. 그 링크가 열리지 않으면 열기를 다시 실행한다.

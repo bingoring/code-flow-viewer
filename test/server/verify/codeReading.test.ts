@@ -249,6 +249,30 @@ describe("the time a file takes (R366)", () => {
     expect(performance.now() - start).toBeLessThan(LIMIT);
   });
 
+  // R515
+  it.each<[string, string, string[]]>([
+    ["the same name in an object", "'paid'", ["  const names = {", ...many(32_000, (i) => `    k${i}: 'paid',`), "  };"]],
+    ["the same name in the arguments of a call", "'paid'", ["  store(", ...many(32_000, () => "    'paid',"), "  );"]],
+  ])("grows with its size: %s", async (_, name, lines) => {
+    const repo = codeRepo(s, { "src/a.ts": ["export function run(o) {", ...lines, `  queue.add(${name}, o);`, "}"] });
+    const start = performance.now();
+    expect.soft(await repo.step("send", "send:action:paid@src/a.ts#run", `src/a.ts:1-${lines.length + 3}`)).toBe(OK);
+    expect(performance.now() - start).toBeLessThan(LIMIT);
+  });
+
+  it.each<[string, string, string[], string[]]>([
+    ["the arguments and values that are names", "src/a.ts", many(8_000, (i) => `  if (req.a${i}) return null;`), []],
+    ["the elements of a page", "src/a.tsx", [], ["export const Icon = () => <svg>", ...many(16_000, () => '  <path d="M1" fill="red" />'), "</svg>;"]],
+    ["calls with the name of a method in each other", "src/a.ts", [`  run(${"cache.put(a, ".repeat(40_000)}1${")".repeat(40_000)});`], []],
+  ])("grows with its size: %s", async (_, path, body, below) => {
+    const lines = ["app.get('/orders', (req, res) => {", ...body, "  pay(req);", "});", ...below];
+    const repo = codeRepo(s, { [path]: lines, "src/pay.ts": ["export function pay(o) {}"] });
+    const start = performance.now();
+    const from = await repo.node("endpoint", "GET /orders", `${path}:1-${body.length + 3}`);
+    expect.soft(await repo.link("call", from, await repo.node("function", "src/pay.ts#pay", "src/pay.ts:1"), `${path}:${body.length + 2}`)).toBe(OK);
+    expect(performance.now() - start).toBeLessThan(LIMIT);
+  });
+
   it("a sum with a bracket that does not close leaves the rest of the file readable", async () => {
     const repo = codeRepo(s, { "src/a.js": ["export function pay(o) {", "  return 1;", "}", 'const url = base + (id + "/x";'] });
     expect(await repo.step("function", "src/a.js#pay", "src/a.js:1-3")).toBe(OK);

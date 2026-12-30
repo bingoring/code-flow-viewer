@@ -1,12 +1,15 @@
 import { argumentsOf, isMark, isWord, type Scan } from "./codeScan";
 import { functionAt } from "./functionAt";
 import { functionOf } from "./functions";
-import { HANDLER_KEYS } from "./handedOver";
+import { HANDLER_KEYS, namesNoFunction } from "./handedOver";
 import { arrowBehind, chainStart, conditionUnit, elementAround, isChoice, isClassBody, isInCase, methodBody } from "./ownUnits";
 import { madeIn, wordsOf } from "./scopes";
-import { afterValue, holdsOnlyTexts, type Call, type StatementReader } from "./statementReader";
+import { calleeOf } from "./sendCalls";
+import { afterValue, holdsOnlyTexts, StatementReader, type Call } from "./statementReader";
 import { holdsFor } from "./statements";
+import { isOfType } from "./typeSpans";
 import { isDot } from "./useOrder";
+import { sidesOf, type Range } from "./valueSides";
 
 // R406 (R-1): whether a name in the code is the one that is registered there. A name also stands where it is sent, left, shown
 // or linked to, so only the places that are known to register one count: a key, a branch, a call or an annotation that does.
@@ -42,11 +45,27 @@ const TELLS = /^(?:(?:emit|publish|send|dispatch|trigger|notify|fire|enqueue|pro
 const NAME_KEYS = /^(?:name|type|kind|id|events?|eventName|eventType|event_type|actions?|topics?|topicPattern|queues?|queueNames?|queue_name|patterns?|cmd|command|jobs?|jobName|job_name|tasks?|channels?|subject|subscriptions?|destinations?|routingKey|key|value|cron|cronTime|crontab|schedule|expression|rule|when|on|triggers?)$/;
 const ROUTE_KEYS = /^(?:paths?|routes?|pattern|url|uri|value|name|alias)$/;
 /** Keys of an object that says something of another start point: `meta: { path: "/orders" }`. */
-const OF_ANOTHER = /^(?:meta|links?|next|prev(?:ious)?|parents?|back|breadcrumbs?|redirect\w*|dead\w*|emits?|publish\w*|produces?|sends?|to|from|target|onSuccess|onError|onFailure|responses?|examples?|docs?|payload|data|body|menu|nav\w*)$/i;
+const OF_ANOTHER = /^(?:meta|links?|next|prev(?:ious)?|parents?|back|breadcrumbs?|redirect\w*|dead\w*|dl[qt]\w*|retr(?:y|ies)\w*|redrive\w*|fallback\w*|replyTo|outputs?|errors?|errorQueue|failures?|forward\w*|exclude\w*|emits?|publish\w*|produces?|sends?|to|from|target|onSuccess|onError|onFailure|responses?|examples?|docs?|payload|data|body|menu|nav\w*)$/i;
 
 /** Keys of what runs for a name, and those of what a route shows. */
 const SHOWS = new Set(["component", "Component", "components", "element", "render", "view", "page", "screen", "lazy", "getComponent", "loadComponent"]);
+/** R512: those of them that hold as well which page of a list or which view of a page it is. */
+const MAY_BE_VALUE = new Set(["view", "page", "screen", "render"]);
+/** R512: those where a name alone is that of what is shown. */
+const NAMES_SHOWN = new Set(["component", "Component"]);
 const RUNS = new Set([...[...HANDLER_KEYS].filter((k) => !SHOWS.has(k)), "do"]);
+/** R512: those that hold nothing else than what runs, wherever they stand: not `callback`, `action`, `query`. */
+const ALWAYS_RUNS = new Set([...["handler", "handlers", "handle", "controller", "run", "do", "fn", "func", "function", "execute", "exec", "process", "processor", "perform", "invoke", "work", "worker", "consumer", "consume"], ...["listener", "listen", "reducer", "resolver", "onMessage", "onEvent", "onTick", "eachMessage", "eachBatch", "handleMessage", "handleMessageBatch", "requestHandler", "routeHandler"]]);
+/** Those that do unless a promise ends there: `{ resolve: (v) => …, reject: (e) => … }`. */
+const RUNS_BESIDE = new Set(["resolve", "effect"]);
+/** Calls that load what a route shows: `lazy(() => import("./orders"))`. Of others the function is none that is shown. */
+const LOADS = /^(?:\w*lazy\w*|dynamic|loadable|import|\w*async\w*)$/i;
+/** The component of an entry of a menu that leads to a screen: `component: NavLink`. */
+const IS_LINK = /^\w*Link$/;
+/** Calls that look for something by the name of its kind. */
+const LOOKS_UP = /^(?:query|get|find|select)/;
+/** Keys of an object in an annotation that say more of the same start point: `@Consume({ from: { topic: "paid" } })`. */
+const MORE = /^(?:from|source|input|on|options|config)$/;
 const ROUTE_ENTRIES = new Set([...SHOWS, "children", "routes", "loader", "redirect", "loadChildren"]);
 const SHOWS_ROUTE = /route|screen|page|redirect/i;
 /** Variables that a framework reads from a file: `export const config = { event: "paid" }`. */
@@ -56,6 +75,8 @@ const SETTINGS = /(?:config|options|trigger|job|task|worker|subscription)$/i;
 const ANNOTATIONS =
   /^(?:On\w*|\w*Listener|\w*Listeners|\w*Handler|\w*Consumer|\w*Processor|Process|Cron\w*|Interval|Timeout|Scheduled?|\w*Subscribe\w*|\w*Pattern|\w*Job|Queue\w*|Consume\w*|Worker|\w*Task|Action|Event\w*|Command|Topic\w*|\w*Trigger|Incoming|Input|Receive\w*|Handle\w*|Rabbit\w*|\w*Mapping|\w*Route|\w*Page|\w*Screen|Get|Path)$/;
 
+/** The most lists of routes, or calls, in one another that are read. */
+const MAX_LISTS = 10;
 /** The most brackets around a name that are read. Behind them it is not known what the name is of, so it registers nothing. */
 const MAX_AROUND = 10;
 
@@ -84,11 +105,17 @@ export class RegisteredNames {
   private readonly annotations: RegExp;
   /** The keys that say that an object registers its name. */
   private readonly entries: Set<string>;
+  /** Whether an object has a `reject`, by its bracket. */
+  private readonly rejects = new Map<number, boolean>();
+  /** The same for the whole file; undefined until it is asked for. */
+  private inFile: RegisteredNames | undefined;
 
+  /** `offset` is the index of the first token of the statement in the tokens of the file; null when it is not known. */
   constructor(
     private readonly reader: StatementReader,
     private readonly file: Scan | null,
     private readonly kind: Kind,
+    private readonly offset: number | null = null,
   ) {
     this.entries = kind === "screen" ? ROUTE_ENTRIES : kind === "name" ? RUNS : HANDLER_KEYS;
     this.keys = KEYS[kind];
@@ -184,8 +211,22 @@ export class RegisteredNames {
     return false;
   }
 
-  /** R418: whether the entries around the token at `i` say what runs for their name, or what is shown for it: `{ name: "paid", run }`. */
+  /**
+   * R418: whether the entries around the token at `i` say what runs for their name, or what is shown for it: `{ name: "paid", run }`.
+   * R512: also below the statement, behind other entries of the same object. What tells the name may stand above it then, and
+   * what a key holds there has to be something that runs: `{ kind: "paid", meta: {`, …, `}, action: linkOf(card) }` is a value.
+   */
   private isEntry(i: number): boolean {
+    if (this.file === null || this.offset === null) return this.hasEntry(i);
+    const at = i + this.offset;
+    const open = this.file.parent[at]!;
+    if (open !== -1 && this.reader.language === "js" && isOfType(this.file, open)) return false;
+    if (this.hasEntry(i)) return true;
+    this.inFile ??= new RegisteredNames(new StatementReader({ scan: this.file, language: this.reader.language, offset: 0 }), this.file, this.kind);
+    return open !== -1 && this.inFile.hasRunningEntry(at) && !this.inFile.isTold(at);
+  }
+
+  private hasEntry(i: number, depth = 0): boolean {
     const { tokens, pair, parent } = this.reader.scan;
     const open = parent[i]!;
     let start = open + 1;
@@ -193,9 +234,95 @@ export class RegisteredNames {
     for (let j = start; j < tokens.length && tokens[j]!.kind !== "close" && !isMark(tokens[j], ";"); j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) {
       if (!this.entries.has(tokens[j]!.text) || isDot(tokens[j - 1])) continue;
       const next = tokens[j + 1];
-      if (isMark(next, ":") || isMark(next, "=") ? this.holdsValue(j + 2) : next === undefined || isMark(next, "(") || isMark(next, ",") || next.kind === "close") return true;
+      if (isMark(next, ":") || isMark(next, "=") ? this.holdsValue(j + 2) && !this.isListOfNone(j + 2, depth) : next === undefined || isMark(next, "(") || isMark(next, ",") || next.kind === "close") return true;
     }
     return false;
+  }
+
+  /** Whether the value at `i` is a list for a screen in which nothing is shown: `children: [{ path: "/orders/new", icon: Plus }]`, `children: []`. */
+  private isListOfNone(i: number, depth: number): boolean {
+    const { scan, language } = this.reader;
+    const { tokens, pair } = scan;
+    if (this.kind !== "screen" || language !== "js" || !isMark(tokens[i], "[")) return false;
+    if (depth === MAX_LISTS) return true;
+    return argumentsOf(scan, i).every(({ start, end }) => (isMark(tokens[start], "{") && pair[start] === end - 1 ? !this.hasEntry(start + 1, depth + 1) : end === start + 1 && tokens[start]!.kind === "string"));
+  }
+
+  /** The same for the bracket around the token at `i`, where only a key counts (`success: function (res) {` is none) that holds what runs. */
+  private hasRunningEntry(i: number, depth = 0): boolean {
+    const { reader } = this;
+    const { tokens, pair, parent } = reader.scan;
+    const open = parent[i]!;
+    for (let j = open + 1, isFirst = true; j < pair[open]!; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) {
+      if (isMark(tokens[j], ";")) return false;
+      if (isMark(tokens[j], ",")) isFirst = true;
+      else if (isFirst && !isMark(tokens[j], "*") && !["async", "suspend", "fun", "override"].some((w) => isWord(tokens[j], w) && isWord(tokens[j + 1]))) {
+        isFirst = false;
+        if (!this.entries.has(tokens[j]!.text)) continue;
+        if ((this.kind !== "name" || ALWAYS_RUNS.has(tokens[j]!.text) || (RUNS_BESIDE.has(tokens[j]!.text) && !this.endsPromise(j))) && this.isRunningEntry(j, depth)) return true;
+      }
+    }
+    return false;
+  }
+
+  /** Whether the entry at `key` stands next to a `reject`: `{ resolve: (v) => …, reject: (e) => … }`. */
+  private endsPromise(key: number): boolean {
+    const { tokens, pair, parent } = this.reader.scan;
+    const open = parent[key]!;
+    let has = this.rejects.get(open);
+    if (has === undefined) {
+      has = false;
+      for (let j = open + 1; j < pair[open]! && !has; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) has = isWord(tokens[j], "reject");
+      this.rejects.set(open, has);
+    }
+    return has;
+  }
+
+  /** `run: (o) => pay(o),`, `run(o) {`, and `component: Orders` for a screen. Nothing else says what a value is for there, and a name alone tells no function: `work: hours`. */
+  private isRunningEntry(key: number, depth: number): boolean {
+    const { reader } = this;
+    const { tokens } = reader.scan;
+    const next = tokens[key + 1];
+    if (isMark(next, "(")) return methodBody(reader, key + 1) !== -1;
+    if (!isMark(next, ":")) return false;
+    if (this.kind !== "screen") return functionAt(reader.scan, key + 2) !== null;
+    return this.mayShow({ start: key + 2, end: afterValue(reader.scan, key + 2, reader.language) }, tokens[key]!.text, depth);
+  }
+
+  /** Whether a value is what a route shows: an element, a function, what loads one, or a list of routes that show something. A name counts only for `component: Orders`: that of `view: Compact` or `element: Kind.List` may be of anything. */
+  private mayShow(value: Range, key: string, depth: number): boolean {
+    const { scan } = this.reader;
+    const { tokens, pair } = scan;
+    if (depth === MAX_LISTS) return false;
+    return sidesOf(scan, value).some(({ start, end }) => {
+      // `loader: <Spinner />` is what is shown until then.
+      if (functionAt(scan, start) !== null || (isMark(tokens[start], "<") && key !== "loader")) return true;
+      const entries = tokens[start]!.kind === "open" ? argumentsOf(scan, start) : [];
+      if (isMark(tokens[start], "[")) return !MAY_BE_VALUE.has(key) && entries.some((e) => isMark(tokens[e.start], "<") || (isMark(tokens[e.start], "{") && this.hasRunningEntry(e.start + 1, depth + 1)));
+      // `components: { default: Orders, side: Menu }`, but not `components: { Row: TableRow }`
+      if (key === "components" && isMark(tokens[start], "{")) return entries.some((e) => isWord(tokens[e.start], "default")) && entries.some((e) => isMark(tokens[e.start + 1], ":") && this.mayShow({ start: e.start + 2, end: e.end }, "component", depth + 1));
+      const isNamed = NAMES_SHOWN.has(key);
+      return (isNamed && this.namesComponent({ start, end })) || this.isShownByCall({ start, end }, isNamed || key === "element");
+    });
+  }
+
+  /** Whether a value is a call that is given what is shown, or a function that loads it: `withAuth(<Orders />)`, `lazy(() => import("./orders"))`, and `withAuth(Orders)` where names count. */
+  private isShownByCall({ start, end }: Range, isNamed: boolean, depth = 0): boolean {
+    const { scan } = this.reader;
+    const { tokens, pair } = scan;
+    const open = isMark(tokens[end - 1], ")") ? pair[end - 1]! : -1;
+    if (open < start || depth === MAX_LISTS) return false;
+    const callee = tokens[calleeOf(scan, open) ?? open - 1]?.text ?? "";
+    if (callee === "import") return true;
+    // `element: document.querySelector(Selector)`
+    if (LOOKS_UP.test(callee)) return false;
+    return argumentsOf(scan, open).some((a) => isMark(tokens[a.start], "<") || (LOADS.test(callee) && functionAt(scan, a.start) !== null) || (isNamed && this.namesComponent(a)) || this.isShownByCall(a, isNamed, depth + 1));
+  }
+
+  /** Whether a value is the name of a component: `Orders`, `Views.Orders as FC`, but not `View.LIST`, `value as Component`. */
+  private namesComponent(value: Range): boolean {
+    const { tokens } = this.reader.scan;
+    return sidesOf(this.reader.scan, value).some(({ start, end }) => tokens.slice(start, end).every((t, n) => (n % 2 === 0 ? isWord(t) : isDot(t))) && /^[A-Z]\w*[a-z]/.test(tokens[end - 1]!.text) && !IS_LINK.test(tokens[end - 1]!.text));
   }
 
   /** Whether the object at `open` is one that a framework reads from the file: `export const config = {`. */
@@ -216,16 +343,20 @@ export class RegisteredNames {
 
   /** R418: whether a call is given what runs for the name: a function, the name of one, or an object with a key for it. */
   private isGivenHandler(call: Call): boolean {
+    if (this.takesFunction(call.open) || this.takesHandler(call)) return true;
+    return argumentsOf(this.reader.scan, call.open).some((range) => this.mayRun(range));
+  }
+
+  /** Whether a value is a function, the name of one, or a method of `this`. */
+  private mayRun({ start, end }: { start: number; end: number }): boolean {
     const { scan, language } = this.reader;
     const { tokens } = scan;
-    if (this.takesFunction(call.open) || this.takesHandler(call)) return true;
-    return argumentsOf(scan, call.open).some(({ start, end }) => {
-      if (language === "java" || language === "kotlin") return tokens.slice(start, end).some((t, n, all) => isMark(t, "::") || (isMark(t, ":") && isMark(all[n + 1], ":")));
-      if (!isWord(tokens[start]) || /^\d/.test(tokens[start]!.text)) return false;
-      if (end === start + 1) return this.mayBeFunction(tokens[start]!.text, false);
-      if (!isWord(tokens[start], "this") || !isWord(tokens[start + 2])) return false;
-      return end === start + 3 ? this.mayBeFunction(tokens[start + 2]!.text, true) : isWord(tokens[start + 4], "bind");
-    });
+    if (functionAt(scan, start) !== null || (language === "kotlin" && isMark(tokens[start], "{"))) return true;
+    if (language === "java" || language === "kotlin") return tokens.slice(start, end).some((t, n, all) => isMark(t, "::") || (isMark(t, ":") && isMark(all[n + 1], ":")));
+    if (!isWord(tokens[start])) return false;
+    if (end === start + 1) return !isWord(tokens[start], "this") && !namesNoFunction(this.file ?? scan, tokens[start]!.text) && this.mayBeFunction(tokens[start]!.text, false);
+    if (!isWord(tokens[start], "this") || !isWord(tokens[start + 2])) return false;
+    return end === start + 3 ? this.mayBeFunction(tokens[start + 2]!.text, true) : isWord(tokens[start + 4], "bind");
   }
 
   /** `queue("paid").process(run)`: a call behind it takes what runs for the name. */
@@ -295,6 +426,17 @@ export class RegisteredNames {
     return isWord(tokens[name - 2]) && TABLE.test(tokens[name - 2]!.text) && (tokens[name]!.text !== "add" || (call !== undefined && this.isGivenHandler(call)));
   }
 
+  /** R505: whether the objects around the token at `i` say what the annotation is for, whose arguments are in the bracket at `open`: not `@SqsConsumer({ queue: "orders", deadLetter: { queue: "paid" } })`. */
+  private isOfAnnotation(i: number, open: number): boolean {
+    const { tokens, parent } = this.reader.scan;
+    for (let at = parent[i]!, n = 0; at !== open; at = parent[at]!, n++) {
+      if (n === MAX_AROUND) return false;
+      const key = isMark(tokens[at], "(") ? -1 : keyBefore(this.reader, at);
+      if (key !== -1 && !this.keys.test(tokens[key]!.text) && !MORE.test(tokens[key]!.text)) return false;
+    }
+    return true;
+  }
+
   /** Whether the value at `i` is given to something that registers it. */
   private isGiven(i: number): boolean {
     const { reader } = this;
@@ -316,7 +458,7 @@ export class RegisteredNames {
         const call = reader.callOf(open);
         if (call !== undefined) {
           const name = reader.nameOf(call);
-          if (reader.isDecorator(call)) return this.annotations.test(name);
+          if (reader.isDecorator(call)) return this.annotations.test(name) && this.isOfAnnotation(i, open);
           const isRegistering = this.calls.test(name) && (this.kind !== "name" || !MAY_SEND.test(name));
           if (isKeyed) return (isEntry || isRegistering || this.isGivenHandler(call)) && !this.isTold(i);
           return isRegistering || TABLES.test(name) || this.putsInto(call.name) || (this.calls.test(name) && (this.isGivenHandler(call) || this.isRunBehind(call)));

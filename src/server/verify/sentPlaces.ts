@@ -35,8 +35,39 @@ export function isObject({ tokens }: Scan, open: number): boolean {
   return before === undefined || before.kind === "open" || [",", ":", "=", "?", "&&", "||", "??", "."].some((m) => isMark(before, m)) || isWord(before, "return") || isWord(before, "default");
 }
 
+interface Part {
+  key: string | null;
+  start: number;
+  end: number;
+}
+
+/** R515: the entries of an object, or the arguments of a call, by its bracket: each is parted once, however many names are in it. */
+const files = new WeakMap<Scan, Map<number, Part[]>>();
+
+function partsOf(scan: Scan, open: number): Part[] {
+  const known = files.get(scan) ?? new Map<number, Part[]>();
+  files.set(scan, known);
+  const parts = known.get(open) ?? (isMark(scan.tokens[open], "{") ? entriesOf(scan, open) : argumentsOf(scan, open).map((a) => ({ key: null, ...a })));
+  known.set(open, parts);
+  return parts;
+}
+
+/** The index of the part that holds the token at `at`; -1 for none. */
+function partAt(parts: Part[], at: number): number {
+  let [low, high] = [0, parts.length];
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (parts[mid]!.end <= at) low = mid + 1;
+    else high = mid;
+  }
+  return low < parts.length && at >= parts[low]!.start ? low : -1;
+}
+
 /** The key of the entry that holds the token at `at` in the object at `open`; null for one without a key, undefined for none: a key itself. */
-const keyOf = (scan: Scan, open: number, at: number): string | null | undefined => entriesOf(scan, open).find((e) => at >= e.start && at < e.end)?.key;
+function keyOf(scan: Scan, open: number, at: number): string | null | undefined {
+  const parts = partsOf(scan, open);
+  return parts[partAt(parts, at)]?.key;
+}
 
 /** Whether the call at `callee` says that it sends what it is given. */
 function isSending(scan: Scan, callee: number, count: number): boolean {
@@ -56,7 +87,7 @@ function isSending(scan: Scan, callee: number, count: number): boolean {
 /** Whether the argument `own` of the call at `callee` is the name of what it sends. */
 function isNameArgument(scan: Scan, callee: number, open: number, own: number): boolean {
   const { tokens } = scan;
-  const args = argumentsOf(scan, open);
+  const args = partsOf(scan, open);
   if (!isSending(scan, callee, args.length)) return false;
   if (own === 0) return true;
   if (own !== 1) return false;
@@ -88,8 +119,8 @@ export function isNameSent(scan: Scan, i: number): boolean {
     }
     const callee = calleeOf(scan, open);
     if (callee === null || WRITES.has(tokens[callee]!.text)) continue;
-    const args = argumentsOf(scan, open);
-    const own = args.findIndex((a) => at >= a.start && at < a.end);
+    const args = partsOf(scan, open);
+    const own = partAt(args, at);
     if (own === -1 || functionAt(scan, args[own]!.start) !== null) break;
     return key !== null ? !/Error$/.test(tokens[callee]!.text) : isNameArgument(scan, callee, open, own);
   }
@@ -111,8 +142,8 @@ export function isAddressSent(scan: Scan, i: number): boolean {
     }
     const callee = calleeOf(scan, open);
     if (callee === null || WRITES.has(tokens[callee]!.text)) continue;
-    const args = argumentsOf(scan, open);
-    const own = args.findIndex((a) => at >= a.start && at < a.end);
+    const args = partsOf(scan, open);
+    const own = partAt(args, at);
     if (own === -1 || functionAt(scan, args[own]!.start) !== null) return true;
     return !/Error$/.test(tokens[callee]!.text) && !MEASURES.test(tokens[callee]!.text);
   }

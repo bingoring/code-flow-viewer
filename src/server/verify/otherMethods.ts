@@ -1,9 +1,10 @@
 import { METHODS } from "../../shared/locator";
 import { firstTokenAt, isMark, isWord, languageOf, scanFile, type Language, type Scan, type Token } from "./codeScan";
-import { isSomeMethod, knownMethod, knownName } from "./comparedValue";
+import { isOfAnother, isOtherMember, knownMethod, knownName, namesMethod } from "./comparedValue";
 import { afterWhole, partsBy, textBetween, truthOf, type Known, type Truth } from "./conditions";
 import { standsInFunction } from "./fileMethods";
 import { functionAt, methodEnd } from "./functionAt";
+import { isForOne } from "./oneMethod";
 import { stripDot } from "./sanitize";
 import { afterStatement, closesHead, endsAt } from "./statements";
 import { afterValue } from "./statementReader";
@@ -21,12 +22,22 @@ interface Range {
 /** The most brackets around a comparison that belong to its condition. With more of them, nothing around it is known to run for one method. */
 const MAX_GROUPS = 10;
 
+/** The most brackets around a call that are read (R515). With more of them it is taken for one of a router: what it is given is not known to run for the method. */
+const MAX_WRAPS = 100;
+
+/** The most tokens of the head of a `when` that are read (R515). What a longer one asks for is not known. */
+const MAX_HEAD = 300;
+
 class OtherRuns {
   readonly out: Range[] = [];
   /** The levels of expressions that are read, by the bracket around them. */
   private readonly levels = new Map<number, Range>();
   /** The statements that those stand in. */
   private readonly statements = new Map<number, Range>();
+  /** Where an `else if` ends, and the last value of a choice, by the first token: those in a chain end where the first one does (R515). */
+  private readonly ends = new Map<number, number>();
+  /** The first token that is read. */
+  private first = 0;
 
   /** `method` is that of an endpoint, whose handlers may stand in a table or a chain. */
   constructor(
@@ -42,29 +53,37 @@ class OtherRuns {
 
   read(start: number, end: number): Range[] {
     const { tokens } = this.scan;
+    this.first = start;
     for (let i = start; i < end; i++) {
       const t = tokens[i]!;
       const isHead = isMark(tokens[i + 1], "(") && !isDot(tokens[i - 1]);
+      if (this.language === "kotlin" && isWord(t, "when") && !isDot(tokens[i - 1])) this.readWhen(i + 1);
       if (isHead && isWord(t, "if")) this.readIf(i);
       else if (isHead && isWord(t, "switch")) this.readSwitch(i + 1);
       else if (t.kind !== "mark" && this.method !== null && METHODS.has(t.text)) this.readKey(i, this.method);
       if (this.method !== null && t.kind === "word") this.readCall(i, this.method);
-      if ((t.kind === "string" ? this.known.asks(i) : t.kind === "word" && this.known.says?.(i, i + 1) === true) && !this.isTooDeep(i)) this.readChoice(i);
+      // What a name is given may ask; the name in front of it does not: `const isOpen = allow && (x.action === "paid") && pay(x)`.
+      // One that is `method` itself stays unread, as nobody knows what it holds then: `const method = raw.method === WRITE && create(raw)`.
+      if (isMark(tokens[i + 1], "=") && !/method$/i.test(t.text)) continue;
+      const mayAsk = t.kind === "string" ? this.known.asks(i) : t.kind === "word" && this.known.names?.(i) === true;
+      if ((mayAsk || (t.kind !== "mark" && this.known.says?.(i, i + 1) === true)) && !this.isTooDeep(i)) this.readChoice(i);
     }
     return this.out;
   }
 
-  /** Whether more brackets stand around the comparison at `i` than are read; then the block around it is left out. An `if` is read by itself. */
+  /** Whether more brackets stand around the comparison at `i` than are read; then the block around it is left out. An `if` is read by itself: what is left out there is what it asks. */
   private isTooDeep(i: number): boolean {
-    const { tokens, parent } = this.scan;
+    const { tokens, pair, parent } = this.scan;
     let around = i;
     let n = 0;
     while (parent[around] !== -1 && !isMark(tokens[parent[around]!], "{")) {
       around = parent[around]!;
       n++;
     }
-    if (n <= MAX_GROUPS || isWord(tokens[around - 1], "if")) return false;
-    this.add(parent[around]! + 1, this.blockEnd(around));
+    const isInIf = isWord(tokens[around - 1], "if");
+    if (n <= MAX_GROUPS || (isInIf && tokens[i]!.kind === "string")) return false;
+    if (isInIf) this.add(around + 1, pair[around]!);
+    else this.add(parent[around]! + 1, this.blockEnd(around));
     return true;
   }
 
@@ -94,12 +113,38 @@ class OtherRuns {
     const truth = truthOf(scan, i + 2, close, this.known);
     if (truth === null) return;
     const after = afterStatement(scan, close + 1, language);
-    const end = afterWhole(scan, i, language);
+    const end = this.ends.get(i) ?? afterWhole(scan, i, language);
     const behind = isWord(tokens[after], "else") ? after + 1 : after;
+    if (behind !== after && isWord(tokens[behind], "if")) this.ends.set(behind, end);
     if (truth !== false) this.add(behind, end);
     if (truth !== true) this.add(close + 1, after);
     const isLeft = (truth !== false && this.leaves(close + 1, after)) || (truth !== true && behind < end && !isWord(tokens[behind], "if") && this.leaves(behind, end));
-    if (isLeft) this.add(end, this.blockEnd(i));
+    // R510: where only requests of the method come in, one that is not read lets some of them pass.
+    if (isLeft && !(truth === "unread" && this.method !== null && isForOne(scan, i, this.first, this.method))) this.add(end, this.blockEnd(i));
+  }
+
+  /** A `when` of Kotlin that asks for the value: which of its branches runs is not read, so none of them is known to. */
+  private readWhen(at: number): void {
+    const { scan, known } = this;
+    const { tokens, pair } = scan;
+    const body = isMark(tokens[at], "(") ? pair[at]! + 1 : at;
+    if (!isMark(tokens[body], "{")) return;
+    const close = pair[body]!;
+    if (body - at > MAX_HEAD) return this.add(body + 1, close);
+    // `when (val method = payment.method)`
+    const from = isWord(tokens[at + 1], "val") && isMark(tokens[at + 3], "=") ? at + 4 : at + 1;
+    const head = textBetween(tokens, from, body - 2);
+    const chosen = body > at ? (known.chooses?.(from, body - 1) ?? null) : null;
+    // R511: that of a payment is none, unless a branch names a method.
+    const isAnother = chosen === null ? isOfAnother(head) : chosen === "other";
+    let asks = body > at && ((!isAnother && (known.isValue?.(head, at) === true || known.mayBe?.(head, at) === true || chosen !== null)) || known.says?.(at + 1, body - 1) === true);
+    for (let j = body + 1, start = j; j < close && !asks; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) {
+      if (tokens[j]!.line > tokens[j - 1]!.line && !isMark(tokens[j - 1], ",")) start = j;
+      if (!isMark(tokens[j], "->")) continue;
+      asks = truthOf(scan, start, j, known) !== null || (this.method !== null && tokens.slice(start, j).some((t) => (t.kind === "string" && METHODS.has(t.text)) || (isAnother && t.kind === "word" && namesMethod(t.text))));
+      start = j + 1;
+    }
+    if (asks) this.add(body + 1, close);
   }
 
   private readSwitch(open: number): void {
@@ -113,53 +158,88 @@ class OtherRuns {
       if (asks === "unread") this.add(body + 1, close);
       return;
     }
-    const isCase = (j: number): boolean => isWord(tokens[j], "case") || (isWord(tokens[j], "default") && isMark(tokens[j + 1], ":"));
     /** The groups of labels, with what stands below them. */
-    const groups: { isOwn: boolean; hasDefault: boolean; start: number; end: number }[] = [];
+    const groups: { isOwn: boolean; hasDefault: boolean; isOpen: boolean; start: number; end: number }[] = [];
     for (let j = body + 1; j < close; ) {
-      if (!isCase(j)) {
+      if (!this.isLabel(j)) {
         j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
         continue;
       }
-      const group = { isOwn: false, hasDefault: false, start: j, end: close };
-      while (j < close && isCase(j)) {
+      const group = { isOwn: false, hasDefault: false, isOpen: false, start: j, end: close };
+      while (j < close && this.isLabel(j)) {
+        const end = this.labelEnd(j, close);
         if (isWord(tokens[j], "default")) group.hasDefault = true;
-        while (j < close && !isMark(tokens[j], ":")) {
-          if (this.known.isOwn?.(j) === true || (tokens[j]!.kind === "string" && this.method === tokens[j]!.text.toUpperCase())) group.isOwn = true;
-          j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
-        }
-        j++;
+        else for (const part of partsBy(scan, j + 1, end, ",")) group.isOpen ||= this.isOpenLabel(tokens.slice(part.start, part.end));
+        for (; j < end; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) if (this.known.isOwn?.(j) === true || (tokens[j]!.kind === "string" && this.method === tokens[j]!.text.toUpperCase())) group.isOwn = true;
+        j = end + 1;
       }
       group.start = Math.min(j, close);
-      while (j < close && !isCase(j)) j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
+      while (j < close && !this.isLabel(j)) j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
       group.end = j;
       groups.push(group);
     }
     const isNamed = groups.some((g) => g.isOwn);
+    // R509: a label that is not read may be the method, and then its group runs and not the `default`.
+    const isOpen = !isNamed && groups.some((g) => g.isOpen);
     for (const g of groups) {
-      if (isNamed ? !g.isOwn : !g.hasDefault) this.add(g.start, g.end);
-      else if (this.leaves(g.start, g.end)) this.add(close + 1, this.blockEnd(open));
+      const mayRun = isNamed ? g.isOwn : g.hasDefault || (isOpen && g.isOpen);
+      if (!mayRun || isOpen) this.add(g.start, g.end);
+      if (mayRun && this.leaves(g.start, g.end)) this.add(close + 1, this.blockEnd(open));
     }
+  }
+
+  /** Whether a label begins at `j`: `case "GET":`, `default:`, and in Java `case "GET" ->` (R504). */
+  private isLabel(j: number): boolean {
+    const { tokens } = this.scan;
+    return isWord(tokens[j], "case") || (isWord(tokens[j], "default") && this.endsLabel(j + 1));
+  }
+
+  private endsLabel(j: number): boolean {
+    const { tokens } = this.scan;
+    return isMark(tokens[j], ":") || isMark(tokens[j], "->");
+  }
+
+  /** The index of the sign that ends the label at `start`, or `end` when none does. */
+  private labelEnd(start: number, end: number): number {
+    const { tokens, pair } = this.scan;
+    let j = start;
+    while (j < end && !this.endsLabel(j)) j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
+    return Math.min(j, end);
+  }
+
+  /** R509: whether a label may be the method, as it is made of words that name no other one: `CREATE_METHOD`, not `Http.Put`. */
+  private isOpenLabel(label: Token[]): boolean {
+    const last = label.filter((t) => t.kind === "word").at(-1);
+    // `"GET"`, `"GET" as Method`
+    if (this.method === null || last === undefined || (label[0]!.kind === "string" && isWord(label[1], "as"))) return false;
+    // `VERBS["create"]`, `Options.write`
+    return label.some((t) => t.kind === "open") || !namesMethod(last.text) || namesMethod(last.text, this.method);
   }
 
   /**
    * R416: whether a `switch` asks for the value, and `unread` when it or a label of it asks for something about the value:
    * `switch (true) { case isPost: … }`. The method of something is that of a request where a label is one, and may be it
-   * where a label is no text: `switch (request.raw.method) { case METHOD_GET: … }`.
+   * where a label is no text: `switch (request.raw.method) { case METHOD_GET: … }`. R511: that of a payment is none.
    */
   private switchAsks(open: number, body: number): Truth {
     const { tokens, pair } = this.scan;
     const head = textBetween(tokens, open + 1, body - 2);
     if (this.known.isValue?.(head, open) === true) return true;
-    const isMethod = this.method !== null && isSomeMethod(head);
+    const mayBe = this.known.mayBe?.(head, open) === true;
+    // R503: which one of several values it is, is not known: `switch (override || raw.method) { … }`.
+    const chosen = this.known.chooses?.(open + 1, body - 1) ?? null;
+    const isAnother = chosen === null ? isOfAnother(head) : chosen === "other";
+    /** Whether a label may be a method: a text of one, or a word where the head may be the method. */
+    const mayName = (t: Token): boolean => (t.kind === "string" ? METHODS.has(chosen === null ? t.text : t.text.toUpperCase()) && !isOtherMember(head) : (mayBe || chosen !== null) && t.kind === "word" && (namesMethod(t.text) || !isAnother));
+    const close = pair[body]!;
     let isUnread = this.known.says?.(open + 1, body - 1) === true;
-    for (let j = body + 1; j < pair[body]!; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) {
+    for (let j = body + 1; j < close; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) {
       if (!isWord(tokens[j], "case")) continue;
       const from = j;
-      while (j < pair[body]! && !isMark(tokens[j], ":")) j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
+      j = this.labelEnd(j, close);
       const label = tokens.slice(from + 1, j);
-      if (isMethod && label.some((t) => METHODS.has(t.kind === "string" ? t.text.toUpperCase() : t.text))) return true;
-      isUnread ||= this.known.says?.(from + 1, j) === true || (isMethod && label.some((t) => t.kind === "word"));
+      if (mayBe && label.some((t) => METHODS.has(t.kind === "string" ? t.text.toUpperCase() : t.text))) return true;
+      isUnread ||= this.known.says?.(from + 1, j) === true || label.some(mayName);
     }
     return isUnread ? "unread" : false;
   }
@@ -185,7 +265,11 @@ class OtherRuns {
   /** Whether the call at `i`, which stands in brackets, can be one of a router: it is in no function, and not what the method itself is given: `app.post("/orders", cache.delete(create))`. */
   private isWrappedRouter(i: number, method: string): boolean {
     const { tokens, parent } = this.scan;
-    for (let at = parent[i]!; at !== -1; at = parent[at]!) if (isMark(tokens[at], "(") && isDot(tokens[at - 2]) && tokens[at - 1]!.text.toUpperCase() === method) return false;
+    let n = 0;
+    for (let at = parent[i]!; at !== -1; at = parent[at]!) {
+      if (++n > MAX_WRAPS) return true;
+      if (isMark(tokens[at], "(") && isDot(tokens[at - 2]) && tokens[at - 1]!.text.toUpperCase() === method) return false;
+    }
     return standsInFunction(this.scan, i) !== true;
   }
 
@@ -222,7 +306,11 @@ class OtherRuns {
       const truth = truthOf(scan, start, end, this.known);
       const colon = this.colonOf(end, last);
       if (truth === null || colon === -1) return;
-      if (truth !== false) this.add(colon + 1, afterValue(scan, colon + 1, language));
+      if (truth !== false) {
+        const after = this.ends.get(start) ?? afterValue(scan, colon + 1, language);
+        this.ends.set(colon + 1, after);
+        this.add(colon + 1, after);
+      }
       if (truth !== true) this.add(end + 1, colon);
       return;
     }

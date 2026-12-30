@@ -104,6 +104,133 @@ describe("a line that sends an action (R414)", () => {
     expect(await send("action:paid", [line])).toBe(NO);
   });
 
+  it.each<[string, string[]]>([
+    ["what a listener gets", ["  socket.on('paid', (paid) => {", "    queue.send(paid);", "  });"]],
+    ["what a listener gets, with a type", ["  socket.on('paid', async (paid: Order): Promise<void> => {", "    await queue.send(paid);", "  });"]],
+    ["what a listener of a member gets", ["  socket.on(Events.paid, (paid) => queue.send(paid));"]],
+    ["what a listener of a member gets, without brackets", ["  socket.on(Events.paid, paid => queue.send(paid));"]],
+    ["what a listener of a member gets, with a type", ["  socket.on(Events.paid, (paid: Order): Promise<void> => queue.send({ type: paid }));"]],
+    ["what a function gets", ["  const run = function (id, paid) {", "    queue.send(paid);", "  };"]],
+    ["what a method gets", ["  return { async run(paid) {", "    await queue.send(paid);", "  } };"]],
+    ["what is taken out of what it gets", ["  onOrders(({ paid }) => {", "    queue.send(paid);", "  });"]],
+    ["what is taken out of what it gets, below another name", ["  onOrders(({ data: { paid }, id }) => queue.send(paid));"]],
+    ["what is taken out of what it gets by another name", ["  onOrders(({ order: paid }) => {", "    if (paid.ok) {", "      queue.send(paid);", "    }", "  });"]],
+    ["a list that it gets", ["  collect((paid) => {", "    paid.push(o);", "  });"]],
+    ["what it gets in one of its calls", ["  onOrders((paid) => {", "    o.items.forEach((x) => queue.send(paid));", "  });"]],
+    ["what a loop gives", ["  for (const paid of o.orders) {", "    queue.send(paid);", "  }"]],
+    ["what is loaded", ["  const paid = await load(o);", "  queue.send(paid);"]],
+    ["what is loaded, with a type", ["  const id = 1, paid: Order = await load(o);", "  queue.send(paid);"]],
+    ["what is loaded later", ["  let paid;", "  if (o.id) {", "    paid = await load(o);", "  }", "  queue.send(paid);"]],
+    ["what is loaded by `var`", ["  if (o.id) {", "    var paid = load(o);", "  }", "  queue.send(paid);"]],
+    ["what a call makes", ["  const paid = o.orders.filter((x) => x.paid);", "  queue.send(paid);"]],
+    ["what is taken out of what is loaded", ["  const { paid } = await load(o);", "  queue.send(paid);"]],
+    ["what is loaded by the name", ["  const paid = await orders.findByStatus('paid');", "  queue.send(paid);"]],
+    ["what is loaded by the name, in an object", ["  const paid = await Order.find({ status: 'paid' });", "  queue.send(paid);"]],
+    ["what is waited for, made of the name", ["  const paid = await orders('paid');", "  queue.send(paid);"]],
+    ["what is waited for", ["  const paid = await pending;", "  queue.send(paid);"]],
+    ["a value that is not read to its end", [`  const paid = load(${Array.from({ length: 900 }, (_, i) => `a${i}`).join(" + ")});`, "  queue.send(paid);"]],
+    ["one of a class with the name", ["  const paid = new Paid(o);", "  queue.send(paid);"]],
+    ["an event of a class with the name", ["  const paid = new PaidEvent(o);", "  bus.publish(paid);"]],
+    ["one that is cast to a class with the name", ["  const paid = JSON.parse(o.body) as Paid;", "  queue.send(paid);"]],
+    ["one that is cast to an event with the name", ["  const paid = o.body as PaidEvent;", "  queue.send(paid);"]],
+    ["one that a class with the name is given for", ["  const paid = plainToInstance(Paid, o.body);", "  queue.send(paid);"]],
+    ["one with the name for a type", ["  const paid = this.repo.create<Paid>(o);", "  queue.send(paid);"]],
+    ["one that a schema with the name reads", ["  const paid = PaidType.parse(o.body);", "  queue.send(paid);"]],
+    ["one of a method with the name", ["  const paid = shop.paid(o.id);", "  queue.send(paid);"]],
+    ["what is waited for, of a method with the name", ["  const paid = await api.paid();", "  paid.push(o);"]],
+    ["what is compared with a constant of the name", ["  const paid = o.orders.filter((x) => x.status === OrderStatus.PAID);", "  queue.send(paid);"]],
+    ["what is loaded by a constant of the name", ["  const paid = repo.findByStatus(OrderStatus.PAID);", "  queue.send(paid);"]],
+    ["what is loaded by a constant of the name, in an object", ["  const paid = await Order.find({ type: OrderType.PAID });", "  paid.push(o);"]],
+    ["a member of an event", ["  const paid = event.paid;", "  queue.send(paid);"]],
+    ["a member of a message, by its key", ["  const paid = message['paid'];", "  queue.send(paid);"]],
+    ["a member of an object of a class", ["  const paid = Session.paid;", "  queue.send(paid);"]],
+    ...["event", "message", "job", "transaction", "event.detail", "await getMessage(o)", "await parseEvent(o)", "JSON.parse(o.body) as Payload", "(await o.json()) as CreateOrder", "new OrderForm(o)", "await getEvents(o)"].map((from): [string, string[]] => [`what is taken out of \`${from}\``, [`  const { paid } = ${from};`, "  queue.send(paid);"]]),
+    ["the first of the items", ["  const [paid] = (await db.query(o)).Items;", "  queue.send(paid);"]],
+    ["what is taken out of a member of the queues", ["  const { data: { paid } } = queues;", "  queue.send(paid);"]],
+    ["one that a class with the name makes", ["  const paid = Paid.create(o);", "  queue.send(paid);"]],
+    ["one that a call makes", ["  const paid = createPaid(o);", "  queue.send(paid);"]],
+    ["an event that a call makes", ["  const paid = createPaidEvent(o);", "  bus.publish(paid);"]],
+    ["a member by its key", ["  const paid = o['paid'];", "  queue.send(paid);"]],
+    ["one that is looked up by the name", ["  const paid = o.orders.get('paid');", "  queue.send(paid);"]],
+    ["what is compared with the name", ["  const paid = o.orders.filter((x) => x.status === 'paid');", "  queue.send(paid);"]],
+    ["a list that is filled", ["  const paid = [];", "  for (const x of o.orders) paid.push(x);"]],
+    ["an object", ["  const paid = { id: o.id, total: 3 };", "  queue.send(paid);"]],
+    ["an object with the name in a field", ["  const paid = { status: 'paid', id: o.id };", "  queue.send(paid);"]],
+    ["a sum", ["  const paid = o.total - o.left;", "  queue.send(paid);"]],
+    ["a member of what it gets", ["  const paid = o.paid;", "  queue.send(paid);"]],
+    ["what is taken out of what it gets, below", ["  const { paid } = o.body;", "  queue.send(paid);"]],
+    ["whether something is it", ["  const paid = o.type === Events.paid;", "  queue.send(paid);"]],
+    ["another one of the names", ["  const paid = Events.failed;", "  bus.publish(paid);"]],
+    ["what an event of the name is", ["  const paid = paidEvent;", "  queue.send(paid);"]],
+    ["a member of an event", ["  const paid = event.Paid;", "  queue.send(paid);"]],
+    ["a member of a class of events", ["  const paid = Event.paid;", "  queue.send(paid);"]],
+    ["a state with the name", ["  const paid = OrderStatus.Paid;", "  queue.send(paid);"]],
+    ["a member of the type of an event", ["  const paid = eventType.paid;", "  queue.send(paid);"]],
+    ["an event that is looked for", ["  const paid = findEvent('paid');", "  queue.send(paid);"]],
+    ["a job that is waited for", ["  const paid = await getJob('paid');", "  queue.send(paid);"]],
+    ["the first one of the queues", ["  const [paid] = this.queues;", "  await paid.add(o);"]],
+    // Review 3 of R502: each one that is chosen has to hold names.
+    ["what is taken out of the queues or of what it gets", ["  const { paid } = o.isNew ? store.events : o.body;", "  queue.send(paid);"]],
+    ["what is taken out of the events or of all of it", ["  const { paid } = o.events ?? o;", "  queue.send(paid);"]],
+    ["what is taken out of the queues or of an object", ["  const { paid } = this.queues ?? { paid: o };", "  queue.send(paid);"]],
+    ["what is taken out of nothing", ["  const { paid } = {};", "  queue.send(paid);"]],
+    ["what is taken out of one of two lists", ["  const { paid } = (o.tasks || o.rows);", "  queue.send(paid);"]],
+    // Review 4 of R502
+    ["what is taken out of queues that are compared", ["  const { paid } = this.queues < o.limit;", "  queue.send(paid);"]],
+    ["what is taken out of whether there are queues", ["  const { paid } = !this.queues;", "  queue.send(paid);"]],
+    ["what is taken out of queues that are put together with something else", ["  const { paid } = o.body + this.queues;", "  queue.send(paid);"]],
+    ["what is taken out of the events of a text", ["  const { paid } = tag`x`.events;", "  queue.send(paid);"]],
+    ["what is taken out of what it gets, or of nothing", ["  const { paid } = o.body ?? null;", "  queue.send(paid);"]],
+    ["what is taken out of what it gets, when there is any", ["  const { paid } = o && o.body;", "  queue.send(paid);"]],
+    ["a function that may give the name", ["  const paid = (x) => x.kind ?? 'paid';", "  queue.send(paid);"]],
+    ["what is made when there is a queue of the name", ["  const paid = queues.paid ? load(o) : null;", "  audit.send(paid);"]],
+  ])("%s is none (R502)", async (_, lines) => {
+    expect(await send("action:paid", lines)).toBe(NO);
+  });
+
+  it.each<[string, string[], string[]]>([
+    ["a constant of the function", [], ["  const paid = 'paid';", "  queue.send(paid, o);"]],
+    ["a member with another name", [], ["  const { paid } = Events;", "  bus.emit(paid, o);"]],
+    ["what a call makes of the name", [], ["  const paid = createEvent('paid');", "  bus.emit(paid, o);"]],
+    ["the queue of the name", [], ["  const paid = new Queue('paid');", "  await paid.add(o);"]],
+    ["the queue of the name, by a key", [], ["  const paid = new Queue({ name: 'paid' });", "  await paid.add(o);"]],
+    ["the queue of the name, out of all of them", [], ["  const paid = this.queues.get('paid');", "  await paid.add(o);"]],
+    ["the queue of the name, by its key", [], ["  const paid = queues['paid'];", "  await paid.add(o);"]],
+    ["the queue of the name, by a call", [], ["  const paid = await getQueue('paid');", "  await paid.add(o);"]],
+    ["the queue of a constant", [], ["  const paid = getQueue(QUEUES.PAID);", "  await paid.add(o);"]],
+    ["one of the queues, by a constant", [], ["  const paid = this.queues.get(Queues.Paid);", "  await paid.send(o);"]],
+    ["one of the queues", [], ["  const { paid } = this.queues;", "  await paid.add(o);"]],
+    ["one of the queues, as a member", [], ["  const paid = this.queues.paid;", "  await paid.add(o);"]],
+    ["one of the queues, when there are any", [], ["  const { paid } = this.queues ?? {};", "  await paid.add(o);"]],
+    ["one of the queues, when there is something that has them", [], ["  const { paid } = (this.config && this.config.queues) || {};", "  await paid.add(o);"]],
+    ["one of the queues, or of nothing", [], ["  const { paid } = o.isNew ? this.queues : null;", "  await paid.add(o);"]],
+    ["one of the queues, or of none", [], ["  const { paid } = this.queues ?? undefined;", "  await paid.add(o);"]],
+    ["one of the queues of two", [], ["  const { paid } = o.isNew ? this.queues : other.queues;", "  await paid.add(o);"]],
+    ["one of the actions", [], ["  const { paid } = useActions();", "  dispatch(paid);"]],
+    // Review 5 of R502
+    ...["useActions<Shop>()", "useQueues<Queues>(Context)", "this.config!.queues", "this.#queues", "new Queues<Redis>(redis)", "<Queues>this.queues", "(this.config as Config).queues", "(await import('./shop')).actions"].map((value): [string, string[], string[]] => [`one out of \`${value}\``, [], [`  const { paid } = ${value};`, "  await paid.add(o);"]]),
+    ["one that is taken out of a file", [], ["  const { paid } = require('./shop');", "  dispatch(paid);"]],
+    ["a constant with the name", [], ["  const paid = PAID;", "  bus.emit(paid, o);"]],
+    ["one that gets the name later", [], ["  let paid;", "  paid = 'paid';", "  bus.emit(paid, o);"]],
+    ["a queue that is there", [], ["  const paid = this.queues.get('paid')!;", "  await paid.add(o);"]],
+    ["a constant with another name", [], ["  const paid = PAID_EVENT;", "  bus.emit(paid, o);"]],
+    ["one of two names", [], ["  const paid = o.ok ? 'paid' : 'failed';", "  bus.emit(paid, o);"]],
+    ["one of two names, the other one", [], ["  const paid = (topics.done ?? 'paid') as string;", "  bus.emit(paid, o);"]],
+    ["a constant of an enum", [], ["  const paid = EventType.PAID;", "  bus.emit(paid, o);"]],
+    ["a constant of those of the queues", [], ["  const paid = queueNames.paid;", "  bus.emit(paid, o);"]],
+    ["one that a call for queues gives", [], ["  const paid = client.queue('paid');", "  paid.send(o);"]],
+    ["an action with its type", [], ["  const paid = { type: 'paid', data: o };", "  dispatch(paid);"]],
+    ["an imported name", ["import { paid } from './events';"], ["  bus.emit(paid, o);"]],
+    ["a constant of the file", ["const paid = createEvent(EVENTS.done);"], ["  bus.emit(paid, o);"]],
+    ["a constant of the file beside a function that has its own", ["import { paid } from './events';", "export const other = (paid) => log(paid)"], ["  bus.emit(paid, o);"]],
+    ["the function that makes it, beside what a listener gets", [], ["  onOrders((paid) => {", "    dispatch(actions.paid(paid));", "  });"]],
+    ["a member beside what a listener gets", [], ["  onOrders((paid) => {", "    bus.emit(Events.paid, paid);", "  });"]],
+    ["a text beside what a listener gets", [], ["  onOrders((paid) => {", "    queue.send('paid', paid);", "  });"]],
+  ])("%s is one (R502)", async (_, above, lines) => {
+    const repo = codeRepo(s, { "src/a.ts": [...above, "export async function run(o) {", ...lines, "}"] });
+    expect(await repo.step("send", "send:action:paid@src/a.ts#run", `src/a.ts:${above.length + 2}-${above.length + lines.length + 1}`)).toBe(OK);
+  });
+
   it("leads to nothing that receives it", async () => {
     const repo = codeRepo(s, { "src/a.ts": ["export function run(o) {", "  if (o.type === 'paid') return;", "}"], "src/q.ts": ["queue.on('paid', pay);"] });
     const from = await repo.node("send", "send:action:paid@src/a.ts#run", "src/a.ts:2");
@@ -115,6 +242,24 @@ describe("a line that sends an action (R414)", () => {
     const start = performance.now();
     expect(await send("action:paid", [line])).toBe(NO);
     expect(performance.now() - start).toBeLessThan(1_000);
+  });
+
+  it("is read in time where a function has a variable of the name many times (R502)", async () => {
+    const lines = ["  let paid;", ...Array.from({ length: 4_000 }, () => "  paid = o.next;"), `  q.x(${Array.from({ length: 300 }, () => "paid").join(", ")});`];
+    const start = performance.now();
+    expect(await send("action:paid", lines)).toBe(NO);
+    expect(performance.now() - start).toBeLessThan(1_000);
+  });
+
+  // R515 (review)
+  it.each<[string, (n: number) => string]>([
+    ["many blocks have a variable of the name", (n) => "{ const paid = load(o); queue.send(paid); } ".repeat(n)],
+    ["a function gets much more", (n) => `each((${Array.from({ length: n }, (_, i) => `a${i}`).join(", ")}, x) => all(${"queue.send(paid), ".repeat(n)}));`],
+    ["a condition is long", (n) => `if (${Array.from({ length: n }, (_, i) => `o.a${i}`).join(" || ")}) all(${"queue.send(paid), ".repeat(n)});`],
+  ])("is read in time where %s", async (_, line) => {
+    const start = performance.now();
+    expect(await send("action:paid", ["  const paid = o.next;", `  ${line(8_000)}`])).toBe(NO);
+    expect(performance.now() - start).toBeLessThan(1_500);
   });
 
   it("is judged by its text in other languages", async () => {

@@ -44,11 +44,63 @@ export function closesHead({ tokens, pair }: Scan, i: number): boolean {
   return isWord(tokens[word]) && HEADS.has(tokens[word]!.text) && !isDot(tokens[word - 1]);
 }
 
+/** Words in front of a block that is one of a statement by itself. */
+const BLOCKS = new Set(["else", "do", "try", "catch", "finally"]);
+/** Words that go on with a statement behind a block of it. */
+const BEHIND_BLOCK = new Set(["else", "catch", "finally"]);
+/** The most tokens in front of a body that are read for its `function`. */
+const MAX_HEAD = 200;
+
+/** Whether the `{` at `open` begins the body of a function that is a statement: `async function run(a): Promise<void> {`, not `const run = function () {`. */
+function isOfDeclaration({ tokens, pair, parent }: Scan, open: number): boolean {
+  let i = open - 1;
+  for (let n = 0; n < MAX_HEAD && i > parent[open]! && !isWord(tokens[i], "function"); n++) {
+    if (isMark(tokens[i], ";") || isMark(tokens[i], "=") || isMark(tokens[i], "=>")) return false;
+    i = tokens[i]!.kind === "close" && pair[i] !== -1 ? pair[i]! - 1 : i - 1;
+  }
+  if (!isWord(tokens[i], "function") || i <= parent[open]!) return false;
+  if (isWord(tokens[i - 1], "async")) i--;
+  const before = tokens[i - 1];
+  if (before === undefined || isWord(before, "export") || isWord(before, "default") || isMark(before, "{") || isMark(before, "}") || isMark(before, ";")) return true;
+  return before.line < tokens[i]!.line && before.kind !== "mark" && before.kind !== "open";
+}
+
+/** R506: whether the bracket at `i` closes the block of a statement, so that another one begins behind it: `if (a) { … }`, not `const a = { … }`. */
+function closesBlock(scan: Scan, i: number): boolean {
+  const { tokens, pair } = scan;
+  if (!isMark(tokens[i], "}") || pair[i] === -1) return false;
+  const open = pair[i]!;
+  const before = tokens[open - 1];
+  if (isWord(before)) return BLOCKS.has(before!.text) && !isDot(tokens[open - 2]);
+  return closesHead(scan, open - 1) || isOfDeclaration(scan, open);
+}
+
+/** Words that begin the declaration of a type or a class. */
+const TYPES = new Set(["type", "interface", "class", "enum", "namespace", "module"]);
+const IN_FRONT = new Set(["export", "default", "declare", "abstract", "const"]);
+
+/** R506: whether what the `}` at `i` closes cannot be called or indexed in JS: the body of an arrow function, a block by itself, a type: `() => { … }`, and `["paid"].includes(` on the next line. */
+function isNoValue({ tokens, pair, parent }: Scan, i: number): boolean {
+  const open = isMark(tokens[i], "}") ? pair[i]! : -1;
+  if (open === -1) return false;
+  const before = tokens[open - 1];
+  if (before === undefined || ["=>", ";", "{", "}"].some((m) => isMark(before, m))) return true;
+  let j = open - 1;
+  for (let n = 0; n < MAX_HEAD && j > parent[open]! && !(isWord(tokens[j]) && TYPES.has(tokens[j]!.text) && isWord(tokens[j + 1])) && !isMark(tokens[j], ";"); n++) j--;
+  if (!isWord(tokens[j]) || !TYPES.has(tokens[j]!.text) || (isMark(before, "=") && !isWord(tokens[j], "type"))) return false;
+  while (isWord(tokens[j - 1]) && IN_FRONT.has(tokens[j - 1]!.text)) j--;
+  const front = tokens[j - 1];
+  return front === undefined || isMark(front, ";") || isMark(front, "{") || front.line < tokens[j]!.line;
+}
+
 /** Whether one of the statements of a body is over in front of the token at `i`, with a `;` or without: also behind `run(a)` and `}`. */
 export function endsAt(scan: Scan, i: number, language: Language): boolean {
   const { tokens } = scan;
   if (endsBefore(tokens, i, language)) return true;
   const [before, next] = [tokens[i - 1]!, tokens[i]!];
+  if (language === "js" && next.line !== before.line && (isMark(next, "[") || isMark(next, "(")) && isNoValue(scan, i - 1)) return true;
+  // In Kotlin an `if` is a value, and `.let {` may stand behind it.
+  if (next.line !== before.line && !(isWord(next) && BEHIND_BLOCK.has(next.text)) && !(language === "kotlin" && (isDot(next) || isMark(next, "?"))) && closesBlock(scan, i - 1)) return true;
   return before.kind === "close" && next.line !== before.line && !goesOn(next, language) && !closesHead(scan, i - 1);
 }
 

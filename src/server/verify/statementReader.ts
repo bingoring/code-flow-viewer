@@ -168,9 +168,12 @@ function endsLine(tokens: Token[], i: number, language: Language): boolean {
   return next.line !== before.line && before.kind !== "mark" && before.kind !== "open" && !goesOn(next, language);
 }
 
-/** The end of a value that starts at `i`: a comma, a `;`, the bracket around it, or the end of a line that asks for no more. */
-export function afterValue({ tokens, pair }: Scan, i: number, language: Language): number {
+/**
+ * The end of a value that starts at `i`: a comma, a `;`, the bracket around it, or the end of a line that asks for no more. One
+ * that is longer than `most` tokens is not read to its end: the index is one in it, behind that many.
+ */
+export function afterValue({ tokens, pair }: Scan, i: number, language: Language, most = Infinity): number {
   let j = i;
-  while (j < tokens.length && tokens[j]!.kind !== "close" && !isMark(tokens[j], ",") && !isMark(tokens[j], ";") && !(j > i && endsLine(tokens, j, language))) j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
+  while (j < tokens.length && j - i <= most && tokens[j]!.kind !== "close" && !isMark(tokens[j], ",") && !isMark(tokens[j], ";") && !(j > i && endsLine(tokens, j, language))) j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1;
   return Math.min(j, tokens.length);
 }

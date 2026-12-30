@@ -1,7 +1,10 @@
 import { afterTypes, argumentsOf, isMark, isWord, readAnnotation, type Language, type Scan, type Token } from "./codeScan";
-import { functionAt, methodEnd, parameterCount, textOf } from "./functionAt";
+import { functionAt, methodEnd, parameterCount, parametersOf, textOf } from "./functionAt";
 import { functionOf, isErrorHandlerIn } from "./functions";
+import { madeIn, wordsOf } from "./scopes";
+import { wordsOf as partsOf } from "./sendCalls";
 import { holdsOnlyTexts } from "./statementReader";
+import { isInTypes } from "./typeSpans";
 import { isDot } from "./useOrder";
 
 // R337, R407 (R-1): which names of a registration are its handler, and which its filters. Only a name in a place that is known
@@ -10,6 +13,29 @@ import { isDot } from "./useOrder";
 interface Range {
   start: number;
   end: number;
+}
+
+/** What a file makes of its names that sound like none of a function: one, a value, or null when it does not tell. */
+const madeNames = new WeakMap<Scan, Map<string, "function" | "value" | null>>();
+
+function madeAs(scan: Scan, name: string): "function" | "value" | null {
+  const known = madeNames.get(scan) ?? new Map<string, "function" | "value" | null>();
+  madeNames.set(scan, known);
+  const before = known.get(name);
+  if (before !== undefined) return before;
+  const { tokens } = scan;
+  const own = wordsOf(scan, name);
+  const isValue = own.some((i) => isMark(tokens[i + 1], "=") && (isMark(tokens[i + 2], "{") || isMark(tokens[i + 2], "[") || tokens[i + 2]?.kind === "string"));
+  const made = own.some((i) => functionOf(scan, i) !== null) ? "function" : isValue ? "value" : null;
+  known.set(name, made);
+  return made;
+}
+
+/** Whether a name is none of a function in the file: `LIMIT`, `options`, `5`. */
+export function namesNoFunction(scan: Scan, name: string): boolean {
+  if (!NO_FUNCTION.test(name)) return false;
+  const made = madeAs(scan, name);
+  return made === null ? !HANDLES_SETTINGS.test(name) : made === "value";
 }
 
 /** The keys of the objects of a file whose value is a text, a number or the like, as `cfg.guard`. */
@@ -57,10 +83,38 @@ const PARAMETERS = /^(?:Body|Param|Query|Headers?|Cookies?|Session|Request(?:Par
 const CHECKS = /^(?!(?:Skip|No|Public|Disable|Ignore|Allow|Without|Un)[A-Z])\w*(?:Auth|Guard|Role|Permission|Limit|Throttl|Valid|Csrf|Secur|Protect|Requir|Check|Verif|Polic|Scope|Admin|Session)\w*$/;
 /** Names of an argument that is none of a function: `LIMIT`, `options`, `5`. */
 const NO_FUNCTION = /^(?:\d.*|true|false|null|undefined|[A-Z][A-Z0-9_]+|(?:\w*_)?(?:opts?|options?|config|settings|schema|params)|\w+(?:Opts|Options|Config|Settings|Schema))$/;
+/** Of those the ones that are none whatever the file says. */
+const NEVER_FUNCTION = /^(?:\d.*|true|false|null|undefined|[A-Z][A-Z0-9_]+)$/;
 /** Of those the ones that say that they do something with settings: `getSettings`. */
 const HANDLES_SETTINGS = /^(?:get|fetch|load|read|show|list|find|save|store|create|add|update|set|reset|change|edit|patch|put|remove|delete|clear|handle)(?:[A-Z]\w*)?(?:Opts|Options|Config|Settings)$/;
 /** Names of a function that is called for errors: `onError`, `errorHandler`, `handleErrors`. */
 const FOR_ERRORS = /^(?:on|handle|catch|send|report)?(?:err|errors?)(?:Handler|Middleware)?$/i;
+/** The same with a word in front that says of which errors: `globalErrorHandler`. */
+const FOR_ALL_ERRORS = /^(?:global|default|common|custom|central(?:ized)?|api|app|express|http|base|main|generic|shared|root|async)Err(?:or)?s?(?:Handler|Middleware)$/i;
+/** Names of one that may just as well handle a request: `app.post("/errors", guard, logError)`. */
+const MAY_BE_FOR_ERRORS = /^(?:log|render|track|capture)Err(?:or)?s?(?:Handler|Middleware)?$/i;
+/** Of those the ones of a call around the handler: `catchErrors(list)`. */
+const CATCHES = /^catch(?:err|errors?)$/i;
+/** The words that a name begins with, and those anywhere in one, that say that such a call tells the errors to it: `catchErrors(reportTo)`, `catchErrors(sentryClient)`. */
+const TELLS = new Set(["report", "notify", "capture", "track", "on"]);
+const SERVICES = ["sentry", "bugsnag", "rollbar", "airbrake", "honeybadger", "raygun", "newrelic", "datadog", "winston", "pino", "telemetry", "console"];
+const TOLD = new Set([...["log", "logs", "logger", "logging", "reporter", "tracker", "notifier", ...SERVICES], ...["err", "errs", "error", "errors", "onerror", "exception", "exceptions", "failure", "failures"]]);
+/** The words of what errors are told to whatever is called of it: `reporter.send`, `errorService.handle`, but not `errors.list`, `trackerController.list`. */
+const HEARS = new Set(["log", "logger", "reporter", "tracker", "notifier", "error", "exception", ...SERVICES]);
+const HANDLES_REQUESTS = /(?:Controller|Router|Routes)$/i;
+/** Members that tell even those something: `trackerRouter.push`, but not `trackerController.oneById`. */
+const TELLS_IT = /^(?:send|push|write|handle|emit|add|publish|post|call|run|apply|dispatch|process|on)(?![a-z])/;
+/** Names of what gives the logs, and is told nothing: `listLogs`. */
+const GIVES_LOGS = /^(?:get|fetch|load|read|show|list|find|search|query|download|export|delete|clear)\w*Logs$/;
+/** The first parameter of a function that handles a request, and that of one that gets an answer. */
+const IS_REQUEST = /^_?(?:req|request|ctx|context|c|r)$/i;
+const IS_RESPONSE = /^_?(?:res|resp|response|reply)$/i;
+/** Words of a type or a name that is of an error: `FastifyError`, `ErrorContext`. */
+const IN_ERRORS = new Set(["err", "error", "errors", "exception", "exceptions"]);
+/** What else a function for requests takes beside the request and the response. */
+const IS_NEXT = /^_*(?:next|done|h|cb|callback|_)?$/i;
+const IS_ERROR = /^_?(?:e|er|err|error|ex|exc|exception|cause|reason|thrown|failure)$|(?:^|[a-z\d])(?:Err|Error|Exception)$/;
+const namesError = (t: Token | undefined): boolean => t?.kind === "word" && IS_ERROR.test(t.text);
 /** A handler that a text names: `"OrderController.show"`, `"orders#show"`. */
 const NAMED_IN_TEXT = /^[\w$]+(?:[.@#:][\w$]+)+$/;
 /** Words in front of a bracket that is no call. */
@@ -106,7 +160,7 @@ export class HandedOver {
     if (this.isElement(range.start)) return this.elements(range).join("\n");
     const entries = entriesOf(this.scan, range);
     if (entries.some((e) => this.keyOf(e) !== null)) return this.handlersInObject(entries).join("\n");
-    const at = this.handlerAmong(entries, isEndpoint);
+    const { at } = this.handlerAmong(entries, isEndpoint);
     return at === -1 ? "" : this.handler(entries[at]!).join("\n");
   }
 
@@ -115,9 +169,9 @@ export class HandedOver {
     if (runs === true || this.isElement(range.start)) return "";
     const entries = entriesOf(this.scan, range);
     if (entries.some((e) => this.keyOf(e) !== null)) return this.filtersInObject(entries).join("\n");
-    const at = this.handlerAmong(entries, isEndpoint);
-    if (at === -1) return "";
-    return entries.flatMap((e, i) => (i < at ? (this.isOwn(e) ? [] : this.filter(e)) : i === at ? this.filtersAround(e) : this.objectsIn(e))).join("\n");
+    const { at, first } = this.handlerAmong(entries, isEndpoint);
+    if (first === -1) return "";
+    return entries.flatMap((e, i) => (i < first ? (this.isOwn(e) ? [] : this.filter(e)) : i === at ? this.filtersAround(e) : this.objectsIn(e))).join("\n");
   }
 
   /** The names that the arguments of a `.use(` give, all of which are filters. */
@@ -231,30 +285,123 @@ export class HandedOver {
     return this.sidesOf(value).flatMap((v) => (this.isWhole(v, "{") ? this.filtersInObject(argumentsOf(this.scan, v.start)) : []));
   }
 
-  /** Which of the arguments is the handler: the last one of an endpoint, and the first one behind a name. -1 when none is known to be. */
-  private handlerAmong(entries: Range[], isEndpoint: boolean): number {
+  /**
+   * Which of the arguments is the handler: the last one of an endpoint, and the first one behind a name; -1 when none is known
+   * to be. `first` is the first one that may be it, in front of which all are filters.
+   */
+  private handlerAmong(entries: Range[], isEndpoint: boolean): { at: number; first: number } {
     const may = entries.map((e, i) => this.mayHandle(e, i > 0 || entries.length === 1) && (isEndpoint || !this.asksFor(e)));
     if (isEndpoint) {
       // R402: behind the handler a function for errors may stand.
-      const last = may.findLastIndex((m, i) => m && !this.isForErrors(entries[i]!));
-      if (last === -1) return may.lastIndexOf(true);
+      const forErrors = entries.map((e) => this.isForErrors(e));
+      const own = [...may.keys()].filter((i) => may[i]! && forErrors[i] !== true);
+      const last = own.pop();
+      if (last === undefined) return { at: may.lastIndexOf(true), first: may.lastIndexOf(true) };
       // R415: when something else stands behind it, that may be the handler.
-      return entries.slice(last + 1).every((e) => this.isForErrors(e) || this.isWhole(e, "{")) ? last : -1;
+      if (!entries.slice(last + 1).every((e, i) => forErrors[last + 1 + i] === true || this.isWhole(e, "{"))) return { at: -1, first: -1 };
+      // R501: when that is not known of the last one, the one in front of it may be the handler.
+      let first = last;
+      while (forErrors[first] === null && own.length > 0) first = own.pop()!;
+      return { at: first === last ? last : -1, first };
     }
     const at = may.indexOf(true);
     // `on(paid, run)`: the first name is that of the start point.
     const isSaid = at === -1 || !this.isOwn(entries[at]!) || entries.slice(0, at).some((e) => this.scan.tokens[e.start]!.text === this.own);
-    return isSaid ? at : Math.max(at, may.indexOf(true, at + 1));
+    const own = isSaid ? at : Math.max(at, may.indexOf(true, at + 1));
+    return { at: own, first: own };
   }
 
-  /** Whether an argument is a function for errors: one with four parameters, or a name that says so. */
-  private isForErrors({ start, end }: Range): boolean {
-    const { tokens } = this.scan;
+  /**
+   * Whether an argument is a function for errors: one with four parameters, or a name that says so. R501: a call with such a
+   * name that takes a function may be one (`errorHandler(logger)`) or hold the handler (`handleErrors(list)`): then it is null.
+   */
+  private isForErrors({ start, end }: Range): boolean | null {
+    const { tokens, pair } = this.scan;
     const fn = functionAt(this.scan, start);
     if (fn !== null) return parameterCount(this.scan, fn.open) === 4;
-    let name = start;
-    while (isWord(tokens[name]) && isDot(tokens[name + 1]) && name + 2 < end) name += 2;
-    return isWord(tokens[name]) && (name + 1 === end || isMark(tokens[name + 1], "(")) && (FOR_ERRORS.test(tokens[name]!.text) || (name === start && isErrorHandlerIn(this.file, tokens[name]!.text)));
+    // `(handleErrors(list))`, `new ErrorHandler(list)`
+    if (isMark(tokens[start], "(") && pair[start] === end - 1) return this.isForErrors({ start: start + 1, end: end - 1 });
+    const first = isWord(tokens[start], "new") ? start + 1 : start;
+    if (!isWord(tokens[first])) return false;
+    let { text } = tokens[first]!;
+    let at = first + 1;
+    // `utils.handleErrors(list)`, `utils["handleErrors"](list)`, `handleErrors?.(list)`
+    while (at + 1 < end && ((isDot(tokens[at]) && isWord(tokens[at + 1])) || (isMark(tokens[at], "[") && tokens[at + 1]!.kind === "string"))) {
+      text = tokens[at + 1]!.text;
+      at = isMark(tokens[at], "[") ? pair[at]! + 1 : at + 2;
+    }
+    if (isMark(tokens[at], "?.")) at++;
+    const isCall = at < end && isMark(tokens[at], "(");
+    if (at !== end && !isCall) return false;
+    if (at === start + 1 && isErrorHandlerIn(this.file, text)) return true;
+    const mayHandle = MAY_BE_FOR_ERRORS.test(text);
+    if (!mayHandle && !FOR_ERRORS.test(text) && !FOR_ALL_ERRORS.test(text)) return false;
+    const made = at === start + 1 && !isCall ? this.madeForRequests(text) : false;
+    if (!isCall) return made === true ? false : mayHandle || made === null ? null : true;
+    let open = at;
+    // `catchErrors({ log })(list)`
+    while (pair[open]! + 1 < end && isMark(tokens[pair[open]! + 1], "(")) open = pair[open]! + 1;
+    const taken = argumentsOf(this.scan, open).filter((a) => this.mayHandle(a, false));
+    if (taken.length === 0) return true;
+    return /^async/i.test(text) || (CATCHES.test(text) && !taken.some((a) => this.tellsErrors(a))) ? false : null;
+  }
+
+  /** Whether the file makes the name a function that takes a request: `async function logError(req, res) {`. False when it is one for errors by all that the file says, null when that is not known. */
+  private madeForRequests(name: string): boolean | null {
+    const { tokens } = this.file;
+    const own = wordsOf(this.file, name);
+    // `function logError(req: Request): void;` above the one with a body
+    const made = own.filter((i) => (madeIn(this.file, i) ?? null) !== null && !(isWord(tokens[i - 1], "function") && functionOf(this.file, i) === null));
+    const taken = made.map((i) => {
+      const fn = functionOf(this.file, i);
+      return fn === null ? "errors" : this.takenBy(this.file, fn.open);
+    });
+    const isImported = own.some((i) => this.isImported(i));
+    if (taken.includes("request")) return !isImported && taken.every((t) => t === "request") ? true : null;
+    return !isImported && taken.includes(null) ? null : false;
+  }
+
+  /** `import { onError } from "./errors"`, `import onError, { log } from "./errors"` */
+  private isImported(i: number): boolean {
+    const { tokens, parent } = this.file;
+    let at = parent[i] !== -1 && isMark(tokens[parent[i]!], "{") ? parent[i]! : i;
+    if (parent[at] !== -1) return false;
+    while (["type", "as"].some((w) => isWord(tokens[at - 1], w)) || isMark(tokens[at - 1], ",") || isMark(tokens[at - 1], "*") || (isWord(tokens[at - 1]) && isMark(tokens[at], ","))) at--;
+    return isWord(tokens[at - 1], "import");
+  }
+
+  /** What the function whose parameters begin at `open` takes by their names: `(req, res)`, `(err) =>`. One that takes only a `ctx` may be either: `onError(ctx) { log(ctx.error); }`. */
+  private takenBy(scan: Scan, open: number): "request" | "errors" | null {
+    const { tokens } = scan;
+    const own = parametersOf(scan, open);
+    const isPlain = (p: Range): boolean => isWord(tokens[p.start]);
+    const at = own.findIndex((p) => isPlain(p) && IS_REQUEST.test(tokens[p.start]!.text));
+    if (at > 0 || own.some((p, n) => n !== at && (isPlain(p) || own.length === 1) && this.isError(scan, p))) return "errors";
+    // `(req, res, { error })`, `(req, res, problem: Readonly<Error>)` and `(ctx: ErrorContext, next)` do not tell, `(req, { params })` and `(req, res: Response<Page | ApiError>)` do.
+    const isBeside = ({ start }: Range): boolean => IS_RESPONSE.test(tokens[start]!.text) || IS_NEXT.test(tokens[start]!.text) || (isMark(tokens[start], "{") && isWord(tokens[start + 1], "params"));
+    const isKnown = own.every((p, n) => (n === 0 || isBeside(p)) && !tokens.slice(p.start, p.end).some((t, k) => t.kind === "word" && !isInTypes(scan, p.start + k) && partsOf(t.text).some((w) => IN_ERRORS.has(w))));
+    if (at === 0) return isKnown && (own.length > 1 || /^_?req/i.test(tokens[own[0]!.start]!.text)) ? "request" : null;
+    return own.length > 0 && IS_RESPONSE.test(tokens[own[0]!.start]!.text) ? "errors" : null;
+  }
+
+  /** Whether a parameter is an error by its name or type, or holds one: `err`, `thrown: Error`, `{ error }`. */
+  private isError({ tokens, pair }: Scan, { start }: Range): boolean {
+    if (tokens[start]!.kind === "open") return tokens.slice(start, pair[start]!).some(namesError);
+    const colon = isMark(tokens[start + 1], "?") ? start + 2 : start + 1;
+    return namesError(tokens[start]) || (isMark(tokens[colon], ":") && namesError(tokens[colon + 1]));
+  }
+
+  /** Whether an argument is what errors are told to: a name that says so, or a function that takes one. */
+  private tellsErrors({ start, end }: Range): boolean {
+    const { tokens, pair } = this.scan;
+    const fn = functionAt(this.scan, start);
+    if (fn !== null) return parametersOf(this.scan, fn.open).some((p) => this.isError(this.scan, p));
+    if (isMark(tokens[start], "[")) return argumentsOf(this.scan, start).some((a) => this.tellsErrors(a));
+    const names: string[] = [];
+    for (let i = start; i < end; i = tokens[i]!.kind === "open" ? pair[i]! + 1 : i + 1) if (isWord(tokens[i]) && !(isWord(tokens[i], "bind") && isDot(tokens[i - 1]))) names.push(tokens[i]!.text);
+    const last = names.pop() ?? "";
+    const words = partsOf(last);
+    return TELLS.has(words[0] ?? "") || (words.some((w) => TOLD.has(w)) && !GIVES_LOGS.test(last)) || names.some((n) => (!HANDLES_REQUESTS.test(n) || TELLS_IT.test(last)) && partsOf(n).some((w) => HEARS.has(w)));
   }
 
   /** Whether an argument only asks for the name: `(a) => a.type === "paid"`. */
@@ -285,12 +432,17 @@ export class HandedOver {
 
   /** Whether a name is none of a function: it says so, and the file does not define one with it. */
   private isNoFunction(name: string): boolean {
-    if (!NO_FUNCTION.test(name)) return false;
-    const { tokens } = this.file;
-    const own = tokens.flatMap((t, i) => (t.kind === "word" && t.text === name ? [i] : []));
-    if (own.some((i) => functionOf(this.file, i) !== null)) return false;
-    const isValue = own.some((i) => isMark(tokens[i + 1], "=") && (isMark(tokens[i + 2], "{") || isMark(tokens[i + 2], "[") || tokens[i + 2]?.kind === "string"));
-    return isValue || !HANDLES_SETTINGS.test(name);
+    return namesNoFunction(this.file, name);
+  }
+
+  /** R505: whether an argument is a name that only sounds like that of a setting, and may be one of a function: `options`, `listOptions`, not `LIMIT`. */
+  private maySet(value: Range): boolean {
+    return this.sidesOf(value).some((v) => {
+      const named = this.bodyOf(v) === null ? this.namedIn(v) : null;
+      if (named === null) return false;
+      const name = this.scan.tokens[named.name]!.text;
+      return NO_FUNCTION.test(name) && !NEVER_FUNCTION.test(name) && madeAs(this.file, name) === null;
+    });
   }
 
   private isNameText(t: Token): boolean {
@@ -406,8 +558,12 @@ export class HandedOver {
   /** R415: the handler among the arguments of a call around it. Of two functions none is known to be the one. */
   private wrappedIn(name: string, args: Range[]): Range | undefined {
     const may = args.filter((a) => this.mayHandle(a, false));
-    const handlers = may.filter((a) => !this.isForErrors(a));
-    return handlers.length > 1 && !JOINS.test(name) ? undefined : (handlers.at(-1) ?? may.at(-1));
+    const handlers = may.filter((a) => this.isForErrors(a) !== true);
+    const last = handlers.at(-1) ?? may.at(-1);
+    if (last === undefined) return undefined;
+    if (handlers.length > 1) return JOINS.test(name) && this.isForErrors(last) === false ? last : undefined;
+    // R505: `unlessElse(listOptions, options)`: either may be a function, or both.
+    return this.maySet(last) && args.some((a) => a !== last && this.maySet(a)) ? undefined : last;
   }
 
   /** The names of the filters that a value gives. */
@@ -439,7 +595,13 @@ export class HandedOver {
       if (named === null || named.call === -1) return [];
       const name = this.scan.tokens[named.name]!.text;
       const args = argumentsOf(this.scan, named.call);
-      if (WRAPS.test(name)) return inFront(args);
+      if (WRAPS.test(name)) {
+        // Of two functions none is known to be the handler: `asyncHandler(list, logger)`.
+        if (!JOINS.test(name) && args.filter((a) => this.mayHandle(a, false) && this.isForErrors(a) !== true).length > 1) return [];
+        // The handler may stand in front of its options: `asyncHandler(list, { timeout: 5 })`.
+        const { at, first } = this.handlerAmong(args, true);
+        return args.slice(0, Math.max(first, 0)).flatMap((a) => this.filter(a, depth + 1)).concat(at === -1 ? [] : this.filtersAround(args[at]!, depth + 1));
+      }
       return WITH.test(name) ? [...this.nameAt(named.name), ...args.slice(-1).flatMap((a) => this.filtersAround(a, depth + 1))] : [];
     });
   }

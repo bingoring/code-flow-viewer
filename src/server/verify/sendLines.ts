@@ -2,6 +2,7 @@ import { containsNeedle, METHODS, stringHolds, type Needle } from "../../shared/
 import { argumentsOf, firstTokenAt, isMark, isWord, languageOf, scanFile, wholeOf, type Scan } from "./codeScan";
 import { subjectOf } from "./conditions";
 import { functionAt } from "./functionAt";
+import { isReceived } from "./receivedValues";
 import { stripDot } from "./sanitize";
 import { calleeOf, entriesOf, ownersOf, SENDS, URL_KEYS } from "./sendCalls";
 import { isAddressSent, isNameSent, isObject, isRequestText, WRITES } from "./sentPlaces";
@@ -157,7 +158,8 @@ export function sendsOnLine(path: string, lines: string[], line: number, needles
   };
   collect((i) => tokens[i]!.kind === "string" && stringHolds(wholeOf(tokens[i]!), own));
   // Beside a text of the name, a word of it is what the code gives the data: `socket.on("paid", (paid) => queue.send(paid))`.
-  if (at.length === 0 && own.kind === "key") collect((i) => isNameAt(scan, i, own.text));
+  // R502: also what a function gets or loads by itself is none.
+  if (at.length === 0 && own.kind === "key") collect((i) => isNameAt(scan, i, own.text) && !isReceived(scan, i, (t) => t.kind === "string" && stringHolds(wholeOf(t), own)));
   const method = needles.find((n) => n.kind === "method")?.text.toUpperCase();
   return at.some((i) => {
     if (isOnlyNamed(scan, i)) return false;

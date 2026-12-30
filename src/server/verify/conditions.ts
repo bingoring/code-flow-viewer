@@ -43,11 +43,16 @@ export function headOf({ tokens, pair, parent }: Scan, i: number): string | null
   return isWord(tokens[label], "case") ? textBetween(tokens, pair[close]! + 1, close - 1) : null;
 }
 
-/** What the text at `i` is compared with: `x . action` for `x.action === "paid"`; null when it is not compared for the same value, or that is not read. */
-export function subjectOf(scan: Scan, i: number): string | null {
+/**
+ * What the text at `i` is compared with: `x . action` for `x.action === "paid"`; null when it is not compared for the same value,
+ * or that is not read. R503: with `isWhole` also a value that ends with a bracket or a `!`: `x.method.toUpperCase() === "POST"`.
+ */
+export function subjectOf(scan: Scan, i: number, isWhole = false): string | null {
   const { tokens, pair, parent } = scan;
   const around = (at: number): string => {
-    const { first, last } = valueAround(scan, at);
+    let end = isWhole && isMark(tokens[at], "!") && at > 0 ? at - 1 : at;
+    if (isWhole && tokens[end]!.kind === "close" && pair[end] !== -1) end = pair[end]!;
+    const { first, last } = valueAround(scan, end);
     return textBetween(tokens, first, last);
   };
   const inside = (open: number): string => textBetween(tokens, open + 1, pair[open]! - 1);
@@ -74,6 +79,14 @@ export interface Known {
   isOwn?: (i: number) => boolean;
   /** R416: whether a text at a token is that of the value by itself. */
   isValue?: (text: string, at: number) => boolean;
+  /** R503: whether it may be that of the value: the method of something that is not known to be the request. */
+  mayBe?: (text: string, at: number) => boolean;
+  /** Whether what stands between two tokens is one of several values, of which one may be the value: `override || request.raw.method`. `"other"` when each is that of something else: `order.method ?? payment.method`. */
+  chooses?: (start: number, end: number) => "value" | "other" | null;
+  /** R503: whether a token names the value, or one that may be it, whatever is asked of it there. */
+  names?: (i: number) => boolean;
+  /** R510: whether the condition between `start` and `end`, which asks a list of the file for the value, holds; null for another one. */
+  isListed?: (start: number, end: number) => Truth;
   /** R416: whether the tokens between `start` and `end` say something of the value. */
   says?: (start: number, end: number) => boolean;
 }
@@ -137,11 +150,12 @@ export function truthOf(scan: Scan, from: number, to: number, known: Known, dept
   if (tokens.slice(start, end).some((t) => isWord(t, "typeof"))) return null;
   const asked: number[] = [];
   for (let i = start; i < end; i++) if (tokens[i]!.kind === "string" && known.asks(i)) asked.push(i);
-  if (asked.length === 0) return known.says?.(start, end) === true ? ofValue(scan, start, end, known) : null;
+  if (asked.length === 0) return known.isListed?.(start, end) ?? (known.says?.(start, end) === true ? ofValue(scan, start, end, known) : null);
   const own = asked.filter((i) => known.is(i));
   const holds = (own.length > 0 ? own : asked).map((i) => holdsFor(scan, i, parent[start]!));
   if (own.length > 0) return holds.includes(true);
-  return holds.every((h) => h === holds[0]) ? !holds[0] : null;
+  // R506: other texts that are asked for in two ways.
+  return holds.every((h) => h === holds[0]) ? !holds[0] : "unread";
 }
 
 /** Whether a condition holds that says something of the value without a text: `!x.action`, `x.action === ACTIONS.paid`. */
