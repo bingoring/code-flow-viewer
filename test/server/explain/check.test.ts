@@ -29,6 +29,8 @@ const FILES: Record<string, Record<string, string[]>> = {
   desk: {
     "src/calendar.ts": [`export async function saveClosedDays(days: string[]) {`, `  await cache.set("closed-days", days);`, `}`],
     "src/routes.ts": [`router.post("/loans/due$", listDue);`, `router.post("/loans/dueSoon", listSoon);`, `loans.due$.subscribe(show);`],
+    "src/days.py": [`def next_open_day(day, closed_days):`, `    while day in closed_days:`, `        day = add_one(day)`, ``, `    return day`, ``, `def is_late(day):`, `    return day < today()`],
+    "src/days.go": [`func NextOpenDay(`, `\tday Day,`, `) Day {`, `\treturn skip(day)`, `}`, ``, `var first = open(1)`],
   },
 };
 
@@ -125,6 +127,21 @@ describe("checkStep", () => {
       const { dir, check } = library();
       symlinkSync(join(dir, "desk/src/calendar.ts"), join(dir, "library/src/link.ts"));
       expect(await check({ sources: [next({ path: "src/link.ts", name: "saveClosedDays", line: 1 })] })).toMatchObject({ explanation: { sources: [] }, dropped: 1 });
+    });
+
+    // The app reads only some languages. In a file of another one the lines that are indented more belong to the first.
+    it.each<[string, Partial<SourceAnswer>, string, number | null]>([
+      ["a function of Python", { path: "src/days.py", name: "next_open_day", line: 1 }, "`add_one`", 5],
+      ["a function of Go whose head has several lines", { path: "src/days.go", name: "NextOpenDay", line: 1 }, "`skip(day)`", 5],
+      ["a line in a function", { path: "src/days.py", name: "add_one", line: 3 }, "`add_one`", null],
+    ])("R460: %s ends where its body does", async (_, at, named, lineEnd) => {
+      const r = await library().check({ sources: [next({ repo: "desk", text: `${named}로 하루를 더한다`, ...at })] });
+      expect(r).toMatchObject({ explanation: { sources: [{ ...at, lineEnd }] }, dropped: 0 });
+    });
+
+    it("R461: a name behind the end of a function of Python is not in its code", async () => {
+      const r = await library().check({ sources: [next({ repo: "desk", path: "src/days.py", name: "next_open_day", line: 1, text: "`today()`와 견준다" })] });
+      expect(r).toMatchObject({ explanation: { sources: [] }, dropped: 1 });
     });
 
     it("the same place counts once, and a repo can be named by its folder", async () => {

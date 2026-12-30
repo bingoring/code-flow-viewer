@@ -206,6 +206,16 @@ function endByIndent(lines: string[], lineStart: number): number {
   return last;
 }
 
+/**
+ * The last line of the code that begins at `lineStart`, for a reader: `bodyEnd`, and by the indentation in a language that
+ * is not read. null when nothing is known to begin there: a call in a body has no lines of its own.
+ */
+export function codeEnd(file: string, lines: string[], lineStart: number): number | null {
+  if (languageOf(file) !== null) return bodyEnd(file, lines, lineStart);
+  const end = endByIndent(lines, lineStart);
+  return end > lineStart ? end : null;
+}
+
 /** The last line of the `case` at `start`: in front of the next one, or of the bracket of the `switch`. A `case` right below another one is the same. */
 function caseEnd({ tokens, pair }: Scan, start: number): number | null {
   const isCase = (i: number): boolean => !isDot(tokens[i - 1]) && (isWord(tokens[i], "case") || (isWord(tokens[i], "default") && isMark(tokens[i + 1], ":")));

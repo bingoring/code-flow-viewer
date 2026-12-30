@@ -43,8 +43,10 @@ describe("parseExplainOutput", () => {
 
   it("R467: a step whose whole answer is one word of ASCII is a try of the answer's shape, and is as if it was not answered", () => {
     expect(steps({ steps: [{ id: 1, how: "x" }, { id: 2, how: " placeholder ", notes: [], missing: [""] }, { id: 3, how: "..." }] })).toEqual([]);
-    const said = [{ id: 1, how: "Adds one." }, { id: 2, how: "翻日を返す。" }, { id: 3, how: "x", notes: [{ line: 2, text: "기간" }] }, { id: 4 }];
-    expect(steps({ steps: said }).map((s) => s.id)).toEqual([1, 2, 3, 4]);
+    const said: object[] = [{ id: 1, how: "Adds one." }, { id: 2, how: "翻日を返す。" }, { id: 3, how: "x", notes: [{ line: 2, text: "기간" }] }, { id: 4 }];
+    const source = { name: "a", repo: "r", path: "p", line: 1, text: "날을 정한다" };
+    said.push({ id: 5, how: "x", sources: [source] }, { id: 6, how: "x", missing: ["휴일 표"] });
+    expect(steps({ steps: said }).map((s) => s.id)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
   it("R463: a text is one line, without marks that turn its direction", () => {
