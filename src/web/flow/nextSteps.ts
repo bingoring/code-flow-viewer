@@ -1,7 +1,7 @@
-// Where the flow goes on from a step, and which line of its code does that (2-8 R248, R252); what the analyzer says of the lines (2-9 R279). Pure.
-import type { CodeBasis, FlowEdit, FlowGraph, FlowGraphLink, FlowGraphNode } from "../../shared/api";
+// Where the flow goes on from a step, and which line of its code does that (2-8 R248, R252); what the analyzer says of the lines (2-9 R279, 2-14 R480). Pure.
+import type { CodeBasis, FlowEdit, FlowGraph, FlowGraphLink, FlowGraphNode, LineText, StepExplanation } from "../../shared/api";
 import { usesNoEvidence } from "../../shared/evidence";
-import type { Verdict } from "../../shared/verdicts";
+import { NO_CODE, type Verdict } from "../../shared/verdicts";
 import type { CodeMark, NextMark } from "./lineMarks";
 import { findCard, isSameFile, type FlowCard, type FlowModel, type RepoFile } from "./model";
 
@@ -43,14 +43,24 @@ export function stepsAfter(flow: FlowGraph, model: FlowModel, stepId: number): N
 /** The lines of the analyzed code that lead to a next step. */
 export const nextMarks = (steps: NextStep[]): NextMark[] => steps.flatMap(({ card, verdict, line, why }) => (line === null ? [] : [{ kind: "next", line, card, verdict, why }]));
 
-/** R279: what the analyzer says of the lines of a step. */
-export const textMarks = ({ notes }: Pick<FlowGraphNode, "notes">): CodeMark[] => notes.map(({ line, text }) => ({ kind: "text", line, text }));
+/** R480: what the analyzer says of the lines of a step. An explanation takes the place of the first notes, also when it has none of its own. */
+export const notesOf = (node: Pick<FlowGraphNode, "notes">, explanation: StepExplanation | null): LineText[] => explanation?.notes ?? node.notes;
+
+export const textMarks = (notes: LineText[]): CodeMark[] => notes.map(({ line, text }) => ({ kind: "text", line, text }));
 
 /**
  * R252, R279: both for the lines after an edit. They are the lines of the analyzed code only when that was checked against
  * the end of the session: not when the files of today were analyzed, nor for a file a shell command touched afterwards.
  */
-export function marksAfterEdit(steps: NextStep[], { edit, node, codeBasis }: { edit: FlowEdit; node: RepoFile & Pick<FlowGraphNode, "notes">; codeBasis: CodeBasis | null }): CodeMark[] {
+export function marksAfterEdit(steps: NextStep[], { edit, node, notes, codeBasis }: { edit: FlowEdit; node: RepoFile; notes: LineText[]; codeBasis: CodeBasis | null }): CodeMark[] {
   const isAnalyzedCode = (codeBasis === "session_copy" || codeBasis === "temp_worktree") && !edit.shellMentionAfterLastEdit;
-  return isAnalyzedCode && isSameFile(edit, node) ? [...nextMarks(steps), ...textMarks(node)] : [];
+  return isAnalyzedCode && isSameFile(edit, node) ? [...nextMarks(steps), ...textMarks(notes)] : [];
+}
+
+/** R481: the other step of the flow that has a line in its code; of several the one with the least code. */
+export function stepAt(flow: FlowGraph, at: RepoFile & { line: number }, self: number): number | null {
+  const found = flow.steps
+    .flatMap(({ id, node }) => (node && id !== self && isSameFile(node, at) && node.lineStart <= at.line && at.line <= node.lineEnd && (node.verdict.confirmed || !NO_CODE.includes(node.verdict.reason)) ? [{ id, lines: node.lineEnd - node.lineStart }] : []))
+    .sort((a, b) => a.lines - b.lines);
+  return found[0]?.id ?? null;
 }

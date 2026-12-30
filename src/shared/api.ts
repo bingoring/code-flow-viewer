@@ -58,6 +58,9 @@ export interface StopResponse {
   stopping: true;
 }
 
+/** What the server works on, one at a time: an analysis, or the explaining of its steps (2-14). */
+export type JobKind = "analysis" | "explain";
+
 // Response of GET /api/status.
 export interface StatusResponse {
   app: string;
@@ -69,8 +72,8 @@ export interface StatusResponse {
   sessionStartEvents: number;
   probeRunning: boolean;
   lastProbe: ProbeResult | null;
-  /** R227: the run in progress, or null. */
-  activeRun: { runId: string; workspaceId: number; sessionId: string } | null;
+  /** R227, R466: the run that is analyzed or explained now, or null. */
+  activeRun: { runId: string; workspaceId: number; sessionId: string; kind: JobKind } | null;
 }
 
 // Workspaces and repos (2-2).
@@ -303,6 +306,8 @@ export interface AnalysisRunDetail extends AnalysisRunSummary {
     fileEditCount: number;
     truncatedFieldCount: number;
   } | null;
+  /** null: nothing was asked on its steps yet. */
+  explain: RunExplaining | null;
 }
 
 export interface StartAnalysisRequest {
@@ -388,6 +393,89 @@ export interface FlowListResponse {
 export interface LineText {
   line: number;
   text: string;
+}
+
+/** Code away from a step that helps to understand it: what it calls, what stores a value it reads, what uses a value it makes (2-14). */
+export interface ExplainedSource {
+  name: string;
+  text: string;
+  repoKey: string;
+  path: string;
+  line: number;
+  /** The last line of the function or the value that begins there; null when none does, or when its end is not certain. */
+  lineEnd: number | null;
+}
+
+/** How a step works, in the words of the analyzer. The app checks the lines, the names and the places, never whether it is right. */
+export interface StepExplanation {
+  /** The key of the step's node (FlowGraphNode). */
+  nodeKey: string;
+  how: string | null;
+  notes: LineText[];
+  sources: ExplainedSource[];
+  /** What was looked for in the registered repos and not found. */
+  missing: string[];
+}
+
+/** Why a step is left without an explanation: its file is not as it was analyzed, or the commit or the repo is gone. */
+export const EXPLAIN_SKIPS = ["file_changed", "commit_gone", "repo_missing"] as const;
+export type ExplainSkip = (typeof EXPLAIN_SKIPS)[number];
+export type ExplainStatus = "running" | "done" | "stopped" | "failed";
+
+/** What explaining the rest of a flow would take (2-14 R475). */
+export interface ExplainEstimate {
+  /** Steps without an explanation whose files are as they were analyzed. */
+  steps: number;
+  calls: number;
+  /** null: no call was timed with this model. */
+  durationMs: number | null;
+  /** No explaining call was timed yet: the time is that of the calls that classify the work of a session. */
+  fromBatches: boolean;
+  skipped: Record<ExplainSkip, number>;
+  model: string | null;
+}
+
+/** How far explaining has come. The steps that are left: total - done - skipped. */
+export interface ExplainCount {
+  /** The steps that have code, each once. */
+  total: number;
+  /** Those with an explanation, also an empty one. */
+  done: number;
+  /** Those the last job left out. */
+  skipped: number;
+}
+
+/** GET /api/flows/:flowId/explanations (2-14 R474). */
+export interface FlowExplanationsResponse {
+  explanations: StepExplanation[];
+  steps: ExplainCount;
+  /** The last job of the run; `covers`: it is on this flow, alone or with every other. */
+  job: { status: ExplainStatus; covers: boolean; failureCode: FailureCode | null } | null;
+}
+
+/** GET /api/flows/:flowId/explanations/estimate (2-14 R475). */
+export interface ExplainEstimateResponse {
+  estimate: ExplainEstimate;
+  login: AnalyzerLogin;
+}
+
+/** POST /api/flows/:flowId/explanations (2-14 R476): the calls the user was told of. */
+export interface StartExplanationsRequest {
+  expectedCalls: number;
+}
+export interface StartExplanationsResponse {
+  runId: string;
+}
+
+/** The explaining of a run as its progress screen tells it (2-14 R486): of the one flow the last job was on, or of all. */
+export interface RunExplaining {
+  status: ExplainStatus;
+  done: number;
+  /** Without the steps that were left out. */
+  total: number;
+  failureCode: FailureCode | null;
+  /** What the app or the analyzer said of the failure. */
+  failureDetail: string | null;
 }
 
 /** What starts a flow from outside the readable code, as the analyzer wrote it: no step, and without a verdict (2-9 R276). */

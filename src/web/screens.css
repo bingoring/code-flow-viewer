@@ -371,7 +371,7 @@ h1 {
   background: var(--lane);
 }
 
-.confirm h4 {
+.confirm :is(h2, h4) {
   font-size: var(--text-md);
   font-weight: 600;
   line-height: 1.5;
@@ -538,6 +538,16 @@ h1 {
 }
 
 /* R205: a run from before the phase was recorded, in place of the steps. */
+/* 2-14 R486: nothing while it says nothing. */
+.run-explained:has(> p:first-child:not(:empty)) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s3);
+  margin-block-start: var(--s4);
+  font-size: var(--text-sm);
+}
+
 .steps-note {
   margin-block-start: var(--s5);
   color: var(--muted);
@@ -692,6 +702,11 @@ h1 {
 .detail {
   margin-block-start: var(--s5);
   font-size: var(--text-sm);
+}
+
+.run-explained > .detail {
+  max-inline-size: 100%;
+  margin-block-start: 0;
 }
 
 .detail summary {

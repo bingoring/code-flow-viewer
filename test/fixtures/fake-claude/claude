@@ -96,11 +96,14 @@ if (process.argv[2] === "--version") {
 // follow scenario.steps[key][attempt] (default "ok"): "ok", "mismatch" (drops one seq), "hang", "auth", "usage",
 // "overloaded" (an API error as the answer),
 // "bad" (a structured answer of the wrong shape), "exit" (exits 1 with no result).
+// An explaining call (2-14) is keyed "explain-<k>". It answers scenario.explanations[<step name>] for each step it has
+// (default: a step with nothing to say), "mismatch" answers on none of them, and scenario.explainRaw replaces the answer.
 // scenario.batchActivities[seq] replaces fields of that seq's batch answer item.
 // Every call appends {key, attempt, pid, event:"start"|"end", at} lines to $HOME/.fake-claude-calls.jsonl.
 function analyzer(prompt, out, initOk, sleep60) {
   const m = /in (\S+\/batch-(\d+)\.json)/.exec(prompt);
-  const key = m ? `batch-${m[2]}` : "flow";
+  const e = /in (\S+\/steps-(\d+)\.json)/.exec(prompt);
+  const key = m ? `batch-${m[2]}` : e ? `explain-${e[2]}` : "flow";
   let attempt = 0;
   for (;;) {
     try {
@@ -121,7 +124,8 @@ function analyzer(prompt, out, initOk, sleep60) {
     out(...lines);
     log("end");
   };
-  if (key === "flow") for (const [file, text] of Object.entries(scenario.editsDuringFlow ?? {})) fs.writeFileSync(file, text);
+  const edits = key === "flow" ? scenario.editsDuringFlow : e ? scenario.editsDuringExplain : undefined;
+  for (const [file, text] of Object.entries(edits ?? {})) fs.writeFileSync(file, text);
   if (step === "hang") {
     out(initOk);
     sleep60();
@@ -157,12 +161,19 @@ function analyzer(prompt, out, initOk, sleep60) {
       finish(initOk, progress, result({ flows: scenario.flows ?? [] }));
       return;
     }
+    if (e) {
+      const asked = JSON.parse(fs.readFileSync(e[1], "utf8"));
+      const steps = asked.map((s) => ({ id: step === "mismatch" ? s.id + 100 : s.id, ...scenario.explanations?.[s.name] }));
+      finish(initOk, progress, result(scenario.explainRaw?.[key] ?? { steps }));
+      return;
+    }
     const batch = JSON.parse(fs.readFileSync(m[1], "utf8"));
     let seqs = batch.activities.map((a) => a.seq);
     if (step === "mismatch") seqs = seqs.slice(1);
     const activities = seqs.map((seq) => ({ seq, kind: "read", targets: [], summary: `activity ${seq}`, mapping: [], ...scenario.batchActivities?.[seq] }));
     finish(initOk, progress, result({ activities }));
   };
-  if (key !== "flow" && scenario.batchDelayMs) setTimeout(respond, scenario.batchDelayMs);
+  const delay = e ? scenario.explainDelayMs : key === "flow" ? 0 : scenario.batchDelayMs;
+  if (delay) setTimeout(respond, delay);
   else respond();
 }

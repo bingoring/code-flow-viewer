@@ -4,7 +4,9 @@ import type { DatabaseSync } from "node:sqlite";
 import { allowlistedEnv } from "./env";
 import { dataDirPaths, ensureDataDir } from "./dataDir";
 import { ANALYZER_VERSION } from "./analysis/prompts";
+import { JobSlot } from "./analysis/jobSlot";
 import { AnalysisRunner } from "./analysis/runner";
+import { Explainer } from "./explain/explainer";
 import { LoginReader } from "./analyzer/authStatus";
 import { ProbeRunner } from "./analyzer/probe";
 import { buildApp, type App } from "./http/app";
@@ -111,6 +113,9 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     const instanceId = randomUUID();
     const startedAt = new Date().toISOString();
     const sessionIndex = new SessionIndex(db); // one shared index: the lister and the runner must not nest SQLite transactions
+    const slot = new JobSlot(); // R466
+    const settings = { model: () => getModelSetting(db) };
+    const explainer = new Explainer({ db, dataDir: d, env: opts.env, slot, cleared, settings, notify: events.publish, log });
     // R200: a start without a model uses the stored setting. R181: run, phase, progress and end events.
     const analysisRunner = new AnalysisRunner({
       home: opts.home,
@@ -121,7 +126,9 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
       env: opts.env,
       cleared,
       log,
-      settings: { model: () => getModelSetting(db) },
+      slot,
+      explainAfter: (runId) => explainer.startAfter(runId),
+      settings,
       notify: events.publish,
     });
     const login = new LoginReader({ env: opts.env });
@@ -155,7 +162,8 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
         } catch (err) {
           log(`stop step workspaces failed: ${(err as Error).message}`);
         }
-        await step("analysis", () => analysisRunner.shutdown()); // R103: cleanup must finish before db.close()
+        await step("analysis", () => analysisRunner.shutdown()); // R103, R471: ends the job in the slot; its cleanup must finish before db.close()
+        await step("explaining", () => explainer.shutdown());
         await step("workspaces", () => workspacesDone);
         await step("leftovers", () => cleared);
         // R182: ends every open stream and refuses new ones; an open stream would keep a request in flight for all of R11's 3 s.
@@ -184,7 +192,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
     app = buildApp({
       key,
       port: () => port,
-      health: () => ({ app: "code-flow-viewer", version: opts.version, instanceId, pid: process.pid, port, startedAt, busy: probe.running || analysisRunner.busy }),
+      health: () => ({ app: "code-flow-viewer", version: opts.version, instanceId, pid: process.pid, port, startedAt, busy: probe.running || slot.busy }),
       status: () => ({
         app: "code-flow-viewer",
         version: opts.version,
@@ -195,7 +203,7 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
         sessionStartEvents: countSessionStartEvents(db),
         probeRunning: probe.running,
         lastProbe: probe.last,
-        activeRun: analysisRunner.activeRun(),
+        activeRun: slot.activeRun(),
       }),
       tokens: new OpenTokens(),
       sessions: new WebSessions(),
@@ -204,10 +212,11 @@ export async function startServer(opts: ServeOptions): Promise<RunningServer> {
       onStopRequested: () => void stop("stop request"),
       stopping: () => stopping !== null,
       log,
-      workspaces: { registry, log, runner: analysisRunner, sessions: sessionsLister({ home: opts.home, db, registry, index: sessionIndex }) },
-      analyses: { runner: analysisRunner, registry, log, settings: { model: () => getModelSetting(db) }, login: () => login.read() },
+      workspaces: { registry, log, slot, sessions: sessionsLister({ home: opts.home, db, registry, index: sessionIndex }) },
+      analyses: { db, runner: analysisRunner, registry, log, settings, login: () => login.read() },
       settings: { db, log, notify: events.publish },
       flows: { db, log, env: opts.env },
+      explanations: { db, explainer, login: () => login.read(), log },
       events,
     });
 

@@ -175,6 +175,8 @@ stage: 2-3-analysis-run
 
 > 2-11 계약 확장: 흐름 호출의 지시에 이름 없는 필터를 적는 방법을 더하고 `ANALYZER_VERSION`을 `2.11.0-v1`로 올렸다([2-11](2-11-unnamed-filters.md), [규칙 R339](2-11-unnamed-filters/business-rules.md)).
 
+> 2-14 계약 확장: 한 번에 하나만 실행하는 규칙(R99)은 코드 설명을 쓰는 작업도 센다. 분석이 끝나면 설명 작업이 그 자리를 이어받는다([2-14](2-14-code-explanations.md), [규칙 R465~R470](2-14-code-explanations/business-rules.md)).
+
 ## 진행 기록
 
 - 2026-12-14 스테이지 시작, 스테이지 문서와 초안 PR #19 (2406d2e) / 다음: 계획 중 실험 및 Build Spec

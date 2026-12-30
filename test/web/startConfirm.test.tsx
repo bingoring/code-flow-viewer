@@ -56,7 +56,7 @@ const estimate = (over: Partial<AnalysisEstimate> = {}): AnalysisEstimate => ({
 const MAX: AnalyzerLogin = { state: "signed_in", subscription: true, plan: "max" };
 const VIEW: EstimateView = { kind: "start", estimate: estimate(), model: "opus", login: MAX };
 const OVER: EstimateView = { kind: "start", login: MAX, estimate: estimate({ activityCount: 812, estimatedBatches: 9, estimatedCalls: 10, requiresConfirmation: true }), model: null };
-const BLOCKER: Blocker = { runId: RUN, title: "주문 API에 쿠폰 할인 추가" };
+const BLOCKER: Blocker = { runId: RUN, title: "주문 API에 쿠폰 할인 추가", kind: "analysis" };
 
 const STATES: Record<string, StartConfirmState> = {
   blocked: { kind: "blocked", blocker: BLOCKER },
@@ -88,8 +88,8 @@ describe("R195, R196: opening the start confirm", () => {
 
   it("R196: judged again after a status read, a block that is gone reads the estimate; one still there names its run", () => {
     expect(run(open(BLOCKER), { type: "judge", blocker: null })).toEqual({ kind: "loading" });
-    const other = { runId: RUN, title: "다른 세션" };
-    expect(run(open({ runId: null, title: null }), { type: "judge", blocker: other })).toEqual({ kind: "blocked", blocker: other });
+    const other: Blocker = { runId: RUN, title: "다른 세션", kind: "explain" };
+    expect(run(open({ runId: null, title: null, kind: null }), { type: "judge", blocker: other })).toEqual({ kind: "blocked", blocker: other });
     // A judgement changes nothing outside the block.
     for (const name of ["loading", "ready", "estimate_failed", "sending", "send_failed"]) expect([name, run(STATES[name]!, { type: "judge", blocker: BLOCKER })]).toEqual([name, STATES[name]]);
   });
@@ -106,11 +106,11 @@ describe("R195, R196: opening the start confirm", () => {
     const lostBy = (before: StartConfirmState, ...actions: StartConfirmAction[]) => focusAfter(before, run(before, ...actions), true);
     // 「예상 다시 계산」 goes; 「시작하는 중입니다」 goes on 409 and 404; 「닫기」 and 「진행 보기」 go when the block is gone.
     expect(lostBy(STATES.estimate_failed!, { type: "retry_estimate" })).toBe("title");
-    expect(lostBy(STATES.sending!, sentActionOf({ ok: false, status: 409, body: { error: "analysis_running", activeRunId: RUN } }))).toBe("title");
+    expect(lostBy(STATES.sending!, sentActionOf({ ok: false, status: 409, body: { error: "analysis_running", activeRunId: RUN, activeKind: "analysis" } }))).toBe("title");
     expect(lostBy(STATES.sending!, sentActionOf({ ok: false, status: 404, body: { error: "session_not_found" } }))).toBe("title");
     expect(lostBy(STATES.blocked!, { type: "judge", blocker: null })).toBe("title");
     expect(lostBy(STATES.loading!, { type: "estimate_loaded", view: VIEW })).toBe("title");
-    expect(lostBy(STATES.blocked!, { type: "judge", blocker: { runId: null, title: null } })).toBe("title");
+    expect(lostBy(STATES.blocked!, { type: "judge", blocker: { runId: null, title: null, kind: null } })).toBe("title");
     // The start button stays the same control while sending and after a failed send or a new estimate.
     expect(lostBy(STATES.ready!, { type: "start" })).toBeNull();
     expect(lostBy(STATES.sending!, sentActionOf({ ok: false, status: 503, body: { error: "server_stopping" } }))).toBeNull();
@@ -260,8 +260,8 @@ describe("R198: starting", () => {
     const after = (status: number, body: Record<string, unknown>) =>
       run(STATES.sending!, sentActionOf(status === 202 ? { ok: true, status, value: body as never } : { ok: false, status, body }));
     expect(after(202, { analysis: { id: RUN } })).toEqual({ kind: "started", runId: RUN, view: VIEW });
-    expect(after(409, { error: "analysis_running", activeRunId: RUN })).toEqual({ kind: "blocked", blocker: { runId: RUN, title: null }, refused: "running" });
-    expect(after(409, { error: "analysis_running", activeRunId: null })).toEqual({ kind: "blocked", blocker: { runId: null, title: null }, refused: "running" });
+    expect(after(409, { error: "analysis_running", activeRunId: RUN, activeKind: "analysis" })).toEqual({ kind: "blocked", blocker: { runId: RUN, title: null, kind: "analysis" }, refused: "running" });
+    expect(after(409, { error: "analysis_running", activeRunId: null, activeKind: null })).toEqual({ kind: "blocked", blocker: { runId: null, title: null, kind: null }, refused: "running" });
     expect(after(409, { error: "confirmation_required", estimate: OVER.estimate })).toEqual({ kind: "ready", view: { ...VIEW, estimate: OVER.estimate }, refreshing: false, refused: "grown" });
     expect(after(404, { error: "session_not_found" })).toEqual({ kind: "not_found", error: "session_not_found" });
     expect(after(404, { error: "workspace_not_found" })).toEqual({ kind: "not_found", error: "workspace_not_found" });
@@ -289,7 +289,7 @@ describe("R198: what the screen does around a start", () => {
   });
 
   it("R198, R391: any other answer to a confirm that is gone waits for it to be drawn again", () => {
-    const running = sentActionOf({ ok: false, status: 409, body: { error: "analysis_running", activeRunId: RUN } });
+    const running = sentActionOf({ ok: false, status: 409, body: { error: "analysis_running", activeRunId: RUN, activeKind: "analysis" } });
     expect(afterAnswer(running, true)).toEqual({ navigate: null, close: false, waits: false });
     expect(afterAnswer(running, false)).toEqual({ navigate: null, close: false, waits: true });
     expect(afterAnswer(sentActionOf({ ok: false, status: null, body: null }), false)).toEqual({ navigate: null, close: false, waits: true });
@@ -378,14 +378,16 @@ describe("R195-R198: drawing the start confirm", () => {
     const html = draw(STATES.blocked!);
     expect(html).toContain(`<p><strong>지금은 분석을 시작할 수 없습니다.</strong> 다른 세션을 분석하고 있습니다: 「주문 API에 쿠폰 할인 추가」. 분석은 한 번에 하나만 합니다.</p>`);
     expect(html).toContain(`<div class="actions"><a class="button secondary" href="#/analyses/${RUN}">진행 보기</a><button class="secondary" type="button">닫기</button></div>`);
-    const unknown = draw({ kind: "blocked", blocker: { runId: null, title: null } });
-    expect(textOf(unknown)).toContain("지금은 분석을 시작할 수 없습니다. 다른 세션을 분석하고 있습니다. 분석은 한 번에 하나만 합니다.");
+    const unknown = draw({ kind: "blocked", blocker: { runId: null, title: null, kind: null } });
+    expect(textOf(unknown)).toContain("지금은 분석을 시작할 수 없습니다. 다른 작업을 시작하는 중입니다. 한 번에 하나만 실행합니다.");
     expect(unknown).not.toContain("진행 보기");
   });
 
   it("R197: the estimate, the model, and 「분석 시작」 and 「취소」", () => {
     const html = draw(STATES.ready!);
     expect(html).toContain("<p>작업 412개를 100개씩 나눠 모델을 6번 부릅니다. 모델: opus.</p>");
+    // 2-14 R485
+    expect(html).toContain("<p>분석이 끝나면 단계마다 코드 설명도 씁니다. 모델을 더 부르고, 그 횟수는 흐름을 찾은 뒤에 정해집니다.</p>");
     expect(html).toContain('<div class="actions"><button type="button">분석 시작</button><button class="secondary" type="button">취소</button></div>');
     expect(html).not.toContain("note-warn");
     expect(html).not.toContain("대체됨");
@@ -435,7 +437,7 @@ describe("R195-R198: drawing the start confirm", () => {
   });
 
   it("R391: a start that another analysis blocked is told to a screen reader; a block that was there on opening is only shown", () => {
-    const blocked = run(STATES.sending!, sentActionOf({ ok: false, status: 409, body: { error: "analysis_running", activeRunId: RUN } }), { type: "judge", blocker: BLOCKER });
+    const blocked = run(STATES.sending!, sentActionOf({ ok: false, status: 409, body: { error: "analysis_running", activeRunId: RUN, activeKind: "analysis" } }), { type: "judge", blocker: BLOCKER });
     const text = '<strong>지금은 분석을 시작할 수 없습니다.</strong> 다른 세션을 분석하고 있습니다: 「주문 API에 쿠폰 할인 추가」.';
     expect(draw(blocked)).toContain(`<p role="alert">${text}`);
     expect(draw(open(BLOCKER))).toContain(`<p>${text}`);
@@ -570,13 +572,13 @@ describe("R391: a start whose confirm goes and comes back while it is on its way
   });
 
   it("R198, R391: a confirm that shows an estimate again says why the start before was not begun, until it is pressed", () => {
-    const running = run(STATES.sending!, sentActionOf({ ok: false, status: 409, body: { error: "analysis_running", activeRunId: RUN } }));
+    const running = run(STATES.sending!, sentActionOf({ ok: false, status: 409, body: { error: "analysis_running", activeRunId: RUN, activeKind: "analysis" } }));
     // The other analysis ended by now: the estimate is read anew.
     const read = run(running, { type: "judge", blocker: BLOCKER }, { type: "judge", blocker: null }, { type: "estimate_loaded", view: VIEW });
     expect(read).toEqual({ kind: "ready", view: VIEW, refreshing: false, refused: "running" });
     const grown = run(STATES.sending!, sentActionOf({ ok: false, status: 409, body: { error: "confirmation_required", estimate: OVER.estimate } }), { type: "refresh" }, { type: "estimate_loaded", view: OVER });
     expect(grown).toEqual({ kind: "ready", view: OVER, refreshing: false, refused: "grown" });
-    for (const [state, text] of [[read, "그때 다른 세션을 분석하고 있어 시작하지 않았습니다."], [grown, "그사이 세션이 길어져 시작하지 않았습니다."]] as const) {
+    for (const [state, text] of [[read, "그때 다른 작업을 하고 있어 시작하지 않았습니다."], [grown, "그사이 세션이 길어져 시작하지 않았습니다."]] as const) {
       const html = renderToStaticMarkup(<StartConfirmView state={state} titleId="c1" title="t" previousFlows={null} onAction={() => {}} onStart={() => {}} onRestart={null} />);
       expect(html).toContain(`</h4><p role="alert">${text}`);
       expect(run(state, { type: "start" })).not.toHaveProperty("refused");
@@ -586,7 +588,7 @@ describe("R391: a start whose confirm goes and comes back while it is on its way
   });
 
   it("R391: the reason is kept when the estimate after it could not be read and is computed again", () => {
-    const running = run(STATES.sending!, sentActionOf({ ok: false, status: 409, body: { error: "analysis_running", activeRunId: RUN } }));
+    const running = run(STATES.sending!, sentActionOf({ ok: false, status: 409, body: { error: "analysis_running", activeRunId: RUN, activeKind: "analysis" } }));
     const failedOnce = run(running, { type: "judge", blocker: null }, { type: "estimate_failed", error: "other" });
     expect(failedOnce.kind).toBe("estimate_failed");
     expect(run(failedOnce, { type: "retry_estimate" }, { type: "estimate_loaded", view: VIEW })).toEqual({ kind: "ready", view: VIEW, refreshing: false, refused: "running" });
@@ -628,7 +630,7 @@ describe("R318: the confirm of a resume is the same machine", () => {
     expect(run(again, { type: "start" })).toEqual({ kind: "sending", view: resumeView(next) });
     expect(after(409, { error: "resume_unavailable" })).toEqual({ kind: "unavailable" });
     expect(after(404, { error: "analysis_not_found" })).toEqual({ kind: "unavailable" });
-    expect(after(409, { error: "analysis_running", activeRunId: RUN })).toEqual({ kind: "blocked", blocker: { runId: RUN, title: null }, refused: "running" });
+    expect(after(409, { error: "analysis_running", activeRunId: RUN, activeKind: "analysis" })).toEqual({ kind: "blocked", blocker: { runId: RUN, title: null, kind: "analysis" }, refused: "running" });
     expect(after(503, { error: "server_stopping" })).toEqual({ kind: "send_failed", view: resumeView(), error: "server_stopping" });
     // An answer of the other kind of confirm is no answer to this one.
     expect(after(409, { error: "confirmation_required", estimate: OVER.estimate })).toEqual({ kind: "send_failed", view: resumeView(), error: "other" });
@@ -671,7 +673,7 @@ describe("R312, R315, R319, R320: what the confirm says", () => {
   it("R319: the title, the calls made and left, the time and the login", () => {
     const html = draw(ready(resumeView()));
     expect(textOf(html)).toBe(
-      "「태그 필터」 분석을 이어서 할까요? 모델 호출 5번 가운데 2번을 마쳤습니다. 남은 3번만 부릅니다. 모델: opus. 약 4분 걸릴 것으로 보입니다. 이 모델의 지난 호출 시간으로 어림했습니다. 분석기 로그인: Claude 구독(Max) 이어서 분석 취소",
+      "「태그 필터」 분석을 이어서 할까요? 모델 호출 5번 가운데 2번을 마쳤습니다. 남은 3번만 부릅니다. 모델: opus. 약 4분 걸릴 것으로 보입니다. 이 모델의 지난 호출 시간으로 어림했습니다. 분석이 끝나면 단계마다 코드 설명도 씁니다. 모델을 더 부르고, 그 횟수는 흐름을 찾은 뒤에 정해집니다. 분석기 로그인: Claude 구독(Max) 이어서 분석 취소",
     );
     expect(html).not.toContain("note-warn");
     expect(resumeTitleText(null)).toBe("분석을 이어서 할까요?");

@@ -1,9 +1,11 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import type { getJson } from "../../src/web/api";
-import { loadFlow, loadLatestFlows, openFlow, snippetReader, type FlowExtras, type FlowLoad, type FlowPart } from "../../src/web/flow/data";
+import { loadFlow, loadLatestFlows, openFlow, REREAD_AFTER_MS, snippetReader, tellsOfRun, type FlowExtras, type FlowLoad, type FlowPart } from "../../src/web/flow/data";
 import type { FlowListItem } from "../../src/shared/api";
 import { shopGraph } from "../helpers/flowGraph";
 import { FAILED_AT } from "./readFailure";
+
+afterEach(() => void vi.useRealTimers());
 
 type Get = typeof getJson;
 type Outcome = Awaited<ReturnType<Get>>;
@@ -110,7 +112,7 @@ describe("R130: loadFlow", () => {
     }) as Get;
     const c = new AbortController();
     await loadFlow(get, 5, c.signal);
-    expect(seen).toHaveLength(4);
+    expect(seen).toHaveLength(5);
     expect(seen.every((s) => s === c.signal)).toBe(true);
   });
 });
@@ -119,6 +121,7 @@ describe("R130: openFlow", () => {
   const RUN = "/api/analyses/run-a";
   const CODE_STATUS = "/api/flows/5/code-status";
   const VIEW = "/api/flows/5/session-view";
+  const EXPLANATIONS = "/api/flows/5/explanations";
   const LATEST = "/api/workspaces/3/sessions/S1/flows";
 
   /** Opens flow 5 with a `get` whose answers are released by hand, but for the flow and the first one for its run, and records what it hands on. */
@@ -191,6 +194,7 @@ describe("R130: openFlow", () => {
     ["run", RUN, ok(detail)],
     ["codeStatus", CODE_STATUS, ok({ comparedWithDefault: true, files: [] })],
     ["sessionView", VIEW, ok("view")],
+    ["explanations", EXPLANATIONS, ok({ explanations: [], steps: { total: 2, done: 0, skipped: 0 }, job: null })],
   ] as [FlowPart, string, Outcome][])("R130: reading the %s again", (part, path, good) => {
     /** A flow whose part could not be read. */
     const failed = async (o: Parameters<typeof opened>[0] = {}) => {
@@ -256,7 +260,7 @@ describe("R130: openFlow", () => {
 
   it("R130: before the flow has come there is nothing to read again", async () => {
     const o = opened();
-    for (const part of ["run", "codeStatus", "sessionView"] as const) o.reader.retry(part);
+    for (const part of ["run", "codeStatus", "sessionView", "explanations"] as const) o.reader.retry(part);
     expect(o.asked).toEqual(["/api/flows/5"]);
     expect(o.extras()).toEqual({});
     await o.settle();
@@ -275,6 +279,153 @@ describe("R130: openFlow", () => {
     expect(o.asked.filter((p) => p === LATEST)).toHaveLength(1);
     await o.answer(LATEST, ok({ flows: [{ id: 9, status: "latest" }] }));
     expect(o.extras().latest).toEqual([{ id: 9, status: "latest" }]);
+  });
+});
+
+describe("R484, R488: the explanations while the flow is on the screen", () => {
+  const PATH = "/api/flows/5/explanations";
+  const some = (done: number, job: object | null = null): Outcome => ok({ explanations: [], steps: { total: 3, done, skipped: 0 }, job });
+  const RUNNING = { status: "running", covers: true, failureCode: null };
+
+  /** A flow whose requests for the explanations are answered by hand, in the order they were sent. */
+  function opened() {
+    const waiting: ((o: Outcome) => void)[] = [];
+    let extras: Partial<FlowExtras> = {};
+    const seen: unknown[] = [];
+    const told: string[][] = [];
+    const get = ((path: string) => {
+      if (path === PATH) return new Promise<Outcome>((resolve) => waiting.push(resolve));
+      return Promise.resolve(path === "/api/flows/5" ? ok(graph()) : path === "/api/analyses/run-a" ? ok(detail) : ({ kind: "error", at: FAILED_AT } as Outcome));
+    }) as Get;
+    const onExtras = (e: Partial<FlowExtras>): void => {
+      extras = { ...extras, ...e };
+      if ("explanations" in e) seen.push(e.explanations);
+      if ("explanations" in e) told.push(Object.keys(e));
+    };
+    const reader = openFlow(get, 5, { onLoad: () => {}, onExtras });
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+    const answer = async (nth: number, o: Outcome): Promise<void> => {
+      waiting[nth]!(o);
+      await settle();
+    };
+    return { reader, waiting, seen, told, now: () => extras.explanations, settle, answer };
+  }
+
+  it("R484: what is there stays while it is read again, and when that fails", async () => {
+    const o = opened();
+    await o.settle();
+    await o.answer(0, some(1));
+    o.reader.rereadExplanations();
+    expect(o.now()).toEqual(some(1));
+    await o.answer(1, { kind: "error", at: FAILED_AT });
+    expect(o.now()).toEqual(some(1));
+    o.reader.rereadExplanations();
+    await o.answer(2, some(2));
+    expect(o.seen).toEqual([some(1), some(2)]);
+  });
+
+  it("R489: they come alone, so what the diagram is drawn from stays the same", async () => {
+    const o = opened();
+    await o.settle();
+    await o.answer(0, some(1, RUNNING));
+    o.reader.rereadExplanations();
+    await o.answer(1, some(3));
+    expect(o.told).toEqual([["explanations"], ["explanations"]]);
+  });
+
+  it("R484: of several reads only the newest counts", async () => {
+    const o = opened();
+    await o.settle();
+    o.reader.rereadExplanations();
+    o.reader.rereadExplanations();
+    await o.answer(2, some(2));
+    await o.answer(1, some(1));
+    await o.answer(0, some(0));
+    expect(o.seen).toEqual([some(2)]);
+  });
+
+  it("R484: a failure is told while nothing is there", async () => {
+    const o = opened();
+    await o.settle();
+    await o.answer(0, { kind: "error", at: FAILED_AT });
+    expect(o.now()).toEqual({ kind: "error", at: FAILED_AT });
+    o.reader.rereadExplanations();
+    await o.answer(1, some(1));
+    expect(o.now()).toEqual(some(1));
+  });
+
+  it("R484: an event that comes before the flow does is not lost: what was on its way may be older", async () => {
+    const o = opened();
+    o.reader.rereadExplanations();
+    await o.settle();
+    expect(o.waiting).toHaveLength(2);
+    await o.answer(0, some(0));
+    expect(o.seen).toEqual([]);
+    await o.answer(1, some(1));
+    expect(o.now()).toEqual(some(1));
+  });
+
+  it("R484: a start is told at once and then read", async () => {
+    const o = opened();
+    await o.settle();
+    await o.answer(0, some(1));
+    o.reader.explainingStarted();
+    expect(o.now()).toEqual(some(1, RUNNING));
+    await o.answer(1, some(2, RUNNING));
+    expect(o.now()).toEqual(some(2, RUNNING));
+  });
+
+  it("R484: a read that fails while they are written is tried again: it may have been the one that would have told the end", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const o = opened();
+    const answer = async (nth: number, outcome: Outcome): Promise<void> => {
+      o.waiting[nth]!(outcome);
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    await vi.advanceTimersByTimeAsync(0);
+    await answer(0, some(1, RUNNING));
+    o.reader.rereadExplanations();
+    await answer(1, { kind: "error", at: FAILED_AT });
+    await vi.advanceTimersByTimeAsync(REREAD_AFTER_MS - 1);
+    expect(o.waiting).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(o.waiting).toHaveLength(3);
+    await answer(2, { kind: "error", at: FAILED_AT });
+    // An event reads them before that: one read, not two.
+    o.reader.rereadExplanations();
+    await answer(3, some(3));
+    await vi.advanceTimersByTimeAsync(3 * REREAD_AFTER_MS);
+    expect(o.waiting).toHaveLength(4);
+    expect(o.seen).toEqual([some(1, RUNNING), some(3)]);
+    // Nothing is written any more, or the flow has gone: nothing is tried again.
+    o.reader.rereadExplanations();
+    await answer(4, { kind: "error", at: FAILED_AT });
+    await vi.advanceTimersByTimeAsync(3 * REREAD_AFTER_MS);
+    expect(o.waiting).toHaveLength(5);
+    o.reader.explainingStarted();
+    await answer(5, { kind: "error", at: FAILED_AT });
+    o.reader.close();
+    await vi.advanceTimersByTimeAsync(3 * REREAD_AFTER_MS);
+    expect(o.waiting).toHaveLength(6);
+  });
+
+  it("R484: closed, it reads nothing and tells nothing", async () => {
+    const o = opened();
+    await o.settle();
+    o.reader.close();
+    o.reader.rereadExplanations();
+    o.reader.explainingStarted();
+    await o.answer(0, some(1));
+    expect(o.waiting).toHaveLength(1);
+    expect(o.seen).toEqual([]);
+  });
+});
+
+describe("R484: the events after which the explanations are read again", () => {
+  it("R484: those of the run of the flow, and any while that is not known", () => {
+    const event = { runId: "run-a", workspaceId: 1, sessionId: "s" };
+    expect([tellsOfRun(event, "run-a"), tellsOfRun(event, "run-b"), tellsOfRun(event, null)]).toEqual([true, false, true]);
+    expect([tellsOfRun("run-a", "run-a"), tellsOfRun(null, null)]).toEqual([false, false]);
   });
 });
 

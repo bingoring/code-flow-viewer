@@ -239,7 +239,12 @@ describe("R207: the copy warning", () => {
 });
 
 describe("R209, R228, WCAG 2.4.3: where the focus goes", () => {
-  const view = (over: Partial<FocusView> = {}): FocusView => ({ load: "ok", running: true, cancel: CANCEL_CLOSED, reread: false, again: false, resume: false, ...over });
+  const view = (over: Partial<FocusView> = {}): FocusView => ({ load: "ok", running: true, cancel: CANCEL_CLOSED, reread: false, again: false, resume: false, explaining: false, ...over });
+
+  it("R486: 「설명 멈추기」 goes with a read of the run: the focus it had goes to the status", () => {
+    expect(focusAfter(view({ explaining: true }), view(), true)).toBe("status");
+    expect(focusAfter(view({ explaining: true }), view(), false)).toBeNull();
+  });
 
   it("R209: opening the confirm moves the focus to its title; closing it by the user gives it back to 「분석 취소」", () => {
     expect(focusAfter(view(), view({ cancel: { kind: "open" } }), false)).toBe("cancel_title");

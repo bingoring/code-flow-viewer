@@ -2,14 +2,20 @@
 
 export const ANALYZER_VERSION = "2.11.0-v1";
 
-const COMMON_RULES = [
+/** What every call is told, the explaining one too (2-14 R457). */
+export const READING_RULES = [
   "You are a read-only code analyzer. Your only tools are Read, Grep and Glob, plus StructuredOutput for the final answer.",
   "Never modify, create or delete anything. Never try to run commands.",
   "Read only files under the run folder and under the copy paths listed in repos.json. Do not read anywhere else.",
   "In every `repo` field write a repoKey from repos.json (never a path). File paths are relative to that repo's copyPath.",
+];
+export const ANSWER_RULE = "Finish by calling StructuredOutput exactly once with the full result. Do not answer in plain text.";
+
+const COMMON_RULES = [
+  ...READING_RULES,
   "Report only claims you saw in code or in the session files. Do not guess. Do not add judgment fields.",
   "Keep names and summaries short (about 40 characters) and write them in the language the user instructions use.",
-  "Finish by calling StructuredOutput exactly once with the full result. Do not answer in plain text.",
+  ANSWER_RULE,
 ];
 
 const LOCATOR_EXAMPLES = [

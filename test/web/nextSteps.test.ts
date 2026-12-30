@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import type { FlowGraph, FlowGraphLink } from "../../src/shared/api";
 import { buildFlowModel } from "../../src/web/flow/model";
-import { marksAfterEdit, nextMarks, stepsAfter } from "../../src/web/flow/nextSteps";
+import { marksAfterEdit, nextMarks, notesOf, stepAt, stepsAfter } from "../../src/web/flow/nextSteps";
 import { child, entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
 import { change, fileEdit } from "../helpers/sessionView";
 
@@ -71,6 +71,42 @@ describe("R278: why a step is called", () => {
   });
 });
 
+describe("R480: the notes of the lines", () => {
+  const first = [{ line: 3, text: "첫 줄 글" }];
+  const explained = (notes: { line: number; text: string }[]) => ({ nodeKey: "n", how: null, notes, sources: [], missing: [] });
+
+  it("R480: an explanation takes the place of the first notes, also when it has none; without one they stay", () => {
+    expect(notesOf({ notes: first }, null)).toEqual(first);
+    expect(notesOf({ notes: first }, explained([{ line: 5, text: "설명" }]))).toEqual([{ line: 5, text: "설명" }]);
+    expect(notesOf({ notes: first }, explained([]))).toEqual([]);
+  });
+});
+
+describe("R481: the step that has a line", () => {
+  const flow = flowOf(
+    [],
+    step(2, "r", { path: "src/a.ts", lines: [10, 40] }),
+    step(3, "r", { path: "src/a.ts", lines: [20, 25] }),
+    step(4, "r", { path: "src/a.ts", lines: [50, 60], reason: "locator_invalid" }),
+    step(5, "r", { path: "src/a.ts", lines: [70, 80], reason: "symbol_missing" }),
+  );
+  const at = (line: number, self = 1, over: Partial<{ repoKey: string; path: string }> = {}) => stepAt(flow, { repoKey: "r", path: "src/a.ts", line, ...over }, self);
+
+  it("R481: the one with the least code around the line, from its first line to its last", () => {
+    expect([at(9), at(10), at(20), at(25), at(26), at(40), at(41)]).toEqual([null, 2, 3, 3, 2, 2, null]);
+  });
+
+  it("R481: not the explained step itself, nor a step of another file or repo", () => {
+    expect(at(22, 3)).toBe(2);
+    expect(at(22, 1, { path: "src/b.ts" })).toBeNull();
+    expect(at(22, 1, { repoKey: "other" })).toBeNull();
+  });
+
+  it("R481: not a step whose code the screen cannot show; one that is not confirmed for another reason counts", () => {
+    expect([at(55), at(75)]).toEqual([null, 5]);
+  });
+});
+
 describe("R252: the lines of an edit that lead to a next step", () => {
   const flow = flowOf([with_(link(1, 2), { evidence: at(12) }), link(1, 3)], step(2), step(3));
   const node = flow.steps[0]!.node!;
@@ -79,24 +115,24 @@ describe("R252: the lines of an edit that lead to a next step", () => {
 
   it("R252: those of the next steps that have a line", () => {
     expect(nextMarks(steps)).toEqual([{ kind: "next", line: 12, card: steps[0]!.card, verdict: { confirmed: true }, why: null }]);
-    for (const codeBasis of ["session_copy", "temp_worktree"] as const) expect(marksAfterEdit(steps, { edit, node, codeBasis })).toEqual(nextMarks(steps));
+    for (const codeBasis of ["session_copy", "temp_worktree"] as const) expect(marksAfterEdit(steps, { edit, node, notes: [], codeBasis })).toEqual(nextMarks(steps));
   });
 
   it("R252: none where the lines after the edit may not be those of the analyzed code", () => {
-    expect(marksAfterEdit(steps, { edit, node, codeBasis: "current_fallback" })).toEqual([]);
-    expect(marksAfterEdit(steps, { edit, node, codeBasis: null })).toEqual([]);
-    expect(marksAfterEdit(steps, { edit: { ...edit, shellMentionAfterLastEdit: true }, node, codeBasis: "session_copy" })).toEqual([]);
+    expect(marksAfterEdit(steps, { edit, node, notes: [], codeBasis: "current_fallback" })).toEqual([]);
+    expect(marksAfterEdit(steps, { edit, node, notes: [], codeBasis: null })).toEqual([]);
+    expect(marksAfterEdit(steps, { edit: { ...edit, shellMentionAfterLastEdit: true }, node, notes: [], codeBasis: "session_copy" })).toEqual([]);
   });
 
   it("R279: what the analyzer says of the lines goes with them, under the same condition", () => {
-    const told = { ...node, notes: [{ line: 11, text: "금액을 다시 계산한다" }] };
-    expect(marksAfterEdit(steps, { edit, node: told, codeBasis: "session_copy" })).toEqual([...nextMarks(steps), { kind: "text", line: 11, text: "금액을 다시 계산한다" }]);
-    expect(marksAfterEdit(steps, { edit, node: told, codeBasis: "current_fallback" })).toEqual([]);
-    expect(marksAfterEdit(steps, { edit: { ...edit, path: "src/f2.ts" }, node: told, codeBasis: "session_copy" })).toEqual([]);
+    const notes = [{ line: 11, text: "금액을 다시 계산한다" }];
+    expect(marksAfterEdit(steps, { edit, node, notes, codeBasis: "session_copy" })).toEqual([...nextMarks(steps), { kind: "text", line: 11, text: "금액을 다시 계산한다" }]);
+    expect(marksAfterEdit(steps, { edit, node, notes, codeBasis: "current_fallback" })).toEqual([]);
+    expect(marksAfterEdit(steps, { edit: { ...edit, path: "src/f2.ts" }, node, notes, codeBasis: "session_copy" })).toEqual([]);
   });
 
   it("R252: none in an edit of another file", () => {
-    expect(marksAfterEdit(steps, { edit: { ...edit, path: "src/f2.ts" }, node, codeBasis: "session_copy" })).toEqual([]);
-    expect(marksAfterEdit(steps, { edit: { ...edit, repoKey: "other" }, node, codeBasis: "session_copy" })).toEqual([]);
+    expect(marksAfterEdit(steps, { edit: { ...edit, path: "src/f2.ts" }, node, notes: [], codeBasis: "session_copy" })).toEqual([]);
+    expect(marksAfterEdit(steps, { edit: { ...edit, repoKey: "other" }, node, notes: [], codeBasis: "session_copy" })).toEqual([]);
   });
 });

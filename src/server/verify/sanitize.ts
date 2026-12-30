@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import type { ActivityBatchOutput } from "../../shared/analyzerSchema";
 import { parseLocator } from "../../shared/locator";
 import type { Flows } from "../analysis/merge";
@@ -56,6 +56,15 @@ export function relativeOk(rel: string): boolean {
 const CANNOT_OPEN = new Set(["ENOENT", "ENOTDIR", "EACCES", "ELOOP"]);
 
 const codeOf = (err: unknown): string => (err as NodeJS.ErrnoException).code ?? "";
+
+/**
+ * R460: the one name of a file in its copy, as the disk has it. Without it one file has several: a file system can take
+ * `SRC/a.ts` for `src/a.ts`, and a link names another file. Null when it is not inside the copy.
+ */
+export async function pathOnDisk(copyRoot: string, relPath: string): Promise<string | null> {
+  const real = await resolveInCopy(copyRoot, relPath);
+  return real === null ? null : relative(await realPathOrSelf(copyRoot), real);
+}
 
 /** R108: the real absolute path of relPath inside the copy, or null when it is not a safe relative path inside it. */
 export async function resolveInCopy(copyRoot: string, relPath: string): Promise<string | null> {

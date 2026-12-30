@@ -25,6 +25,7 @@ import {
   ESTIMATE_LOADING_TEXT,
   estimateActionOf,
   estimateText,
+  EXPLAINS_TOO_TEXT,
   escapeAction,
   focusAfter,
   KEPT_TEXT,
@@ -150,7 +151,7 @@ function OpenedConfirm(props: StartConfirmProps) {
   }, [state]);
 
   // R196: judged again whenever the screen's knowledge changes: after a status read (judgeKey) or another blocker.
-  useEffect(() => dispatch({ type: "judge", blocker: blockedBy }), [blockedBy?.runId, blockedBy?.title, judgeKey]);
+  useEffect(() => dispatch({ type: "judge", blocker: blockedBy }), [blockedBy?.runId, blockedBy?.title, blockedBy?.kind, judgeKey]);
 
   // R197: reads the estimate when the machine waits for one; an answer nobody waits for any more is dropped.
   const waiting = awaitsEstimate(state) ? state : null;
@@ -261,7 +262,7 @@ export function StartConfirmView({ state, titleId, titleRef, title, previousFlow
       {state.kind === "blocked" && (
         <>
           <p role={state.refused !== undefined ? "alert" : undefined}>
-            <strong>{BLOCKED_LEAD}</strong> {blockedText(state.blocker.title)}
+            <strong>{BLOCKED_LEAD}</strong> {blockedText(state.blocker)}
           </p>
           <div className="actions">
             {state.blocker.runId !== null && (
@@ -352,6 +353,7 @@ function WhatItDoes({ view, previousFlows }: { view: ConfirmView; previousFlows:
     <>
       <p>{view.kind === "start" ? estimateText(view) : resumeText(view.resume)}</p>
       {time !== null && <p>{time}</p>}
+      <p>{EXPLAINS_TOO_TEXT}</p>
       {previousFlows !== null && <p>{replaceText(previousFlows)}</p>}
       {view.kind === "start" && view.estimate.requiresConfirmation && <Warning>{overThresholdText(view.estimate)}</Warning>}
       {saysKept(view) && <p>{KEPT_TEXT}</p>}
@@ -385,11 +387,11 @@ function LeftOut({ resume }: { resume: ResumePreview }) {
 }
 
 /** R315: how the analyzer is signed in. Signed out is a warning, never a block. */
-function Login({ login }: { login: AnalyzerLogin }) {
+export function Login({ login }: { login: AnalyzerLogin }) {
   return login.state === "signed_out" ? <Warning>{loginText(login)}</Warning> : <p className="note">{loginText(login)}</p>;
 }
 
-function Warning({ children }: { children: string }) {
+export function Warning({ children }: { children: string }) {
   return (
     <p className="note-warn">
       <Icon name="warning" />

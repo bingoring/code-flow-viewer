@@ -214,4 +214,34 @@ CREATE TABLE analysis_partial_batches (
 ALTER TABLE analysis_runs ADD COLUMN resumed_from TEXT;
 ALTER TABLE analysis_runs ADD COLUMN resumed_calls INTEGER NOT NULL DEFAULT 0;`,
   },
+  {
+    // 2-14. analysis_calls is made again for its new kind, and each call has its own model now: that of its run until here.
+    version: 9,
+    name: "code_explanations",
+    sql: `CREATE TABLE node_explanations (
+  run_id TEXT NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE,
+  node_id INTEGER NOT NULL REFERENCES map_nodes(id) ON DELETE CASCADE,
+  how TEXT, notes_json TEXT NOT NULL, sources_json TEXT NOT NULL, missing_json TEXT NOT NULL,
+  dropped INTEGER NOT NULL, explainer_version TEXT NOT NULL, created_at TEXT NOT NULL,
+  PRIMARY KEY (run_id, node_id)) STRICT;
+CREATE INDEX node_explanations_by_node ON node_explanations (node_id);
+CREATE TABLE explain_jobs (
+  run_id TEXT PRIMARY KEY REFERENCES analysis_runs(id) ON DELETE CASCADE,
+  flow_id INTEGER REFERENCES flows(id) ON DELETE CASCADE,
+  status TEXT NOT NULL CHECK (status IN ('running','done','stopped','failed')),
+  model TEXT, total_calls INTEGER NOT NULL, completed_calls INTEGER NOT NULL,
+  skipped_json TEXT NOT NULL,
+  failure_code TEXT, failure_detail TEXT, pgids_json TEXT NOT NULL,
+  started_at TEXT NOT NULL, finished_at TEXT) STRICT;
+CREATE INDEX explain_jobs_by_flow ON explain_jobs (flow_id);
+CREATE TABLE analysis_calls_new (
+  id INTEGER PRIMARY KEY, run_id TEXT NOT NULL REFERENCES analysis_runs(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL CHECK (kind IN ('flow','batch','explain')), batch_index INTEGER, outcome TEXT NOT NULL,
+  duration_ms INTEGER NOT NULL, finished_at TEXT NOT NULL, model TEXT) STRICT;
+INSERT INTO analysis_calls_new SELECT c.id, c.run_id, c.kind, c.batch_index, c.outcome, c.duration_ms, c.finished_at, r.model
+  FROM analysis_calls c JOIN analysis_runs r ON r.id = c.run_id;
+DROP TABLE analysis_calls;
+ALTER TABLE analysis_calls_new RENAME TO analysis_calls;
+CREATE INDEX analysis_calls_by_run ON analysis_calls (run_id);`,
+  },
 ];

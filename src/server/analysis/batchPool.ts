@@ -30,8 +30,10 @@ export async function runBatches(args: {
   concurrency: number;
   signal: AbortSignal;
   attempt: (batchIndex: number, signal: AbortSignal) => Promise<BatchAttempt>;
+  /** How often a batch is tried at most. */
+  attempts?: number;
 }): Promise<CallFailure | null> {
-  const { todo, concurrency, signal, attempt } = args;
+  const { todo, concurrency, signal, attempt, attempts = ATTEMPTS } = args;
   // R103: a failure stops the other batches through this controller, never through the user's.
   const pool = new AbortController();
   const stop = (): void => pool.abort();
@@ -45,7 +47,7 @@ export async function runBatches(args: {
     while (!pool.signal.aborted && next < todo.length) {
       const k = todo[next++]!;
       let last: CallFailure | null = null;
-      for (let i = 0; i < ATTEMPTS; i++) {
+      for (let i = 0; i < attempts; i++) {
         const r = await attempt(k, pool.signal);
         last = r.ok ? null : r;
         // Stopped by another batch or by the user: its failure is only that.

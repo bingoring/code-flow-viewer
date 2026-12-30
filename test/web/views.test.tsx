@@ -12,10 +12,10 @@ import { entry, flowGraph, shopGraph, step } from "../helpers/flowGraph";
 import { textOf } from "../helpers/html";
 import { FAILED_AT } from "./readFailure";
 
-const view = (state: State, extras: FlowExtras = NO_EXTRAS) => renderToStaticMarkup(<FlowScreenView state={state} extras={extras} onRetry={() => {}} onRetryPart={() => {}} />);
+const view = (state: State, extras: FlowExtras = NO_EXTRAS) => renderToStaticMarkup(<FlowScreenView state={state} extras={extras} onRetry={() => {}} onRetryPart={() => {}} explanationReader={{ rereadExplanations: () => {}, explainingStarted: () => {} }} />);
 const never = new Promise<never>(() => {});
 const loaded = (flow: FlowGraph): State => ({
-  kind: "ok", graph: { flow, verdicts: { scope: "main", stepVerdicts: {}, confirmedSteps: 0, countedSteps: 0 } }, run: { kind: "error", at: FAILED_AT }, codeStatus: never, sessionView: never, latest: never,
+  kind: "ok", graph: { flow, verdicts: { scope: "main", stepVerdicts: {}, confirmedSteps: 0, countedSteps: 0 } }, run: { kind: "error", at: FAILED_AT }, codeStatus: never, sessionView: never, explanations: never, latest: never,
 });
 
 describe("R130: FlowScreen reading states", () => {

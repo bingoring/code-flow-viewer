@@ -55,18 +55,27 @@ export async function hasLocalBranch(repoPath: string, branch: string, env: Node
   return r.ok;
 }
 
+const HASH = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** R475: whether the repo has the commit. */
+export async function hasCommit(repoPath: string, commit: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<boolean> {
+  return HASH.test(commit) && (await runGit(repoPath, ["cat-file", "-e", `${commit}^{commit}`], { env, signal })).ok;
+}
+
 /**
- * R89, R411: the files of a local branch in `dir`, a new folder of ours. It is a repo of its own that reads the objects of
+ * R89, R411: the files of a commit in `dir`, a new folder of ours. `rev` is its hash or a local branch (`refs/heads/<name>`);
+ * anything else never gets to git (R453). It is a repo of its own that reads the objects of
  * the other: `git worktree add` writes into the repo of the user, and its files go through whatever the settings of that
  * repo name. Answers the commit; null on any failure or abort, and then the folder may be there in part.
  */
-export async function makeTempCopy(repoPath: string, dir: string, branch: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string | null> {
+export async function makeTempCopy(repoPath: string, dir: string, rev: string, env: NodeJS.ProcessEnv, signal?: AbortSignal): Promise<string | null> {
+  if (!HASH.test(rev) && !rev.startsWith("refs/heads/")) return null;
   const opts = { env, ...(signal ? { signal } : {}) };
-  const head = await runGit(repoPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}^{commit}`], opts);
+  const head = await runGit(repoPath, ["rev-parse", "--verify", "--quiet", `${rev}^{commit}`], opts);
   const kept = await runGit(repoPath, ["rev-parse", "--git-path", "objects"], opts);
   if (!head.ok || !kept.ok) return null;
   const commit = head.stdout.trim();
-  if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) return null;
+  if (!HASH.test(commit)) return null;
   const objects = resolve(repoPath, kept.stdout.replace(/\n$/, ""));
   if (objects.includes("\n")) return null; // the file that names it has one folder per line
   try {

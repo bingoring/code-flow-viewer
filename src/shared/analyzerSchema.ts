@@ -195,7 +195,7 @@ export type ActivityBatchOutput = z.infer<typeof ActivityBatchOutputSchema>;
 
 // CLI --json-schema variants: z.toJSONSchema omits server-only limits because none are declared.
 // The CLI's validator has no draft 2020-12 meta-schema registered, so the `$schema` key is dropped (measured on 2.1.330).
-function cliJsonSchema(schema: z.ZodType): Record<string, unknown> {
+export function cliJsonSchema(schema: z.ZodType): Record<string, unknown> {
   const { $schema: _dropped, ...rest } = z.toJSONSchema(schema) as Record<string, unknown>;
   return rest;
 }
@@ -213,7 +213,7 @@ function cutString(value: string, max: number, path: string, out: TruncatedField
 }
 
 /** Nothing to see: whitespace, and marks such as a zero width space. */
-const isBlank = (text: string): boolean => text.replace(/\p{Cf}/gu, "").trim() === "";
+export const isBlank = (text: string): boolean => text.replace(/\p{Cf}/gu, "").trim() === "";
 
 /**
  * R268: a text in the analyzer's own words, on one line. A blank one is no text. One that is too long ends in "…", because
@@ -296,7 +296,7 @@ export type ParseResult<T, More = unknown> =
   | ({ ok: true; data: T; truncatedFields: TruncatedField[] } & More)
   | { ok: false; error: string };
 
-function describeIssues(error: z.ZodError): string {
+export function describeIssues(error: z.ZodError): string {
   return error.issues
     .slice(0, 5)
     .map((i) => `${i.path.map(String).join(".") || "(root)"}: ${i.message}`)

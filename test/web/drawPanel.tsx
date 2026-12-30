@@ -13,6 +13,7 @@ export function panelProps(flow: FlowGraph, selection: Selection, o: Partial<Det
     flow,
     model: buildFlowModel(flow, codeStatus),
     selection,
+    explanation: null,
     repoName: (key) => `repo-${key}`,
     codeStatus: null,
     sessionView: null,

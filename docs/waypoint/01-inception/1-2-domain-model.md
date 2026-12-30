@@ -139,3 +139,4 @@ prd §8의 데이터 구조 초안을 확정해, 분석기 출력 형식과 저�
 - 2026-12-09 오너 계획 승인(머지 포함) 기록 / 다음: PR 머지, 1-3 Architecture Decision
 - 2026-12-09 1-3 계약 확장: 분석기 출력을 흐름 호출과 작업 묶음 호출로 나눠 받음, `sessionTaskIndex`를 사용자 지시의 순번으로 읽음 → [1-3-architecture-decision.md](1-3-architecture-decision.md)의 「1-2 계약 확장」
 - 2026-12-11 2-2 계약 확장: 사용자 지시에 대기열 지시, 작업 폴더 밖 worktree의 세션, 파일 수정의 출처와 diff, 체크포인트 관찰(domain-model §6.1·§7.1·§7.4·§9·§13) → [2-2-session-reader.md](../02-construction/2-2-session-reader.md)의 Build Spec §7
+- 2026-12-28 2-14 계약 확장: 단계의 코드 설명과 설명 작업, 설명 호출의 출력(domain-model §5.2·§8·§9·§11) → [2-14-code-explanations.md](../02-construction/2-14-code-explanations.md)의 Build Spec

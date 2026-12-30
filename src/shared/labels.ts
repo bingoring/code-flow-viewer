@@ -62,6 +62,23 @@ export const FAILURE_TEXT: Record<FailureCode, { short: string; next: string | n
 };
 
 /**
+ * 2-14: why explaining a flow ended early, as a phrase that goes into a sentence. A job that was stopped has no reason to
+ * say; the last three never come with a failed one.
+ */
+export const EXPLAIN_FAILURE_TEXT: Record<FailureCode, string> = {
+  auth_failed: "Claude Code에 로그인되어 있지 않음",
+  usage_limit: "사용량 한도에 걸림",
+  timeout: "시간 제한을 넘음",
+  schema_mismatch: "분석기의 답이 형식에 맞지 않거나 끊김",
+  incomplete_output: "분석기의 답이 형식에 맞지 않거나 끊김",
+  process_exit: "분석기가 도중에 끝남",
+  start_check_failed: "분석기를 시작하지 못함",
+  cancelled: "도중에 멈춤",
+  server_restart: "서버가 다시 시작됨",
+  code_changed: "도중에 멈춤",
+};
+
+/**
  * R220: what to do after a probe that failed, on the screen that has the probe. R204's next step with 분석 made 점검 and
  * every pointer to the analyzer probe dropped, so schema_mismatch and process_exit keep only 「다시 점검하세요.」; none
  * points at an analysis. null where nothing is left: start_check_failed, whose R204 step only points at the probe (the

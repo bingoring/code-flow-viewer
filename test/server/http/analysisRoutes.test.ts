@@ -52,8 +52,8 @@ async function setup(scenario: FakeScenario, opts: Partial<AnalysisRunnerDeps> =
     health: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", pid: 1, port: PORT, startedAt: "s", busy: false }),
     status: () => ({ app: "code-flow-viewer", version: "v", instanceId: "i", startedAt: "s", dataDir: "/d", schemaVersion: 2, sessionStartEvents: 0, probeRunning: false, lastProbe: null, activeRun: null }),
     assets: new Map(), probe: { run: async () => { throw new Error("unused"); } }, onStopRequested: () => {}, log: (l) => logs.push(l),
-    workspaces: { registry, log: (l) => logs.push(l), runner, sessions: sessionsLister({ home: t.home, db, registry, index }) },
-    analyses: { runner: (wrap ? wrap(runner) : runner) as AnalysisRunner, registry, log: (l) => logs.push(l), settings: opts.settings ?? { model: () => null }, login: () => loginReader.read() },
+    workspaces: { registry, log: (l) => logs.push(l), slot: runner.slot, sessions: sessionsLister({ home: t.home, db, registry, index }) },
+    analyses: { db, runner: (wrap ? wrap(runner) : runner) as AnalysisRunner, registry, log: (l) => logs.push(l), settings: opts.settings ?? { model: () => null }, login: () => loginReader.read() },
   };
   const app = buildApp(deps);
   const { screen } = await login(app);
@@ -222,7 +222,7 @@ describe("analysis routes", () => {
     expect(first.statusCode).toBe(202);
     const id = first.json().analysis.id as string;
     const again = await x.post(url, { sessionId });
-    expect([again.statusCode, again.json()]).toEqual([409, { error: "analysis_running", activeRunId: id }]);
+    expect([again.statusCode, again.json()]).toEqual([409, { error: "analysis_running", activeRunId: id, activeKind: "analysis" }]);
 
     const cancelled = await x.post(`/api/analyses/${id}/cancel`);
     expect(cancelled.statusCode).toBe(200);
@@ -247,7 +247,7 @@ describe("analysis routes", () => {
     const upper = await x.get(`/api/analyses/${id.toUpperCase()}`);
     expect([upper.statusCode, upper.json().analysis.id]).toEqual([200, id]);
     // The list carries the same summary fields as the detail, and nothing more.
-    const { claudePath: _p, claudeVersion: _v, codeState: _c, summary: _s, stoppedPhase: _sp, ...summaryFields } = d;
+    const { claudePath: _p, claudeVersion: _v, codeState: _c, summary: _s, stoppedPhase: _sp, explain: _e, ...summaryFields } = d;
     expect((await x.get(`/api/workspaces/${x.workspaceId}/analyses`)).json()).toEqual({ analyses: [summaryFields] });
   });
 
@@ -314,7 +314,7 @@ describe("analysis routes", () => {
     const next = ok.json().analysis;
     expect(next).toMatchObject({ status: "queued", sessionId, resumedFrom: id, resumedCalls: 2, completedCalls: 2, totalCalls: 3 });
     expect(ok.body).not.toContain("sessionFile");
-    expect(await answer(x.post(url, { codeVersion }))).toEqual([409, { error: "analysis_running", activeRunId: next.id }]);
+    expect(await answer(x.post(url, { codeVersion }))).toEqual([409, { error: "analysis_running", activeRunId: next.id, activeKind: "analysis" }]);
     expect(await answer(x.get(url))).toEqual([409, { error: "resume_unavailable" }]);
     await x.runner.cancel(next.id);
     expect(await answer(x.post(url, { codeVersion }))).toEqual([409, { error: "resume_unavailable" }]);

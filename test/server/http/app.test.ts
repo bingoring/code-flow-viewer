@@ -190,8 +190,8 @@ describe("buildApp", () => {
     expect(res.body).toContain("pnpm build");
   });
 
-  it("R227: GET /api/status carries activeRun as the runner reports it", async () => {
-    const run = { runId: "r", workspaceId: 1, sessionId: "s" };
+  it("R227, R466: GET /api/status carries activeRun as the slot reports it", async () => {
+    const run = { runId: "r", workspaceId: 1, sessionId: "s", kind: "explain" as const };
     for (const activeRun of [run, null]) {
       const app = buildApp({ ...deps, status: () => ({ ...deps.status(), activeRun }) }); const { screen } = await login(app);
       expect((await app.inject({ url: "/api/status", headers: { ...HOST, ...screen } })).json().activeRun).toEqual(activeRun);

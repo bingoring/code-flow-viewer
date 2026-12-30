@@ -11,6 +11,7 @@ import { killProcessGroup } from "../processGroup";
 import { chooseDefaultCopy } from "../repos/scan";
 import { commonGitDirAt, dropGoneWorktrees, removeTree } from "../analysis/worktree";
 import { markUnfinishedRunsRestarted, type RecordedGroup } from "../store/analysisStore";
+import { stopUnfinishedExplainJobs } from "../store/explainStore";
 import { deleteOutsideCopies, dropRepoCopies, listRepos, listWorkspaces } from "../store/workspaceStore";
 
 /**
@@ -112,7 +113,22 @@ export async function clearLeftovers(left: Leftovers, d: DataDir, log: (line: st
   for (const n of named) if (!seen.has(n) && !isUnknown) log("recovery left the worktree registration of an unregistered repo");
 }
 
-/** Start-time recovery (R13, R102): fail unfinished analyses, kill their groups, clean runs/, then ingest the inbox. What `leftovers` lists is for clearLeftovers. */
+/** R102 ②: ends the recorded groups of a job that an earlier server did not end. */
+async function endGroups(job: { startedAt: string; pgids: RecordedGroup[] }, bootedAt: number, env: NodeJS.ProcessEnv, log: (line: string) => void): Promise<void> {
+  // R371: no process outlives a restart of the computer, so a recorded pid now names another program, maybe the user's own claude.
+  if (Date.parse(job.startedAt) < bootedAt) return;
+  for (const group of job.pgids) {
+    const { pid } = group;
+    if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) continue;
+    const kind = await processKind(group, env);
+    // The command line itself is never logged.
+    if (kind === "other") log("recovery skipped a recorded process that is not claude");
+    // R388: nothing tells whose a group is once its first process is gone.
+    if (kind === "claude") killProcessGroup(pid);
+  }
+}
+
+/** Start-time recovery (R13, R102, R471): end unfinished analyses and explaining jobs, kill their groups, clean runs/, then ingest the inbox. What `leftovers` lists is for clearLeftovers. */
 export async function recoverOnStart(
   d: DataDir,
   db: DatabaseSync,
@@ -126,21 +142,14 @@ export async function recoverOnStart(
   try {
     const restarted = markUnfinishedRunsRestarted(db, new Date().toISOString());
     restartedRuns = restarted.length;
-    for (const run of restarted) {
-      // R371: no process outlives a restart of the computer, so a recorded pid now names another program, maybe the user's own claude.
-      if (Date.parse(run.startedAt) < bootedAt) continue;
-      for (const group of run.pgids) {
-        const { pid } = group;
-        if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) continue;
-        const kind = await processKind(group, env);
-        // The command line itself is never logged.
-        if (kind === "other") log("recovery skipped a recorded process that is not claude");
-        // R388: nothing tells whose a group is once its first process is gone.
-        if (kind === "claude") killProcessGroup(pid);
-      }
-    }
+    for (const run of restarted) await endGroups(run, bootedAt, env, log);
   } catch (err) {
     log(`recovery could not mark unfinished analyses: ${errorCodeOf(err)}`);
+  }
+  try {
+    for (const job of stopUnfinishedExplainJobs(db, new Date().toISOString())) await endGroups(job, bootedAt, env, log);
+  } catch (err) {
+    log(`recovery could not end unfinished explaining: ${errorCodeOf(err)}`);
   }
 
   try {

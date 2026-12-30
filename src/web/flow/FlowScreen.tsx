@@ -4,11 +4,14 @@ import { getJson } from "../api";
 import { NO_SESSION_TEXT } from "../format";
 import { ReadFailed } from "../ReadFailed";
 import { APP_TITLE, documentTitleOf } from "../route";
-import { NO_EXTRAS, openFlow, snippetReader, type FlowExtras, type FlowLoad, type FlowPart, type FlowReader } from "./data";
+import { useReread, useServerEvent } from "../serverEvents";
+import { NO_EXTRAS, openFlow, snippetReader, tellsOfRun, type FlowExtras, type FlowLoad, type FlowPart, type FlowReader } from "./data";
 import { DetailPanel } from "./DetailPanel";
+import { useExplaining } from "./Explaining";
 import { FlowCanvas } from "./FlowCanvas";
 import { FlowHeader } from "./FlowHeader";
 import { closedBy, focusMove, skipToTimeline } from "./focus";
+import { keepPanel } from "./keepPlace";
 import { buildFlowModel, layoutOf, repoNameOf, type FlowModel } from "./model";
 import { hidesSelected, initialScreen, screenReducer, type ScreenAction, type ScreenState, type ToggledScope } from "./screenState";
 import { Timeline } from "./Timeline";
@@ -22,6 +25,8 @@ export type Selection =
   | { kind: "trigger"; stepId: number }
   | { kind: "activity"; seq: number };
 
+type ExplanationReader = Pick<FlowReader, "rereadExplanations" | "explainingStarted">;
+
 /** Reads one flow and what comes after it (R130). `retry` reads all of it again, `retryPart` one part alone. */
 function useFlow(flowId: number) {
   const [state, setState] = useState<State>({ kind: "loading" });
@@ -32,21 +37,39 @@ function useFlow(flowId: number) {
   useEffect(() => {
     setState({ kind: "loading" });
     setExtras(NO_EXTRAS);
-    const opened = openFlow(getJson, flowId, { onLoad: setState, onExtras: (more) => setExtras((e) => ({ ...e, ...more })) });
+    const onExtras = (more: Partial<FlowExtras>): void => {
+      const draw = (): void => setExtras((e) => ({ ...e, ...more }));
+      // R488: the panel that is open gets longer above what is read in it.
+      if (more.explanations) keepPanel(document.querySelector<HTMLElement>(".panel"), draw);
+      else draw();
+    };
+    const opened = openFlow(getJson, flowId, { onLoad: setState, onExtras });
     reader.current = opened;
     return () => opened.close();
   }, [flowId, attempt]);
 
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   const retryPart = useCallback((part: FlowPart) => reader.current?.retry(part), []);
-  return { state, extras, retry, retryPart };
+  const explanations = useMemo<ExplanationReader>(() => ({
+    rereadExplanations: () => reader.current?.rereadExplanations(),
+    explainingStarted: () => reader.current?.explainingStarted(),
+  }), []);
+  return { state, extras, retry, retryPart, explanations };
 }
 
 /** R129, R130: reads one flow and shows its header, diagram and timeline, and a panel for what is selected. */
 export function FlowScreen({ flowId }: { flowId: number }) {
-  const { state, extras, retry, retryPart } = useFlow(flowId);
+  const { state, extras, retry, retryPart, explanations } = useFlow(flowId);
   const heading = useRef<HTMLHeadingElement>(null);
   const main = useRef<HTMLElement>(null);
+
+  // 2-14: explanations come while the flow is on the screen: a call has ended, the job has begun or ended, or the stream was cut off.
+  const runId = state.kind === "ok" ? state.graph.flow.runId : null;
+  useServerEvent("analysis", (data) => {
+    if (tellsOfRun(data, runId)) explanations.rereadExplanations();
+  });
+  useServerEvent("status", explanations.rereadExplanations);
+  useReread(explanations.rereadExplanations);
 
   const title = state.kind === "ok" ? state.graph.flow.title : null;
   useEffect(() => {
@@ -64,7 +87,7 @@ export function FlowScreen({ flowId }: { flowId: number }) {
     retry();
   }, [retry]);
 
-  return <FlowScreenView state={state} extras={extras} onRetry={onRetry} onRetryPart={retryPart} mainRef={main} headingRef={heading} />;
+  return <FlowScreenView state={state} extras={extras} onRetry={onRetry} onRetryPart={retryPart} explanationReader={explanations} mainRef={main} headingRef={heading} />;
 }
 
 export interface FlowScreenViewProps {
@@ -73,11 +96,12 @@ export interface FlowScreenViewProps {
   onRetry: () => void;
   /** Reads a part alone again (R130). */
   onRetryPart: (part: FlowPart) => void;
+  explanationReader: ExplanationReader;
   mainRef?: Ref<HTMLElement>;
   headingRef?: RefObject<HTMLHeadingElement | null>;
 }
 
-export function FlowScreenView({ state, extras, onRetry, onRetryPart, mainRef, headingRef }: FlowScreenViewProps) {
+export function FlowScreenView({ state, extras, onRetry, onRetryPart, explanationReader, mainRef, headingRef }: FlowScreenViewProps) {
   return (
     <main className={state.kind === "ok" ? "flow-screen" : "page"} ref={mainRef} tabIndex={-1}>
       {state.kind === "loading" && <p role="status">흐름을 불러오는 중입니다.</p>}
@@ -95,7 +119,7 @@ export function FlowScreenView({ state, extras, onRetry, onRetryPart, mainRef, h
           <p><a href="#/">세션 목록</a></p>
         </>
       )}
-      {state.kind === "ok" && <LoadedFlow load={state} extras={extras} onRetryPart={onRetryPart} headingRef={headingRef} />}
+      {state.kind === "ok" && <LoadedFlow load={state} extras={extras} onRetryPart={onRetryPart} explanationReader={explanationReader} headingRef={headingRef} />}
     </main>
   );
 }
@@ -144,7 +168,7 @@ export function SkipButton({ covered = false }: { covered?: boolean }) {
 }
 
 /** A flow on the screen, with what is selected, opened and shown in it. */
-function LoadedFlow({ load: { graph: { flow } }, extras, onRetryPart, headingRef }: { load: Extract<FlowLoad, { kind: "ok" }> } & Pick<FlowScreenViewProps, "extras" | "onRetryPart" | "headingRef">) {
+function LoadedFlow({ load: { graph: { flow } }, extras, onRetryPart, explanationReader, headingRef }: { load: Extract<FlowLoad, { kind: "ok" }> } & Pick<FlowScreenViewProps, "extras" | "onRetryPart" | "explanationReader" | "headingRef">) {
   // R130: the cards are drawn without the chips of changed code first and get them when the answer comes.
   const codeStatus = extras.codeStatus?.kind === "ok" ? extras.codeStatus.value : null;
   const run = extras.run?.kind === "ok" ? extras.run.value.analysis : null;
@@ -178,6 +202,11 @@ function LoadedFlow({ load: { graph: { flow } }, extras, onRetryPart, headingRef
   // R169: a selection must not lay the flow out again.
   const layout = useMemo(() => layoutOf(model, { openGroups, showOther, showDetached }), [model, openGroups, showOther, showDetached]);
 
+  // R489: only the header and the panel of a step get the explanations. What the diagram is drawn from stays the same.
+  const explaining = useExplaining(flow, extras.explanations, explanationReader, headingRef);
+  const explanationOf = useMemo(() => new Map((extras.explanations?.kind === "ok" ? extras.explanations.value.explanations : []).map((e) => [e.nodeKey, e])), [extras.explanations]);
+  const selectedKey = selection?.kind === "step" ? flow.steps.find((s) => s.id === selection.stepId)?.node?.key : undefined;
+
   const readSnippet = useMemo(() => snippetReader(getJson, flow.id), [flow.id]);
   const retrySessionView = (): void => onRetryPart("sessionView");
 
@@ -189,6 +218,7 @@ function LoadedFlow({ load: { graph: { flow } }, extras, onRetryPart, headingRef
         model={model}
         codeStatus={extras.codeStatus}
         latestFlows={extras.latest}
+        explaining={explaining}
         showOther={showOther}
         showDetached={showDetached}
         onShow={showScope}
@@ -223,6 +253,7 @@ function LoadedFlow({ load: { graph: { flow } }, extras, onRetryPart, headingRef
           flow={flow}
           model={model}
           selection={selection}
+          explanation={(selectedKey !== undefined && explanationOf.get(selectedKey)) || null}
           repoName={repoName}
           codeStatus={extras.codeStatus}
           sessionView={extras.sessionView}

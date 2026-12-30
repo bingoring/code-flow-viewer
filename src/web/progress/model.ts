@@ -256,6 +256,8 @@ export interface FocusView {
   again: boolean;
   /** 「이어서 분석」 is there (R317). */
   resume: boolean;
+  /** 「설명 멈추기」 is there (2-14 R486). */
+  explaining: boolean;
 }
 
 export type FocusTarget = "heading" | "status" | "cancel_title" | "cancel_trigger";
@@ -265,7 +267,7 @@ export type FocusTarget = "heading" | "status" | "cancel_title" | "cancel_trigge
  * title; the user closing it gives it back to 「분석 취소」. Otherwise it moves only when the change took away the control
  * that had it (`focusLost`, WCAG 2.4.3): to the h1 when what the screen shows is not a run (or was not one: 「분석 정보 다시
  * 읽기」 went), and to the status sentence when a control beside the run went (it ended, the cancel was answered, R209,
- * or 「분석 정보 다시 읽기」, 「다시 분석」 or 「이어서 분석」 went with a read).
+ * or 「분석 정보 다시 읽기」, 「다시 분석」, 「이어서 분석」 or 「설명 멈추기」 went with a read).
  */
 export function focusAfter(before: FocusView, after: FocusView, focusLost: boolean): FocusTarget | null {
   const confirmShown = (v: FocusView): boolean => v.load === "ok" && v.running && cancelOpen(v.cancel);

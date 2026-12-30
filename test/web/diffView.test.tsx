@@ -269,7 +269,7 @@ describe("R160: lines that come in above those on the screen", () => {
     const found = (wanted: string, el: object) => (selector: string) => (selector === wanted ? el : null);
     const block = {
       focus: (o: FocusOptions) => done.push(`focus, scrolls ${!o.preventScroll}`),
-      querySelector: found(".code-line", { getBoundingClientRect: () => ({ top: top() }) }),
+      querySelector: found(".code-line", { isConnected: true, getBoundingClientRect: () => ({ top: top() }) }),
       closest: found(".panel", scroller),
     } as unknown as HTMLElement;
     return { scroller, at, top, block, done };

@@ -1,9 +1,11 @@
-// The header of the flow screen (2-5 R130, R132, R151, R153): what went wrong, how much is confirmed and what to know first.
+// The header of the flow screen (2-5 R130, R132, R151, R153; 2-14 R484): what went wrong, how much is confirmed and what to know first.
 import type { RefObject } from "react";
 import type { AnalysisDetailResponse, CodeStatusResponse, FlowGraph, FlowListItem } from "../../shared/api";
 import { failedAtOf, type JsonOutcome } from "../api";
 import { ReadFailed } from "../ReadFailed";
 import type { FlowPart } from "./data";
+import { ExplainConfirm } from "./ExplainConfirm";
+import { ExplainState, type Explaining } from "./Explaining";
 import { Icon } from "./icons";
 import { Legend } from "./Legend";
 import type { FlowModel } from "./model";
@@ -20,6 +22,7 @@ export interface FlowHeaderProps {
   codeStatus: JsonOutcome<CodeStatusResponse> | null;
   /** Of a superseded flow: the latest flows of its session; null until they come and when they could not be read. */
   latestFlows: FlowListItem[] | null;
+  explaining: Explaining;
   showOther: boolean;
   showDetached: boolean;
   onShow: (scope: ToggledScope, show: boolean) => void;
@@ -34,7 +37,7 @@ export interface FlowHeaderProps {
 
 const isFailed = (outcome: JsonOutcome<unknown> | null): boolean => outcome !== null && outcome.kind !== "ok";
 
-export function FlowHeader({ flow, run, model, codeStatus, latestFlows, showOther, showDetached, onShow, onRetry, legendOpen, onLegendOpen, covered = false, headingRef }: FlowHeaderProps) {
+export function FlowHeader({ flow, run, model, codeStatus, latestFlows, explaining, showOther, showDetached, onShow, onRetry, legendOpen, onLegendOpen, covered = false, headingRef }: FlowHeaderProps) {
   const texts = run?.kind === "ok" ? run.value.analysis.warnings : [];
   const warnings = texts.length > 0 && <Warnings texts={texts} />;
   const retry = (part: FlowPart) => (): void => {
@@ -56,8 +59,21 @@ export function FlowHeader({ flow, run, model, codeStatus, latestFlows, showOthe
         <ScopeToggle scope="detached" label="떨어진 단계" count={model.detachedSteps} show={showDetached} model={model} onShow={onShow} covered={covered} />
         <PartNote text={isFailed(run) ? "실행 정보를 불러오지 못함" : null} read={run} what="실행 정보" onRetry={retry("run")} />
         <PartNote text={codeNote(codeStatus)} read={codeStatus} what="코드가 바뀌었는지 확인" onRetry={retry("codeStatus")} />
+        <ExplainState explaining={explaining} onRetry={retry("explanations")} />
         {!covered && <Legend open={legendOpen} onOpen={onLegendOpen} />}
       </div>
+      {explaining.isOpen && (
+        <ExplainConfirm
+          flowId={flow.id}
+          runId={flow.runId}
+          onBusy={explaining.onBusy}
+          onClose={explaining.onToggle}
+          onStarted={explaining.onStarted}
+          onFocus={explaining.onFocus}
+          onBlur={explaining.onBlur}
+          onDrawn={explaining.onDrawn}
+        />
+      )}
       {flow.status === "superseded" && <Superseded latestFlows={latestFlows ?? []} />}
       {flow.codeBasis === "current_fallback" ? (
         <div className="flow-band">

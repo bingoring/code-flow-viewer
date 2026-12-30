@@ -19,13 +19,13 @@ export function deleteBodyText(counts: Counts): string {
 export const NAME_PROMPT = "지우려면 작업 폴더 이름을 그대로 적으세요: ";
 export const NAME_MISMATCH_TEXT = "이름이 다릅니다. 위의 이름을 그대로 적으세요.";
 export const deleteButtonText = (name: string): string => `${name} 지우기`;
-export const DELETE_BLOCKED_TEXT = "이 작업 폴더의 세션을 분석하고 있어 지금은 지울 수 없습니다.";
+export const DELETE_BLOCKED_TEXT = "이 작업 폴더의 세션을 분석하거나 코드 설명을 쓰고 있어 지금은 지울 수 없습니다.";
 /**
  * R218: 409 analysis_running, said in the confirm until the next send, or until the confirm is drawn blocked by that run
  * (R324). It tells what happened to this press, so it stays true if the run ends first (DELETE_BLOCKED_TEXT, 「지금은」,
  * would not).
  */
-export const DELETE_RUNNING_TEXT = "이 작업 폴더의 세션을 분석하고 있어 지우지 못했습니다.";
+export const DELETE_RUNNING_TEXT = "이 작업 폴더의 세션을 분석하거나 코드 설명을 쓰고 있어 지우지 못했습니다.";
 export const COUNTS_CHANGED_TEXT = "그사이 분석 수가 바뀌었습니다. 개수를 확인하고 다시 누르세요.";
 export const deletedText = (name: string): string => `「${name}」 작업 폴더를 지웠습니다.`;
 const DELETE_FAILED_TEXT = "작업 폴더를 지우지 못했습니다. 잠시 뒤 다시 시도하세요.";

@@ -93,7 +93,7 @@ describe("demo sessions", () => {
     expect(running).toMatchObject({ status: "analyzing", completedCalls: 1, totalCalls: 2 });
     expect(stateOf(before!)).toEqual({ status: "completed", failureCode: null, verified: true, flowCount: 1 });
     const { activeRun } = await demo().get<StatusResponse>("/api/status");
-    expect(activeRun).toEqual({ runId: running!.id, workspaceId: running!.workspaceId, sessionId: demo().sessions.running });
+    expect(activeRun).toEqual({ runId: running!.id, workspaceId: running!.workspaceId, sessionId: demo().sessions.running, kind: "analysis" });
   });
 
   it("R192, R197: the session with flows was analyzed twice, so the flow of the first run is superseded", async () => {

@@ -6,6 +6,7 @@ import { MAX_SNIPPET_LINES } from "../../shared/limits";
 import { chooseCopies } from "../flow/copies";
 import { buildSessionView } from "../flow/sessionView";
 import { readNow, readSnippet } from "../flow/snippet";
+import { mapLimited } from "../mapLimited";
 import { getAnalysisRun, loadRunCopies } from "../store/analysisStore";
 import { listFlowsByRun, listFlowsBySession, loadFlowFiles, loadFlowGraph } from "../store/mapStore";
 import { getWorkspace } from "../store/workspaceStore";
@@ -21,17 +22,6 @@ export interface FlowRouteDeps {
 const LINE_NUMBER = /^[1-9][0-9]{0,14}$/;
 /** R126: at most this many files are hashed at once. */
 const HASH_CONCURRENCY = 8;
-
-/** Runs fn over items with at most `limit` in flight; results keep the input order. */
-export async function mapLimited<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const out = new Array<R>(items.length);
-  let next = 0;
-  const worker = async (): Promise<void> => {
-    for (let i = next++; i < items.length; i = next++) out[i] = await fn(items[i]!);
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return out;
-}
 
 type Current = "same" | "changed" | "missing" | "unknown";
 
