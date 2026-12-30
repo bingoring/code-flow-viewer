@@ -414,6 +414,18 @@ describe("a method that is changed or cast before it is asked for (R503)", () =>
     expect((await calledByMethod(["const method = payment.method;", "if ((method || 'card') === 'card') charge(request);"])).GET).toEqual(["charge"]);
   });
 
+  // A name that is given what is asked does not ask by itself, so what stands behind in its line runs for the method too.
+  it.each(["request.raw.method === 'POST'", "(request.raw.method === 'POST')", "request.raw.method !== 'GET'"])("is asked for only once by what a name is given: %s", async (value) => {
+    const body = [`const isMade = isOpen && ${value} && create(request);`, "list(request);"];
+    expect(await calledByMethod(body)).toEqual({ GET: ["list"], POST: ["list", "create"] });
+  });
+
+  it.each(["x.action === 'NAME'", "(x.action === 'NAME')", "(x.action === 'NAME' && x.isMine)"])("is asked for only once by what a name is given for an action: %s", async (value) => {
+    const called = (name: string) => calledFrom("queue_action", "action:paid", "src/a.ts", ["if (x.action === 'paid' || x.action === 'cancel') {", `  const isMade = isOpen && ${value.replace("NAME", name)}`, "    && ship(x);", "  charge(x);", "}"], 1);
+    expect(await called("paid")).toEqual(["charge", "ship"]);
+    expect(await called("cancel")).toEqual(["charge"]);
+  });
+
   it.each(["isOpen && request.raw.method", "isOpen && request.raw.method !== override", "isAdmin || (isOpen && READ === request.raw.method)", "isReady && (isOpen || isWrite(request.raw.method))"])("is not where only one side of a condition says it: %s", async (asks) => {
     expect((await calledByMethod([`if (${asks}) audit(request);`, "list(request);"])).GET).toEqual(["audit", "list"]);
   });

@@ -62,6 +62,8 @@ class OtherRuns {
       else if (isHead && isWord(t, "switch")) this.readSwitch(i + 1);
       else if (t.kind !== "mark" && this.method !== null && METHODS.has(t.text)) this.readKey(i, this.method);
       if (this.method !== null && t.kind === "word") this.readCall(i, this.method);
+      // What a name is given may ask; the name in front of it does not: `const isOpen = allow && (x.action === "paid") && pay(x)`.
+      if (isMark(tokens[i + 1], "=")) continue;
       const mayAsk = t.kind === "string" ? this.known.asks(i) : t.kind === "word" && this.known.names?.(i) === true;
       if ((mayAsk || (t.kind !== "mark" && this.known.says?.(i, i + 1) === true)) && !this.isTooDeep(i)) this.readChoice(i);
     }
