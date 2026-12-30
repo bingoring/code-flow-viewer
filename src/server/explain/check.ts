@@ -68,8 +68,12 @@ function hasWord(at: string, word: string): boolean {
   return false;
 }
 
+/** Whether a line has the whole path and no word goes on after it. A route can: `/loans$` is the path `/loans`, though `$` is a letter of a name. */
+const hasPath = (line: string, path: string): boolean => line.split(path).slice(1).some((after) => !/^[\p{L}\p{N}_]/u.test(after));
+
 /** R460: whether a line, evenly spaced, has what the name says. A name of several words is no name but what the line says itself. */
-const namesLine = (line: string, name: string): boolean => hasWord(line, lastPart(name)) && (!/\s/.test(withoutArgs(name)) || line.includes(withoutArgs(name)));
+const namesLine = (line: string, name: string): boolean =>
+  (hasWord(line, lastPart(name)) && (!/\s/.test(withoutArgs(name)) || line.includes(withoutArgs(name)))) || (name.includes("/") && hasPath(line, name));
 
 /** The words of a name: `picksCache`, `read` and `id` of `picksCache.read(id)`. */
 const wordsOf = (name: string): string[] => name.match(/[\p{L}\p{N}_$]+/gu) ?? [];

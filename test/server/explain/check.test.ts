@@ -26,7 +26,10 @@ const FILES: Record<string, Record<string, string[]>> = {
     ],
     "src/days.ts": [`export const openDays = {`, `  next(day: Date): Date {`, `    return isClosed(day) ? skip(day) : day;`, `  },`, `};`, `const nextDay = 1;`],
   },
-  desk: { "src/calendar.ts": [`export async function saveClosedDays(days: string[]) {`, `  await cache.set("closed-days", days);`, `}`] },
+  desk: {
+    "src/calendar.ts": [`export async function saveClosedDays(days: string[]) {`, `  await cache.set("closed-days", days);`, `}`],
+    "src/routes.ts": [`router.post("/loans/due$", listDue);`, `router.post("/loans/dueSoon", listSoon);`, `loans.due$.subscribe(show);`],
+  },
 };
 
 /** `known`: files that the run has read, by the names it has for them. */
@@ -145,6 +148,15 @@ describe("checkStep", () => {
 
     it.each(["next", "openDays.next()", "openDays.next(day)", "OpenDays#next", "openDays?.next"])("the last part of %s is looked for", async (name) => {
       expect((await library().check({ sources: [next({ name })] }))!.explanation.sources).toHaveLength(1);
+    });
+
+    it("a path stands in its line though a sign of the route's pattern follows it, not when a word goes on", async () => {
+      const at = async (name: string, line: number) => (await library().check({ sources: [next({ name, repo: "desk", path: "src/routes.ts", line })] }))!.explanation.sources.length;
+      expect(await at("/loans/due", 1)).toBe(1);
+      expect(await at("/loans/due$", 1)).toBe(1);
+      expect(await at("/loans/due", 2)).toBe(0);
+      expect(await at("/desk/loans/due", 1)).toBe(0);
+      expect(await at("loans.due", 3)).toBe(0); // `due$` is another name than `due`
     });
 
     // The file system here may tell `SRC` from `src`; the path is then of no file, and the item goes all the same.
