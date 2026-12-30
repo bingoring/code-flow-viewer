@@ -2,12 +2,12 @@
 artifact: business-rules
 build-spec: 2-15-review-follow-ups
 status: IMPLEMENTED
-updated: 2026-12-28
+updated: 2026-12-30
 ---
 
 # Business Rules: 2-15 Review Follow-ups
 
-> 앞 스테이지의 규칙과 다르면 이 문서가 우선한다. 「인정하지 않는다」는 「확인 안 됨」으로 둔다는 뜻이다. 구현하며 규칙을 좁히거나 보탠 것은 규칙마다 「구현하며 정한 것」에 적었다. 「(리뷰)」가 붙은 것은 독립 리뷰의 지적을 받고 바꾼 것이다. 2회차 리뷰 뒤에는 이름에 든 낱말로 짐작하던 것을, 코드의 구조와 그 파일에 있는 정의로 판단하도록 바꿨다. 그래도 가릴 수 없으면 「확인 안 됨」으로 둔다. 3회차 리뷰 뒤에는 2회차의 수정이 새로 인정한 것 가운데 근거가 모자란 것을 다시 좁혔다. 「방향」은 구현하며 바뀔 수 있고, 규칙과 판정 표는 바꾸면 결과 검토에서 알린다. 예시는 모두 지어낸 코드다.
+> 앞 스테이지의 규칙과 다르면 이 문서가 우선한다. 「인정하지 않는다」는 「확인 안 됨」으로 둔다는 뜻이다. 구현하며 규칙을 좁히거나 보탠 것은 규칙마다 「구현하며 정한 것」에 적었다. 「(리뷰)」가 붙은 것은 독립 리뷰의 지적을 받고 바꾼 것이다. 2회차 리뷰 뒤에는 이름에 든 낱말로 짐작하던 것을, 코드의 구조와 그 파일에 있는 정의로 판단하도록 바꿨다. 그래도 가릴 수 없으면 「확인 안 됨」으로 둔다. 3회차와 4회차 리뷰 뒤에는 앞 회차의 수정이 새로 인정한 것 가운데 근거가 모자란 것을 다시 좁혔고, 앞 회차가 잘못 막은 것을 되돌렸다. 「방향」은 구현하며 바뀔 수 있고, 규칙과 판정 표는 바꾸면 결과 검토에서 알린다. 예시는 모두 지어낸 코드다.
 
 **판정 표를 읽는 법:** ❌는 틀린 「확인됨」, ✅는 맞는 「확인됨」, ➖는 「확인 안 됨」이다. 「지금」은 `30702b9`에서 돌린 결과이고, 「뒤」는 고친 뒤에 나와야 하는 결과다.
 
@@ -36,10 +36,11 @@ updated: 2026-12-28
 - **구현하며 정한 것:**
   - `catch`로 시작해도 `Handler`나 `Middleware`로 끝나는 이름(`catchErrorHandler(logger)`)은 감싸개로 보지 않고 「모름」으로 둔다.
   - 감싸는 호출 안에 오류용 이름의 호출이 있는 것(`asyncHandler(list, handleErrors(x))`, `compose(list, handleErrors(x))`)도 4번에 따라 정하지 않는다. `list`를 잃는다.
-  - (리뷰) `catch…`가 받는 값이 오류를 알릴 곳이면 3번이 아니라 4번으로 본다. 이름의 첫 낱말이 `report`, `notify`, `capture`, `track`, `on`이거나, 어느 낱말이든 `log`, `logger`, `reporter`, `tracker`, `notifier`, `sentry`, `error` 등인 것(`sentryClient`, `handleErrorResponse`)과, 그런 것의 멤버나 `bind`나 배열로 넘긴 것(`reporter.send`, `notify.bind(null)`, `[notify]`)과, 첫 매개변수가 오류인 함수(`(err) => …`, `({ error }) => …`)다. `list, catchErrors(logger)`에서 `logger`를 핸들러로 보던 것을 막는다. 낱말 단위로 보므로 `login`, `blog`는 걸리지 않는다. 이름에서 드러나지 않는 것(`catchErrors(db)`)은 3번대로 핸들러가 된다. 아래 「대가」에 적는다.
+  - (리뷰) `catch…`가 받는 값이 오류를 알릴 곳이면 3번이 아니라 4번으로 본다. 이름의 첫 낱말이 `report`, `notify`, `capture`, `track`, `on`이거나, 어느 낱말이든 `log`, `logger`, `reporter`, `tracker`, `notifier`, `sentry`, `error` 등인 것(`sentryClient`, `handleErrorResponse`)과, 그런 것의 멤버나 `bind`나 배열로 넘긴 것(`reporter.send`, `notify.bind(null)`, `[notify]`)과, 첫 매개변수가 오류인 함수(`(err) => …`, `({ error }) => …`)다. `list, catchErrors(logger)`에서 `logger`를 핸들러로 보던 것을 막는다. 낱말 단위로 보므로 `login`, `blog`는 걸리지 않는다. (4회차 리뷰) `exception`, `failure`, `rollbar`, `winston` 등의 낱말과 `errorService.handle`, 뒤의 매개변수로 오류를 받는 함수(`(ctx, err) => …`)를 더했다. 로그를 돌려주는 핸들러(`listLogs`, `getErrorLogs`)와 `trackerController.list`는 오류를 알릴 곳으로 보지 않는다. 이름에서 드러나지 않는 것(`catchErrors(db)`)은 3번대로 핸들러가 된다. 아래 「대가」에 적는다.
   - (리뷰) 두 번 부르는 것은 마지막 괄호의 인자로 본다. `catchErrors()(list)`는 감싸개이고 `handleErrors({ log })(list)`는 「모름」이다. `handleErrors?.(list)`, `(handleErrors(list))`, `new ErrorHandler(list)`, `errors['handleErrors'](list)`도 `handleErrors(list)`와 같게 본다.
   - (리뷰) `globalErrorHandler`, `customErrorHandler`처럼 앞에 흔한 말이 붙은 이름도 오류용으로 본다. 함수일 수 있는 값을 받으면(`apiErrorHandler(notify)`) 4번의 「모름」이다. `async`로 시작하는 것(`asyncErrorHandler(list)`)만 감싸개로 본다.
-  - (리뷰) `logError`, `renderError`, `trackErrors`, `captureError`는 오류를 받는 함수일 수도, 요청을 처리하는 함수일 수도 있어 「모름」으로 둔다. `app.post("/errors", guard, logError)`에서 `guard`를 핸들러로 보던 것을 막는다. 그 파일의 변수로 정의되어 있고 첫 매개변수가 요청(`req`, `request`, `ctx`, `context`, `c`)이면 핸들러로 본다. `onError`, `handleErrors`처럼 분명히 오류용인 이름도 같은 조건으로 본다. 객체의 키, 클래스의 메서드, 타입의 멤버에 같은 이름이 있는 것은 근거로 쓰지 않고, 같은 이름의 정의 가운데 요청을 받지 않는 것이 섞여 있으면 「모름」으로 둔다.
+  - (리뷰) `logError`, `renderError`, `trackErrors`, `captureError`는 오류를 받는 함수일 수도, 요청을 처리하는 함수일 수도 있어 「모름」으로 둔다. `app.post("/errors", guard, logError)`에서 `guard`를 핸들러로 보던 것을 막는다. 그 파일의 변수로 정의되어 있고 요청을 받는 함수이면 핸들러로 본다. `onError`, `handleErrors`처럼 분명히 오류용인 이름도 같은 조건으로 본다. 객체의 키, 클래스의 메서드, 타입의 멤버에 같은 이름이 있는 것은 근거로 쓰지 않고, 같은 이름의 정의 가운데 요청을 받지 않는 것이 섞여 있으면 「모름」으로 둔다.
+  - (4회차 리뷰) 요청을 받는 함수인지는 매개변수의 이름과 타입으로 셋으로 가른다. 첫 매개변수가 요청이고(`(req, res)`, `(ctx, next)`, `(request)`) 오류를 받지 않으면 요청용이다. 요청이 뒤에 있거나, 오류를 받거나(`err`, `thrown: Error`, `{ error }`), 응답이 맨 앞이면 오류용이다. 어느 쪽도 말해 주지 않는 것(`(_, res)`, `({ query }, res)`, `()`, `(ctx)`)은 「모름」이다. `ctx`나 `c` 하나만 받는 함수는 `onError(ctx) { log(ctx.error); }`일 수도 있어 「모름」으로 둔다. 전에는 요청이 맨 앞이 아니면 모두 오류용으로 단정해서, `handleErrors(_, res)` 앞의 `guard`를 핸들러로 보았다. 파일이 그 이름을 `import`하고 안쪽 함수가 같은 이름을 따로 정의하면 어느 쪽인지 몰라 「모름」이다. 본문이 없는 오버로드 선언은 정의로 세지 않는다.
   - (리뷰) 감싸개가 핸들러 뒤에 옵션이나 다른 함수를 더 받아도(`catchErrors(list, { log: true })`, `asyncHandler(list, onError)`) 핸들러를 필터로 보지 않는다. 핸들러 앞에 있는 인자만 필터로 본다. 함수를 잇는 호출(`compose`, `chain`)이 아닌데 함수일 수 있는 값을 둘 받으면(`asyncHandler(list, logger)`) 핸들러도 필터도 정하지 않는다.
 - **대가:** 오류를 알릴 곳이라는 것이 이름에서 드러나지 않으면(`list, catchErrors(db)`, `catchErrors(sendSlack)`) `db`가 핸들러로, `list`가 필터로 「확인됨」이 된다. 고치기 전에는 `list`가 핸들러였다. `catchErrors(list)`와 모양이 같아 3번을 지키는 한 가릴 수 없다. §5.7에 적고 결과 검토에서 확인받는다.
 - **고치지 않는 이웃:** `app.post("/errors", guard, reportError)`와 `app.get("/orders", guard, { list })`의 `guard`는 지금처럼 핸들러로 통과한다. 이번 범위에 없고 §5.7에 적는다.
@@ -72,7 +73,7 @@ updated: 2026-12-28
     3. 이름을 모아 둔 것의 멤버다(`Events.paid`, `this.queues.paid`, `QUEUES["paid"]`, `EventType.PAID`). 마지막 낱말이 `events`, `queues`, `queueNames`처럼 여럿을 뜻하거나, 대문자로 시작하는 열거형의 대문자 멤버일 때다. `event.paid`와 `OrderStatus.PAID`는 아니다.
     4. 이름 하나로 큐나 이벤트를 만들거나 꺼내는 호출이고, 인자가 이 목록의 값이다(`createEvent("paid")`, `new Queue({ name: "paid" })`, `getQueue(QUEUES.PAID)`, `queues.get("paid")`). `find`, `filter`, `load`처럼 찾는 호출은 아니다.
     5. 이름을 뜻하는 키(`type`, `name`, `kind`, `queueName` 등)의 값이 이 목록의 값인 객체다(`{ type: "paid" }`).
-  - (리뷰) 구조 분해로 꺼낸 변수는, 이름을 모아 둔 것(`this.queues`, `useActions()`)이나 `require(…)`, `import(…)`에서 바로 꺼냈을 때만 이름으로 본다. 고르는 식에서 꺼냈으면 빈 객체를 뺀 모든 갈래가 그래야 한다(`this.queues ?? {}`). `const { paid } = o.isNew ? store.events : o.body`는 세지 않는다.
+  - (리뷰) 구조 분해로 꺼낸 변수는, 이름을 모아 둔 것(`this.queues`, `useActions()`)이나 `require(…)`, `import(…)`에서 바로 꺼냈을 때만 이름으로 본다. 고르는 식에서 꺼냈으면 값이 없는 갈래(`{}`, `null`, `undefined`)와 `&&`의 앞을 뺀 모든 갈래가 그래야 한다(`this.queues ?? {}`, `(config && config.queues) || {}`). (4회차 리뷰) 갈래는 멤버와 호출이 이어진 값이어야 한다. `!this.queues`와 `o.body + this.queues`에서 꺼낸 것은 세지 않는다. `const { paid } = o.isNew ? store.events : o.body`는 세지 않는다.
   - (리뷰) 이름만 같은 클래스나 메서드로 만든 것(`new Paid(o)`, `new PaidEvent(o)`, `createPaidEvent(o)`, `shop.paid(o)`)은 세지 않는다. 이벤트 `order`와 `new OrderEvent(o)`를 다른 큐로 보내는 줄처럼, 그 이름의 값일 수 있다.
   - (리뷰) 값에 `await`가 있으면, 그 변수의 메서드를 부를 때(`const paid = await getQueue("paid"); paid.add(o)`)만 이름으로 본다.
   - (리뷰) 매개변수로 받은 큐(`run({ paid }: Queues, o) { paid.add(o) }`)와 필드나 환경에서 꺼낸 큐(`const paid = this.paidQueue`, `const { PAID: paid } = env`)는 잃는다. 앞의 것은 위 표의 `(paid) => { paid.push(o); }`와 모양이 같다.
@@ -98,6 +99,7 @@ updated: 2026-12-28
   - 액션 이름을 가르는 쪽의 값 읽기는 바꾸지 않았다.
   - (리뷰) 무엇인지 읽지 못한 값이라도 HTTP 메서드의 글(`"POST"`처럼 대문자)과 견주면 읽지 못한 조건으로 둔다. `const verb = (req.method || "GET").toUpperCase()`, `getMethod(req)`, `String(request.raw.method ?? "")`를 담거나 바로 견준 조건과 `switch`가 그렇다. 전에는 조건이 없는 것처럼 두 갈래의 호출을 모두 인정했다. 메서드가 아니라고 말하는 멤버(`req.query.kind === "DELETE"`)는 전처럼 가르지 않는다.
   - (리뷰) 여러 값 가운데 하나를 고르는 식(`override || req.method`, `override ? override : req.method`)은 갈래마다 본다. 갈래에 요청의 메서드나 요청의 메서드일 수 있는 것(`request.raw.method`)이 하나라도 있으면, 그 변수로 묻는 조건은 견주는 것이 글이든 목록이든 상수든 읽지 못한 조건으로 둔다. 구조 분해(`const { method: verb } = override ? form : req`)도 같다. 삼항이 이어지면(`a ? req.method : b ? form.verb : "GET"`) 앞의 갈래도 센다. 변수에 담지 않고 바로 쓴 것(`switch (override || raw.method)`, `(override ?? raw.method) === READ`, `(raw ?? order).method`, Kotlin의 `when (override ?: raw.method)`)도 같다. 이 넷은 리뷰가 아니라 조건 지우기 검사와 조합 비교에서 찾았다. 괄호가 길어 다 읽지 못하면(토큰 200개) 그 안의 메서드는 고른 것일 수 있다고 본다.
+  - (4회차 리뷰) 괄호 없이 캐스트한 갈래(`x as string || raw.method`)도 갈래로 나눈다. 전에는 `as` 뒤를 모두 타입으로 읽어 고르는 식인 것을 놓쳤다. Kotlin의 `?:`도 고르는 표시로 본다(`raw.method ?: DEFAULT`). 고르는 식이나 요청의 메서드일 수 있는 값을 메서드의 이름이 든 상수와 견준 것은 `if`가 아니어도 같게 본다. `raw.method === METHOD_POST ? create(req) : list(req)`, `&&`, 그 결과를 담은 변수(`const isWrite = (override || raw.method) === CREATE`)다. 고르는 갈래가 모두 결제 등의 메서드이거나 메서드가 아닌 것이면(`payment.method ?? card`), 메서드의 이름을 말하는 라벨이나 상수와 견줄 때만 메서드로 본다. 메서드가 아닌 글과 견준 것(`method === "email"`)은 가르지 않는다. `verify(sig || req.sig, order.method)`의 `order.method`는 다른 인자의 고르는 식에 들지 않는다.
   - (리뷰) 이름이 `method`인 변수는 무엇을 담았든(`const method = req.raw.method`, `const method = input.method`) 다른 파일의 목록이나 상수, 함수로 묻는 조건을 읽지 못한 조건으로 둔다. 결제 수단처럼 메서드가 아닌 글과 견준 것(`method === "card"`)은 가르지 않는다.
   - (리뷰) 요청의 본문에서 꺼낸 `method`를 담은 변수(`const m = req.body.method`)는, 견주는 글이나 라벨이 HTTP 메서드의 이름이면 대소문자와 관계없이 메서드로 본다. 그래서 RPC처럼 본문의 `method`로 `case "get":`과 `case "delete":`를 가르는 코드의 호출을 잃는다. 1회차 리뷰 뒤에는 되찾았다가 되돌렸다. 되찾으려고 `input.method`, `data.method`를 메서드가 아닌 것으로 두면, 그 변수를 소문자 글이나 상수로 견준 조건에서 틀린 「확인됨」이 다시 생긴다.
 
@@ -113,7 +115,7 @@ updated: 2026-12-28
 | `case "GET" ->`가 있을 때의 `default -> audit(o);` | ❌ → ➖ |
 | `case "POST":` … `break;`로 쓴 것 | ➖ → ➖ |
 
-- **구현하며 정한 것:** (리뷰) Kotlin의 `when`은 갈래를 읽지 않는다. 대신 머리나 라벨이 메서드를 말하는 `when`(`when (request.method) { "GET" -> … }`, `when { request.method == "GET" -> … }`)은 안의 호출을 모두 인정하지 않는다. 전에는 모든 갈래의 호출을 인정했다. 맞는 갈래의 호출도 함께 잃는다.
+- **구현하며 정한 것:** (리뷰) Kotlin의 `when`은 갈래를 읽지 않는다. 대신 머리나 라벨이 메서드를 말하는 `when`(`when (request.method) { "GET" -> … }`, `when { request.method == "GET" -> … }`)은 안의 호출을 모두 인정하지 않는다. 전에는 모든 갈래의 호출을 인정했다. 맞는 갈래의 호출도 함께 잃는다. (4회차 리뷰) 결제 등의 메서드를 가르는 `when`(`when (payment.method) { CARD -> … }`)은 갈래가 메서드의 이름을 말할 때만 그렇게 본다.
 
 - **남는 위험:** 메서드를 담지 않은 이름의 값을 가르는 `switch`(`switch (req.kind) { case "GET": … }`), 함수가 만든 값을 소문자 글로 가르는 `switch`(`switch (getMethod(req)) { case "get": … }`)는 전처럼 두 갈래를 모두 인정한다. 요청이 아닌 것의 `method`를 담은 변수(`const verb = input.method`)로 다른 파일의 목록에 묻는 조건도 전처럼 읽지 않는다. §5.7에 적는다.
 
@@ -149,13 +151,13 @@ updated: 2026-12-28
 - **방향:** `tokensOfOthers`는 지금 메서드의 이름만 받는다. 시작점의 줄에서 첫 함수의 본문이 시작하기 전까지를 읽어, 위의 조건을 그 안에서 정한다. 알 수 없으면 하나로 보지 않는다.
 - **구현하며 정한 것:**
   - (리뷰) 목록을 읽기만 하는 것으로 아는 쓰임만 허용하고, 그 밖의 쓰임이 파일에 하나라도 있으면 목록을 읽지 않는다. 허용하는 것은 읽기만 하는 멤버(`includes`, `join`, `map` 등), 대입하지 않는 색인, 펼침, `typeof`, `for … of`, `export { … }`, 읽기만 하는 호출(`res.setHeader('Allow', WRITES)`, `new Set(WRITES)`)의 인자다. 처음에는 고치는 것으로 아는 쓰임만 막아서 `(WRITES as string[]).push('GET')`, `const w = WRITES; w.push('GET')`, `Object.assign(WRITES, …)`을 놓쳤다.
-  - 목록의 길이를 바꾸는 것(`WRITES.length--`)과 이름의 글로 부르는 것(`WRITES["push"]("GET")`)도 고치는 것으로 본다. 조합 비교에서 찾았다.
+  - 목록의 길이를 바꾸는 것(`WRITES.length--`)과 이름의 글로 부르는 것(`WRITES["push"]("GET")`)도 고치는 것으로 본다. 조합 비교에서 찾았다. (4회차 리뷰) `--WRITES.length`, `WRITES.length *= 0`, `WRITES[0] ||= 'GET'`, `[WRITES[0]] = ['GET']`, `for (WRITES[0] of …)`도 고치는 것으로 본다. 목록을 세 번째 매개변수로 받는 콜백(`WRITES.forEach((w, i, all) => all.push('GET'))`)과, 그 파일이 정의한 같은 이름의 함수에 넘긴 것(`function log(list) { … } log(WRITES)`)은 읽기로 보지 않는다.
   - (리뷰) 같은 이름의 반복문 변수나 매개변수를 묻는 조건은 파일의 목록으로 읽지 않는다.
   - (리뷰) 메서드 이름의 호출은 첫 인자가 `/`로 시작하는 경로이거나 함수가 첫 인자 안에 있을 때만 등록으로 본다(`app.get('/orders', …)`, `nc().get(…)`). `export default cache.get('orders', async (req, res) => …)`는 하나로 보지 않는다. 등록하면서 이름을 주는 함수(`app.get('/orders', run = (req) => …)`)와 `@HttpPost`처럼 메서드의 이름으로 끝나는 데코레이터가 더 붙은 메서드도 하나로 보지 않는다.
   - (리뷰) 등록하면서 이름을 주는지는 그 등록의 문장 안에서만 본다. 처음에는 앞 문장의 `=`까지 세어서, 함수나 클래스 안의 등록이 다른 문장 뒤에 있으면(Fastify의 플러그인, `logger` 필드가 있는 컨트롤러) 2번이 전혀 적용되지 않았다.
   - (리뷰) 이름이 `cache`, `client`, `store`, `repository`, `service`로 끝나는 것의 호출(`cache.get('/orders', async (req, res) => …)`)은 메서드 하나의 등록으로 보지 않는다.
-  - (리뷰) 다른 메서드로 다시 등록할 수 있게 이름을 준 것도 하나로 보지 않는다. 변수나 필드에 담은 라우트 객체(`const route = { method: "GET", handler }`)와 등록하는 호출의 결과(`const run = app.get(…)`)다. 메서드의 글을 인자로 받는 다른 데코레이터(`@AlsoOn("POST")`)가 붙었거나, 이름으로 부르는 곳(`this["handle"](req)`)이 파일에 있는 메서드도 같다.
-  - (리뷰) 목록의 글이 소문자인데(`['post']`) 변환하지 않은 `req.method`로 물으면 읽지 않는다. 언제나 거짓인 조건이다.
+  - (리뷰) 다른 메서드로 다시 등록할 수 있게 이름을 준 것도 하나로 보지 않는다. 변수나 필드에 담은 라우트 객체(`const route = { method: "GET", handler }`)와 등록하는 호출의 결과(`const run = app.get(…)`)다. (4회차 리뷰) 등록하는 호출은 혼자 서는 문장이어야 한다. `return make({ … })`, `export default make({ … })`, `const route = new Route({ … })`, 배열이나 객체에 담은 것은 하나로 보지 않고, 받은 것을 담아 두는 호출(`routes.push({ … })`, `Object.assign(route, { … })`)도 등록으로 보지 않는다. 만든 라우터에 바로 이어 쓴 것(`const app = new Hono().get('/orders', …)`, `export default nc().get(…)`)은 담기는 것이 라우터이므로 하나로 본다. 메서드의 이름을 말하는 인자를 받는 다른 데코레이터(`@AlsoOn("post")`, `@AlsoOn(HttpMethod.Post)`, `@Verbs("get", "post")`)가 붙었거나, 이름과 같은 글이 파일에 있는 메서드(`this["handle"](req)`, `call(this, "handle", req)`)도 하나로 보지 않는다.
+  - (리뷰) 목록의 글이 소문자인데(`['post']`) 변환하지 않은 `req.method`로 묻거나, 대문자인데(`['POST']`) `req.method.toLowerCase()`로 물으면 읽지 않는다. 언제나 거짓인 조건이다.
   - `ALLOWED.includes(req.method ?? "")`처럼 묻는 값에 다른 식이 붙은 것과 `indexOf`로 묻는 것은 읽지 않는다. `(ALLOWED as readonly string[]).includes(…)`는 읽는다.
   - 감싼 내보내기(`export const GET = withAuth(async …)`)도 `export function GET`과 같게 본다. 객체의 키 아래에 적은 함수(`{ GET: (req) => … }`)와 `throws`가 있는 Java 메서드는 하나로 보지 않는다.
 - **대가:** 메서드 하나에만 쓰이는 핸들러에 그 메서드로는 실행되지 않는 코드가 있으면 「확인됨」이 될 수 있다. 예를 들어 `app.get(…)` 안의 `if (isRead(req.method)) return list(req);` 아래에 `create(req)`가 있는 경우다. 어차피 실행될 수 없는 코드라서 일부러 쓰는 일은 드물다고 본다(추론). §5.7에 적는다.
@@ -189,7 +191,11 @@ updated: 2026-12-28
 - **R512(리뷰에서 더 좁힌 것):** 파일에서 찾을 때의 키를 실행되는 것만 뜻하는 것(`handler`, `run`, `consume` 등)으로 좁혔다. `callback`, `action`, `query`, `job`, `task`는 뺐다. `resolve`와 `effect`는 그 자리에 함수를 적었고 옆에 `reject`가 없을 때만 인정한다(`{ name, inputSchema: {` 여러 줄 `}, resolve: (a) => … }`). 화면의 키는 값이 함수, 요소, 배열, 불러오는 호출(`lazy(…)`)이거나 대문자로 시작하는 부품의 이름일 때만 인정한다. `queue.add({ name, data: {` 여러 줄 `}, callback })`, `toast.show({ type, props: {` 여러 줄 `}, action: () => … })`, `request({ url, params: {` 여러 줄 `}, page: query.page })`가 등록으로 보이던 것을 막는다.
 - **R512(2회차 리뷰에서 더 좁힌 것):** 실행되는 것을 이름만으로 적었으면(`run: pay`, `handler`), 그 파일이 그 이름의 함수를 정의하거나 `import`할 때만 인정한다. `controller: abort`, `listener: el`, `work: hours`가 등록으로 보이던 것을 막는다. `require(…)`로 가져온 이름은 인정하지 않는다. 화면의 키 가운데 `view`, `page`, `screen`은 함수, 요소, 불러오는 호출이거나 부품의 이름 하나(`screen: OrdersScreen`)일 때만 인정한다. `view: ViewMode.Compact`, `page: Page.First`, `page: query.page as PageNumber`를 막는다.
 - **R512(3회차 리뷰 뒤에 더 좁힌 것):** 화면의 키 `render`도 `view`, `page`, `screen`과 같게 본다. 이 넷의 값이 배열이면(`page: [query.page]`) 인정하지 않는다. `import(pay)`처럼 불러오는 호출의 인자로 쓴 이름은 `import`한 것으로 세지 않는다. 그래서 `render: Views.Orders`는 「확인 안 됨」이다.
-- **R512(결과 검토의 답으로 더 좁힌 것):** 이름만 적은 값은 실행되는 것의 근거로 보지 않는다(오너의 결정, 2026-12-30). `work: hours`처럼 `import`한 값이 함수인지는 그 파일만 보아서 알 수 없기 때문이다. 파일에서 찾은 핸들러 키는 그 자리에 함수를 적었을 때만 인정한다(`run: (p) => …`, `run: async function pay(p) { … }`, `run(p) { … }`). 그래서 `run: onPaid`, `run,`, `run: this.onPaid`는 같은 파일의 함수를 가리켜도 「확인 안 됨」이다. 화면에서는 `component`, `Component`, `components`에 적은 부품의 이름(`component: Orders`)만 이름으로 인정한다. `view: Compact`, `element: Element`, `loader: Spinner`는 막고, 이름에 타입만 붙인 것(`element: el as Element`)도 이름만 적은 것으로 본다. 함수, 요소(`<Orders />`), 불러오는 호출(`lazy(…)`, `lazy<View>(…)`, `React.lazy(…)`)은 그대로 인정한다. 위 항목들에서 이름만으로 적은 핸들러를 인정한다고 한 부분은 이 항목으로 바뀐다.
+- **R512(결과 검토의 답으로 더 좁힌 것):** 이름만 적은 값은 실행되는 것의 근거로 보지 않는다(오너의 결정, 2026-12-30). `work: hours`처럼 `import`한 값이 함수인지는 그 파일만 보아서 알 수 없기 때문이다. 파일에서 찾은 핸들러 키는 그 자리에 함수를 적었을 때만 인정한다(`run: (p) => …`, `run: async function pay(p) { … }`, `run(p) { … }`). 그래서 `run: onPaid`, `run,`, `run: this.onPaid`는 같은 파일의 함수를 가리켜도 「확인 안 됨」이다. 화면에서는 `component`와 `Component`에 적은 부품의 이름(`component: Orders`)만 이름으로 인정한다. `view: Compact`, `element: Element`, `loader: Spinner`는 막고, 이름에 타입만 붙인 것(`element: el as Element`)도 이름만 적은 것으로 본다. 함수, 요소(`<Orders />`), 불러오는 호출(`lazy(…)`, `lazy<View>(…)`, `React.lazy(…)`)은 그대로 인정한다. 위 항목들에서 이름만으로 적은 핸들러를 인정한다고 한 부분은 이 항목으로 바뀐다.
+- **R512(4회차 리뷰 뒤에 더 좁힌 것):**
+  - **메뉴:** `children`, `routes`, `components`, `loader`의 배열은 그 안에 보이는 것이 있을 때만 화면의 근거로 본다. 보이는 것은 요소, 함수, 불러오는 호출, `component`에 적은 부품의 이름이고, 배열 안의 배열은 열 겹까지 본다. `{ path: "/orders", children: [{ path: "/orders/new", icon: Plus }] }`는 메뉴의 항목이다. 전부터 통과하던 한 줄짜리 메뉴와 빈 배열(`children: []`)도 막는다. 펼친 것(`[...more]`)이나 이름(`[orders]`)이 든 배열은 안을 읽을 수 없다. 한 줄로 쓴 객체에서는 전처럼 인정하고, 여러 줄의 객체 뒤에서는 인정하지 않는다.
+  - **타입 정의:** `type`, `interface`, 클래스의 몸통, `|`와 `&`의 갈래, `as`와 `satisfies` 뒤, 변수와 매개변수의 `:` 뒤에 있는 객체는 등록이 아니다. `run: (o: Order) => void`는 함수의 타입이다. 전부터 통과하던 한 줄짜리 타입도 막는다.
+  - **호출로 감싼 값:** 안쪽에 요소나 부품의 이름이 있는 호출(`withAuth(Orders)`, `connect(x)(Orders)`)과 함수로 불러오는 호출(`lazy(() => import(…))`)만 인정한다. 부품의 이름을 받는 호출은 `component`와 `element`에서만 인정한다. `loader: asyncTimeout(5)`, `component: getKind(value as Component)`, `element: document.querySelector(Selector)`는 인정하지 않는다. `components: { default: Orders }`는 안의 값을 `component`처럼 본다.
 - **R512(함께 막힌 것):** 같은 판단을 이름을 등록할 수도 있는 호출의 인자에도 쓰므로, `true`, `null`, `undefined`만 받는 `jobRow("paid", "today", true)`는 더는 등록으로 보지 않는다. 전부터 있던 틀린 「확인됨」이다.
 
 ## §4. 서버
@@ -222,6 +228,7 @@ R515: 다음 네 모양을 읽는 시간이 크기에 비례한다(R366을 지�
 | 같은 이름의 변수나 목록을 블록마다 선언한 파일 | 이름이 나오는 자리를 블록별로 한 번만 나눈다 |
 | 읽지 못한 메서드 조건이 수천 개이고, 함수의 앞에 큰 값이 있는 파일 | 핸들러가 메서드 하나의 것인지를 함수마다 한 번만 정한다 |
 | `else if`나 `a ? b : c ? d : …`가 수천 개 이어진 것 | 이어진 것의 끝을 처음 하나에서만 찾는다 |
+| `f(f(…).method).method`를 수천 겹 쌓은 조건 | 긴 값은 끝의 200토막만 이름으로 읽고, 괄호가 열 겹보다 깊으면 `if`가 묻는 것 안의 호출을 인정하지 않는다 |
 | `resolve: (a) => …`가 되풀이되는 객체 | `reject`가 있는지를 객체마다 한 번만 찾는다 |
 | 머리 안에 `when`이 겹겹이 든 Kotlin 코드 | 머리가 300토막보다 길면 읽지 않고, 안의 호출을 인정하지 않는다 |
 
