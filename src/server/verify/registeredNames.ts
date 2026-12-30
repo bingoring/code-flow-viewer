@@ -3,8 +3,7 @@ import { functionAt } from "./functionAt";
 import { functionOf } from "./functions";
 import { HANDLER_KEYS, namesNoFunction } from "./handedOver";
 import { arrowBehind, chainStart, conditionUnit, elementAround, isChoice, isClassBody, isInCase, methodBody } from "./ownUnits";
-import { isMadeAround } from "./receivedValues";
-import { blockOf, madeIn, placesIn, wordsOf } from "./scopes";
+import { madeIn, wordsOf } from "./scopes";
 import { afterValue, holdsOnlyTexts, StatementReader, type Call } from "./statementReader";
 import { holdsFor } from "./statements";
 import { isDot } from "./useOrder";
@@ -49,6 +48,8 @@ const OF_ANOTHER = /^(?:meta|links?|next|prev(?:ious)?|parents?|back|breadcrumbs
 const SHOWS = new Set(["component", "Component", "components", "element", "render", "view", "page", "screen", "lazy", "getComponent", "loadComponent"]);
 /** R512: those of them that hold as well which page of a list or which view of a page it is. */
 const MAY_BE_VALUE = new Set(["view", "page", "screen", "render"]);
+/** R512: those where a name alone is that of what is shown. */
+const NAMES_SHOWN = new Set(["component", "Component", "components"]);
 const RUNS = new Set([...[...HANDLER_KEYS].filter((k) => !SHOWS.has(k)), "do"]);
 /** R512: those that hold nothing else than what runs, wherever they stand: not `callback`, `action`, `query`. */
 const ALWAYS_RUNS = new Set([...["handler", "handlers", "handle", "controller", "run", "do", "fn", "func", "function", "execute", "exec", "process", "processor", "perform", "invoke", "work", "worker", "consumer", "consume"], ...["listener", "listen", "reducer", "resolver", "onMessage", "onEvent", "onTick", "eachMessage", "eachBatch", "handleMessage", "handleMessageBatch", "requestHandler", "routeHandler"]]);
@@ -83,17 +84,6 @@ function keyBefore({ scan, language }: StatementReader, i: number): number {
   if (start + 1 < i && (isWord(tokens[start]) || tokens[start]!.kind === "string") && isMark(tokens[start + 1], ":") && (isObject || language === "java" || language === "js")) return start;
   return !isObject && start + 1 < i && isWord(tokens[start]) && isMark(tokens[start + 1], "=") ? start : -1;
 }
-
-/** Whether an `import` of the file gives a name: `import { pay } from "./pay"`. */
-const isImported = ({ tokens, parent }: Scan, names: number[]): boolean =>
-  names.some((i) => {
-    const open = parent[i]!;
-    // `import(pay)`
-    if (open !== -1 && !isMark(tokens[open], "{")) return false;
-    let j = open === -1 ? i : open;
-    for (j--; (isWord(tokens[j]) && !isWord(tokens[j], "import")) || isMark(tokens[j], ",") || isMark(tokens[j], "*"); ) j--;
-    return isWord(tokens[j], "import") && !isDot(tokens[j - 1]);
-  });
 
 /** What a name is of. */
 type Kind = "name" | "screen" | "endpoint";
@@ -269,36 +259,31 @@ export class RegisteredNames {
     return has;
   }
 
-  /** `run: pay,`, `run,`, `run(o) {`, and `component: Orders` for a screen. */
+  /** `run: (o) => pay(o),`, `run(o) {`, and `component: Orders` for a screen. */
   private isRunningEntry(key: number): boolean {
     const { reader } = this;
     const { tokens } = reader.scan;
     const next = tokens[key + 1];
     if (isMark(next, "(")) return methodBody(reader, key + 1) !== -1;
-    if (!isMark(next, ":") && !isMark(next, "=")) return (isMark(next, ",") || next?.kind === "close") && this.runs({ start: key, end: key + 1 });
+    if (!isMark(next, ":") && !isMark(next, "=")) return false;
     const value = { start: key + 2, end: afterValue(reader.scan, key + 2, reader.language) };
-    return this.kind === "screen" ? this.mayShow(value, MAY_BE_VALUE.has(tokens[key]!.text)) : this.runs(value);
+    return this.kind === "screen" ? this.mayShow(value, tokens[key]!.text) : this.runs(value);
   }
 
-  /** The same as `mayRun` where nothing else says what the value is for: a name counts only when it means a function that the file makes, or what it imports. `controller: abort` may be anything. */
+  /** The same as `mayRun` where nothing else says what the value is for. There a name alone tells no function: `work: hours`. */
   private runs(value: { start: number; end: number }): boolean {
-    const { scan } = this.reader;
-    if (!this.mayRun(value)) return false;
-    if (value.end !== value.start + 1 || functionAt(scan, value.start) !== null) return true;
-    const name = scan.tokens[value.start]!.text;
-    const block = blockOf(scan, name, value.start);
-    const places = isMadeAround(scan, value.start, block) ? [] : placesIn(scan, name, block);
-    return places.some((i) => madeIn(scan, i) !== undefined && functionOf(scan, i) !== null) || isImported(scan, places);
+    return functionAt(this.reader.scan, value.start) !== null || (this.reader.language !== "js" && this.mayRun(value));
   }
 
-  /** Whether a value is what a route shows: an element, a component or what loads one, or more routes. `page: query.page` is none. With `mayBeValue` a component counts by its name alone: `screen: Orders`, but not `view: ViewMode.Compact`. */
-  private mayShow({ start, end }: { start: number; end: number }, mayBeValue: boolean): boolean {
+  /** Whether a value is what a route shows: an element, a component or what loads one, or more routes. `page: query.page` is none. A name alone counts only for `component: Orders`: that of `view: Compact` or `element: Element` may be of anything. */
+  private mayShow({ start, end }: { start: number; end: number }, key: string): boolean {
     const { scan } = this.reader;
     const { tokens } = scan;
+    const mayBeValue = MAY_BE_VALUE.has(key);
     if (functionAt(scan, start) !== null || isMark(tokens[start], "<") || (isMark(tokens[start], "[") && !mayBeValue)) return true;
     const loader = isDot(tokens[start + 1]) ? start + 2 : start;
     if (isWord(tokens[start]) && LOADS.test(tokens[loader]?.text ?? "") && (isMark(tokens[loader + 1], "(") || isMark(tokens[loader + 1], "<"))) return true;
-    if (mayBeValue && end !== start + 1) return false;
+    if (mayBeValue || (end === start + 1 && !NAMES_SHOWN.has(key))) return false;
     // `Orders`, `Views.Orders`, `withAuth(Orders)`, but not `Number(page)`, `View.LIST`
     return tokens.slice(start, end).some((t, n, all) => isWord(t) && /^[A-Z]\w*[a-z]/.test(t.text) && !isMark(all[n + 1], "(") && !isDot(all[n + 1]));
   }
