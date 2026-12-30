@@ -176,6 +176,7 @@ describe("a line that sends an action (R414)", () => {
     ["what is taken out of nothing", ["  const { paid } = {};", "  queue.send(paid);"]],
     ["what is taken out of one of two lists", ["  const { paid } = (o.tasks || o.rows);", "  queue.send(paid);"]],
     // Review 4 of R502
+    ["what is taken out of queues that are compared", ["  const { paid } = this.queues < o.limit;", "  queue.send(paid);"]],
     ["what is taken out of whether there are queues", ["  const { paid } = !this.queues;", "  queue.send(paid);"]],
     ["what is taken out of queues that are put together with something else", ["  const { paid } = o.body + this.queues;", "  queue.send(paid);"]],
     ["what is taken out of the events of a text", ["  const { paid } = tag`x`.events;", "  queue.send(paid);"]],

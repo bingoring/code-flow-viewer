@@ -180,7 +180,7 @@ describe("a call with a name for errors around a function (R501)", () => {
     expect([await step(), await handler("handleErrors"), await handler("guard"), await filter("auth"), await filter("guard")]).toEqual([OK, NOT, NOT, OK, "string_missing"]);
   });
 
-  it.each(["(request, error)", "(req, res, err)", "(res, err)", "(req, thrown: Error)", "(response)", "({ error })", "([err])"])("is none of a request where it takes an error, too: %s", async (parameters) => {
+  it.each(["(request, error)", "(req, res, err)", "(res, err)", "(req, thrown: Error)", "(req, res, problem?: Error)", "(response)", "({ error })", "([err])"])("is none of a request where it takes an error, too: %s", async (parameters) => {
     const { handler, filter } = at("auth, list, handleErrors", [`function handleErrors${parameters} { report(1); }`]);
     expect([await handler("list"), await handler("handleErrors"), await filter("auth"), await filter("list")]).toEqual([OK, NOT, OK, "string_missing"]);
   });

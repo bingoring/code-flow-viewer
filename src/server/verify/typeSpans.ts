@@ -55,7 +55,7 @@ const MAX_AROUND = 20;
 const OF_TYPE = new Set(["interface", "class"]);
 const OF_VALUE = new Set(["const", "let", "var", "return", "function"]);
 /** Words in front of a type: `load() as {`, `const jobs: readonly {`. */
-const BEFORE_TYPE = ["as", "satisfies", "is", "readonly", "keyof", "infer"];
+const BEFORE_TYPE = ["as", "satisfies", "is", "readonly", "keyof"];
 /** Words behind which the names of other types stand, on the next lines as well. */
 const BEFORE_BASES = ["extends", "implements"];
 

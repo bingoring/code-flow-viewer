@@ -99,13 +99,13 @@ function isChain({ tokens, pair }: Scan, { start, end }: Range): boolean {
   if (!isWord(tokens[i]) && !isMark(tokens[i], "(")) return false;
   for (i = isWord(tokens[i]) ? i + 1 : pair[i]! + 1; i < end; ) {
     // `this.config!.queues`, `useQueues<Shop>()`
-    if (isMark(tokens[i], "!") && (i + 1 === end || isDot(tokens[i + 1]) || tokens[i + 1]!.kind === "open")) i++;
+    if (isMark(tokens[i], "!")) i++;
     else if (isDot(tokens[i])) i += isMark(tokens[i + 1], "#") ? 3 : isWord(tokens[i + 1]) ? 2 : 1;
     else if (isMark(tokens[i], "(") || (isMark(tokens[i], "[") && tokens[i]!.tight)) i = pair[i]! + 1;
     else if (isMark(tokens[i], "<") && isMark(tokens[afterTypes(tokens, i)], "(")) i = afterTypes(tokens, i);
     else return false;
   }
-  return i === end;
+  return true;
 }
 
 /** Whether a value says by itself that it is the name, or what the project calls so. Only the places that are known to say it count: a text, a constant, a member of what holds names, and what makes or gives one by its name. */

@@ -226,7 +226,7 @@ export class RegisteredNames {
     return open !== -1 && this.inFile.hasRunningEntry(at) && !this.inFile.isTold(at);
   }
 
-  private hasEntry(i: number): boolean {
+  private hasEntry(i: number, depth = 0): boolean {
     const { tokens, pair, parent } = this.reader.scan;
     const open = parent[i]!;
     let start = open + 1;
@@ -234,19 +234,18 @@ export class RegisteredNames {
     for (let j = start; j < tokens.length && tokens[j]!.kind !== "close" && !isMark(tokens[j], ";"); j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) {
       if (!this.entries.has(tokens[j]!.text) || isDot(tokens[j - 1])) continue;
       const next = tokens[j + 1];
-      if (isMark(next, ":") || isMark(next, "=") ? this.holdsValue(j + 2) && !this.isListOfNone(j + 2) : next === undefined || isMark(next, "(") || isMark(next, ",") || next.kind === "close") return true;
+      if (isMark(next, ":") || isMark(next, "=") ? this.holdsValue(j + 2) && !this.isListOfNone(j + 2, depth) : next === undefined || isMark(next, "(") || isMark(next, ",") || next.kind === "close") return true;
     }
     return false;
   }
 
   /** Whether the value at `i` is a list for a screen in which nothing is shown: `children: [{ path: "/orders/new", icon: Plus }]`, `children: []`. */
-  private isListOfNone(i: number): boolean {
+  private isListOfNone(i: number, depth: number): boolean {
     const { scan, language } = this.reader;
     const { tokens, pair } = scan;
     if (this.kind !== "screen" || language !== "js" || !isMark(tokens[i], "[")) return false;
-    // `children: [`: it goes on below the statement.
-    if (pair[i] === i + 1) return this.file !== null && this.offset !== null && this.file.pair[i + this.offset] === i + this.offset + 1;
-    return argumentsOf(scan, i).every(({ start, end }) => (isMark(tokens[start], "{") && pair[start] === end - 1 ? !this.hasEntry(start + 1) : end === start + 1 && tokens[start]!.kind === "string"));
+    if (depth === MAX_LISTS) return true;
+    return argumentsOf(scan, i).every(({ start, end }) => (isMark(tokens[start], "{") && pair[start] === end - 1 ? !this.hasEntry(start + 1, depth + 1) : end === start + 1 && tokens[start]!.kind === "string"));
   }
 
   /** The same for the bracket around the token at `i`, where only a key counts (`success: function (res) {` is none) that holds what runs. */

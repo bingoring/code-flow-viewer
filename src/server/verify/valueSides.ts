@@ -53,7 +53,7 @@ export function sidesOf(scan: Scan, { start, end }: Range, depth = 0): Range[] {
     if (!isCondition && !isElvis && !(isMark(tokens[i], ":") && from > start) && !CHOOSES.some((m) => isMark(tokens[i], m))) continue;
     // What the `?` asks for is none of them.
     if (isCondition) parts.length = chosen;
-    else parts.push({ start: from, end: typed === -1 ? i : typed });
+    else parts.push({ start: from, end: i });
     if (isMark(tokens[i], ":")) chosen = parts.length;
     typed = -1;
     from = i + 1;
