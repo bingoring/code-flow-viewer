@@ -1,5 +1,6 @@
 import { afterTypes, isMark, isWord, type Scan } from "./codeScan";
-import { blockOf, isMember, madeIn, placesIn } from "./scopes";
+import { functionAt, parameterCount } from "./functionAt";
+import { blockOf, isMember, madeIn, placesIn, wordsOf } from "./scopes";
 import { isMadeAround } from "./receivedValues";
 import { calleeOf } from "./sendCalls";
 import { endsAt } from "./statements";
@@ -11,8 +12,17 @@ import { isDot } from "./useOrder";
 /** The members of a list or a set that leave it as it is. */
 const READS = new Set(["includes", "has", "indexOf", "lastIndexOf", "join", "map", "filter", "some", "every", "find", "findIndex", "forEach", "reduce", "slice", "concat", "flatMap", "at", "keys", "values", "entries", "toString", "length", "size"]);
 
-/** Calls that only read a list that they are given: `res.setHeader("Allow", WRITES)`, `new Set(WRITES)`. */
+/** Of those the ones that give the list to the function that they are given, and as which of its parameters: `WRITES.forEach((w, i, all) => all.push("GET"))`. */
+const GIVES_LIST: Record<string, number> = { map: 3, filter: 3, some: 3, every: 3, find: 3, findIndex: 3, forEach: 3, flatMap: 3, reduce: 4 };
+
+/** Calls that only read a list that they are given: `res.setHeader("Allow", WRITES)`, and those of them that are none of an object: `new Set(WRITES)`, `log(WRITES)`. */
 const ONLY_READ = /^(?:setHeader|writeHead|header|set|append|json|send|Set|from|freeze|stringify|String|log|info|warn|error|debug)$/;
+const READS_ALONE = /^(?:Set|String|log|info|warn|error|debug)$/;
+/** Signs that change a value with a `=` behind them: `WRITES.length *= 0`. */
+const CHANGES = ["+", "-", "*", "/", "%", "&", "|", "^", "<", ">", "&&", "||", "??"];
+
+/** The most brackets around a member that are read. */
+const MAX_AROUND = 20;
 
 /** The lists of a file by the name and the block of the variable; null for one that is none. */
 const files = new WeakMap<Scan, Map<string, string[] | null>>();
@@ -47,6 +57,18 @@ function valueOf({ tokens, pair }: Scan, i: number): number {
   return isMark(tokens[j], "=") ? j + 1 : -1;
 }
 
+/** Whether the member of the list from `first` to in front of `end` gets a value: `WRITES.length = 0`, `--WRITES.length`, `[WRITES[0]] = ["GET"]`, `for (WRITES[0] of all)`. */
+function isSet(scan: Scan, first: number, end: number): boolean {
+  const { tokens, pair, parent } = scan;
+  const isTwice = (i: number): boolean => ["+", "-"].some((m) => isMark(tokens[i], m) && isMark(tokens[i + 1], m));
+  if (isMark(tokens[end], "=") || isTwice(end) || isTwice(first - 2) || isWord(tokens[end], "of") || isWord(tokens[end], "in")) return true;
+  let i = end;
+  while (i < end + 3 && CHANGES.some((m) => isMark(tokens[i], m))) i++;
+  if (i > end && isMark(tokens[i], "=") && tokens[i]!.tight) return true;
+  for (let open = parent[first]!, n = 0; open !== -1 && !isMark(tokens[open], "("); open = parent[open]!) if (isMark(tokens[pair[open]! + 1], "=") || isWord(tokens[pair[open]! + 1], "of") || ++n > MAX_AROUND) return true;
+  return false;
+}
+
 /** Whether the list stays as it is where the file names it at `i`. What gives it another name, or gives it away, may change it. */
 function isRead(scan: Scan, i: number): boolean {
   const { tokens, pair, parent } = scan;
@@ -55,16 +77,23 @@ function isRead(scan: Scan, i: number): boolean {
   while (isMark(tokens[first - 1], "(") && calleeOf(scan, first - 1) === null && (pair[first - 1] === last + 1 || isWord(tokens[last + 1], "as"))) [first, last] = [first - 1, pair[first - 1]!];
   const [before, next] = [tokens[first - 1], tokens[last + 1]];
   if (isWord(before, "delete")) return false;
-  // `WRITES.length = 0`, `WRITES[0] = "GET"`, `WRITES["push"]("GET")`
-  if (isDot(next)) return READS.has(tokens[last + 2]?.text ?? "") && !["=", "+", "-"].some((m) => isMark(tokens[last + 3], m));
-  if (isMark(next, "[") && next!.tight) return !["=", "+", "-", ".", "("].some((m) => isMark(tokens[pair[last + 1]! + 1], m));
+  if (isDot(next)) {
+    const member = tokens[last + 2]?.text ?? "";
+    if (!READS.has(member) || isSet(scan, first, last + 3)) return false;
+    const given = isMark(tokens[last + 3], "(") && Object.hasOwn(GIVES_LIST, member) ? functionAt(scan, last + 4) : null;
+    return given === null || parameterCount(scan, given.open) < GIVES_LIST[member]!;
+  }
+  // `WRITES["push"]("GET")`
+  if (isMark(next, "[") && next!.tight) return !isSet(scan, first, pair[last + 1]! + 1) && !["?.", ".", "("].some((m) => isMark(tokens[pair[last + 1]! + 1], m));
   // `[...WRITES]`, `typeof WRITES`
   if (isMark(before, "...") || (isMark(before, ".") && isMark(tokens[first - 2], ".")) || isWord(before, "typeof") || isWord(before, "of")) return true;
   const open = parent[first]!;
   if (open === -1 || !(isMark(before, "(") || isMark(before, ",") || isMark(before, "{"))) return false;
   if (isMark(tokens[open], "{")) return isWord(tokens[open - 1], "export");
   const callee = isMark(tokens[open], "(") ? calleeOf(scan, open) : null;
-  return callee !== null && ONLY_READ.test(tokens[callee]!.text);
+  if (callee === null || !ONLY_READ.test(tokens[callee]!.text)) return false;
+  // `log(WRITES)`, but not that of `function log(list) { list.push("GET"); }`
+  return isDot(tokens[callee - 1]) || (READS_ALONE.test(tokens[callee]!.text) && !wordsOf(scan, tokens[callee]!.text).some((j) => madeIn(scan, j) !== undefined));
 }
 
 function readVariable(scan: Scan, name: string, block: number): string[] | null {

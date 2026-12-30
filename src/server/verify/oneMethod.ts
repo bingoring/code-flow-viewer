@@ -3,11 +3,10 @@ import { argumentsOf, isMark, isWord, readAnnotation, wholeOf, type Scan } from 
 import { valueRanges } from "./exportedValues";
 import { isBody } from "./fileMethods";
 import { functionAt, methodEnd } from "./functionAt";
-import { chainStart } from "./ownUnits";
-import { keysOf, wordsOf } from "./scopes";
-import { calleeOf } from "./sendCalls";
+import { wordsOf } from "./scopes";
+import { calleeOf, wordsOf as partsOf } from "./sendCalls";
 import { isObject } from "./sentPlaces";
-import { closesHead } from "./statements";
+import { closesHead, endsAt, firstOf } from "./statements";
 import { isDot } from "./useOrder";
 
 // R510 (2-15): whether a function handles the requests of one method only. A condition about the method that is not read then
@@ -17,8 +16,8 @@ import { isDot } from "./useOrder";
 const MAX_AROUND = 50;
 const MAX_HEAD = 300;
 
-/** Calls that register for more than one method. */
-const FOR_MORE = /^(?:all|any|use|on|match|methods|add|map)$/;
+/** Calls that register for more than one method, or keep what they are given for later: `routes.push({ method: "GET", … })`. */
+const FOR_MORE = /^(?:all|any|use|on|match|methods|add|map|push|unshift|concat|splice|set|append|assign|freeze|define\w*)$/;
 /** Names of what keeps things or asks for them, which is given a function for another reason: `cache.get("/orders", load)`. */
 const NO_ROUTER = /(?:cache|client|store|storage|repository|service)$/i;
 /** Annotations that name a method, and those that hold some, or are for all of them without. */
@@ -46,6 +45,18 @@ function methodsOf(scan: Scan, open: number): string[] {
   return [];
 }
 
+/** The methods that what an annotation with another name is given may be: `"post"`, `HttpMethod.Post`, `METHOD_POST`, `Post("/orders")`, but not the `Post` of a blog. */
+function methodsAmong({ tokens }: Scan, start: number, end: number): string[] {
+  const out: string[] = [];
+  for (let i = start; i < end; i++) {
+    const t = tokens[i]!;
+    const isName = t.kind === "word" && /^[A-Z]/.test(t.text) && (t.text === t.text.toUpperCase() || isDot(tokens[i - 1]) || isMark(tokens[i + 1], "("));
+    const last = (t.kind === "string" ? t.text : isName ? (partsOf(t.text).at(-1) ?? "") : "").toUpperCase();
+    if (METHODS.has(last)) out.push(last);
+  }
+  return out;
+}
+
 /** The methods of the annotations of the method of a class whose name is at `i`, in the class at `open`. */
 function annotatedWith(scan: Scan, i: number, open: number): string[] {
   const { tokens, pair } = scan;
@@ -60,7 +71,7 @@ function annotatedWith(scan: Scan, i: number, open: number): string[] {
     else if (OF_METHODS.test(annotation.name)) {
       const named = annotation.open === -1 ? [] : namedIn(scan, annotation.open + 1, annotation.end - 1);
       out.push(...(named.length === 0 ? [""] : named));
-    } else if (annotation.open !== -1) out.push(...tokens.slice(annotation.open + 1, annotation.end - 1).filter((t) => METHODS.has(t.text)).map((t) => t.text)); // `@AlsoOn("POST")`
+    } else if (annotation.open !== -1) out.push(...methodsAmong(scan, annotation.open + 1, annotation.end - 1));
     j = annotation.end - 1;
   }
   return out;
@@ -100,6 +111,19 @@ function isRoute(scan: Scan, open: number, at: number): boolean {
   return at < first.end || (token.kind === "string" && /^(?:\/|\*|\$\{)/.test(wholeOf(token)));
 }
 
+/**
+ * Whether the call of the name at `callee` is a statement by itself, so that nothing keeps what it gives: not `const run = app.get(…)`,
+ * `routes = [route({ … })]`. Of `new Hono().get(…)`, `nc().get(…)` what is kept is the router.
+ */
+function standsAlone(scan: Scan, callee: number): boolean {
+  const { tokens } = scan;
+  let start = firstOf(scan, callee);
+  if (start !== callee && METHODS.has(tokens[callee]!.text.toUpperCase()) && isMark(tokens[start + 1], "(")) return true;
+  if (isWord(tokens[start - 1], "new")) start--;
+  while (isWord(tokens[start - 1], "await") || isWord(tokens[start - 1], "void")) start--;
+  return start === 0 || isMark(tokens[start - 1], ";") || isMark(tokens[start - 1], "{") || endsAt(scan, start, "js") || closesHead(scan, start - 1);
+}
+
 /** The answers of a file by the method and the body of the function. */
 const files = new WeakMap<Scan, Map<string, boolean>>();
 
@@ -136,7 +160,7 @@ function isBodyForOne(scan: Scan, body: number, method: string): boolean {
     if (++n > MAX_AROUND || isAlsoNamed(scan, at)) return false;
     if (isMark(tokens[open], "(")) {
       const callee = calleeOf(scan, open);
-      if (callee !== null) isTaken = !isMark(tokens[chainStart(tokens, callee) - 1], "=");
+      if (callee !== null) isTaken = standsAlone(scan, callee);
       if (callee === null || !isDot(tokens[callee - 1])) continue;
       const name = tokens[callee]!.text;
       if (FOR_MORE.test(name) || NO_ROUTER.test(tokens[callee - 2]!.text)) return false;
@@ -146,7 +170,8 @@ function isBodyForOne(scan: Scan, body: number, method: string): boolean {
   if (methods.length > 0) return isTaken && methods.every((m) => m === method);
   if (parent[at] === -1) return isExportedFor(scan, at, method);
   const name = at === body ? nameOf(scan, body) : -1;
-  if (name === -1 || wordsOf(scan, tokens[name]!.text).length !== 1 || keysOf(scan, tokens[name]!.text).length > 0) return false;
+  // `this["handle"](req)`, `call(this, "handle", req)`
+  if (name === -1 || wordsOf(scan, tokens[name]!.text).length !== 1 || tokens.some((t) => t.kind === "string" && t.text === tokens[name]!.text)) return false;
   const annotated = annotatedWith(scan, name, parent[body]!);
   return annotated.length > 0 && annotated.every((m) => m === method);
 }

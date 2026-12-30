@@ -62,22 +62,25 @@ class OtherRuns {
       else if (isHead && isWord(t, "switch")) this.readSwitch(i + 1);
       else if (t.kind !== "mark" && this.method !== null && METHODS.has(t.text)) this.readKey(i, this.method);
       if (this.method !== null && t.kind === "word") this.readCall(i, this.method);
-      if ((t.kind === "string" ? this.known.asks(i) || this.known.says?.(i, i + 1) === true : t.kind === "word" && this.known.says?.(i, i + 1) === true) && !this.isTooDeep(i)) this.readChoice(i);
+      const mayAsk = t.kind === "string" ? this.known.asks(i) : t.kind === "word" && this.known.names?.(i) === true;
+      if ((mayAsk || (t.kind !== "mark" && this.known.says?.(i, i + 1) === true)) && !this.isTooDeep(i)) this.readChoice(i);
     }
     return this.out;
   }
 
-  /** Whether more brackets stand around the comparison at `i` than are read; then the block around it is left out. An `if` is read by itself. */
+  /** Whether more brackets stand around the comparison at `i` than are read; then the block around it is left out. An `if` is read by itself: what is left out there is what it asks. */
   private isTooDeep(i: number): boolean {
-    const { tokens, parent } = this.scan;
+    const { tokens, pair, parent } = this.scan;
     let around = i;
     let n = 0;
     while (parent[around] !== -1 && !isMark(tokens[parent[around]!], "{")) {
       around = parent[around]!;
       n++;
     }
-    if (n <= MAX_GROUPS || isWord(tokens[around - 1], "if")) return false;
-    this.add(parent[around]! + 1, this.blockEnd(around));
+    const isInIf = isWord(tokens[around - 1], "if");
+    if (n <= MAX_GROUPS || (isInIf && tokens[i]!.kind === "string")) return false;
+    if (isInIf) this.add(around + 1, pair[around]!);
+    else this.add(parent[around]! + 1, this.blockEnd(around));
     return true;
   }
 
@@ -126,11 +129,14 @@ class OtherRuns {
     const close = pair[body]!;
     if (body - at > MAX_HEAD) return this.add(body + 1, close);
     const head = textBetween(tokens, at + 1, body - 2);
-    let asks = body > at && (known.isValue?.(head, at) === true || known.mayBe?.(head, at) === true || known.chooses?.(at + 1, body - 1) != null || known.says?.(at + 1, body - 1) === true);
+    const chosen = body > at ? (known.chooses?.(at + 1, body - 1) ?? null) : null;
+    // R511: that of a payment is none, unless a branch names a method.
+    const isAnother = chosen === null ? isOfAnother(head) : chosen === "other";
+    let asks = body > at && ((!isAnother && (known.isValue?.(head, at) === true || known.mayBe?.(head, at) === true || chosen !== null)) || known.says?.(at + 1, body - 1) === true);
     for (let j = body + 1, start = j; j < close && !asks; j = tokens[j]!.kind === "open" ? pair[j]! + 1 : j + 1) {
       if (tokens[j]!.line > tokens[j - 1]!.line && !isMark(tokens[j - 1], ",")) start = j;
       if (!isMark(tokens[j], "->")) continue;
-      asks = truthOf(scan, start, j, known) !== null || (this.method !== null && tokens.slice(start, j).some((t) => t.kind === "string" && METHODS.has(t.text)));
+      asks = truthOf(scan, start, j, known) !== null || (this.method !== null && tokens.slice(start, j).some((t) => (t.kind === "string" && METHODS.has(t.text)) || (isAnother && t.kind === "word" && namesMethod(t.text))));
       start = j + 1;
     }
     if (asks) this.add(body + 1, close);
