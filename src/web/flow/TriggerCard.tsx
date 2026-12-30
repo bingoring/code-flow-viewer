@@ -9,12 +9,14 @@ export const OUTSIDE_LABEL = "코드 밖";
 
 export interface TriggerCardProps {
   trigger: FlowTrigger;
+  /** What its name begins with when it is the first of a part (2-13 R446). */
+  intro?: string;
   selected: boolean;
   /** With the data-key of the button (R164). */
   onSelect: (stepId: number, openerKey: string) => void;
 }
 
-export const TriggerCard = memo(function TriggerCard({ trigger: { stepId, trigger }, selected, onSelect }: TriggerCardProps) {
+export const TriggerCard = memo(function TriggerCard({ trigger: { stepId, trigger }, intro = "", selected, onSelect }: TriggerCardProps) {
   const key = `trigger:${stepId}`;
   return (
     <div className={selected ? "card is-outside is-selected" : "card is-outside"}>
@@ -23,7 +25,7 @@ export const TriggerCard = memo(function TriggerCard({ trigger: { stepId, trigge
         className="card-button"
         style={{ height: CARD_H }}
         data-key={key}
-        aria-label={`${TRIGGER_LABEL} ${trigger.name}, ${OUTSIDE_LABEL}, 확인할 수 없음`}
+        aria-label={`${intro}${TRIGGER_LABEL} ${trigger.name}, ${OUTSIDE_LABEL}, 확인할 수 없음`}
         aria-pressed={selected}
         onClick={() => onSelect(stepId, key)}
       >

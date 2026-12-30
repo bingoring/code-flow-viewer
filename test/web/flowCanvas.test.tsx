@@ -4,9 +4,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { stepNodes, wireEdges } from "../../src/web/flow/FlowCanvas";
 import { FlowEdge, Tones, Wire, wirePath } from "../../src/web/flow/FlowEdge";
 import { CARD_W, cardHeight, layoutFlow, PORT_Y, type FlowLayout } from "../../src/web/flow/layout";
-import { buildFlowModel, visibleFlow, type FlowModel } from "../../src/web/flow/model";
+import { buildFlowModel, layoutOf as partsLayout, visibleFlow, type FlowModel } from "../../src/web/flow/model";
+import { JumpButtons, jumpsOf, PartTitle } from "../../src/web/flow/PartHeads";
 import type { Tone } from "../../src/web/flow/tones";
-import { entry, flowGraph, link, shopGraph, step } from "../helpers/flowGraph";
+import { child, entry, flowGraph, group, link, shopGraph, step } from "../helpers/flowGraph";
+import { textOf } from "../helpers/html";
 
 const layoutOf = (model: FlowModel, open = false): FlowLayout => {
   const { cards, wires } = visibleFlow(model, { showOther: false, showDetached: false });
@@ -32,6 +34,61 @@ describe("R164: nodes", () => {
 
   it("R165: the library's English role description is taken off", () => {
     for (const n of nodes) expect(n.domAttributes).toStrictEqual({ "aria-roledescription": undefined });
+  });
+});
+
+describe("R438, R446: the nodes of a flow of several parts", () => {
+  const nightly = { kind: "schedule", name: "매일 새벽 예약 실행", line: null } as const;
+  const flow = flowGraph({
+    steps: [step(1), step(2, "r", { kind: "endpoint", name: "GET /a" }), step(3), step(4)],
+    links: [link(1, 4), link(3, 4)],
+    entries: [entry(1, "other", nightly), entry(2, "other"), entry(3, "other")],
+  });
+  const model = buildFlowModel(flow, null);
+  const layout = partsLayout(model, { openGroups: new Set(), showOther: false, showDetached: false });
+  const nodes = stepNodes(model, layout);
+
+  it("R438: part by part, a trigger in front of its step", () => {
+    expect(nodes.map((n) => n.id)).toEqual(["-1", "1", "4", "3", "2"]);
+  });
+
+  it("R446: only the first card of a part has the words about it, which is the trigger where there is one", () => {
+    expect(nodes.map((n) => n.data.intro)).toEqual(["매일 새벽 예약 실행 외 1곳에서 시작하는 묶음, ", undefined, undefined, undefined, "GET /a에서 시작하는 묶음, "]);
+    const shop = buildFlowModel(shopGraph(), null);
+    expect(stepNodes(shop, layoutOf(shop)).every((n) => n.data.intro === undefined)).toBe(true);
+  });
+
+  it("R438, R446: a filter in a group that is an entry with a trigger: the trigger comes first and has the words", () => {
+    const flow = flowGraph({ steps: [step(1), group(2, 1), child(3, 2, 0), step(4), step(5)], links: [link(3, 5)], entries: [entry(3, "other", nightly), entry(4, "other")] });
+    const model = buildFlowModel(flow, null);
+    const nodes = stepNodes(model, partsLayout(model, { openGroups: new Set(), showOther: false, showDetached: false }));
+    expect(nodes.map((n) => [n.id, n.data.intro])).toEqual([["-3", "매일 새벽 예약 실행에서 시작하는 묶음, "], ["2", undefined], ["5", undefined], ["1", undefined], ["4", "f4에서 시작하는 묶음, "]]);
+  });
+
+  it("R439: a title: the name of a step is set as code and has its kind, that of a trigger has neither", () => {
+    const draw = (i: number) => renderToStaticMarkup(<PartTitle title={layout.parts[i]!.title} />);
+    expect([textOf(draw(0)), textOf(draw(1))]).toEqual(["시작 매일 새벽 예약 실행 외 1곳", "시작 GET /a 엔드포인트"]);
+    expect([draw(0), draw(1)].map((html) => html.includes("is-code"))).toEqual([false, true]);
+    expect(textOf(renderToStaticMarkup(<PartTitle title={null} />))).toBe("시작점에서 이어지지 않는 단계");
+  });
+
+  it("R443, R444, R446: a button for each part out of sight, the one above first, with the whole title in its name", () => {
+    const draw = (above: number | null, below: number | null) => renderToStaticMarkup(<JumpButtons parts={layout.parts} above={above} below={below} onShow={() => {}} />);
+    const names = (html: string) => [...html.matchAll(/aria-label="([^"]*)"/g)].map((m) => m[1]);
+    expect(names(draw(0, 1))).toEqual(["위 묶음으로 가기: 시작 매일 새벽 예약 실행 외 1곳", "아래 묶음으로 가기: 시작 GET /a 엔드포인트"]);
+    expect(names(draw(null, 1))).toEqual(["아래 묶음으로 가기: 시작 GET /a 엔드포인트"]);
+    expect(draw(null, null)).toBe("");
+  });
+
+  it("R444: the button with the focus stays when no part is out of sight on its side any more, and leads where it led last", () => {
+    const [up, down] = [{ side: "above", index: 0 }, { side: "below", index: 2 }] as const;
+    expect(jumpsOf({ above: null, below: null }, down, 3)).toEqual([down]);
+    expect(jumpsOf({ above: 0, below: null }, down, 3)).toEqual([up, down]);
+    // As long as there is one the button leads to that, and the button without the focus goes.
+    expect(jumpsOf({ above: null, below: 1 }, down, 3)).toEqual([{ side: "below", index: 1 }]);
+    expect(jumpsOf({ above: null, below: null }, null, 3)).toEqual([]);
+    // A toggle has taken its part away.
+    expect(jumpsOf({ above: null, below: null }, down, 2)).toEqual([]);
   });
 });
 

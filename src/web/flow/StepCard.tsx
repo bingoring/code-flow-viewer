@@ -16,6 +16,8 @@ const OWN_CARD: Box = { x: 0, y: 0, width: CARD_W, height: CARD_H, col: 0, row: 
 
 export interface StepCardProps {
   card: FlowCard;
+  /** What its name begins with when it is the first of a part (2-13 R446). */
+  intro?: string;
   open: boolean;
   /** The selected step when it is this card or one of its children, else null. */
   selectedStepId: number | null;
@@ -78,7 +80,7 @@ export function Numbers({ numbers, max }: { numbers: number[]; max: number }) {
   );
 }
 
-export const StepCard = memo(function StepCard({ card, open, selectedStepId, repoName, onSelect, onToggle }: StepCardProps) {
+export const StepCard = memo(function StepCard({ card, intro = "", open, selectedStepId, repoName, onSelect, onToggle }: StepCardProps) {
   const isGroup = card.kind === "group";
   const key = `card:${card.id}`;
   const classes = [frameOf(card), isGroup && "is-group", open && "is-open", selectedStepId !== null && "is-selected"];
@@ -89,7 +91,7 @@ export const StepCard = memo(function StepCard({ card, open, selectedStepId, rep
         className="card-button"
         style={{ height: CARD_H }}
         data-key={key}
-        aria-label={cardLabel(card, repoName)}
+        aria-label={intro + cardLabel(card, repoName)}
         aria-pressed={selectedStepId === card.id}
         aria-expanded={isGroup ? open : undefined}
         onClick={() => {

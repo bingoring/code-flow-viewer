@@ -388,6 +388,7 @@
 
 /* `clip`, not `hidden`: a focused card must not make the browser scroll the canvas, the camera moves it (R163). */
 .flow-canvas {
+  container: canvas / inline-size;
   position: relative;
   overflow: clip;
   line-height: 1.4;
@@ -445,6 +446,84 @@
   color: var(--muted);
   font-size: 0.8125rem;
   font-weight: 600;
+}
+
+/* The title of a part of the flow (2-13 R440), and the buttons at the edges that go to a part out of sight (R443). */
+
+.part-head {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 18px;
+  white-space: nowrap;
+  font-size: 0.9375rem;
+}
+
+.part-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 700;
+}
+
+.part-name.is-code {
+  font-family: var(--font-mono);
+  font-size: 0.875rem;
+}
+
+.part-note {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.flow-screen .part-jump {
+  position: absolute;
+  z-index: 5;
+  inset-inline-start: 50%;
+  translate: -50%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 144px);
+  border-radius: 100px;
+}
+
+.part-jump.is-above {
+  top: 12px;
+}
+
+.part-jump.is-below {
+  bottom: 12px;
+}
+
+.part-jump .icon {
+  color: var(--muted);
+}
+
+.part-jump.is-above .icon {
+  rotate: -90deg;
+}
+
+.part-jump.is-below .icon {
+  rotate: 90deg;
+}
+
+.part-jump .part-name {
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+/*
+ * The name is what tells the parts apart, so on a narrow canvas it gets the room of the words around it. Of all of them:
+ * what is seen has to be in the accessible name in one piece (WCAG 2.5.3).
+ */
+@container canvas (width < 640px) {
+  .part-jump .part-note {
+    display: none;
+  }
 }
 
 /* Cards. The border is drawn over the box, not as part of it: the child lines are placed from the edge of the card (childBox). */

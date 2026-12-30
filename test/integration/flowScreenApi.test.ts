@@ -8,6 +8,7 @@ import { scratch } from "../helpers/scratch";
 import { runShop, type AnalysisRun, type ShopRun } from "../helpers/shopRun";
 import { EXPLAIN_LIMITS } from "../../src/shared/explainSchema";
 import { computeStepVerdicts } from "../../src/shared/flowVerdicts";
+import { buildFlowModel, layoutOf } from "../../src/web/flow/model";
 import type { CodeSnippetResponse, CodeStatusResponse, FlowExplanationsResponse, FlowGraphResponse, FlowGraphStep, FlowListResponse, SessionViewResponse } from "../../src/shared/api";
 
 // The APIs of the flow screen (2-5) on whole analyses, and the states of `pnpm demo` that the browser checks rely on.
@@ -277,6 +278,36 @@ describe("demo outside", () => {
     const { repoKey, path, line } = flow.entries[0]!.trigger!.line!;
     const code = await run().get<CodeSnippetResponse>(`/api/flows/${run().flowId}/code?${new URLSearchParams({ repo: repoKey, path, from: String(line), to: String(line) })}`);
     expect(code).toMatchObject({ content: "analyzed", lines: ["/** Runs once a night at 02:00. The schedule is kept on the server, not in this repo. */"] });
+  });
+});
+
+describe("demo parts", () => {
+  const run = demo("parts");
+
+  it("R448: two entries of equal weight, so neither is the main one, and no line leads from the steps of one to those of the other", () => {
+    const { flow } = run().graph;
+    const refOf = (id: number): string => flow.steps.find((s) => s.id === id)!.ref;
+    expect(flow.entries.map((e) => [refOf(e.stepId), e.role, e.basis, e.trigger?.name ?? null])).toEqual([
+      ["nightly", "other", "session_activity", "매일 새벽 예약 실행"],
+      ["daily", "other", "session_activity", null],
+    ]);
+    expect(flow.entries.map((e) => Object.keys(computeStepVerdicts(flow, e.stepId).stepVerdicts).map((id) => refOf(Number(id))).sort())).toEqual([
+      ["nightly", "payout", "records", "save", "settle"],
+      ["daily", "filters", "find", "requireAdmin", "requireUser"],
+    ]);
+    expect(run().analysis.warnings).toEqual([]);
+  });
+
+  it("R448: the screen shows them as two parts, each with its title", () => {
+    const layout = layoutOf(buildFlowModel(run().graph.flow, null), { openGroups: new Set(), showOther: false, showDetached: false });
+    expect(layout.parts.map((p) => p.title)).toEqual([{ name: "매일 새벽 예약 실행", kind: null, more: 0 }, { name: "GET /reports/daily/:day", kind: "endpoint", more: 0 }]);
+  });
+
+  it("R448: the parts are in two repos, and the second one has the only unconfirmed link: its filter is taken by the router's other name", () => {
+    const { flow } = run().graph;
+    expect(flow.links.filter((l) => !l.verdict.confirmed).map((l) => [l.fromStepId, l.toStepId])).toEqual([[stepOf(run(), "daily").id, stepOf(run(), "requireUser").id]]);
+    expect(new Set(flow.steps.flatMap((s) => s.node?.repoKey ?? [])).size).toBe(2);
+    expect(stepOf(run(), "find").node.role).not.toBeNull();
   });
 });
 

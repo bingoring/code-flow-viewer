@@ -18,8 +18,13 @@ describe("R166: where the panel is and how large", () => {
 
   it("R166: the width is measured on the screen itself, and the grid that depends on it is inside", () => {
     expect(rule(".flow-screen")).toContain("container: screen / inline-size");
-    // Named: the panel is a container too, and what is inside would ask the nearest one.
-    expect(css.match(/@container.*/g)).toEqual([`${WIDE} {`, "@container panel (width < 30rem) {"]);
+    // Named: the diagram and the panel are containers too, and what is inside would ask the nearest one.
+    expect(css.match(/@container.*/g)).toEqual([`${WIDE} {`, "@container canvas (width < 640px) {", "@container panel (width < 30rem) {"]);
+  });
+
+  it("R443: on a narrow diagram a button at its edge shows nothing but the name of the part", () => {
+    expect(rule(".flow-canvas")).toContain("container: canvas / inline-size");
+    expect(rule(".part-jump .part-note", "@container canvas (width < 640px)")).toEqual(["display: none"]);
   });
 
   it("R166, R241: from 960px on the panel is a column at the right, of 24rem or as wide as it was made, without the limit of a panel below", () => {

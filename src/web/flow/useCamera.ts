@@ -1,12 +1,11 @@
 // Moves the view of the flow diagram (2-5 R163, R167). The numbers come from camera.ts; this decides when to move.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type RefObject } from "react";
 import { useReactFlow } from "@xyflow/react";
-import { isInView, revealViewport, startViewport, type Size, type Viewport } from "./camera";
+import { isInView, revealViewport, startViewport, type Rect, type Size, type Viewport } from "./camera";
 import type { Selection } from "./FlowScreen";
-import { childBox, MARK_SIZE, markPoint, wireIdOf, type Box, type FlowLayout } from "./layout";
+import { childBox, MARK_SIZE, markPoint, wireIdOf, type Box, type FlowLayout, type LayoutPart } from "./layout";
 import type { FlowModel } from "./model";
-
-type Rect = Pick<Box, "x" | "y" | "width" | "height">;
+import { broughtIn, cardsInOrder, headRect, partView, showClear } from "./parts";
 
 /** What is drawn. */
 export interface Scene {
@@ -41,31 +40,43 @@ export function focusTarget(key: string): Selection {
   return { kind: key.startsWith("trigger:") ? "trigger" : "step", stepId: Number(id) };
 }
 
-/** R163: what there is to see first: the error step, or the first card without one, with the card it is in. */
-function mainStep(scene: Scene): { card: Box; step: Rect } {
+/** R163: what there is to see first: the error step, or the first card without one, with the card it is in and the index of its part. */
+function mainStep(scene: Scene): { card: Box; step: Rect; part: number } {
   const { model, layout } = scene;
-  const drawn = model.cards.filter((c) => layout.boxes.has(c.id));
+  const drawn = cardsInOrder(model, layout);
   const card = drawn.find((c) => c.error) ?? drawn[0]!;
   const step = card.children.find((c) => c.error) ?? card;
-  return { card: layout.boxes.get(card.id)!, step: selectionBox({ kind: "step", stepId: step.id }, scene)! };
+  return { card: layout.boxes.get(card.id)!, step: selectionBox({ kind: "step", stepId: step.id }, scene)!, part: layout.parts.findIndex((p) => p.cards.includes(card.id)) };
 }
 
-/** R163: where a flow opens: its main step inside the margins. */
+/**
+ * The view after each of the boxes has come inside the margins, one after the other, and before the last one the title of
+ * the part `head` (-1 for none): without room for all the last box is. That one also keeps clear of the buttons that go
+ * to other parts (2-13 R443).
+ */
+function showing(boxes: Rect[], now: Viewport, size: Size, parts: LayoutPart[], head: number): Viewport {
+  const last = boxes.at(-1)!;
+  const before = [...boxes.slice(0, -1), ...(head < 0 ? [] : [headRect(parts, head, last, now.zoom, size)])];
+  return showClear(parts, last, before.reduce((view, box) => revealViewport(box, view, size) ?? view, now), size, head);
+}
+
+/** R163, R441: where a flow opens: its main step inside the margins, with the title of its part if there is one and room for it. */
 export function firstView(scene: Scene, size: Size): Viewport {
-  const { card, step } = mainStep(scene);
-  const start = startViewport(scene.layout.bounds, card, size);
-  return revealViewport(step, start, size) ?? start;
+  const { card, step, part } = mainStep(scene);
+  const { bounds, parts } = scene.layout;
+  const start = startViewport(bounds, card, size, parts.length > 0);
+  return showing([step], start, size, parts, part);
 }
 
 const isEmpty = (size: Size): boolean => size.width === 0 || size.height === 0;
 
 /**
- * R163: the view that shows the boxes; without room for all of them it is the last one that is inside. When they are inside
+ * R163: the view that shows the boxes, with the title of the part `head`; without room for all of them it is the last box that is inside. When they are inside
  * right now this is `now` and not "no move": a slide to somewhere else may be running, and it has to stop here before it
  * carries them out. Null for a canvas without a size.
  */
-export function viewShowing(boxes: Rect[], now: Viewport, size: Size): Viewport | null {
-  return isEmpty(size) ? null : boxes.reduce((view, box) => revealViewport(box, view, size) ?? view, now);
+export function viewShowing(boxes: Rect[], now: Viewport, size: Size, parts: LayoutPart[], head = -1): Viewport | null {
+  return isEmpty(size) ? null : showing(boxes, now, size, parts, head);
 }
 
 /** What decides about the view when the canvas gets another size. */
@@ -92,7 +103,7 @@ export function viewAfterResize({ scene, selection, focusKey, acted, now }: Look
   if (!target) return null;
   const isCardInView = (): boolean => [...scene.layout.boxes.values()].some((b) => isInView(b, now, size));
   const box = selectionBox(target, scene) ?? (isCardInView() ? null : mainStep(scene).step);
-  return box && viewShowing([box], now, size);
+  return box && viewShowing([box], now, size, scene.layout.parts);
 }
 
 const sizeOf = (el: HTMLElement): Size => ({ width: el.clientWidth, height: el.clientHeight });
@@ -124,10 +135,10 @@ export function useCamera(canvas: RefObject<HTMLDivElement | null>, scene: Scene
     const still = instantly || matchMedia("(prefers-reduced-motion: reduce)").matches;
     void flow.setViewport(to, still ? undefined : { duration: MOVE_MS, interpolate: "linear" });
   };
-  const reveal = (targets: (Rect | null)[], instantly: boolean): void => {
+  const reveal = (targets: (Rect | null)[], instantly: boolean, head?: number): void => {
     const boxes = targets.filter((t) => t !== null);
     const now = flow.getViewport();
-    const to = boxes.length === 0 ? null : viewShowing(boxes, now, sizeOf(canvas.current!));
+    const to = boxes.length === 0 ? null : viewShowing(boxes, now, sizeOf(canvas.current!), layout.parts, head);
     if (to) move(to, instantly || to === now);
   };
 
@@ -135,12 +146,12 @@ export function useCamera(canvas: RefObject<HTMLDivElement | null>, scene: Scene
   useEffect(() => {
     const before = last.current;
     last.current = { selection, box, layout, openGroups };
-    const shown = model.cards.find((c) => layout.boxes.has(c.id) && !before.layout.boxes.has(c.id));
+    const shown = broughtIn(model, layout, before.layout);
     if (selection !== before.selection || openGroups !== before.openGroups || shown) acted.current = true;
     const byKeyboard = isByKeyboard();
     if (selection !== before.selection) reveal([box], byKeyboard);
     // The new cards move others: what is selected stays inside too if there is room.
-    else if (shown) reveal([box, layout.boxes.get(shown.id)!], byKeyboard);
+    else if (shown) reveal([box, layout.boxes.get(shown.cardId)!], byKeyboard, shown.part); // R445
     else if (!isSameBox(box, before.box)) reveal([box], byKeyboard);
   }, [selection, layout]);
 
@@ -169,11 +180,24 @@ export function useCamera(canvas: RefObject<HTMLDivElement | null>, scene: Scene
     if (!held && missed.current) onResize.current();
   }, [held]);
 
+  /** Whether the focus comes from showPart, which has placed the view already. */
+  const placed = useRef(false);
   const onFocus = (e: FocusEvent<HTMLElement>): void => {
     const { key } = e.target.dataset;
     if (!key) return;
     acted.current = true;
-    if (e.target.matches(":focus-visible")) reveal([selectionBox(focusTarget(key), scene)], true);
+    if (!placed.current && e.target.matches(":focus-visible")) reveal([selectionBox(focusTarget(key), scene)], true);
+  };
+
+  /** R443: goes to a part: its title at the top, and the focus on its first card. */
+  const showPart = (index: number): void => {
+    acted.current = true;
+    const { first } = layout.parts[index]!;
+    const box = selectionBox(focusTarget(first), scene)!;
+    move(partView(layout.parts, index, box, flow.getViewport(), sizeOf(canvas.current!)), isByKeyboard());
+    placed.current = true;
+    canvas.current!.querySelector<HTMLElement>(`[data-key="${first}"]`)?.focus({ preventScroll: true });
+    placed.current = false;
   };
 
   /** For React Flow's move events, which have no event of the browser when the camera itself moved the view. */
@@ -181,7 +205,7 @@ export function useCamera(canvas: RefObject<HTMLDivElement | null>, scene: Scene
     if (e) acted.current = true;
   }, []);
 
-  return { start, onFocus, onUserMove };
+  return { start, onFocus, onUserMove, showPart };
 }
 
 function isSameBox(a: Rect | null, b: Rect | null): boolean {

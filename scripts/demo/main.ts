@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { runBig } from "../../test/helpers/bigFlow";
 import { exampleGit } from "../../test/helpers/exampleRepos";
+import { runParts } from "../../test/helpers/partsRun";
 import { runSettlement } from "../../test/helpers/settlementRun";
 import { blockOf, claimedNode, lineOf, runShop, type AnalysisRun, type ShopParts } from "../../test/helpers/shopRun";
 import { runExplained } from "./explained";
@@ -13,7 +14,7 @@ import { sessionsReadyLines, startSessionsDemo } from "./sessions";
 import { shopExplanations } from "./shopExplanations";
 
 /** The demos that open the flow of one finished analysis. */
-const FLOW_DEMOS = ["normal", "outside", "gaps", "fallback", "big", "explained"] as const;
+const FLOW_DEMOS = ["normal", "outside", "parts", "gaps", "fallback", "big", "explained"] as const;
 export type DemoName = (typeof FLOW_DEMOS)[number];
 /** Every demo `pnpm demo` knows: the flow demos and the scene of the session list. */
 const DEMOS = [...FLOW_DEMOS, "sessions"] as const;
@@ -164,6 +165,8 @@ const START: Record<DemoName, (opts: StartOptions) => Promise<AnalysisRun>> = {
   normal: (opts) => runShop({ ...opts, extend: addDetails }),
 
   outside: runSettlement,
+
+  parts: runParts,
 
   gaps: async (opts) =>
     after(await runShop({ ...opts, worktree: true, payBoundaryLine: (_send, last) => last, extend: addDetachedStep }), ({ shop }) => {

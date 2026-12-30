@@ -295,6 +295,8 @@ stage: 2-5-flow-screen
 
 > 2-8 계약 확장: 세부 패널의 너비와 크게 보기, Esc의 차례(R164, R166), 패널의 절 차례(R157), 줄 아래 메모와 「다음 단계」 목록(R160), 좌우 비교와 파일 전체 읽기(R160, R161)를 바꾸고 흐름 화면의 「·」를 없앴다([2-8](2-8-flow-screen-polish.md), [규칙 R235~R260](2-8-flow-screen-polish/business-rules.md)).
 
+> 2-13 계약 확장: 선으로 이어지지 않은 단계들을 묶음으로 나누어 그린다. 레인의 순서(R141), 처음 보이는 자리(R163), Tab 순서(R164), 카드의 이름(R165)을 넓혔다([2-13](2-13-separate-flow-parts.md), [규칙 R431~R448](2-13-separate-flow-parts/business-rules.md)).
+
 > 2-14 계약 확장: 코드 조각 API(R136)는 「함께 볼 코드」가 가리킨 파일도 준다. 단계 패널에 코드 설명을, 머리글에 설명의 상태와 버튼을 더했다([2-14](2-14-code-explanations.md), [규칙 R474~R490](2-14-code-explanations/business-rules.md)).
 
 ## 다음 단계

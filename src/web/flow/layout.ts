@@ -1,4 +1,6 @@
-// Lane layout of a flow (2-5 R141~R147, 2-9 R281, R282). Pure: flow cards and wires in, coordinates out.
+// Lane layout of a flow (2-5 R141~R147, 2-9 R281, R282). Pure: flow cards and wires in, coordinates out. A flow whose
+// cards are not all connected is laid out part by part (./parts.ts).
+import type { NodeKind } from "../../shared/analyzerSchema";
 
 export const CARD_W = 184;
 export const CARD_H = 64;
@@ -66,10 +68,30 @@ export interface Route {
   kind: "side" | "drop" | "back";
   points: Point[];
 }
+/** What an entry is called in the title of its part: the name of its trigger, or without one its step and the kind of that. */
+export interface PartTitle {
+  name: string;
+  /** Null for the name of a trigger. */
+  kind: NodeKind | null;
+}
+/** One of the parts of a flow that no line connects (2-13 R431). */
+export interface LayoutPart {
+  /** The upper end of the room for its title. */
+  y: number;
+  /** Its step cards in the order they are drawn, without its triggers. */
+  cards: number[];
+  /** Of its first entry, with the number of its other ones; null for what no entry leads to. */
+  title: (PartTitle & { more: number }) | null;
+  /** The data-key of its first card, which can be a trigger. */
+  first: string;
+}
 export interface FlowLayout {
   boxes: Map<number, Box>;
-  lanes: { key: string; y: number; height: number }[];
+  /** `part` is the index of the part a lane is in; a repo that two parts use has a lane in each. */
+  lanes: { key: string; part: number; y: number; height: number }[];
   routes: Route[];
+  /** Empty for a flow in one piece: it has no titles. */
+  parts: LayoutPart[];
   bounds: { x: number; y: number; width: number; height: number };
 }
 
@@ -101,22 +123,32 @@ interface Placement {
   rowCount: Map<string, number>;
 }
 
-export interface LayoutParts {
+export interface LayoutInput {
+  /** Decides the order of the lanes; a lane without cards is left out. */
+  laneOrder: string[];
+  /** Cards keep this order on ties. */
   cards: LayoutCard[];
   wires: LayoutWire[];
 }
 
+/** By how much the gap left of a column is wider than GAP_X. */
+export type Gaps = ReadonlyMap<number, number>;
+
 /**
- * R141. `laneOrder` decides the lane order; a lane without cards is left out. Cards keep their input order on ties.
- * `views` is the flow at every setting of the toggles: a gap is as wide as the widest of them needs, so that no toggle
- * moves a card of the main path (R144). The whole flow alone would not do: a toggle can move other cards, and with them
- * their lines back, to another gap.
+ * R389: the width of each gap that is enough for all of `views`: every part of the flow at every setting of the toggles.
+ * With it no toggle moves a card of the main path (R144). The whole flow alone would not do: a toggle can move other
+ * cards, and with them their lines back, to another gap.
  */
-export function layoutFlow(laneOrder: string[], cards: LayoutCard[], wires: LayoutWire[], views: LayoutParts[] = []): FlowLayout {
-  if (cards.length === 0) return { boxes: new Map(), lanes: [], routes: [], bounds: { x: 0, y: 0, width: 0, height: 0 } };
-  const atLeast = new Map<number, number>();
-  for (const v of views) for (const [gap, by] of widerGaps(arrange(laneOrder, v.cards, v.wires))) atLeast.set(gap, Math.max(by, atLeast.get(gap) ?? 0));
-  return draw(arrange(laneOrder, cards, wires), atLeast);
+export function widestGaps(views: LayoutInput[]): Gaps {
+  const gaps = new Map<number, number>();
+  for (const v of views) for (const [gap, by] of widerGaps(arrange(v.laneOrder, v.cards, v.wires))) gaps.set(gap, Math.max(by, gaps.get(gap) ?? 0));
+  return gaps;
+}
+
+/** R141: the places of cards that make up one part. Its gaps are at least as wide as `gaps` says. */
+export function layoutFlow(laneOrder: string[], cards: LayoutCard[], wires: LayoutWire[], gaps: Gaps = new Map()): FlowLayout {
+  if (cards.length === 0) return { boxes: new Map(), lanes: [], routes: [], parts: [], bounds: { x: 0, y: 0, width: 0, height: 0 } };
+  return draw(arrange(laneOrder, cards, wires), gaps);
 }
 
 interface Arranged {
@@ -284,7 +316,8 @@ function place(ctx: Ctx, drops: Set<string>): Placement {
   return { col, row, rowCount };
 }
 
-function connectedParts(ids: Set<number>, wires: LayoutWire[]): Set<number>[] {
+/** The ids that wires connect, in any direction, in the order of `ids`. */
+export function connectedParts(ids: Set<number>, wires: LayoutWire[]): Set<number>[] {
   const seen = new Set<number>();
   const parts: Set<number>[] = [];
   for (const start of ids) {
@@ -347,7 +380,7 @@ function backAt({ turnsIn }: Arranged, gap: number, i: number): number {
 /** R389: by how much each gap is wider than GAP_X. Without lines back every column is COL_W wide. */
 const widerGaps = (a: Arranged): Map<number, number> => new Map([...backInGaps(a)].map(([gap, ids]) => [gap, Math.max(0, backAt(a, gap, ids.length - 1) - TURN_TO)]));
 
-function columnsOf(a: Arranged, atLeast: Map<number, number>): Columns {
+function columnsOf(a: Arranged, atLeast: Gaps): Columns {
   const wider = widerGaps(a);
   for (const [gap, by] of atLeast) wider.set(gap, Math.max(by, wider.get(gap) ?? 0));
   // Column 0 stays at 0, also with columns left of it (R144).
@@ -405,7 +438,7 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
 }
 
 /** R146, R147: rows and columns to pixels. Every card of a lane row starts at the same y, so an opened group keeps the main path straight. */
-function draw(arranged: Arranged, atLeast: Map<number, number>): FlowLayout {
+function draw(arranged: Arranged, atLeast: Gaps): FlowLayout {
   const { ctx, p, wires, isBack, turnsIn } = arranged;
   const boxes = new Map<number, Box>();
   const lanes: FlowLayout["lanes"] = [];
@@ -426,7 +459,7 @@ function draw(arranged: Arranged, atLeast: Map<number, number>): FlowLayout {
       y += Math.max(ROW_GAP, under + BACK_Y);
     }
     const height = y - Math.max(ROW_GAP, under + BACK_Y) + Math.max(LANE_BOTTOM, under + TRACK) - laneY;
-    lanes.push({ key, y: laneY, height });
+    lanes.push({ key, part: 0, y: laneY, height });
     laneY += height + LANE_GAP;
   }
 
@@ -477,7 +510,7 @@ function draw(arranged: Arranged, atLeast: Map<number, number>): FlowLayout {
   const xs = [...[...boxes.values()].flatMap((b) => [b.x, b.x + b.width]), ...routes.flatMap((r) => r.points.map(([x]) => x))];
   const minX = Math.min(...xs);
   const maxX = Math.max(...xs);
-  return { boxes, lanes, routes, bounds: { x: minX, y: 0, width: maxX - minX, height: laneY - LANE_GAP } };
+  return { boxes, lanes, routes, parts: [], bounds: { x: minX, y: 0, width: maxX - minX, height: laneY - LANE_GAP } };
 }
 
 /**

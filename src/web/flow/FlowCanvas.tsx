@@ -11,6 +11,8 @@ import type { Selection } from "./FlowScreen";
 import { Icon } from "./icons";
 import { markPoint, OUTSIDE_LANE, PORT_Y, wireIdOf, type Box, type FlowLayout } from "./layout";
 import type { FlowCard, FlowModel, FlowTrigger } from "./model";
+import { PartJumps, PartTitles } from "./PartHeads";
+import { cardsInOrder, partIntro } from "./parts";
 import { StepCard, type StepCardProps } from "./StepCard";
 import { tonesOf } from "./tones";
 import { OUTSIDE_LABEL, TriggerCard } from "./TriggerCard";
@@ -35,8 +37,9 @@ export interface FlowCanvasProps {
   held?: boolean;
 }
 
-type CardNode = Node<{ card: FlowCard }, "step">;
-type TriggerNode = Node<{ trigger: FlowTrigger }, "trigger">;
+/** `intro` is what the name of the first card of a part begins with (2-13 R446). */
+type CardNode = Node<{ card: FlowCard; intro?: string }, "step">;
+type TriggerNode = Node<{ trigger: FlowTrigger; intro?: string }, "trigger">;
 
 /** What both kinds of nodes have: the place and size from the layout, and the two ports of the side links. */
 const nodeAt = (id: number, { x, y, width, height }: Box) => ({
@@ -52,17 +55,17 @@ const nodeAt = (id: number, { x, y, width, height }: Box) => ({
 });
 
 /**
- * The drawn cards in visit order, the order of Tab (R164), each trigger right in front of the step it starts (2-9 R283). Size and handles are given: React Flow would otherwise measure
- * each new node first and leave its lines out for that frame.
+ * The drawn cards in the order of Tab: part by part and in visit order (R164, 2-13 R438), each trigger right in front of
+ * the step it starts (2-9 R283). Size and handles are given: React Flow would otherwise measure each new node first and
+ * leave its lines out for that frame.
  */
 export function stepNodes(model: FlowModel, layout: FlowLayout): (CardNode | TriggerNode)[] {
-  return model.cards.flatMap((card): (CardNode | TriggerNode)[] => {
-    const box = layout.boxes.get(card.id);
-    if (!box) return [];
+  const intros = new Map(layout.parts.map((p) => [p.first, partIntro(p.title)]));
+  return cardsInOrder(model, layout).flatMap((card): (CardNode | TriggerNode)[] => {
     const triggers = model.triggers.filter((t) => t.cardId === card.id && layout.boxes.has(t.id));
     return [
-      ...triggers.map((trigger): TriggerNode => ({ ...nodeAt(trigger.id, layout.boxes.get(trigger.id)!), type: "trigger", data: { trigger } })),
-      { ...nodeAt(card.id, box), type: "step", data: { card } },
+      ...triggers.map((trigger): TriggerNode => ({ ...nodeAt(trigger.id, layout.boxes.get(trigger.id)!), type: "trigger", data: { trigger, intro: intros.get(`trigger:${trigger.stepId}`) } })),
+      { ...nodeAt(card.id, layout.boxes.get(card.id)!), type: "step", data: { card, intro: intros.get(`card:${card.id}`) } },
     ];
   });
 }
@@ -90,24 +93,24 @@ type CardContext = Pick<FlowCanvasProps, "openGroups" | "repoName" | "onToggleGr
   };
 const Cards = createContext<CardContext | null>(null);
 
-const StepNode = memo(function StepNode({ data: { card } }: NodeProps<CardNode>) {
+const StepNode = memo(function StepNode({ data: { card, intro } }: NodeProps<CardNode>) {
   const { openGroups, selectedStepId, repoName, onSelect, onToggleGroup } = useContext(Cards)!;
   // A selection renders every StepNode, for the context, but only the StepCard that loses it and the one that gets it.
   const holdsSelection = card.id === selectedStepId || card.children.some((c) => c.id === selectedStepId);
   return (
     <>
       <Handle type="target" position={Position.Left} isConnectable={false} />
-      <StepCard card={card} open={openGroups.has(card.id)} selectedStepId={holdsSelection ? selectedStepId : null} repoName={repoName} onSelect={onSelect} onToggle={onToggleGroup} />
+      <StepCard card={card} intro={intro} open={openGroups.has(card.id)} selectedStepId={holdsSelection ? selectedStepId : null} repoName={repoName} onSelect={onSelect} onToggle={onToggleGroup} />
       <Handle type="source" position={Position.Right} isConnectable={false} />
     </>
   );
 });
 
-const TriggerNodeView = memo(function TriggerNodeView({ data: { trigger } }: NodeProps<TriggerNode>) {
+const TriggerNodeView = memo(function TriggerNodeView({ data: { trigger, intro } }: NodeProps<TriggerNode>) {
   const { selectedTrigger, onSelectTrigger } = useContext(Cards)!;
   return (
     <>
-      <TriggerCard trigger={trigger} selected={trigger.stepId === selectedTrigger} onSelect={onSelectTrigger} />
+      <TriggerCard trigger={trigger} intro={intro} selected={trigger.stepId === selectedTrigger} onSelect={onSelectTrigger} />
       <Handle type="source" position={Position.Right} isConnectable={false} />
     </>
   );
@@ -131,7 +134,7 @@ export function FlowCanvas(props: FlowCanvasProps) {
 
 function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect, onClose, onToggleGroup, covered = false, held = false }: FlowCanvasProps) {
   const canvas = useRef<HTMLDivElement>(null);
-  const { start, onFocus, onUserMove } = useCamera(canvas, { model, layout, openGroups }, selection, held || covered);
+  const { start, onFocus, onUserMove, showPart } = useCamera(canvas, { model, layout, openGroups }, selection, held || covered);
   const nodes = useMemo(() => stepNodes(model, layout), [model, layout]);
   const edges = useMemo(() => wireEdges(layout), [layout]);
   const marks = useMemo(() => {
@@ -162,6 +165,7 @@ function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect
         <Cards value={cards}>
           <SelectedWire value={selectedWireId}>
             <Tones value={tones}>
+              {layout.parts.length > 0 && <PartJumps parts={layout.parts} canvas={canvas} onShow={showPart} />}
               <ReactFlow
                 ref={fixRoles}
                 aria-label="흐름도"
@@ -188,13 +192,13 @@ function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect
                 onMove={onUserMove}
                 onPaneClick={onClose}
               >
-                <Lanes lanes={layout.lanes} repoName={repoName} />
+                <Lanes layout={layout} repoName={repoName} />
                 <ViewportPortal>
                   {marks.map(({ wire, at, name }) => (
                     <WireMark key={wire.id} wire={wire} at={at} name={name} selected={wire.id === selectedWireId} onSelect={(wireId, key) => onSelect({ kind: "wire", wireId }, key)} />
                   ))}
                 </ViewportPortal>
-                <ZoomButtons bounds={layout.bounds} onZoom={onUserMove} />
+                <ZoomButtons layout={layout} onZoom={onUserMove} />
               </ReactFlow>
             </Tones>
           </SelectedWire>
@@ -206,26 +210,28 @@ function Canvas({ flow, model, layout, selection, openGroups, repoName, onSelect
 
 /**
  * The lanes run over the whole width and their names stay at the left edge whatever the view, so they follow it only up
- * and down. Both lie behind the lines and cards: at a low zoom a name is taller than the room above the cards. Every card
- * has its repo in its own name (R165), so the names are hidden from assistive technology.
+ * and down; so do the titles of the parts (2-13 R440). All of them lie behind the lines and cards: at a low zoom a name is
+ * taller than the room above the cards. Every card has its repo in its own name (R165) and the first of a part its title
+ * (R446), so both are hidden from assistive technology.
  */
-function Lanes({ lanes, repoName }: { lanes: FlowLayout["lanes"]; repoName: FlowCanvasProps["repoName"] }) {
+function Lanes({ layout: { lanes, parts }, repoName }: { layout: FlowLayout; repoName: FlowCanvasProps["repoName"] }) {
   const { y, zoom } = useViewport();
   return (
     <div className="lanes" aria-hidden="true">
       {lanes.map((l) => (
-        <div key={l.key} className="lane" style={{ transform: `translateY(${l.y * zoom + y}px)`, height: l.height * zoom }}>
+        <div key={`${l.part} ${l.key}`} className="lane" style={{ transform: `translateY(${l.y * zoom + y}px)`, height: l.height * zoom }}>
           <span className="lane-name">{l.key === OUTSIDE_LANE ? OUTSIDE_LABEL : repoName(l.key)}</span>
         </div>
       ))}
+      <PartTitles parts={parts} />
     </div>
   );
 }
 
-/** R163. The whole flow keeps the same margins as the first view. */
-function ZoomButtons({ bounds, onZoom }: { bounds: FlowLayout["bounds"]; onZoom: (e: object) => void }) {
+/** R163. The whole flow keeps the same margins as the first view, and more above a title, which grows upwards at a low zoom (2-13 R440). */
+function ZoomButtons({ layout: { bounds, parts }, onZoom }: { layout: FlowLayout; onZoom: (e: object) => void }) {
   const { zoomIn, zoomOut, fitBounds } = useReactFlow();
-  const fit = () => fitBounds(bounds, { padding: { left: `${MARGIN}px`, right: `${MARGIN_RIGHT}px`, y: `${MARGIN / 2}px` } });
+  const fit = () => fitBounds(bounds, { padding: { left: `${MARGIN}px`, right: `${MARGIN_RIGHT}px`, top: `${parts.length > 0 ? MARGIN : MARGIN / 2}px`, bottom: `${MARGIN / 2}px` } });
   return (
     <div className="zoom-buttons" role="group" aria-label="흐름도 보기 조절" onClick={onZoom}>
       <button type="button" className="zoom-button" aria-label="확대" onClick={() => void zoomIn()}><Icon name="plus" /></button>
