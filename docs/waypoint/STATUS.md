@@ -25,7 +25,7 @@
 | 2-14 | Code Explanations | MERGED | 코드 설명 | | | [2-14](02-construction/2-14-code-explanations.md) · [PR #42](https://github.com/bingoring/code-flow-viewer/pull/42) |
 | 2-15 | Review Follow-ups | MERGED | | | | [2-15](02-construction/2-15-review-follow-ups.md) · [PR #44](https://github.com/bingoring/code-flow-viewer/pull/44) |
 | R-1 | Independent Code Review 🔍 | MERGED | | | | [R-1](0R-review/R-1-independent-review.md) · [PR #37](https://github.com/bingoring/code-flow-viewer/pull/37) |
-| R-2 | Follow-up Code Review 🔍 | AI_PROPOSED | | 계획 검토: 리뷰어 6명, 고치는 범위, 두 회차 상한 | 오너 판정 | [PR #45](https://github.com/bingoring/code-flow-viewer/pull/45) |
+| R-2 | Follow-up Code Review 🔍 | IN_PROGRESS | | 구현: 1회차 리뷰(리뷰어 6명) | | [PR #45](https://github.com/bingoring/code-flow-viewer/pull/45) |
 | 3-1 | Deployment | PENDING | | | | |
 | 3-2 | Monitoring | PENDING | | | | |
 
