@@ -53,8 +53,8 @@ const NAMES_SHOWN = new Set(["component", "Component", "components"]);
 const RUNS = new Set([...[...HANDLER_KEYS].filter((k) => !SHOWS.has(k)), "do"]);
 /** R512: those that hold nothing else than what runs, wherever they stand: not `callback`, `action`, `query`. */
 const ALWAYS_RUNS = new Set([...["handler", "handlers", "handle", "controller", "run", "do", "fn", "func", "function", "execute", "exec", "process", "processor", "perform", "invoke", "work", "worker", "consumer", "consume"], ...["listener", "listen", "reducer", "resolver", "onMessage", "onEvent", "onTick", "eachMessage", "eachBatch", "handleMessage", "handleMessageBatch", "requestHandler", "routeHandler"]]);
-/** Those that do where a function is written there: `resolve: (a) => …`, not the `resolve` of a promise. */
-const RUNS_WRITTEN = new Set(["resolve", "effect"]);
+/** Those that do unless a promise ends there: `{ resolve: (v) => …, reject: (e) => … }`. */
+const RUNS_BESIDE = new Set(["resolve", "effect"]);
 /** Calls that load what a route shows: `lazy(() => import("./orders"))`. */
 const LOADS = /^(?:\w*lazy\w*|dynamic|loadable|import|\w*async\w*)$/i;
 /** Keys of an object in an annotation that say more of the same start point: `@Consume({ from: { topic: "paid" } })`. */
@@ -239,8 +239,7 @@ export class RegisteredNames {
       else if (isFirst && !isMark(tokens[j], "*") && !["async", "suspend", "fun", "override"].some((w) => isWord(tokens[j], w) && isWord(tokens[j + 1]))) {
         isFirst = false;
         if (!this.entries.has(tokens[j]!.text)) continue;
-        const isWritten = isMark(tokens[j + 1], "(") || (isMark(tokens[j + 1], ":") && functionAt(reader.scan, j + 2) !== null);
-        if ((this.kind !== "name" || ALWAYS_RUNS.has(tokens[j]!.text) || (isWritten && RUNS_WRITTEN.has(tokens[j]!.text) && !this.endsPromise(j))) && this.isRunningEntry(j)) return true;
+        if ((this.kind !== "name" || ALWAYS_RUNS.has(tokens[j]!.text) || (RUNS_BESIDE.has(tokens[j]!.text) && !this.endsPromise(j))) && this.isRunningEntry(j)) return true;
       }
     }
     return false;
@@ -259,20 +258,15 @@ export class RegisteredNames {
     return has;
   }
 
-  /** `run: (o) => pay(o),`, `run(o) {`, and `component: Orders` for a screen. */
+  /** `run: (o) => pay(o),`, `run(o) {`, and `component: Orders` for a screen. Nothing else says what a value is for there, and a name alone tells no function: `work: hours`. */
   private isRunningEntry(key: number): boolean {
     const { reader } = this;
     const { tokens } = reader.scan;
     const next = tokens[key + 1];
     if (isMark(next, "(")) return methodBody(reader, key + 1) !== -1;
-    if (!isMark(next, ":") && !isMark(next, "=")) return false;
-    const value = { start: key + 2, end: afterValue(reader.scan, key + 2, reader.language) };
-    return this.kind === "screen" ? this.mayShow(value, tokens[key]!.text) : this.runs(value);
-  }
-
-  /** The same as `mayRun` where nothing else says what the value is for. There a name alone tells no function: `work: hours`. */
-  private runs(value: { start: number; end: number }): boolean {
-    return functionAt(this.reader.scan, value.start) !== null || (this.reader.language !== "js" && this.mayRun(value));
+    if (!isMark(next, ":")) return false;
+    if (this.kind !== "screen") return functionAt(reader.scan, key + 2) !== null;
+    return this.mayShow({ start: key + 2, end: afterValue(reader.scan, key + 2, reader.language) }, tokens[key]!.text);
   }
 
   /** Whether a value is what a route shows: an element, a component or what loads one, or more routes. `page: query.page` is none. A name alone counts only for `component: Orders`: that of `view: Compact` or `element: Element` may be of anything. */

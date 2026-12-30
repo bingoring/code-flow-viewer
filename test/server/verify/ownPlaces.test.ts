@@ -578,7 +578,7 @@ describe("what runs for a name below other entries of its object (R512)", () => 
     ["a name of a screen, `loader: Spinner`", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  loader: Spinner,", "});"], 2],
     ["a name of a screen, `lazy: Orders`", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  lazy: Orders,", "});"], 2],
     ["a name of a screen, `children: Orders`", "screen:/orders", ["request({", "  url: '/orders',", ...META, "  children: Orders,", "});"], 2],
-    ["what a route shows, by its name in short", "screen:/orders", ["import component from './orders';", "const routes = [{", "  path: '/orders',", ...META, "  component,", "}];"], 3],
+    ["what a route shows, by its name in short", "screen:/orders", ["import component from './orders';", "const routes = [{", "  path: '/orders',", ...META, "  component, Orders,", "}];"], 3],
     ["what only an entry of it shows", "screen:/orders", ["const routes = [{", "  path: '/orders',", "  meta: {", "    title: 'x',", "    component: Orders,", "  },", "}];"], 2],
     ["what the next one shows", "screen:/orders", ["const routes = [{", "  path: '/orders',", ...META, "}, {", "  path: '/checkout',", "  component: Checkout,", "}];"], 2],
     ["what is no more than a text", "action:paid", ["const jobs = [{", "  name: 'paid',", ...META, "  action: 'none',", "}];"], 2],
